@@ -85,15 +85,20 @@ from wl_xcon.task import (
     ByCriterion,
     BySchedule,
     ByStreak,
+    CashOut,
     Condition,
     Constrained,
     Counting,
     Custom,
     Cyclic,
     Distribution,
+    EndOfBlock,
     Entered,
+    Exchange,
     Exited,
+    EveryN,
     Factorial,
+    FullRow,
     FullTask,
     Hide,
     Hold,
@@ -129,7 +134,12 @@ from wl_xcon.task import (
     Steps,
     Stimulus,
     TASK_SIZES,
+    TOKEN_SHAPES,
     Task,
+    Token,
+    TokenExchange,
+    TokenLook,
+    Tokens,
     Touched,
     Touching,
     Trial,
@@ -153,6 +163,7 @@ from wl_xcon.task import (
     shared_color_choices,
     size_at,
     sized_places,
+    token_setting,
 )
 from wl_xcon.variation import (
     bounds_of, directions, expanded, generated, in_force, level_name, own_ranges, values_of,
@@ -299,6 +310,7 @@ def check_task(
         + _hidden_at_go(task)
         + _meaning_faults(task)
         + _reward_faults(task, engine)
+        + _token_faults(task, engine)
         + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
@@ -1533,6 +1545,22 @@ def _said_together(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _planned(task: Task) -> "tuple[set[str], set[str]]":
+    """The names of the conditions and of the blocks `task`'s plans have: what a reward rule and a
+    token rule may name. A name that is no text is `_plan_faults`' to refuse, and names nothing
+    here."""
+    conditions: set[str] = set()
+    blocks: set[str] = set()
+    for plan in task.plans.values():
+        for block in plan.blocks:
+            if isinstance(block.name, str):
+                blocks.add(block.name)
+            for condition in getattr(expanded(block), "conditions", ()) or ():
+                if isinstance(condition, Condition) and isinstance(condition.name, str):
+                    conditions.add(condition.name)
+    return conditions, blocks
+
+
 def _reward_faults(task: Task, engine: bool) -> list[Finding]:
     """**The load-time checks of a task's reward declaration** (`task.Rewards`, or
     `task.ANIMAL_DEFAULT` where it declares none; XC-451, the reward structure design's §5 to
@@ -1649,16 +1677,7 @@ def _reward_faults(task: Task, engine: bool) -> list[Finding]:
                     f"{name}'s delay is {size.delay_s:g} s, past {DELAY_WARNED_PAST_S:g} s"),
                     blocking=False, accepted_in=SESSION_KINDS))
     # **The rules**, against the conditions and blocks the task's plans have.
-    conditions: set[str] = set()
-    blocks: set[str] = set()
-    for plan in task.plans.values():
-        # A name that is no text is `_plan_faults`' to refuse, and names nothing here.
-        for block in plan.blocks:
-            if isinstance(block.name, str):
-                blocks.add(block.name)
-            for condition in getattr(expanded(block), "conditions", ()) or ():
-                if isinstance(condition, Condition) and isinstance(condition.name, str):
-                    conditions.add(condition.name)
+    conditions, blocks = _planned(task)
     rules = rewards.rules
     if not isinstance(rules, tuple):
         refuse(f"the reward declaration's rules are {rules!r}, and they are a tuple of rules")
@@ -1741,6 +1760,172 @@ def _reward_faults(task: Task, engine: bool) -> list[Finding]:
                     f"declare it, or pay one of: {named}")
         findings.append(Finding(UNDECLARED_SIZE, said))
     return findings
+
+
+#: **A token declaration's faults** (`task.Tokens`; XC-289, the reward structure plan's Task 14), and
+#: a `Token` or an `Exchange` written where it cannot mean what it says, each refused in a sentence
+#: saying what to write.
+BAD_TOKENS = "bad-tokens"
+#: **A trigger paid inside a trial, on the Python loop** (the plan's call 5): a full row and the
+#: animal's cash-out are paid on the edge that brings them about, which only the Rust trial engine
+#: can do (token §17), so on this loop a task declaring either is refused, naming the engine.
+NEEDS_ENGINE = "needs-engine"
+
+#: The engine refusal's sentence, for a trigger as a task writes it.
+ENGINE_SAID = ("the token trigger {trigger} exchanges tokens inside a trial, which needs the Rust "
+               "trial engine (ADR-0015); on today's loop nothing in a trial could pay it, so the "
+               "task is refused")
+
+#: The triggers, as a refusal names them.
+_TRIGGERS = (FullRow, CashOut, EveryN, EndOfBlock)
+_TRIGGERS_SAID = "FullRow(), CashOut(), EveryN(n) and EndOfBlock()"
+
+#: What a gain or a loss names a condition by (the controller's ruling F16).
+_CONDITION_KEY = "condition:"
+
+
+def _token_faults(task: Task, engine: bool) -> list[Finding]:
+    """**The load-time checks of a task's tokens** (`task.Tokens`; the token economy design's §5 to
+    §8; the reward structure plan's Task 14). **Refused**, `BAD_TOKENS`, each in a sentence: a gain
+    or a loss that is no dict, names neither an outcome's value nor `condition:<name>` of a
+    condition some plan has, or gives a count not a whole number from 1, and an outcome or
+    condition both gaining and losing; a maximum balance or a debt warning's trials not a whole
+    number from 1; a debt neither True nor False; triggers that are no non-empty tuple of the four,
+    a trigger declared twice, every N trials with N not a whole number from 1; an exchange that is
+    no `TokenExchange`, pays a size the reward declaration does not declare, or whose `per_token`
+    is neither True nor False; a look that is no `TokenLook`, a shape neither "disc" nor "square",
+    a color that is no `Color`, a place that is no position, a size or spacing not a finite number
+    of degrees above 0. **And the actions**: a `Token` counting a number not whole, or 0, named
+    by no text, empty or with a ':', or one name counting two numbers (one setting, one default);
+    a `Token` or an `Exchange` in a task declaring no tokens; an `Exchange` where the tokens
+    declare no `CashOut()`. **On the Python loop** (`engine` false), `FullRow()` and `CashOut()`
+    are refused, `NEEDS_ENGINE`, naming the Rust engine (the plan's call 5)."""
+    findings: list[Finding] = []
+
+    def refuse(said: str) -> None:
+        findings.append(Finding(BAD_TOKENS, said))
+
+    actions = [action for structure in task.structures.values()
+               for _, action in actions_of(structure) if isinstance(action, (Token, Exchange))]
+    counted: dict[str, object] = {}
+    for action in dict.fromkeys(actions):
+        if not isinstance(action, Token):
+            continue
+        name, count = action.name, action.count
+        if not isinstance(name, str) or not name or ":" in name:
+            refuse(f"a Token is named {name!r}, and a Token's name is text, not empty, without ':' "
+                   f"(its count is the default of the setting reward:tokens:action:<name>)")
+            continue
+        if not (isinstance(count, int) and not isinstance(count, bool) and count != 0):
+            refuse(f"Token {name!r} counts {count!r}, and it is a whole number other than 0: +n "
+                   f"gains n tokens, -n loses n")
+            continue
+        if name in counted and counted[name] != count:
+            refuse(f"two Tokens named {name!r} count {counted[name]!r} and {count!r}; one name is "
+                   f"one setting ({token_setting(name)}), so one default")
+            continue
+        counted.setdefault(name, count)
+    tokens = task.tokens
+    if tokens is None:
+        for action in dict.fromkeys(actions):
+            written = (f"Token({action.count!r}, {action.name!r})" if isinstance(action, Token)
+                       else "Exchange()")
+            kind = type(action).__name__
+            refuse(f"the task's structures hold {written}, and the task declares no tokens; "
+                   f"declare them (Task(tokens=Tokens(...))) or take the {kind} out")
+        return findings
+    conditions, _ = _planned(task)
+    sides: dict[str, set] = {}
+    for side in ("gain", "loss"):
+        rules = getattr(tokens, side)
+        if not isinstance(rules, dict):
+            refuse(f"the tokens' {side} is {rules!r}, and it is a dict of an outcome's value (such "
+                   f"as 'correct') or 'condition:<name>' to a whole number of tokens")
+            continue
+        sides[side] = set(rules)
+        for key, count in rules.items():
+            if isinstance(key, str) and key.startswith(_CONDITION_KEY):
+                condition = key[len(_CONDITION_KEY):]
+                if condition not in conditions:
+                    refuse(f"the tokens' {side} names condition {condition!r}, which no plan of "
+                           f"the task has")
+            elif not (isinstance(key, str) and key in _OUTCOME_VALUES):
+                refuse(f"the tokens' {side} names {key!r}, which is neither an outcome's value "
+                       f"(such as 'correct') nor 'condition:<name>'")
+            if not _whole_from(count, 1):
+                refuse(f"the tokens' {side} for {key!r} is {count!r}, and it is a whole number, 1 "
+                       f"or more")
+    for key in sorted(sides.get("gain", set()) & sides.get("loss", set()), key=repr):
+        refuse(f"the tokens' gain and loss both name {key!r}; an outcome or a condition gains or "
+               f"loses, not both")
+    for field in ("max_balance", "debt_warn_trials"):
+        if not _whole_from(getattr(tokens, field), 1):
+            refuse(f"the tokens' {field} is {getattr(tokens, field)!r}, and it is a whole number, "
+                   f"1 or more")
+    if not isinstance(tokens.debt, bool):
+        refuse(f"the tokens' debt is {tokens.debt!r}, and it is True (the balance may go below "
+               f"zero) or False")
+    triggers = tokens.triggers
+    if not isinstance(triggers, tuple) or not triggers:
+        refuse(f"the tokens' triggers are {triggers!r}, and they are a tuple of {_TRIGGERS_SAID}, "
+               f"one or more")
+    triggers = tuple(triggers) if isinstance(triggers, (list, tuple)) else ()
+    declared: list[str] = []
+    for trigger in triggers:
+        if not isinstance(trigger, _TRIGGERS):
+            refuse(f"the tokens' triggers hold {trigger!r}, which is no trigger: FullRow(), "
+                   f"CashOut(), EveryN(n) or EndOfBlock()")
+            continue
+        kind = type(trigger).__name__
+        if kind in declared:
+            refuse(f"the tokens' triggers name {kind} twice; each trigger is declared once")
+            continue
+        declared.append(kind)
+        if isinstance(trigger, EveryN) and not _whole_from(trigger.n, 1):
+            refuse(f"the token trigger EveryN's n is {trigger.n!r}, and it is a whole number, 1 or "
+                   f"more")
+        if isinstance(trigger, (FullRow, CashOut)) and not engine:
+            findings.append(Finding(NEEDS_ENGINE, ENGINE_SAID.format(trigger=f"{kind}()")))
+    if any(isinstance(action, Exchange) for action in actions) and "CashOut" not in declared:
+        refuse("the task's structures hold Exchange(), the animal's cash-out, and its tokens "
+               "declare no CashOut() trigger; declare it among the triggers, or take the Exchange "
+               "out")
+    exchange = tokens.exchange
+    if not isinstance(exchange, TokenExchange):
+        refuse(f"the tokens' exchange is {exchange!r}, and it is a TokenExchange(size, per_token)")
+    else:
+        sizes = [size.name for size in rewards_of(task).sizes
+                 if isinstance(size, Size) and isinstance(size.name, str)] if isinstance(
+                     rewards_of(task).sizes, (list, tuple)) else []
+        if exchange.size not in sizes:
+            named = ", ".join(repr(name) for name in dict.fromkeys(sizes)) or "none"
+            refuse(f"the tokens' exchange pays {exchange.size!r}, which is no size the reward "
+                   f"declaration declares; declare it, or pay one of: {named}")
+        if not isinstance(exchange.per_token, bool):
+            refuse(f"the tokens' exchange's per_token is {exchange.per_token!r}, and it is True (a "
+                   f"size per token exchanged) or False (one size for the whole balance)")
+    look = tokens.look
+    if not isinstance(look, TokenLook):
+        refuse(f"the tokens' look is {look!r}, and it is a TokenLook(shape, color, at, size_deg, "
+               f"spacing_deg)")
+        return findings
+    if look.shape not in TOKEN_SHAPES:
+        refuse(f"the tokens' look's shape is {look.shape!r}, and it is 'disc' or 'square'")
+    if not isinstance(look.color, Color):
+        refuse(f"the tokens' look's color is {look.color!r}, and it is a color (Gray, xyY, ...)")
+    if not is_point(look.at):
+        refuse(f"the tokens' look's at is {look.at!r}, and it is a position: Polar(eccentricity, "
+               f"direction) or (x, y), in degrees")
+    for field in ("size_deg", "spacing_deg"):
+        value = getattr(look, field)
+        if not (_is_number(value) and _real(value) and math.isfinite(value) and value > 0):
+            refuse(f"the tokens' look's {field} is {value!r}, and it is a finite number of degrees "
+                   f"above 0")
+    return findings
+
+
+#: Every outcome's value, as a gain or a loss names one.
+_OUTCOME_VALUES = frozenset(outcome.value for outcome in Outcome)
 
 
 def _reaction_time_faults(task: Task) -> list[Finding]:

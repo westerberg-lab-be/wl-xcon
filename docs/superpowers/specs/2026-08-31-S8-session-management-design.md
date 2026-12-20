@@ -135,7 +135,7 @@ ceilings the console cannot exceed and the task cannot touch.**
 |---|---|
 | Reward | Volume per delivery, rate. **Not a daily total** — see the correction at the head of this file: the daily fluid figure is a floor, and only the per-delivery volume is a ceiling |
 | Session | **Time out of the cage** — the one duration limit (§5.2), eight hours (the PI corrected the twelve recorded here on 2026-10-01). **Not maximum trials**: there is no session-length maximum (PI, 2026-09-19), and per-condition targets are a task's config, carried by `scheduler`. *(Removed 2026-10-08: the PI confirmed no break rule exists; it was a leftover. The row ended "Mandatory breaks".)* |
-| Tokens | Token-to-fluid conversion, maximum accumulation [@seo2009behavioral] |
+| Tokens | Token-to-fluid conversion [@seo2009behavioral]. *Revised 2026-12-19 (the PI's item T9 of [the token economy design](2026-12-19-token-economy-design.md), §12): the maximum accumulation left this row. It is a task setting (`task.Tokens.max_balance`, a console setting with the task's default), because a balance is not fluid; fluid stays bounded per exchange, which pays one of the task's sizes under the maximum a person set for it (`Bounds.cap`), so saving up can never pay more than one delivery's maximum.* |
 | Stimulation | Amplitude, pulse width, frequency, train duration, duty cycle, charge per phase and charge density, refractory, deliveries per session [@mccreery1990charge; @shannon1992model; @rajan2015effects] |
 
 Two structural properties, not conventions:
@@ -873,6 +873,13 @@ gap, for a task-layer session. Read from source the same day:
 **This is not a welfare-path defect and nothing here is blocked on it.** Zero-volume reward is
 already correct, already allowed and already visible (§5.2c); what is missing is a vocabulary
 for the thing the zero *means*.
+
+*Since 2026-12-20 (the reward structure plan's Task 14): the vocabulary exists.* A task declares its
+tokens (`task.Tokens`: gains and losses by outcome or condition, the maximum balance, debt, the
+triggers, the exchange size and the row's look), and `Token(count, name)` and `Exchange()` are
+actions, each checked at load. The bank, the exchange through the size table, the record and the
+codes are the plan's Tasks 15 to 18; the design is
+[the token economy design](2026-12-19-token-economy-design.md), approved by the PI on 2026-12-19.
 
 ---
 

@@ -260,6 +260,7 @@ DEFAULTS = {
     "ByCriterion": {"fall_back": None, "confirm": False, "margin": 0},
     "ChairStill": {},
     "Checkerboard": {"check_size": 1.0, "contrast": None, "aperture": 10.0, "color": None},
+    "CashOut": {},
     "Choice": {"objects": REQUIRED, "by": REQUIRED},
     "Color": {},
     "ColorSet": {"name": REQUIRED, "colors": REQUIRED, "apex": REQUIRED, "luminance_cd_m2": 15.0,
@@ -290,7 +291,12 @@ DEFAULTS = {
         "seed": 0,
         "color": None,
     },
+    # The token declaration and its actions (XC-289; the reward structure plan's Task 14), added
+    # at their defaults.
+    "EndOfBlock": {},
     "Entered": {"window": REQUIRED},
+    "EveryN": {"n": REQUIRED},
+    "Exchange": {},
     "Exited": {"window": REQUIRED},
     "Factorial": {
         "factors": REQUIRED, "exclude": [], "target": 1, "targets": {}, "structure": None,
@@ -299,6 +305,7 @@ DEFAULTS = {
     "Fixed": {},
     # The console settings build's Task 10: a plan's full task (`task.FullTask`, `Plan.full`), new
     # and at its default in every task written before it, so raising nothing.
+    "FullRow": {},
     "FullTask": {"block": REQUIRED, "values": {}},
     "Form": {},
     "Gabor": {
@@ -450,7 +457,15 @@ DEFAULTS = {
         "groups": [],
         "specials": [],
         "rewards": None,
+        "tokens": None,
     },
+    "Token": {"count": REQUIRED, "name": REQUIRED},
+    "TokenExchange": {"size": REQUIRED, "per_token": REQUIRED},
+    "TokenLook": {"shape": REQUIRED, "color": REQUIRED, "at": REQUIRED, "size_deg": REQUIRED,
+                  "spacing_deg": REQUIRED},
+    "Tokens": {"gain": REQUIRED, "loss": REQUIRED, "max_balance": REQUIRED, "debt": REQUIRED,
+               "triggers": REQUIRED, "exchange": REQUIRED, "look": REQUIRED,
+               "debt_warn_trials": REQUIRED},
     "Tolerances": {"blink": 0.0, "tracker_lost": 0.05},
     "Touched": {"window": REQUIRED},
     "Touching": {"window": REQUIRED},
@@ -470,6 +485,7 @@ DEFAULTS = {
         "periphery": "true_angle",
         "counting": None,
     },
+    "Trigger": {},
     "TruncatedNormal": {
         "mean": REQUIRED, "sd": REQUIRED, "low": None, "high": None, "repeat": None,
     },

@@ -1677,6 +1677,39 @@ class Reward(Action):
         return f"Reward({self.ref.name!r})"
 
 
+#: **What a `Token`'s count is the default of** (the token design's §7; the controller's ruling F16):
+#: the reward setting `reward:tokens:action:<name>`, which a person changes between trials (the
+#: plan's call 1), so no number a task gives is fixed in its file.
+TOKEN_ACTION_SETTING = "reward:tokens:action:"
+
+
+@dataclass(frozen=True, slots=True)
+class Token(Action):
+    """**Gain or lose tokens, on the frame its edge is taken** (the token design's §7): `count`
+    tokens, `+n` gaining and `-n` losing, never fluid. `name` names the reward setting its count is
+    the default of, `reward:tokens:action:<name>` (`token_setting`; the controller's ruling F16),
+    so a person can change it between trials. A task using one declares its tokens
+    (`Task.tokens`); what the bank does with the count -- the maximum balance, debt -- is the
+    bank's, by the task's declaration. **Compared and hashed by its fields**, as every action but
+    `Reward` always was (XC-342's lesson)."""
+
+    count: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Exchange(Action):
+    """**The animal's cash-out** (the token design's §6): an edge carrying it exchanges the
+    balance for fluid through the reward structure, by the task's `TokenExchange`, in the trial.
+    Declared with the `CashOut()` trigger, and paid only by the Rust trial engine (the plan's call
+    5): on the Python loop a task declaring `CashOut()` is refused at load."""
+
+
+def token_setting(name: str) -> str:
+    """The reward setting a `Token` named `name` takes its count from."""
+    return f"{TOKEN_ACTION_SETTING}{name}"
+
+
 def actions_of(trial: Trial) -> list[tuple[str, Action]]:
     """Every action in a trial, with the state it belongs to.
 
@@ -3728,6 +3761,95 @@ def rewards_of(task: "Task") -> Rewards:
     return ANIMAL_DEFAULT if task.rewards is None else task.rewards
 
 
+# --- Tokens (XC-289; the token economy design, approved by the PI 2026-12-19) ------------------
+#
+# **What a task declares of its tokens**: how they are won and lost, the most the balance holds,
+# whether it may go below zero, when they are exchanged, what an exchange pays, how the row looks,
+# and when the console warns of a balance at or below zero. **The task decides the rules; the
+# engine keeps the bank** (§4): the count is the bank's, drawn from it, never a task's setting or a
+# stimulus's value. As with `Rewards`, **nothing here is refused as it is built**: what a
+# declaration says is checked at load (`check.check_task`, `bad-tokens`), each fault in a sentence.
+
+
+@dataclass(frozen=True, slots=True)
+class Trigger:
+    """**When tokens are exchanged** (§6): `FullRow`, `CashOut`, `EveryN` or `EndOfBlock`."""
+
+
+@dataclass(frozen=True, slots=True)
+class FullRow(Trigger):
+    """**A full row**: the balance reaches the maximum balance, paid in the trial, on the edge that
+    filled the row. Paid only by the Rust trial engine (the plan's call 5)."""
+
+
+@dataclass(frozen=True, slots=True)
+class CashOut(Trigger):
+    """**The animal's cash-out**: an edge carrying an `Exchange`, paid in the trial on that edge.
+    Paid only by the Rust trial engine (the plan's call 5)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EveryN(Trigger):
+    """**Every `n` trials**: after every `n`th completed trial of the run, counted by the task's
+    counting table, paid at the boundary after it. `n` is the default of a reward setting."""
+
+    n: int
+
+
+@dataclass(frozen=True, slots=True)
+class EndOfBlock(Trigger):
+    """**The end of a block**: after its last trial, paid at the boundary after it."""
+
+
+@dataclass(frozen=True, slots=True)
+class TokenExchange:
+    """**What an exchange pays** (§6): `size`, one of the task's declared sizes, under that size's
+    maximum like any reward; `per_token` false, the size for the whole balance (a full row pays
+    `reward_jackpot` whatever its length), or true, the size's amount per token exchanged, spending
+    only the tokens it paid for."""
+
+    size: str
+    per_token: bool
+
+
+#: The shapes a token is drawn as (§8).
+TOKEN_SHAPES = ("disc", "square")
+
+
+@dataclass(frozen=True, slots=True)
+class TokenLook:
+    """**How the row of tokens looks** (§8): each token a `shape` ("disc" or "square") of `color`,
+    `size_deg` across, the row at `at` (a `Polar` or an (x, y) pair, in degrees), its tokens
+    `spacing_deg` apart, center to center, each position and size computed at its own place on the
+    screen (the PI, 2026-10-19). The count drawn is the bank's."""
+
+    shape: str
+    color: "Color"
+    at: "Polar | tuple[float, float]"
+    size_deg: float
+    spacing_deg: float
+
+
+@dataclass(frozen=True, slots=True)
+class Tokens:
+    """**A task's token declaration** (§5 to §8): `gain` and `loss`, by an outcome's value (such as
+    `"correct"`) or a condition's (`"condition:<name>"`; the controller's ruling F16), the tokens
+    a trial ending so gains or loses; `max_balance`, the most the balance holds, a gain past it
+    refused and recorded (a task setting, not a bounded one: item T9); `debt`, whether the balance
+    may go below zero; `triggers`, when the balance is exchanged; `exchange`, what it pays; `look`,
+    how the row looks; and `debt_warn_trials`, after how many trials at or below zero the console
+    warns (a warning, never a refusal; item T7). Every number is a setting's default."""
+
+    gain: "dict[str, int]"
+    loss: "dict[str, int]"
+    max_balance: int
+    debt: bool
+    triggers: "tuple[Trigger, ...]"
+    exchange: TokenExchange
+    look: TokenLook
+    debt_warn_trials: int
+
+
 @dataclass(frozen=True, slots=True)
 class Task:
     """One task (engine spec §3.5): its trial structures by name (§13.3), `default` the one the
@@ -3776,6 +3898,11 @@ class Task:
     #: animal's sizes paying `reward_correct` (`ANIMAL_DEFAULT`), today's behavior. A `Rewards`,
     #: refused otherwise as it is built; what it declares, at load (`check`'s `bad-rewards`).
     rewards: "Rewards | None" = None
+    #: **Its token declaration** (`Tokens`; XC-289, the token economy design's §5 to §8): what
+    #: gains and loses tokens, the maximum balance, debt, the triggers, the exchange and the look.
+    #: `None`, no tokens: a `Token` or `Exchange` in its structures is refused at load. A `Tokens`,
+    #: refused otherwise as it is built; what it declares, at load (`check`'s `bad-tokens`).
+    tokens: "Tokens | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.structures, dict) or not self.structures:
@@ -3810,6 +3937,12 @@ class Task:
             raise ValueError(
                 f"a task's rewards are a Rewards(kind, sizes, default, rules), or None for the "
                 f"animal's sizes paying reward_correct, not {type(self.rewards).__name__}"
+            )
+        if self.tokens is not None and not isinstance(self.tokens, Tokens):
+            raise ValueError(
+                f"a task's tokens are a Tokens(gain, loss, max_balance, debt, triggers, exchange, "
+                f"look, debt_warn_trials), or None for no tokens, not "
+                f"{type(self.tokens).__name__}"
             )
         if not isinstance(self.plans, dict):
             raise ValueError("a task's plans are a dict of plan names to Plans")

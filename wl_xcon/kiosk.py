@@ -190,8 +190,8 @@ from wl_xcon.record import (
     _local,
 )
 from wl_xcon.rewardrules import Pick
-from wl_xcon.run import Interrupted, longest_trial_frames, payments
-from wl_xcon.task import Outcome, Rewards, Trial, rewards_of
+from wl_xcon.run import EXCHANGED, Interrupted, longest_trial_frames, payments
+from wl_xcon.task import Outcome, Rewards, Tokens, Trial, rewards_of
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
@@ -945,6 +945,9 @@ class Lane:
     #: Its task's reward declaration (`task.rewards_of`), which its trial tables are built from
     #: (`Kiosk._pays`); `None` until its run starts.
     rewards: Rewards | None = None
+    #: Its task's token declaration (`task.Tokens`), whose exchange size the room count reads
+    #: (`Kiosk._pays`); `None` for a task declaring none, and until its run starts.
+    tokens: Tokens | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2485,7 +2488,8 @@ class Kiosk:
             raise _NoLane(f"its run did not start: {refused}") from None
         lane = Lane(animal=animal, session=session, trials=trials, last_seen=at,
                     boundary=boundary, assigned=_assignment.recorded(held), watch=watch,
-                    structures=tuple(task.structures.values()), rewards=rewards_of(task))
+                    structures=tuple(task.structures.values()), rewards=rewards_of(task),
+                    tokens=task.tokens)
         if resumed is not None:
             lane.state = resumed[0]
             self._restored(lane, restoration, resumed)
@@ -2936,7 +2940,12 @@ class Kiosk:
         calibration and with the values staged now in place of their sizes' own, each size its
         whole doses there; and the task's default size, whose entry the trial's rule has not yet
         picked, at the most of every declared size, so it is never too few. One that cannot be
-        built, the most cannot be told: infinite."""
+        built, the most cannot be told: infinite.
+
+        **And a token task's exchange** (the reward structure plan's Task 14; the controller's
+        ruling F41): each `Exchange` and each `Token` gaining tokens counts as the dearest exchange
+        entry (`run.EXCHANGED`), its size's maximum in doses until the table holds the exchange's
+        own entries (its Task 16); an exchange size with no maximum to read, infinite."""
         lane = self.lanes[animal]
         session = lane.session
         rewards = lane.rewards
@@ -2962,6 +2971,9 @@ class Kiosk:
             return math.inf
         doses = {name: entry.doses for name, entry in table.sizes.items()}
         doses[rewards.default] = max(doses.values(), default=0)
+        if lane.tokens is not None:
+            exchanged = held.ceilings.get(getattr(lane.tokens.exchange, "size", None))
+            doses[EXCHANGED] = math.inf if exchanged is None else exchanged.maximum
         if lane.pays is None or lane.pays[0] != doses:
             most = max((_most_paid(structure, doses) for structure in lane.structures),
                        default=math.inf)
@@ -5695,7 +5707,9 @@ def _most_paid(structure: Trial, doses: Mapping[str, float]) -> float:
     pays as it starts, and the dearest way through its states from there, or infinite where a trial
     can come round to a reward again. What each step pays is the engine's own account
     (`run.payments`), rewards paid on entering a state among them. Counted over every way the states
-    allow, whether or not a trial could meet it, so it is never too few."""
+    allow, whether or not a trial could meet it, so it is never too few. **Each `Exchange`, and each
+    `Token` gaining tokens**, which can fill a row, counts as `doses[run.EXCHANGED]`, the dearest
+    exchange entry (the reward structure plan's Task 14), and nothing where `doses` gives none."""
     start, taken = payments(structure)
 
     def paid(refs: tuple) -> float:

@@ -1051,8 +1051,9 @@ by nothing outside its own tests for a week, so a task could command reward, a s
 run to completion, and no ceiling was ever asked. A bound nothing calls reads as present and
 is not.
 
-**Not yet welfare-critical, because they do not exist:** token-to-fluid conversion (no token
-vocabulary) and stimulation bounds and gating (no `Stim` action). Both belong on this list
+**Not yet welfare-critical, because they do not exist:** token-to-fluid conversion (the token
+vocabulary exists since the reward structure plan's Task 14 and converts nothing; the exchange is
+its Task 16) and stimulation bounds and gating (no `Stim` action). Both belong on this list
 the day they are written.
 
 ## The task model
@@ -1184,6 +1185,26 @@ line, the last paid timed pick with it, so the sizes paid after a restart are th
 run pays (`tests/test_reward_soak.py`); the start row says what it carried (`reward_rules_from`),
 and every line carries the rule clock at its end (`run_s`). A run that is not a plan's, and a kiosk
 lane, start their rules afresh (backlog XC-809).
+
+**A task declares its tokens, and a `Token` leaves the loop on its frame (the token economy design,
+approved by the PI 2026-12-19; the reward structure plan's Task 14).** `task.Tokens` holds what gains
+and loses tokens (by an outcome's value, or `condition:<name>`), the maximum balance (a task setting,
+not bounded config: item T9, which revised S8 §4 and REW-10), whether debt is allowed, the triggers
+(`FullRow()`, `CashOut()`, `EveryN(n)`, `EndOfBlock()`), the exchange (`TokenExchange`: one of the
+task's declared sizes, fixed or per token) and the row's look (`TokenLook`); `Task.tokens` is `None`
+for a task with none, and its content hash is then unchanged. `Token(count, name)` and `Exchange()` are
+actions compared by their fields; a `Token`'s count is the default of the reward setting
+`reward:tokens:action:<name>` (`task.token_setting`), read once per trial at its values
+(`run._token_counts`), so a frame finds it by identity. `run._emit` hands a `Token` to
+`Effects.token(count, frame)` on the frame its edge is taken (`Unwired` refuses it, `Recorded` logs
+it with its frame); an `Exchange` reaching the Python loop raises, since `check_task` refuses
+`FullRow()` and `CashOut()` on it naming the Rust engine (`needs-engine`; the plan's Call 5), and
+refuses, `bad-tokens`, a malformed declaration, an exchange size the task does not declare, and a
+`Token` or `Exchange` in a task declaring no tokens. `run.payments` counts each `Exchange` and each
+`Token` gaining tokens as a payment of the exchange (`run.EXCHANGED`), so a kiosk lane's room count
+(`Kiosk._pays`, from `Lane.tokens`) counts it at the exchange size's maximum in doses. The bank, the
+exchange through the size table, the record and the codes are the plan's Tasks 15 to 18; the four
+codes are asked of wl-xtasks (`docs/pending-wl-xtasks-amendments.md`).
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
