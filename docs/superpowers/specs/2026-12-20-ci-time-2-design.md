@@ -314,8 +314,8 @@ diffs with git, never with patterns over text (CLAUDE.md: "A tool that reasons a
 
 **The plan is printed one function a line**, each with its reason, and ends with a closing line:
 `sweep plan: N function(s) in M module(s), base <sha>` or `sweep plan: the full sweep, because <why>`. It writes
-`plan.json`, uploaded as an artifact. Every shard downloads it and cuts it by time, 36 ways, with the same weights as
-the full sweep (`--targets plan.json --shard K/36 --by-time`), so all 36 shards cut one list. Most shards of a small
+`plan.json`, uploaded as an artifact. Every shard downloads it and cuts it by time, 42 ways, with the same weights as
+the full sweep (`--targets plan.json --shard K/42 --by-time`), so all 42 shards cut one list. Most shards of a small
 branch are empty. An empty shard ends after its setup, about a minute in §2's log, and prints the gate's closing
 line.
 
@@ -338,7 +338,7 @@ its plan says so and suggests `full`.
 1. `nightly-plan`: as today, plus `base` (the merge-base SHA), `weekly` (§6.5), `scope`, and the catcher record's run.
 2. `mutation-map` (the tip, as today) and, on a branch dispatch, `mutation-map-base`.
 3. `sweep-plan` (dispatch, `scope: branch`): the plan, as above.
-4. `mutation-full`: 36 shards, `max-parallel: 36`, as today. On a branch sweep they cut `plan.json`. On the weekly
+4. `mutation-full`: 42 shards, `max-parallel: 42`, as today (since `sweep-weights`, §9). On a branch sweep they cut `plan.json`. On the weekly
    sweep or `scope: full`, `--all`, as today.
 5. `mutation-full-passed`: named by what passed. A **full** sweep's pass keeps today's name,
    `mutation-full-passed-<tree>-<preproc>-<xtasks>`. A **branch** sweep's pass is named
@@ -353,8 +353,8 @@ its plan says so and suggests `full`.
 - **No mutation on a branch's pushes** (2026-12-08). Unchanged: the `mutation` job's `if:` is untouched.
 - **Superseded pushes cancelled, sweeps never** (2026-12-06). Unchanged: the concurrency group is untouched, and the
   new jobs live inside the dispatch's or the schedule's run.
-- **60 jobs org-wide; the sweep 36 and a push 12** (2026-12-08). `mutation-full` keeps `max-parallel: 36` and
-  `mutation` 12. The two map jobs and the plan run before the shards, never beside them. The push suite's split adds
+- **60 jobs org-wide; the sweep 36 and a push 12** (2026-12-08), **the sweep 42 since 2026-12-21** (the PI, "42
+  parts", §9). `mutation-full` keeps `max-parallel: 42` and `mutation` 12. The two map jobs and the plan run before the shards, never beside them. The push suite's split adds
   test jobs beside a push's 12 (§7.2 counts them).
 - **Push each branch once, right before its merge ask, and read the sweep before asking** (2026-12-08). Unchanged.
 
@@ -436,12 +436,14 @@ perfectly balanced, plus about 1.5 min of setup and each part's own collection. 
 | A branch's push | 1 test | 4 test |
 | A push to `main` | 3 test + up to 12 mutation | 4 test (one version) + up to 12 mutation |
 | The nightly's `test` | 3 | 4 (one version) |
-| A sweep's shards (weekly or dispatch) | 36 | 36 |
+| A sweep's shards (weekly or dispatch) | 42 | 42 |
 
-The PI's 36 and 12 are the mutation jobs' caps, and they do not change. A weekly sweep, a push to `main` and a
-branch's push together ask for 36 + 16 + 4 = 56 of the 60. A sweep's own `test` parts finish before its shards
+The PI's 42 (36 until 2026-12-21, §9) and 12 are the mutation jobs' caps, and this build does not change them. A
+weekly sweep and a branch's push together ask for 42 + 4 = 46 of the 60. With a push to `main` beside them too, 42 +
+16 + 4 = 62, two past the 60 (it was 56 at 36 shards); what becomes of jobs past the limit is UNVERIFIED on the Team
+plan (`ci.yml`'s `concurrency` comment). A sweep's own `test` parts finish before its shards
 start (§2: the map alone took 51 min, and the parts are predicted at about 12 min). As today, a weekly sweep and a
-hand dispatch's shards together ask for 72, more than the 60 (`ci.yml`'s `concurrency` comment says what is known of
+hand dispatch's shards together ask for 84, more than the 60 (`ci.yml`'s `concurrency` comment says what is known of
 that).
 
 ### 7.3 Which versions: 3.13 only
@@ -487,7 +489,7 @@ not judged)`, or **`NO CLOSING LINE`** for a shard whose part is missing (cancel
 each of the last kind it lists that shard's planned functions, from the plan, so nothing it held goes unnamed. It
 merges and uploads the record (a full sweep on `main` only, §5.1), gives the leak lists once for the run, and on a
 branch dispatch names `main`'s last weekly sweep: its run, date and result. It fails when any shard is not `passed`.
-Its last line is its closing line: `sweep report: 36 of 36 shards closed, J judged, U not judged: passed` (or
+Its last line is its closing line: `sweep report: 42 of 42 shards closed, J judged, U not judged: passed` (or
 `FAILED`).
 
 **Who is told** (the controller's call, 2026-12-20). A red weekly sweep is a red run, which the next session reads:
@@ -510,7 +512,10 @@ first of XC-629's two options, and it closes XC-629. Shard 18 printed no restore
 scaled by the median of the other 35 shards' restored suites, and its 30 unjudged functions are estimated by
 `estimates.json`'s rule. Both are marked in the weights' README. The 4-hour bound
 `tests/test_mutation_gate.py` holds the heaviest predicted shard to stays. Its own pre-merge sweep is a full sweep, and
-it is the first test of the new weights.
+it is the first test of the new weights. **The shard count moved to 42** (the PI, 2026-12-21, "42 parts"; to revisit
+downward once the probe lands): by the new weights the heaviest of 36 shards was predicted at 4.64 h, and even an exact
+split at 4.13 h; at 42 the heaviest is predicted at 3.83 h (the weights' README,
+`docs/measurements/github-actions/2026-12-20-sweep-weights/`).
 
 **A changes these times again.** The probe shortens most catches, unevenly (§5.5), so the weights are taken once more
 from the first weekly sweep under A (XC-844).
@@ -527,7 +532,7 @@ The Python ruling (§7.3) lands on its own branch, `python-313`, in any order wi
 
 ## 10. What the PI reads at a merge
 
-Today: the sweep's 36 shard logs, each read to its closing line, and their leak lists. After this build, in order:
+Today: the sweep's 42 shard logs, each read to its closing line, and their leak lists. After this build, in order:
 
 1. **The plan** (`sweep-plan`'s log): the base, and every function swept and why, one a line, or "the full sweep,
    because ...". This is what was checked. A function absent from it was not.
@@ -623,7 +628,7 @@ do. **Nothing runs `mutate.py` or `mutation_gate.py` on this repository.**
 8. `suite_split.py`: every `tests/**/test_*.py` file is in exactly one of the four parts, for the real tree and for a
    toy tree with a new, unweighed file. The assignment is the same however the files are listed.
 9. `ci.yml`, read with PyYAML as `tests/test_mutation_gate.py` does today: the version list appears once and holds the
-   push version; the matrix per event; four parts; the `weekly` gate on `mutation-full`; `max-parallel` 36 and 12
+   push version; the matrix per event; four parts; the `weekly` gate on `mutation-full`; `max-parallel` 42 and 12
    unchanged; a branch pass's name that `sweep_passed` cannot match; `sweep-report`'s `always()`; the `mutation` job's
    `if:` unchanged.
 10. `catcher_saving.py` on two committed log excerpts gives the counts its README defines.
@@ -675,7 +680,7 @@ This design's:
 9. A paired wl-xtasks branch takes the full sweep.
 10. The lost-reach rule (§6.1).
 11. One `scope` input on dispatch.
-12. 36 shards for a branch sweep, most of them empty, rather than a matrix sized to the plan.
+12. 42 shards for a branch sweep, most of them empty, rather than a matrix sized to the plan.
 13. The weekly sweep on Wednesday, 03:17 UTC, by a weekday check under the one existing cron line, and
     `sweep_passed`'s window at 8 days.
 14. The push suite in four parts, by whole file, weighed longest-first, the cargo tests in part 1.
