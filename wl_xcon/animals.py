@@ -20,9 +20,8 @@ a capitalized animal's session from resuming. The ID is derived wherever a name 
 is shown, never stored in place of the folder's.
 
 **Its consumers**: `/health`'s `subject` reading (`health.py`, the rig readings build's Task 3),
-and the session manifest's `subject`, which wl-preproc files a session under: the manifest writer
-is XC-356 (`docs/backlog.md`), not yet written, and its backlog line names `animal_id` as the
-subject's source. **Pure but for `read_nickname`**, which reads one small file and never raises; it
+and the session manifest's `subject`, which wl-xpreproc files a session under
+(`taskd.Session._manifest`; `handoff.py`). **Pure but for `read_nickname`**, which reads one small file and never raises; it
 runs at a session's open and in the idle housekeeping pass, never in a trial's frames.
 """
 

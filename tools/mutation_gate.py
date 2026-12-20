@@ -195,6 +195,9 @@ RETURNS: dict[str, str] = {
     # The kiosk design §5.5a: each dose on the disk before the pump is told (`Recorded`). Its tests kill
     # real processes and wait on a thread, as the bridge's do.
     "dosing": "None",
+    # XC-356: the two files the data pipeline takes a session in by. Its tests run sessions in
+    # tmp_path and read them with wl-xpreproc's own watcher; nothing outside the process.
+    "handoff": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

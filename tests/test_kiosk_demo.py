@@ -114,9 +114,10 @@ class _Box(syncbox.Absent):
         return super().read(*args, **kwargs)
 
 
-def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None, wall=1.8e9):
+def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None, wall=1.8e9,
+           animals=ANIMALS):
     """**A demo kiosk's service, as `wlx taskd --demo DIR --demo-kiosk ab01 cd02` builds it**: the
-    demo's folder (`demo_folder`), its animals (`demo_kiosk_parts`), the touch fixture under its
+    demo's folder (`demo_folder`), its `animals` (`demo_kiosk_parts`), the touch fixture under its
     `--tasks`, or `task`; the page, its clock and the service, its trial stream `stream`, the
     computer's clock at `wall`."""
     subjects, root = service_module.demo_folder(tmp_path / "demo")
@@ -126,7 +127,7 @@ def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None, 
     pace = _Pace()
     page = _Page().setup(pace)
     rig, stand_in, parts = service_module.demo_kiosk_parts(
-        page, RIG, subjects, ANIMALS, task.name, tasks, seed=1, clock=pace.clock)
+        page, RIG, subjects, animals, task.name, tasks, seed=1, clock=pace.clock)
     service = service_module.Service(
         rig=rig, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(ALLOCATION), allocation_path=str(ALLOCATION), root=root,
@@ -138,22 +139,24 @@ def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None, 
     return service, page, root
 
 
-def _open(service, page, **block) -> None:
-    """The demo kiosk opened as `wlx demo --kiosk` opens it: every warning its idle frame lists for
-    a training session accepted; its kiosk block's settings as `block` overrides them."""
+def _open(service, page, session_id=DEMO, **block) -> None:
+    """The demo kiosk opened as `wlx demo --kiosk` opens it, numbered `session_id`: every warning its
+    idle frame lists for a training session accepted; its kiosk block's settings as `block`
+    overrides them."""
     service.publish()
     idle = page.published[-1]
     accepted = tuple((row.code, row.detail) for row in idle.warnings
                      if "training" in row.accepted_in)
     page.queue(OpenSession(
-        by=BY, session_id=DEMO, animal="", deployment="cage_side", view="direct",
+        by=BY, session_id=session_id, animal="", deployment="cage_side", view="direct",
         session_kind="training", departure="", delivered_today=None, answer=None, amend_to=None,
         amend_reason="", accepted=accepted, demo=True,
-        kiosk=KioskOpen(**{**dict(cage="demo", group="demo", enrolled=ANIMALS, roster=(),
+        kiosk=KioskOpen(**{**dict(cage="demo", group="demo",
+                                  enrolled=ANIMALS, roster=(),
                                   threshold=0.9, grace_s=2.0, frames=200,
                                   frame_bytes=64 * 2**20, manual_doses=3), **block})))
     service.step()
-    assert service.kiosk is not None and service.kiosk.session_id == DEMO, service.refusals
+    assert service.kiosk is not None and service.kiosk.session_id == session_id, service.refusals
 
 
 def _plays(page: _Page, aim, *, after: float = 0.05) -> None:

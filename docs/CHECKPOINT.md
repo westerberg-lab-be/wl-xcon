@@ -1,7 +1,7 @@
 # Where this build is
 
-**Last updated 2026-12-13**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
--- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
+**Last updated 2026-12-20**, on the branch `session-manifest`, with `main` merged in after the kiosk's merge, at the
+commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
 
@@ -21,46 +21,32 @@ bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and onlin
 screen: built (build E), its 120 Hz proof on wh-dws0, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## Where the kiosk branch is
-**`kiosk-design`: one kiosk session, several face-identified animals, each in its own lane, and a source of their
-water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.**
-- **All 21 tasks are built and reviewed**, and the final whole-branch review (2026-12-12: no Critical finding, four
-  Important, ten Minor) is answered: I1 to I4 and M1 to M7 are fixed, its re-review found each addressed, and what was
-  put off is XC-698 to XC-704 (**XC-704 is needed before the first real night**). The fixes: who drank a dose outlasts a full disk, "today" on the console is the lab day and not the session, `/health` is
-  `down` when a restart cannot rebuild a lane or a kiosk has no pump calibration, and unknown-face pictures go on after
-  a restart. `tests/test_kiosk_full_disk.py` plays random kiosk days with the disk refusing writes and holds the pump,
-  the ledger, the session log, each `doses.jsonl` and the listing to one another (`WLX_KIOSK_DAYS=200` runs more).
-- **The PI approved its welfare-listed code on 2026-12-13**, asked in the UI: the bridge's dose path ("Approve", as
-  eight plain points, at `7f320ae8`; its seven `bridge.py` items unchanged since), `dosing.py` joining the list whole
-  ("Yes, add dosing.py (Recommended)"), and the write-first rules ("Approve 1-5 (Recommended)"; WEL-31). Every listed
-  item on the branch now names his approval, and an `approved` saying `pending` fails the suite and
-  `tools/welfare_diff.py` (XC-703, closed). He has said yes to the merge once CI is clean on the final commit, after
-  one more mutation sweep there (the second on this branch).
-- **Every dose is on the disk before the pump is told** (2026-12-13, the PI's one change before the merge; the design
-  §5.5a, WEL-31): `dosing.py` stands in front of the kiosk's pump, and a restart finds each dose a kill or a power cut
-  left without an outcome and files it as uncertain, charged and not received. `dosing.py` is welfare-listed whole.
-  `tests/test_kiosk_write_first.py` kills the real process at each step. Its cost on a kiosk's computer is unmeasured
-  (XC-705).
-  A dose is accounted for at a restart only by a `charged` row that reads, so one the log names only in a damaged row
-  is uncertain too; and an unreadable `dose_intents.jsonl` holds the kiosk, so no dose number is given twice (the
-  write-first review's M1 and M2).
-- **Every run and block end on the kiosk's shared card has an `ended` row** in `kiosk/session.jsonl` naming its
-  lane and its place in `words.jsonl`; the End and Ctrl-C close every running lane on the card; a restart records the
-  numbers it skips and names the block a kill cut short (the kiosk wire answers, for wl-xpreproc's kiosk intake; the
-  design §5.7, `tests/test_kiosk_wire_ends.py`). wl-xpreproc is to be told the row shapes (pending amendments page).
-- **A kiosk on its real pump is refused until wl-touchtrain's protocol 2 is built in** (the PI, 2026-12-19: "Merge,
-  real kiosk pump refuses"; XC-746): a kiosk open on the USB bridge is refused before anything reaches it, and one found
-  open restarts held (`service.REAL_PUMP_WAITS_FOR`); the simulated kiosk and the demo run as before. The PI
-  approved it 2026-12-19 ("Approve"), and `Service._route` and `Service._restart_kiosk` are welfare-listed ("Yes, list
-  both").
-- **The merge-time welfare summary** names: `Service._open` (the pump retry wait and the manual doses, each approved),
-  `_Charged.reward` (a pump fault pauses the kiosk; not listed), and `welfare.py`'s pump-raised change (the PI,
-  2026-12-11, "Don't count it"). Welfare-file wording left for its next approved change: XC-658 and the Task 19 review's
-  m7.
-- **At the merge**: wl.works copies `docs/ops/lab-host-protocol-kiosk.md` as its Appendix C (XC-677), and is told first
-  of the two causes of `down` added 2026-12-12 (its rows 5a and 6). The other asks are XC-654, XC-678, XC-680 and XC-681.
-- **`origin/main` is merged in to `a5f1b819`** (2026-12-12). This branch's `link.SCHEMA` is 29 over main's 27. Its
-  backlog items XC-633 to XC-639 are now XC-683 to XC-689 (commits before that merge use the old IDs).
+## Where the session manifest branch is
+**`session-manifest`: the files wl-xpreproc takes a session in by** (XC-356 and, for a kiosk, XC-678, both closed; the
+design `docs/superpowers/specs/2026-12-13-session-manifest-design.md`; `wl_xcon/handoff.py`). **Built; not reviewed or
+merged.** A rig session: `session_manifest.yaml` as it opens, `xcon/DONE` once it has closed, on the idle passes; what
+could not be written is said, and written by the next start or `wlx hand-over FOLDER`. **A kiosk session** (2026-12-20,
+the PI's yes 2026-12-19; wl-xpreproc's kiosk intake design §5, items 1, 2 and 4): a manifest for each animal that had
+a lane, in its own folder, under the kiosk's one number, its start the kiosk's open; after the close, each animal's
+`xcon/DONE` (a drinker's too) and one `kiosk/DONE`; an animal whose record is behind waits for its next lane's mend.
+`wlx demo --kiosk … --session-id YYYY-MM-DD_00` gives a demo kiosk a number the pipeline takes, and a rig demo takes no
+number a box could give. The branch review's four defects (2026-12-20) are fixed: a dose record a restart mended is
+handed over, an animal held back is said on the feed, every file but SQLite is listed (a link refused, our own
+power-cut leftover removed and said), and `wlx hand-over` reports each animal's new `DONE`. The tests take real
+and kiosk sessions through wl-xpreproc's own watcher, kiosk intake and drinker rule (`tests/_pipeline.py`,
+`tests/test_handoff.py`). **No welfare-listed item changed**: the merge of `main` made `Service._route` (listed
+2026-12-19) differ, since this branch had put the manifest's announcement in it; `_route` is main's again, byte for byte,
+and the announcement is in `Service._routed`. Left: the sync box's own word in place of the person's tick (XC-740),
+each rig's name and systems (XC-741), `xeyes` (XC-742), the agent's SQLite at a kiosk (XC-791), a drinker by an empty roster (XC-790, asked of wl-xpreproc in
+`docs/pending-wl-preproc-amendments.md`'s last section), and declaring a kiosk shortfall final (XC-660). This
+branch's `link.SCHEMA` is 30. **`blake3` is a new dependency**: install it into each environment (`pip install -e .`).
+
+## The kiosk (on `main` since 2026-12-19)
+One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
+design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`). Every dose is on the disk before the
+pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-touchtrain's protocol 2
+is built in (XC-746). **XC-704 is needed before the first real night.** Open with other repositories: XC-677 (wl.works'
+Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -79,16 +65,18 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
 - **Welfare** (`bounds.py`, `welfare.py`, `marks.py`, `stranded.py` and the functions architecture.md lists, held to
   `tests/welfare_manifest.json`): one limit, out of the cage to back in, eight hours (the institution's); the day's
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
-  record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
-- **The kiosk** (this branch): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, `dosing.py`, the kiosk page
+  record**: the session folder `xcon/` that wl-preproc reads (`record.py`), and the two files that hand it over
+  (`handoff.py`).
+- **The kiosk** (on `main`): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, `dosing.py`, the kiosk page
   (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
   are not on the trial stream (XC-690). `wlx taskd --kiosk --bridge PATH` is refused today for its camera: identity's
   hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch**: push once, the mutation sweep on the final commit, then the merge on the PI's yes once CI is
-   clean. After the merge: the daily-minimum warning and the stopped-kiosk wl.works alert, built together (XC-744).
+1. **This branch** (`session-manifest`): its review, then push once, the mutation sweep on the final commit, and the
+   merge on the PI's yes once CI is clean; wl-xpreproc is told its last section of the pending amendments then. Next:
+   the daily-minimum warning and the stopped-kiosk wl.works alert (XC-744).
 2. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
@@ -98,8 +86,9 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9002 passed on this
-  branch** at this commit; none skipped.
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9124 passed on this
+  branch** at this commit, 179 display tests deselected off Linux; none skipped. Under `-n auto` a browser
+  test now and then times out on a busy machine and passes alone.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only
   what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 36, skipping a

@@ -21,6 +21,7 @@ from pathlib import Path
 
 from wl_xcon import actor as actors
 from wl_xcon import animals as _names
+from wl_xcon import handoff
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
@@ -2244,7 +2245,34 @@ def main(argv: list[str] | None = None) -> int:
         help="print the demo screen's address rather than opening the default browser on it",
     )
 
+    demo_parser.add_argument(
+        "--session-id", default=None, metavar="ID",
+        help="the demo session's number, or the demo kiosk's; omitted, demo-YYYYMMDD-HHMMSS. The "
+        "data pipeline takes a demo in only under a session number, YYYY-MM-DD_NN: give today's with "
+        "00, which the sync box never gives (a demo kiosk takes no other), and --keep a folder of "
+        "that name",
+    )
+
+    hand_help = (
+        "write the two files the data pipeline waits for in a closed session's folder, "
+        "session_manifest.yaml and xcon/DONE, where wlx taskd could not"
+    )
+    hand_parser = sub.add_parser("hand-over", help=hand_help, description=(
+        f"{hand_help}. wlx taskd writes both itself, the second once a session has closed, and "
+        f"tries again as it starts, so this is for a session whose console said it could not, "
+        f"once what stopped it is put right."))
+    hand_parser.add_argument("session", metavar="FOLDER",
+                             help="the session's folder, the one that holds xcon/")
+    hand_parser.add_argument(
+        "--again", action="store_true",
+        help="write xcon/DONE again over the one there, after a file of the record was repaired by "
+        "hand; a session the pipeline took in before stays as it took it",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "hand-over":
+        return handoff.command(args)
 
     if args.command == "trial-stream-key":
         return _make_trial_stream_key(args)

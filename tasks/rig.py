@@ -68,4 +68,15 @@ RIG = Rig(
     # NOT YET MEASURED: read from the display at bring-up (the panel's identity as the display
     # reports it). Until then nothing is checked against it.
     panel_identity=None,
+    # NOT YET GIVEN: this rig's name, the same at every session, which the data pipeline keeps with
+    # each (XC-741). Until then each session's manifest names no rig.
+    name="",
+    # Which of the data pipeline's systems this rig has, each a tick on the New session dialog:
+    # "syncbox", "spikeglx" (Neuropixels), "rhs" (Intan), "ohdpi" (the OpenIris DPI eye tracker)
+    # and "bcam" (behavior cameras). Add each as it is installed. The pipeline waits for every one
+    # ticked, so one listed here by mistake keeps a session waiting. Not "xeyes", the lab's own eye
+    # tracker, until the pipeline can read it.
+    systems=("syncbox",),
+    # Which of them start ticked. The sync box runs at every session (the PI, 2026-10-18).
+    systems_ticked=("syncbox",),
 )

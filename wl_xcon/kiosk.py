@@ -2061,6 +2061,15 @@ class Kiosk:
         self._said_day(lab_day(at))
         self._read_earlier()
 
+    @property
+    def opened_at(self) -> float | None:
+        """**When this kiosk session opened**: its `opened` row's `at`, as written or as a restart
+        read it back (`_LogMemory.opened`); `None` before `open`. Each lane's manifest starts there
+        (`taskd.SessionSpec.kiosk_opened_at`; XC-678)."""
+        opened = self.log.memory.opened
+        at = None if opened is None else opened.get("at")
+        return at if isinstance(at, (int, float)) and not isinstance(at, bool) else None
+
     def _read_earlier(self) -> None:
         """**What today's earlier kiosk sessions gave, read once**, as the kiosk opens or resumes
         (`_Earlier`; the final review, I2), so the page's *today* is the day's and not this session's.
