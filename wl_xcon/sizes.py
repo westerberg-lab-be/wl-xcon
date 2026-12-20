@@ -512,9 +512,8 @@ def check_setting(rewards: Rewards, bounds: Bounds, name: str, value: object, *,
     if not entry.capped:
         return None
     if field_ == "ml":
-        raise Exceeded(f"{size.name!r} may not exceed its maximum, {_mL(entry.exact_ml)}, for "
-                       f"subject {bounds.subject!r} (asked for {checked:g} mL); the amount in "
-                       f"force stands")
+        raise Exceeded(f"{size.name} may not exceed {entry.exact_ml:g} mL for {bounds.subject} "
+                       f"(asked for {checked:g}); the previous value stands")
     base = _entry(_declared(rewards, size.base), rewards, settings, bounds, per_dose, "named")
     return _warned(entry, base, bounds, False, ml_per_dose)[0]
 

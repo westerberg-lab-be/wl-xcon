@@ -172,6 +172,7 @@ from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.bounds import Bounds, Ceiling, Reconciliation, reconcile_report
 from wl_xcon.cli import _load_bounds, _load_task
+from wl_xcon.declarations import is_reward_setting
 from wl_xcon import record as _record
 from wl_xcon.record import (
     ACCEPTED_WARNINGS,
@@ -2890,10 +2891,14 @@ class Kiosk:
             ceiling = ceilings.get(name)
             if ceiling is not None:
                 ceilings[name] = Ceiling(now, ceiling.maximum, ceiling.unit)
+        # And each reward setting staged (the reward structure plan's Task 8), over those in force.
+        settings = {**session.reward_settings(),
+                    **{name: now for name, _, now, *_ in session.staged
+                       if is_reward_setting(name)}}
         try:
             if rewards is None:
                 raise ValueError("no run")
-            table = _sizes.build(rewards, session.reward_settings(),
+            table = _sizes.build(rewards, settings,
                                  Bounds(held.subject, ceilings, held.minima),
                                  Pick(rewards.default, "default"),
                                  ml_per_dose=self._ml_per_dose())

@@ -759,7 +759,16 @@ staged with its warnings, which are written to `warnings.jsonl` (the PI, 2026-10
 D2); since the console settings build (2026-11-18; the PI, 2026-11-16, "Hard limits only where
 impossible") every declared bound is a hard limit, so that check refuses such a value first,
 saying the limit's reason, by the same path; the ceiling's branch is unchanged, byte for byte,
-and so is `set`.
+and so is `set`. **Since the reward structure's Task 8 (the PI's item 7, design approved
+2026-12-19; the code awaits his review at the build's merge) `set` has a third vocabulary, a
+reward setting** (`declarations.is_reward_setting`: a size's multiple, amount, form, groups, gap or
+delay, a rule's N, K, T or list): its type guard takes a number or a word, and
+`sizes.check_setting` refuses what its rule refuses -- a task's own amount past the animal's
+maximum, with the bounded sentence, and on the Python loop pulses or a delay above 0, naming the
+Rust engine (`Session.engine` false) -- then it is staged as a bounded change is and applied at the
+next boundary by `Session._apply_staged`, which with `Session.resume` stays off this list (item 13).
+A reward setting is the session's, across its runs; it is never drawn, factored, staircased,
+carried by a run's starting values, reverted or handed back (REW-11 extended).
 `link._setting` is M8 where bytes become a command — in `_command_from` for the wire's
 `_decode_command`, and in `serve.parse_command` for a `POST /commands` body: a `set`'s
 value directly and, through `_command_from` since P4d-2b b3a-2, each starting value a
@@ -1079,7 +1088,19 @@ the paid streak and count, the run's seconds and the last timed pick that paid),
 once**, at the pre-flight (`preflight.task(bounds=, ml_per_dose=)`, failing its task checks item with
 the build's sentence) and again as the run starts, so a size with no maximum, or one past 15 doses, is
 refused before any trial. A kiosk's room count (`Kiosk._pays`) reads the most doses of a table built
-with staged values overlaid, the default size counted at the largest declared size.
+with staged values overlaid, reward settings among them, the default size counted at the largest
+declared size. **Since its Task 8, a person changes a reward setting between trials**
+(`Session.set`, item 7, in the welfare section): checked as it is offered, staged, and applied at
+the next boundary (`Session._apply_staged`), before that trial's table is built, so no trial is
+re-priced under way. The session holds each (`Session._rewarded`, read by `reward_settings` over
+the declaration's own) across its runs; each change has its `parameter_changes.jsonl` row, a
+bounded row's shape, a task's own amount's with `departs_from_task: true`, which marks the session
+from that trial on (`Session.task_amounts_changed_from`, never cleared). A run's starting values
+carrying one are refused as the run starts, and `_hand_back`, a range, a person's draw and an apply
+of several refuse one; a revert never reaches one, since its act keeps no moment. `resume.read`
+gives the last `set` of each and the mark (`Restoration.rewarded`, `task_amounts_changed_from`),
+which `Session.resume` restores. The console's card lists the run's task's own reward settings
+in their own section (`link.REWARD_SETTINGS`).
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

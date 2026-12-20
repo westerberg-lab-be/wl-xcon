@@ -592,12 +592,22 @@ class Applied:
     by: str
 
 
+#: **The section a reward setting's row sits in** (`ParamRow.section`; the reward structure plan's
+#: Task 8, its design's §6, §7 and §9): each setting of the run's task's reward declaration
+#: (`declarations.is_reward_setting`) -- a size's multiple, amount, form, groups, gap and delay, a
+#: rule's N, K, T or list -- at the value in force, which a person sets between trials through
+#: `Session.set` (`SetParameter`, a number or a word as `_setting` carries one) and which applies at
+#: the next boundary. Not bounded: its checks are `sizes.check_setting`'s, never a ceiling's.
+REWARD_SETTINGS = "Reward settings"
+
+
 @dataclass(frozen=True, slots=True)
 class ParamRow:
     """One settable value, as the browser console's parameter pane shows it (P4d-2b
     spec §3: "the parameter row is generated from it").
 
-    From `taskd.Session.parameters`: a task `Param` with its current value, or a
+    From `taskd.Session.parameters`: a task `Param` with its current value, a reward setting of
+    the run's task's reward declaration in force (section `REWARD_SETTINGS`), or a
     welfare ceiling (`bounded=True`) over `[0, maximum]`. `value` is `None` when the
     task declares a parameter nobody set -- a console prints *unset*, never `0` --
     and may be a string for a categorical one.
@@ -1923,7 +1933,8 @@ class Telemetry:
     #: `session.spec.bounds_config`: the bounded config's file. Empty when nobody
     #: named one, which a console says rather than filling in.
     bounds_config: str
-    #: `session.parameters`, as `ParamRow`s: the task's declarations, then the welfare
+    #: `session.parameters`, as `ParamRow`s: the task's declarations, its reward settings
+    #: (`REWARD_SETTINGS`; the reward structure plan's Task 8), then the welfare
     #: ceilings a console may stage (P4d-2b spec §3); since schema 19 each with where its value
     #: comes from in the open block and the conditions that set or draw it.
     params: tuple

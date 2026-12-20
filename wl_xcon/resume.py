@@ -22,6 +22,7 @@ from pathlib import Path
 
 from wl_xcon import actor as actors
 from wl_xcon import link as _link
+from wl_xcon.declarations import is_reward_setting
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.levels import Levels, task_name
 from wl_xcon.record import (
@@ -150,6 +151,14 @@ class Restoration:
     #: Task 14 re-review's R2), by file name, earlier restarts' torn lines and any line damaged
     #: some other way alike; empty for a rig's.
     passed: dict = field(default_factory=dict)
+    #: **The reward settings a person set** (the reward structure's item 7; `taskd.Session.
+    #: _rewarded`), by name, each at the `now` of its last `set` row in the change log, in any of
+    #: the session's runs, since a reward setting is the session's (REW-11); empty for none.
+    rewarded: dict = field(default_factory=dict)
+    #: **The first trial a person's change to a task's own amount applied to** (the design's §9;
+    #: `taskd.Session.task_amounts_changed_from`): the least `trial_number` of a row carrying
+    #: `departs_from_task`, or `None` for none.
+    task_amounts_changed_from: int | None = None
 
 
 def _rows(directory: Path, name: str, extra: "Mapping[str, Sequence[str]] | None" = None
@@ -580,6 +589,14 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
             or (change["run"] == run_index and change["name"] in bounded)
         ):
             bounded[change["name"]] = float(change["now"])
+    # **The reward settings a person set, and the mark of a task amount changed** (the reward
+    # structure's item 13: `Session.resume` restores them): the last `set` row of each, by its
+    # `sequence`, in any run, as a reward setting is the session's; a revert never names one.
+    rewarded = {change["name"]: change["now"]
+                for change in sorted(strobed, key=lambda c: c["sequence"])
+                if change.get("kind", "set") == "set" and is_reward_setting(change["name"])}
+    departed = [int(change["trial_number"]) for change in strobed
+                if change.get("departs_from_task") is True]
     # How the last run ended, for the frames and the summary (the final review's M1): its
     # end row's reason, or, with none, that its process died in it. A session that ran no
     # run and was ended says so, as `Session.end_runs` words it.
@@ -639,6 +656,8 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
         torn=len(torn_files), torn_files=torn_files, passed=passed,
         demo="demo" in config,
+        rewarded=rewarded,
+        task_amounts_changed_from=min(departed, default=None),
     )
 
 

@@ -130,7 +130,8 @@ from wl_xcon.task import (
 )
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
-    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, Distribution, Factorial, Listed, rewards_of,
+    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, Distribution, Factorial, Listed, Rewards,
+    rewards_of,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
@@ -907,6 +908,18 @@ IN_FORCE_KEPT = 256
 #: "A reward size ... keeps its own Apply only"), the sentence `Session._apply_many` refuses with.
 REWARD_SENT_ALONE = ("is a reward size, a welfare ceiling, which is sent alone with its own Apply "
                      "and never applied with other settings (XC-527)")
+
+#: **What a reward setting is, as a refusal says it** (`declarations.is_reward_setting`; the reward
+#: structure's §6, REW-11 extended): changed by a person between trials, through `Session.set`
+#: alone, and never drawn, factored, staircased, carried by a run's starting values, reverted or
+#: handed back.
+REWARD_SETTING_SAID = "a reward setting, which a person sets between trials"
+#: **A reward setting in an apply of several** (`_apply_many`), refused as a reward size is.
+REWARD_SETTING_ALONE = (f"is {REWARD_SETTING_SAID}, sent alone with its own Apply and never "
+                        f"applied with other settings (REW-11)")
+#: **The reward settings that are counts** (`sizes.check_setting`: whole numbers from 1), applied
+#: as the whole numbers they are (`Session._reward_applied`).
+_REWARD_COUNTS = frozenset({"groups", "one_in", "after", "every"})
 
 
 #: **The longest a draft's check may take at a boundary for a running rig to answer it** (the setting
@@ -1880,6 +1893,24 @@ class Session:
     #: **The rule's pick for that trial** (`rewardrules.Pick`), the entry under the task's default
     #: size; `None` before a run's first.
     pick: object = field(init=False, default=None, repr=False)
+    #: **Whether the Rust trial engine runs this session's trials** (the reward structure's §10;
+    #: the controller's ruling F5): false on every session of the Python loop, where a reward's
+    #: pulses or a delay above 0 set by a person are refused naming the engine's pacer
+    #: (`sizes.check_setting`), as the load refuses them (`check.check_task`). Stage E's engine
+    #: session sets it; a test sets it to reach the 10-second warning.
+    engine: bool = field(init=False, default=False)
+    #: **The reward settings a person set this session** (`declarations.is_reward_setting`; the
+    #: reward structure's item 7), by name, each at the value last applied (`_apply_staged`): over
+    #: the declaration's own, what each trial's size table and its rule's pick read
+    #: (`reward_settings`). **The session's, across its runs**, as a bounded value is (REW-11, its
+    #: b3a rule), never a run's starting value (`trials` refuses one there) and never reset as a
+    #: run starts; restored by a resume (`resume`).
+    _rewarded: dict = field(init=False, default_factory=dict, repr=False)
+    #: **The first trial a person's change to a task's own amount applied to** (`reward:<size>:ml`;
+    #: the design's §9), by its number as its line numbers it, or `None` while none has: from it
+    #: on the session no longer runs the task's exact amounts. **Never cleared in the session**,
+    #: the amount set back included (§9's call); restored by a resume.
+    task_amounts_changed_from: int | None = field(init=False, default=None)
     #: The run's streak and schedule counts (`rewardrules.Tally`), counted as each trial ends,
     #: and the run time of the last paid trial a timed schedule picked (`Moment`).
     _paid_count: object = field(init=False, default=None, repr=False)
@@ -2467,6 +2498,11 @@ class Session:
         self.welfare.restore_fluid(restoration.commanded, restoration.last_reward_at)
         for name, value in restoration.bounded.items():
             self.spec.bounds.set(name, value, by=by)
+        # **The reward settings a person set, and the mark of a task amount changed** (the reward
+        # structure's item 13: restored here, off the list), as the change log left them
+        # (`resume.read`); each is checked again as the next trial's size table is built.
+        self._rewarded = dict(getattr(restoration, "rewarded", {}))
+        self.task_amounts_changed_from = getattr(restoration, "task_amounts_changed_from", None)
         self._levels = restoration.levels
         # What it had accepted (engine spec §19.3), so nothing accepted is asked again. Named
         # apart from `by`, who resumed it, which the `session resumed` row below records.
@@ -2813,7 +2849,31 @@ class Session:
         final review): its two type guards are M8 at the session (PI item 4), and
         sending a ceiling's name to `bounds.validate` is what keeps a reward size set
         from the page under its approved ceiling (PI item 3).
+
+        **A reward setting is the third vocabulary** (the reward structure's item 7, approved by
+        the PI 2026-12-19; `declarations.is_reward_setting`): a size's multiple, amount, form,
+        groups, gap or delay, or a rule's N, K, T or list. Its type guard takes a number or a
+        word, and `sizes.check_setting` its own rule -- a task's own amount past the animal's
+        maximum refused while the person is looking, and, until the Rust engine (`engine`),
+        pulses and a delay above 0 -- then it is staged as a bounded change is, and applied at
+        the next boundary (`_apply_staged`, off the list by item 13). A warning it is taken with
+        (a multiple that caps its size, a delay past 10 s) is said (`_reward_warned`).
         """
+        if is_reward_setting(name):
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                raise Exceeded(
+                    f"{name!r} is a reward setting and takes a number or a word; {value!r} is "
+                    f"not one, so it is refused and the previous value stands"
+                )
+            warned = _sizes.check_setting(
+                self._rewards(), self.spec.bounds, name, value,
+                settings=self.reward_settings(), ml_per_dose=self.ml_per_dose(),
+                engine=self.engine,
+            )
+            self._staged.append((name, self._reward_value(name), value, by, False))
+            self._reward_warned(name, warned, by)
+            return
+
         if name in self.spec.bounds.ceilings:
             # M8 (P4d-2b b2a): a ceiling takes a number. A word reached
             # `bounds._finite` and raised `TypeError` out of this method, which
@@ -3504,7 +3564,8 @@ class Session:
         for act in self._offered():
             if not isinstance(act, Pending):
                 name, _, now, _, bounded = act
-                if not bounded:
+                # A reward setting, like a ceiling, is no task setting a person holds (REW-11).
+                if not bounded and not is_reward_setting(name):
                     values[name] = now
                     held.add(name)
                     forms.pop(name, None)
@@ -3807,7 +3868,36 @@ class Session:
             for name, ceiling in self.spec.bounds.ceilings.items()
             if name != OUT_OF_CAGE
         )
-        return tuple(declared) + ceilings
+        return tuple(declared) + self._reward_rows(running) + ceilings
+
+    def _reward_rows(self, running: bool) -> tuple:
+        """**The run's task's reward settings, as `parameters` rows** (`link.REWARD_SETTINGS`; the
+        reward structure's item 7, and the PI's 2026-11-07 rule that every number a task gives
+        is a console setting): one for each setting its own reward declaration gives
+        (`sizes.defaults`), in the declaration's order, at the value in force (`reward_settings`),
+        not bounded, `changed` where a person set it, its start the declaration's. A form offers
+        its two words; a count is whole. None for a task declaring no rewards, whose sizes are
+        the animal's ceilings, below, and before any run. Read between trials, never in a frame."""
+        task = self._task
+        if task is None or task.rewards is None:
+            return ()
+        held = self.reward_settings()
+        rows = []
+        for name, start in _sizes.defaults(task.rewards).items():
+            field_ = name.split(":")[-1] if name.count(":") in (2, 3) else "trials"
+            unit = {"multiple": "×", "ml": "mL", "gap_s": "s", "delay_s": "s",
+                    "every_s": "s"}.get(field_, "")
+            whole = field_ in _REWARD_COUNTS
+            value = held.get(name, start)
+            person = name in self._rewarded
+            rows.append((
+                name, unit, None, None, value, False,
+                _sizes.FORMS if field_ == "form" else (),
+                ("person" if person else "task") if running else None, (), None, None, None,
+                None, None, None, None, None, _link.REWARD_SETTINGS, person, whole,
+                1.0 if whole else UNIT_STEPS.get(unit, OTHER_STEP), start, "", "", None, False,
+                None, *self._in_force(name, running)))
+        return tuple(rows)
 
     def _in_force(self, name: str, running: bool) -> tuple:
         """**The change in force on `name`, for its row** (`link.ParamRow.applied` and `warned`;
@@ -5462,6 +5552,9 @@ class Session:
         try:
             if name in self.spec.bounds.ceilings:
                 raise Exceeded("it is a welfare ceiling, never a task setting a person holds")
+            if is_reward_setting(name):
+                # REW-11 extended (the reward structure's §6): it applies as a person sets it.
+                raise Exceeded(f"it is {REWARD_SETTING_SAID} and never hands back (REW-11)")
             if name not in self._declared:
                 raise Exceeded("it is not a setting this task declares")
             values, held, _, formed = self._ahead()
@@ -5574,6 +5667,9 @@ class Session:
         name = command.name
         if name in self.spec.bounds.ceilings:
             raise Exceeded("it is a welfare ceiling, which is never drawn")
+        if is_reward_setting(name):
+            # REW-11 extended (the reward structure's §6): neither a range nor a person's draw.
+            raise Exceeded(f"it is {REWARD_SETTING_SAID}, which is never drawn (REW-11)")
         declared = self._declared.get(name)
         if declared is None:
             raise Exceeded("it is not a setting this task declares")
@@ -5714,6 +5810,9 @@ class Session:
         name = command.name
         if name in self.spec.bounds.ceilings:
             raise Exceeded("it is a welfare ceiling, which is never drawn")
+        if is_reward_setting(name):
+            # REW-11 extended (the reward structure's §6): neither a range nor a person's draw.
+            raise Exceeded(f"it is {REWARD_SETTING_SAID}, which is never drawn (REW-11)")
         declared = self._declared.get(name)
         if declared is None:
             raise Exceeded("it is not a setting this task declares")
@@ -6588,6 +6687,8 @@ class Session:
                                    f"stands cannot be said")
                 if name in self.spec.bounds.ceilings:
                     raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
+                if is_reward_setting(name):
+                    raise Exceeded(f"{name!r} {REWARD_SETTING_ALONE}")
                 if isinstance(change, _link.SetParameter):
                     self._value_faults(name, change.value)
                     values[name] = change.value
@@ -6668,6 +6769,10 @@ class Session:
                         if change.name in self.spec.bounds.ceilings), None)
         if ceiling is not None:
             return [], [], f"{ceiling!r} {REWARD_SENT_ALONE}"
+        rewarding = next((change.name for change in changes if is_reward_setting(change.name)),
+                         None)
+        if rewarding is not None:
+            return [], [], f"{rewarding!r} {REWARD_SETTING_ALONE}"
         try:
             composed = self._composed(changes)
         except ComposeRefused as refused:
@@ -7208,7 +7313,54 @@ class Session:
         by name, from `values` or the session's: what a trial's size table and its rule's pick
         read, over the declaration's numbers."""
         held = self.spec.values if values is None else values
-        return {name: value for name, value in held.items() if is_reward_setting(name)}
+        return {**{name: value for name, value in held.items() if is_reward_setting(name)},
+                **self._rewarded}
+
+    def _rewards(self) -> Rewards:
+        """**The reward declaration a person's reward setting is judged against** (`set`): the
+        run's task's (`task.rewards_of`), the last run's between runs, and the animal's
+        `reward_correct` alone before any run (`task.ANIMAL_DEFAULT`)."""
+        return ANIMAL_DEFAULT if self._task is None else rewards_of(self._task)
+
+    def _reward_value(self, name: str) -> object:
+        """**A reward setting's value in force** (`set`'s `was`, a change row's): a person's, else
+        the declaration's default (`sizes.defaults`), else `None` for one it declares none of."""
+        held = self.reward_settings()
+        if name in held:
+            return held[name]
+        return _sizes.defaults(self._rewards()).get(name)
+
+    def _reward_warned(self, name: str, warned: str | None, by: Actor | None) -> None:
+        """**The warning a reward setting is taken with** (`set`; `sizes.check_setting`'s: a
+        multiple that caps its size, a delay past 10 s), said on the changes feed and carried on
+        the change a box command staged (`_warned_now`, `Staged.warnings`). Never refuses
+        (warnings over refusals, the PI, 2026-10-11). Between trials, never in a frame. Not
+        welfare-critical: what to refuse is `set`'s and `check_setting`'s."""
+        if warned is None:
+            return
+        if self._warned_now is not None and warned not in self._warned_now:
+            self._warned_now.append(warned)
+        self._feed("warning", by, self.wall_now(), warned)
+
+    def _departs(self, name: str) -> bool:
+        """**Whether `name` is a task's own amount** (`reward:<size>:ml`; the design's §9), whose
+        change departs from the task's exact amounts: its row says so (`departs_from_task`) and it
+        marks the session (`task_amounts_changed_from`)."""
+        return is_reward_setting(name) and name.split(":")[-1] == "ml" and name.count(":") == 2
+
+    def _reward_applied(self, name: str, now: object, trial_number: int) -> object:
+        """**A reward setting applied at the boundary** (`_apply_staged`, off the list by item 13;
+        checked as it was offered, `set`): held for the session (`_rewarded`), a count a whole
+        number (the wire carries 5 as 5.0, `link._setting`), and a task's own amount marking the
+        session from `trial_number` on, once (`task_amounts_changed_from`). `sizes.build` checks
+        each again as the trial's table is built. Returns the value applied."""
+        if (name.split(":")[-1] in _REWARD_COUNTS and isinstance(now, float)
+                and now.is_integer()):
+            now = int(now)
+        self._rewarded[name] = now
+        if self._departs(name) and self.task_amounts_changed_from is None:
+            self.task_amounts_changed_from = trial_number
+        return now
 
     def _size_table(self, task: Task, at: _rules.Moment) -> None:
         """**The trial's size table, at its boundary** (the reward structure's §6 and §10): the
@@ -7288,6 +7440,13 @@ class Session:
         back to (`moment`). A revert's row says what the setting held just before it applied.
         **After each act that moves a task setting or a range a moment is kept** (`_keep_moment`),
         which a revert can go back to; a reward size's act moves neither, and keeps none.
+
+        **A reward setting is applied here too** (the reward structure's item 7; item 13 leaves
+        this function off the list): held for the session (`_reward_applied`), its row a bounded
+        row's shape -- no meaning, `was` the value in force when it was offered -- with
+        `departs_from_task: true` for a task's own amount, which marks the session from this
+        trial (`task_amounts_changed_from`). It keeps no moment, so no revert reaches it, and
+        the trial's size table is built from it after this pass (`_size_table`), never in a trial.
         """
         if not self._staged and not self._pending:
             return
@@ -7303,7 +7462,9 @@ class Session:
         # none; a revert row reads its `was` at its own place, so it is judged live (`_apply_staged`).
         playing = self._playing()
         # A reward size is no task setting a draw or a condition gives (Call 2): it keeps its `was`.
-        before = {offer[0]: None if offer[4] else self._given_by(offer[0], playing)
+        # Nor is a reward setting (REW-11 extended).
+        before = {offer[0]: None if offer[4] or is_reward_setting(offer[0])
+                  else self._given_by(offer[0], playing)
                   for offer, _ in offered if not isinstance(offer, Pending)}
         # **The row that applies the pool's value at this boundary** (XC-491): the last of this
         # pass to move it -- a value set or reverted, or a hand-back, a revert's among them; a
@@ -7361,6 +7522,9 @@ class Session:
                                       else f"reverted to {_back_to(moment)}")
                 continue
             name, was, now, by, bounded = offer
+            # **A reward setting** (the reward structure's item 7): no task setting, so no meaning,
+            # no moment and no condition it overrides, as a ceiling's row.
+            rewarding = is_reward_setting(name)
             # In force from this trial, by whom, with the warnings it carried (schema 23).
             answered = self._answers.get(staged_at, (None, ()))
             self._applied[name] = (index, by, answered[1])
@@ -7380,6 +7544,8 @@ class Session:
             written = None if given else was
             if bounded:
                 self.spec.bounds.set(name, now, by=by)
+            elif rewarding:
+                now = self._reward_applied(name, now, trial_number)
             else:
                 now = self._whole(name, now)
                 self.spec.values[name] = now
@@ -7397,9 +7563,11 @@ class Session:
                 self._record.change(
                     change=self._change, kind=kind, name=name, was=written, now=now, by=by,
                     at=at, trial_number=trial_number, run=self.run_index,
-                    meaning=None if bounded else self._meaning(name, written, now),
+                    meaning=None if bounded or rewarding else self._meaning(name, written, now),
                     event_code=code, sequence=self._sequence,
                     **({} if moment is None else {"moment": moment}),
+                    # A task's own amount changed departs from its exact amounts (the design's §9).
+                    **({"departs_from_task": True} if self._departs(name) else {}),
                     # The widening this row's value of the pool confirms (XC-491; `_confirms`).
                     **(self._confirms() if place == repooling else {}),
                 )
@@ -7416,11 +7584,11 @@ class Session:
                 by,
                 at,
                 f"{said}{back}, from trial {index}"
-                + ("" if bounded else _overrides_said(self._overrides(name))),
+                + ("" if bounded or rewarding else _overrides_said(self._overrides(name))),
             )
             # A reward size's act moves no task setting and no range: it keeps no moment, and no
-            # revert reaches it.
-            if closes and not bounded:
+            # revert reaches it. Nor does a reward setting's (REW-11 extended).
+            if closes and not bounded and not rewarding:
                 self._keep_moment(said if moment is None else f"reverted to {_back_to(moment)}")
         self._staged.clear()
         self._pending.clear()
@@ -9085,6 +9253,16 @@ class Session:
                 "task refused, session not started:\n"
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}" for f in blocking)
             )
+        # **A run's starting values never carry a reward setting** (REW-11 extended; the reward
+        # structure's §6): a console's start, a kiosk assignment's values or `wlx run --set` -- a
+        # preset or a value carried over -- giving one is refused before anything of the run is
+        # numbered, strobed or written. A person sets it between trials (`set`); the pre-flight's
+        # starting values item fails it first, as no setting the task declares.
+        carried = [name for name in run.values if is_reward_setting(name)]
+        if carried:
+            raise SystemExit("task refused, run not started: " + "; ".join(
+                f"{_printable(repr(name))} is {REWARD_SETTING_SAID}; a run's starting values never "
+                f"carry one (REW-11)" for name in carried))
         if run.plan is not None and run.plan not in task.plans:
             # The backstop for a caller that took no pre-flight (engine build C2b), as above.
             raise SystemExit(
