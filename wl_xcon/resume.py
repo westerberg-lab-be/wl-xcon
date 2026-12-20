@@ -90,6 +90,78 @@ class LastRun:
     before: "LastRun | None" = None
 
 
+#: **The key a run that goes on writes its token bank's start under** (the token design's §10, item
+#: T6; the reward structure plan's Task 16), on its `runs.jsonl` start row: `BankCarried.as_record`.
+TOKENS_KEY = "tokens_from"
+#: **The controls rows a token balance is read back from**: an exchange's (`taskd.Session.
+#: _exchange_row`), and a person's hand tokens (the plan's Task 17), each naming its trial.
+EXCHANGE_ROW = "exchange"
+HAND_TOKENS_ROW = "tokens"
+
+
+@dataclass(frozen=True)
+class BankCarried:
+    """**What a run that goes on starts its token bank from** (item T6): the balance and the count
+    of completed trials an every-N exchange counts by, read from the stopped run's record
+    (`bank_carried`)."""
+
+    balance: int
+    completed: int
+
+    def as_record(self) -> dict:
+        return {"balance": self.balance, "completed": self.completed}
+
+
+def bank_carried(run: LastRun) -> BankCarried:
+    """**The stopped run's token balance and completed trials, from its record** (the token design's
+    §10, item T6; the reward structure plan's Task 16): from what its own start row carried
+    (`TOKENS_KEY`, a restart after a restart), the last line's `end` and each line counted toward its
+    condition; then, in the order written, each row after its last line -- an exchange's whose
+    trial has no line, its tokens kept and its completed count (spent, never paid again), and a
+    person's hand tokens before a trial that has no line (the controller's ruling F25). **Never
+    zero for a run that had tokens.** A trial in flight's own changes, never on a line, are not
+    restored; `Session.resume` says how many trials' may be missing (`in_flight`)."""
+    opened = run.start.get(TOKENS_KEY) or {}
+    balance = int(opened.get("balance", 0))
+    completed = int(opened.get("completed", 0))
+    last = 0
+    for line in run.lines:
+        held = line.get("tokens")
+        if held is not None:
+            balance = int(held["end"])
+        completed += line.get("counting") == "counted"
+        last = max(last, int(line.get("trial_number") or 0))
+    for row in run.controls:
+        number = row.get("trial_number")
+        if not isinstance(number, int) or number <= last:
+            continue
+        if row["kind"] == EXCHANGE_ROW:
+            balance, completed = int(row["kept"]), int(row["completed"])
+        elif row["kind"] == HAND_TOKENS_ROW:
+            balance += int(row["count"])
+    return BankCarried(balance, completed)
+
+
+def in_flight(run: "LastRun | None", starts: list) -> int:
+    """**How many trials of `run` started and wrote no line** (item T6): its `trial_starts.jsonl`
+    rows, `starts`, whose trial number no line of it holds -- the trial its process was stopped in,
+    whose token changes are not restored. 0 for none."""
+    if run is None:
+        return 0
+    lined = {line.get("trial_number") for line in run.lines}
+    return len({row.get("trial_number") for row in starts
+                if row.get("run") == run.run and row.get("trial_number") not in lined})
+
+
+def _exchanged_unlined(controls: list, lines: list) -> list:
+    """Each exchange row whose trial wrote no line (`bank_carried`): its mL charged before its
+    reward was commanded and on no line's `fluid_ml`, so a resume counts it as given (the token
+    design's §10)."""
+    lined = {(line.get("run"), line.get("trial_number")) for line in lines}
+    return [row for row in controls if row["kind"] == EXCHANGE_ROW
+            and (row.get("run"), row.get("trial_number")) not in lined]
+
+
 @dataclass(frozen=True)
 class Restoration:
     session_id: str
@@ -159,6 +231,10 @@ class Restoration:
     #: `taskd.Session.task_amounts_changed_from`): the least `trial_number` of a row carrying
     #: `departs_from_task`, or `None` for none.
     task_amounts_changed_from: int | None = None
+    #: **How many trials of its last run started and wrote no line** (`in_flight`; the token
+    #: design's §10, item T6): whose token changes a resume does not restore, which its `session
+    #: resumed` row says.
+    in_flight: int = 0
 
 
 def _rows(directory: Path, name: str, extra: "Mapping[str, Sequence[str]] | None" = None
@@ -525,6 +601,10 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     hand = [row for row in controls if row["kind"] == "reward"]
     commanded = sum(float(line["fluid_ml"]) for line in lines)
     commanded += sum(float(row["ml"]) for row in hand)
+    # **A token exchange whose trial wrote no line** (the token design's §10, item T6): charged as
+    # given, once -- its row was on the disk before its reward was commanded, and a line that holds
+    # it counts it already.
+    commanded += sum(float(row["ml"]) for row in _exchanged_unlined(controls, lines))
     instants = [line["last_reward_at"] for line in lines if line["last_reward_at"] is not None]
     instants += [row["at"] for row in hand if row["at"] is not None]
 
@@ -618,6 +698,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         )
         stop_kind = "operator"
     accepted, damaged = _warnings(directory, session_kind, extra)
+    last_run = _last(directory.parent.name, runs, lines, changes, controls, chained=True)
     return Restoration(
         session_id=str(config["session_id"]),
         subject=str(config["subject"]),
@@ -653,7 +734,8 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
             else (False if isinstance(config["setup"].get("half_ipd_cm"), (int, float))
                   and not isinstance(config["setup"]["half_ipd_cm"], bool) else None)),
         change=max((c["change"] for c in changes if "change" in c), default=0),
-        last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
+        last_run=last_run,
+        in_flight=in_flight(last_run, starts),
         torn=len(torn_files), torn_files=torn_files, passed=passed,
         demo="demo" in config,
         rewarded=rewarded,

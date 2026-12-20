@@ -358,8 +358,8 @@ def test_a_token_action_reaches_effects_with_its_frame():
             super().reward(ref)
             self.subject.trials[-1]["log"].append(("reward", ref))
 
-        def token(self, count: int, frame: int) -> None:
-            super().token(count, frame)
+        def token(self, count: int, frame: int, name: str | None = None) -> None:
+            super().token(count, frame, name)
             self.subject.trials[-1]["log"].append(("token", count, frame, self.subject.now))
 
     subject = Timed(seed=14, engagement=0.9, hazards={Entered: 6.0, Exited: 0.6,
@@ -448,9 +448,12 @@ def test_most_paid_counts_an_exchange_as_its_dearest_entry(tmp_path, monkeypatch
                                '"jackpot": Ceiling(value=4, maximum=5, unit="doses")')
     (a,) = _lanes(service, cage, "ab01")
     assert a.tokens is not None and a.tokens.exchange.size == "jackpot"
-    # Its own trial holds neither, so it pays the most of a declared size: the jackpot's 4.
-    assert service.kiosk._pays("ab01") == 4
+    # Its own trial holds neither, so it pays the most of a declared size: the jackpot's 4; and its
+    # every-6 exchange is paid at the boundary in the trial's turn, the jackpot's maximum, 5 (the
+    # plan's Task 16).
+    assert service.kiosk._pays("ab01") == 4 + 5
     # Its trials are fixed for its run, so the count kept is let go when they are changed here.
     a.structures, a.pays = (paying,), None
-    # The rule may pick the jackpot (4) for each `Reward`; each exchange is its maximum, 5.
-    assert service.kiosk._pays("ab01") == 5 + 5 + 4
+    # The rule may pick the jackpot (4) for each `Reward`; each exchange is its maximum, 5, the
+    # boundary's among them.
+    assert service.kiosk._pays("ab01") == 5 + 5 + 4 + 5

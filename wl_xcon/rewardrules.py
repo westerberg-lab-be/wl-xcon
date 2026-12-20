@@ -204,7 +204,8 @@ class Tally:
         """The tally a run had, from its trial lines, for a resume: a new `Tally` of this one's
         table that has counted each trial line in order, **after this one's counts** (none for a
         fresh one; a run's carried counts for a run that went on from it, `carry`). A line's
-        `outcome` is its wire string or `"hang"`; it paid where its `rewards` is not empty; `shown`
+        `outcome` is its wire string or `"hang"`; it paid where its `rewards` holds an entry that is no
+        token exchange's (the plan's Task 16); `shown`
         absent or null reads as shown. A row of another `kind` is no trial and counts for nothing.
         **`table_of`**, where given, is the counting table a line's trial counted by, as the run
         loop takes it from its block (`scheduler.Scheduler._table`): `None` keeps the one before,
@@ -219,8 +220,10 @@ class Tally:
                     tally.counting = table
             outcome = None if line["outcome"] == "hang" else Outcome(line["outcome"])
             shown = line.get("shown")
-            tally.after(outcome, bool(line.get("rewards")), shown=True if shown is None else
-                        bool(shown))
+            # **Paid by its own rewards, never by the exchange its boundary paid** (`why`
+            # `"exchange"`; the plan's Task 16), as the loop counts it before the exchange.
+            paid = any(entry.get("why") != "exchange" for entry in line.get("rewards") or ())
+            tally.after(outcome, paid, shown=True if shown is None else bool(shown))
         return tally
 
 

@@ -191,7 +191,7 @@ from wl_xcon.record import (
 )
 from wl_xcon.rewardrules import Pick
 from wl_xcon.run import EXCHANGED, Interrupted, longest_trial_frames, payments
-from wl_xcon.task import Outcome, Rewards, Tokens, Trial, rewards_of
+from wl_xcon.task import EndOfBlock, EveryN, Outcome, Rewards, Tokens, Trial, rewards_of
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
 from wl_xcon.tokens import ACTION as TOKEN_ACTION
 
@@ -1029,15 +1029,24 @@ class _Charged:
     def mark(self, code: int) -> None:
         self.card.emit(code)
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         """**A `Token`'s count, to the lane's own bank** (the token design's §16; the reward
-        structure plan's Task 15, the controller's ruling F20), as `welfare.Rig.token`: no fluid, no
-        charge. With no bank open it is refused, never dropped."""
+        structure plan's Task 15, the controller's ruling F20), as `welfare.Rig.token`, its row's
+        reason `action:<name>`: no fluid, no charge. With no bank open it is refused, never
+        dropped."""
         if self.bank is None:
             raise RuntimeError(f"a task commanded {count} tokens on frame {frame} in {self.animal}'s "
                                f"lane, and no run's token bank is open to keep them; nothing was "
                                f"kept")
-        self.bank.change(count, frame, TOKEN_ACTION)
+        self.bank.change(count, frame, TOKEN_ACTION if name is None else f"{TOKEN_ACTION}:{name}")
+
+    def exchange(self, balance: int):
+        """**A token exchange at `balance`, charged as a reward** (the token design's §6 and §16,
+        item T1; the reward structure plan's Task 16, the controller's ruling F20): the lane table's
+        exchange entry for it (`sizes.Exchanged`), through `Kiosk.charge` and its binding rule,
+        exactly as `reward` charges a size, and kept in `paid`. Returns the entry paid."""
+        self.reward(_sizes.Exchanged(balance))
+        return self.paid[-1][0]
 
     def reward(self, ref: str) -> None:
         kiosk = self.kiosk
@@ -2959,8 +2968,9 @@ class Kiosk:
 
         **And a token task's exchange** (the reward structure plan's Task 14; the controller's
         ruling F41): each `Exchange` and each `Token` gaining tokens counts as the dearest exchange
-        entry (`run.EXCHANGED`), its size's maximum in doses until the table holds the exchange's
-        own entries (its Task 16); an exchange size with no maximum to read, infinite."""
+        entry (`run.EXCHANGED`), its size's maximum in doses; an exchange size with no maximum to
+        read, infinite. **An exchange at the trial's boundary** (every N trials or a block's end;
+        the plan's Task 16) counts the same once more, since it is paid in the trial's turn."""
         lane = self.lanes[animal]
         session = lane.session
         rewards = lane.rewards
@@ -2992,6 +3002,12 @@ class Kiosk:
         if lane.pays is None or lane.pays[0] != doses:
             most = max((_most_paid(structure, doses) for structure in lane.structures),
                        default=math.inf)
+            # **And an exchange its boundary pays** (the plan's Task 16, item T3): a lane whose
+            # tokens exchange every N trials or at a block's end pays it before its trial's line,
+            # in the same turn, so its trial's room counts the dearest exchange once more.
+            if lane.tokens is not None and any(isinstance(trigger, (EveryN, EndOfBlock))
+                                               for trigger in lane.tokens.triggers):
+                most += doses[EXCHANGED]
             lane.pays = (doses, most)
             held = getattr(self.pump, "most", None)
             if held is not None and most > held:

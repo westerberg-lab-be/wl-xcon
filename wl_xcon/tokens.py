@@ -181,6 +181,31 @@ class Bank:
             self.rows.append(Row(REFUSED, count - taken, reason, frame, by))
         return taken
 
+    def spend(self, spent: int, frame: int | None, reason: str) -> Row:
+        """**An exchange's row** (the token design's §6 and §10; the plan's Task 16): `spent` tokens,
+        whole and from 1 to the balance, taken out for `reason` (what triggered it), on `frame`
+        (`None` at a boundary), the row saying how many were spent and kept. Written by
+        `exchange.exchange` before the reward it pays is commanded."""
+        if self._ended:
+            raise RuntimeError(f"this run's token bank has ended, so no exchange is made from it")
+        if isinstance(spent, bool) or not isinstance(spent, int) or not 1 <= spent <= self.balance:
+            raise ValueError(f"an exchange spends a whole number of tokens from 1 to the balance, "
+                             f"{self.balance}, not {spent!r}")
+        row = Row(EXCHANGE, -spent, reason, frame, None, spent=spent, kept=self.balance - spent)
+        self.rows.append(row)
+        self.balance -= spent
+        return row
+
+    def restore(self, balance: int) -> None:
+        """**A run that goes on after its process stopped starts at `balance`** (the token design's
+        §10, item T6; `resume.bank_carried`): read from its record, never zero, before its first
+        trial. Not a change of the bank, so no row: the record it is read from holds them."""
+        if self.rows or self._ended:
+            raise RuntimeError("a bank's balance is restored only before its run's first change")
+        if isinstance(balance, bool) or not isinstance(balance, int):
+            raise TypeError(f"a token balance is a whole number, not {balance!r}")
+        self.balance = self.start = balance
+
     def outcome(self, outcome: str | None, condition: str, frame: int) -> None:
         """**The task's rules, at the trial's end** (§7), on its last `frame`: the gain and the loss
         its outcome's value names, then those its condition's (`condition:<name>`), each with its

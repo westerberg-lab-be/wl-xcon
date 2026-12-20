@@ -192,11 +192,12 @@ class Effects(Protocol):
         `kiosk.Kiosk.charge`).
         """
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         """Gain (`count` above 0) or lose (below) tokens, on `frame`, the frame the `Token`'s edge
         is taken (the token design's §7; the reward structure plan's Task 14). A count, never
         fluid: the run's bank keeps it, by the task's declaration (`task.Tokens`), and an exchange
-        it brings about pays through the size table as any reward does."""
+        it brings about pays through the size table as any reward does. `name`, the `Token`'s, is its
+        row's reason (`action:<name>`; the plan's Task 16)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,7 +224,7 @@ class Unwired:
     def reward(self, ref: str) -> None:
         self._refuse(f"reward {ref!r}")
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         self._refuse(f"{count} tokens on frame {frame}")
 
 
@@ -244,7 +245,7 @@ class Recorded:
     def reward(self, ref: str) -> None:
         self.log.append(("reward", ref))
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         self.log.append(("token", count, frame))
 
 
@@ -557,7 +558,7 @@ def _emit(actions: "list[Action]", effects: "Effects",
             counted = 0
             while counts[counted][0] is not action:
                 counted += 1
-            effects.token(counts[counted][1], frame)
+            effects.token(counts[counted][1], frame, name=action.name)
         elif isinstance(action, Exchange):
             raise RuntimeError(_EXCHANGE_REFUSED)
         placed = 0
@@ -619,7 +620,7 @@ class _PaidOnly:
     def reward(self, ref: str) -> None:
         self.paid.append(ref)
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         if count > 0:
             self.paid.append(EXCHANGED)
 

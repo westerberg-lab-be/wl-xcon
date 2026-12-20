@@ -1401,15 +1401,38 @@ class Rig:
     def mark(self, code: int) -> None:
         self.card.emit(code)
 
-    def token(self, count: int, frame: int) -> None:
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
         """**A `Token`'s count, passed to the run's bank** (the token design's §5 and §7; the reward
-        structure plan's Task 15), on `frame`, the frame its edge is taken: bookkeeping, **no fluid**
-        -- nothing is charged or given here, and what tokens pay is the exchange's, through the
-        trial's size table (`reward`). With no bank open it is refused, never dropped."""
+        structure plan's Task 15), on `frame`, the frame its edge is taken, its row's reason
+        `action:<name>`, the `Token`'s name (the plan's Task 16): bookkeeping, **no fluid** --
+        nothing is charged or given here, and what tokens pay is the exchange's (`exchange`). With
+        no bank open it is refused, never dropped."""
         if self.bank is None:
             raise RuntimeError(f"a task commanded {count} tokens on frame {frame}, and no run's token "
                                f"bank is open to keep them; nothing was kept")
-        self.bank.change(count, frame, "action")
+        self.bank.change(count, frame, "action" if name is None else f"action:{name}")
+
+    def exchange(self, balance: int) -> Entry:
+        """**Pay a token exchange at `balance` from the trial's size table** (the token design's §6,
+        item T1; the reward structure plan's Task 16): the table's exchange entry for that balance
+        (`sizes.Table.exchange`, built at the trial's boundary, capped at its size's maximum and in
+        whole doses), checked and charged by `Welfare.deliver` exactly as a reward is, and kept in
+        `paid`, so the trial's line counts it. **A balance the table holds no entry for, or no table,
+        is refused** (`Exceeded`), nothing charged or given. The bank's row is the caller's, written
+        first (`exchange.exchange`)."""
+        held = self.table
+        if held is None:
+            raise Exceeded(f"an exchange of {balance!r} tokens is refused: no trial's size table is "
+                           f"in force, so it pays nothing; nothing was charged or given")
+        entry = (None if isinstance(balance, bool) or not isinstance(balance, int)
+                 else held.exchange.get(balance))
+        if entry is None:
+            raise Exceeded(f"a balance of {balance!r} tokens has no exchange entry in this trial's "
+                           f"table, so it pays nothing; nothing was charged or given")
+        at = self.wall_clock()
+        self.welfare.deliver(entry, wall_now=at)
+        self.paid.append((entry, at))
+        return entry
 
     def reward(self, ref: str, table: Table | None = None) -> Entry:
         """**Pay `ref` from the trial's size table** (the PI's item 4): `table`, else the

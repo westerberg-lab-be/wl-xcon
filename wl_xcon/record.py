@@ -1493,6 +1493,20 @@ class SessionRecord:
         with _opened(path, "a") as handle:
             handle.write(line + "\n")
 
+    def sync(self, name: str) -> None:
+        """**File `name`'s rows on the disk itself**, not only in the system's buffers (`os.fsync`):
+        for a row that must outlast a power cut before what follows it is done -- a token exchange's,
+        before its reward is commanded (the reward structure plan's Task 16; the controller's ruling
+        F8). A kiosk lane's rows are its keeper's to write, so nothing here; raises the disk's
+        `OSError`."""
+        if self.keeper is not None:
+            return
+        handle = os.open(self.directory / name, os.O_RDONLY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+
     def __enter__(self) -> SessionRecord:
         return self
 

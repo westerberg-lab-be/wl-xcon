@@ -61,7 +61,8 @@ from wl_xcon.bounds import Bounds, Ceiling, Exceeded, _magnitude
 from wl_xcon.declarations import is_reward_setting
 from wl_xcon.rewardrules import Pick
 from wl_xcon.task import (
-    ANIMAL, ByChance, BySchedule, ByStreak, Pulses, Reward, Rewards, Size,
+    ANIMAL, TOKEN_ACTION_SETTING, ByChance, BySchedule, ByStreak, EveryN, Pulses, Reward, Rewards,
+    Size, Token, TokenExchange, Tokens, actions_of,
 )
 from wl_xcon.welfare import DOSES, dose_ml
 
@@ -91,6 +92,15 @@ SIZE_FIELDS = ("multiple", "ml", "form", "groups", "gap_s", "delay_s")
 #: A rule's, by its kind (`reward:rule:<rule>:<field>`; a block's list is
 #: `reward:rule:<rule>:trials:<block>`, a word of places, the controller's ruling F17).
 RULE_PREFIX = "reward:rule:"
+#: **The token settings' names** (the plan's Call 1; the controller's rulings F16 and F38):
+#: `reward:tokens:gain:<key>`, `reward:tokens:loss:<key>`, `reward:tokens:every` and
+#: `reward:tokens:action:<name>`.
+TOKENS_PREFIX = "reward:tokens:"
+GAIN_PREFIX = TOKENS_PREFIX + "gain:"
+LOSS_PREFIX = TOKENS_PREFIX + "loss:"
+EVERY = TOKENS_PREFIX + "every"
+#: **An exchange entry's `why`** (the token design's §6; the plan's Task 16).
+EXCHANGE = "exchange"
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,12 +163,28 @@ class Table:
     def entry(self, ref: "str | Reward | object") -> Entry:
         """The entry `ref` (a name, a `Bounded` or a `Reward`) pays; `KeyError` for a name not in
         the table, which is refused with nothing charged (item 4)."""
+        if isinstance(ref, Exchanged):
+            try:
+                return self.exchange[ref.balance]
+            except KeyError:
+                raise KeyError(f"a balance of {ref.balance!r} tokens has no exchange entry in this "
+                               f"trial's table; an exchange not in it is refused, nothing charged"
+                               ) from None
         name = _name_of(ref)
         try:
             return self.named[name]
         except KeyError:
             raise KeyError(f"{name!r} is no size in this trial's table; a size not in it is "
                            f"refused, nothing charged") from None
+
+
+@dataclass(frozen=True, slots=True)
+class Exchanged:
+    """**A token exchange at `balance`, as a reward's reference** (the token design's §6; the plan's
+    Task 16): what `Table.entry` resolves in the table's exchange entries, so a kiosk lane's exchange
+    is charged by `kiosk.Kiosk.charge` exactly as its rewards are."""
+
+    balance: int
 
 
 def _name_of(ref: object) -> object:
@@ -385,13 +411,65 @@ def _split(doses: int, count: int) -> tuple[int, ...]:
 # --- The table -----------------------------------------------------------------------------------
 
 
+def _exchanged(size: Size, rewards: Rewards, settings: Mapping[str, object], bounds: Bounds,
+               per_dose: "Fraction | None", balance: int) -> Entry:
+    """**A per-token exchange's entry at `balance`** (the token design's §6, item T2; the plan's
+    Call 9 and the controller's rulings F6 and F7): `size`'s amount per token (capped at its maximum
+    as any amount is) times the tokens spent, which are the balance or, where that would pass the
+    maximum, only as many as the maximum pays for (`spent`); then rounded down to whole doses with a
+    calibration. The maximum is at most `MOST_DOSES` doses (`_ceiling`), so no entry passes 15
+    doses. `uncapped_ml` is the whole balance's asked amount, and `capped` says the maximum cut it.
+    Exact throughout (`Fraction`)."""
+    ceiling = _ceiling(bounds, size.name, per_dose)
+    asked, each, capped, _ = _capped_amount(size, rewards, settings, bounds, per_dose, ceiling)
+    most = _exact(ceiling.maximum)
+    spent = balance if each == 0 else min(balance, math.floor(most / each))
+    paid = each * spent
+    unit = ceiling.unit
+    one = _entry(size, rewards, settings, bounds, per_dose, EXCHANGE)
+    if per_dose is None:
+        doses, ml, groups = None, float(paid), ()
+    else:
+        doses = math.floor(_doses_of(paid, unit, per_dose))      # down, never up
+        ml = float(doses * per_dose)
+        groups = (doses,) if one.form == POUR else _split(doses, len(one.groups) or 1)
+    return replace(one, ml=ml, uncapped_ml=float(_ml_of(asked * balance, unit, per_dose)),
+                   exact_ml=float(_ml_of(paid, unit, per_dose)),
+                   capped=capped or spent < balance, doses=doses, groups=groups, spent=spent)
+
+
+def _exchange(rewards: Rewards, settings: Mapping[str, object], bounds: Bounds,
+              per_dose: "Fraction | None", own: Mapping[str, Entry],
+              exchange: "TokenExchange | None", balances: range) -> dict[int, Entry]:
+    """**The table's exchange entries** (item T2): for each balance in `balances` from 1, what an
+    exchange at it pays. A fixed exchange pays its size's own entry and spends the whole balance (the
+    plan's Call 9); a per-token one is `_exchanged`'s. None without an exchange."""
+    if exchange is None:
+        return {}
+    if exchange.size not in own:
+        raise ValueError(f"the tokens exchange for {exchange.size!r}, which is no size the "
+                         f"declaration declares; nothing can be built for it")
+    size = _declared(rewards, exchange.size)
+    out: dict[int, Entry] = {}
+    for balance in balances:
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 1:
+            continue
+        out[balance] = (
+            _exchanged(size, rewards, settings, bounds, per_dose, balance) if exchange.per_token
+            else replace(own[exchange.size], why=EXCHANGE, spent=balance))
+    return out
+
+
 def build(rewards: Rewards, settings: Mapping[str, object], bounds: Bounds, pick: Pick, *,
-          ml_per_dose: "float | None") -> Table:
+          ml_per_dose: "float | None", exchange: "TokenExchange | None" = None,
+          balances: range = range(0)) -> Table:
     """**The trial's size table** (§10), built at the boundary from the declaration, a person's
     reward `settings` (the plan's Call 1 names; each re-checked here by its own rule), the
-    animal's limits, the rule's `pick` and the dose calibration (`None`: none, Call 3).
+    animal's limits, the rule's `pick` and the dose calibration (`None`: none, Call 3); **and, for a
+    task declaring tokens, its exchange's entries** (`exchange`, the declaration's; item T2), one
+    for each balance in `balances` from 1 (`_exchange`), each `why` `"exchange"`.
     `Exceeded` for a size with no maximum, a maximum past `MOST_DOSES` doses, a setting its rule
-    refuses; `ValueError` for a pick of a size the declaration does not declare."""
+    refuses; `ValueError` for a pick, or an exchange, of a size the declaration does not declare."""
     per_dose = _calibration(ml_per_dose)
     own = {size.name: _entry(size, rewards, settings, bounds, per_dose, "named")
            for size in rewards.sizes}
@@ -400,7 +478,8 @@ def build(rewards: Rewards, settings: Mapping[str, object], bounds: Bounds, pick
                          f"declares; nothing can be built for it")
     named = dict(own)
     named[rewards.default] = replace(own[pick.size], why=pick.why)
-    return Table(named=_frozen(named), exchange=_frozen(),
+    exchanged = _exchange(rewards, settings, bounds, per_dose, own, exchange, balances)
+    return Table(named=_frozen(named), exchange=_frozen(exchanged),
                  most_doses=math.inf if per_dose is None else MOST_DOSES,
                  sizes=_frozen(own), ml_per_dose=ml_per_dose)
 
@@ -467,7 +546,9 @@ def warnings(table: Table, rewards: Rewards, bounds: Bounds) -> tuple[str, ...]:
 
 def check_setting(rewards: Rewards, bounds: Bounds, name: str, value: object, *,
                   settings: "Mapping[str, object] | None" = None,
-                  ml_per_dose: "float | None" = None, engine: bool = False) -> "str | None":
+                  ml_per_dose: "float | None" = None, engine: bool = False,
+                  tokens: "Tokens | None" = None,
+                  actions: "Mapping[str, int] | None" = None) -> "str | None":
     """**A reward setting a person offers, checked while they are looking** (item 7): refused
     (`Exceeded`, the sentence saying why) for a name that is no setting of this declaration, a
     value its rule refuses, a task's own amount past its maximum (§9: cap-and-warn is for the
@@ -475,7 +556,9 @@ def check_setting(rewards: Rewards, bounds: Bounds, name: str, value: object, *,
     controller's ruling F5), pulses or a delay above 0, naming the Rust engine. Returns a warning
     -- a multiple whose size is then capped, a delay past 10 s -- or `None`. Lowering is never
     refused for being a reward change. `settings` are the ones in force, `ml_per_dose` the
-    session's calibration."""
+    session's calibration. **A token setting** (`reward:tokens:*`; the controller's ruling F38)
+    is checked against the task's `tokens` and its `Token`s' counts by name (`actions`,
+    `token_actions`): `_check_tokens`."""
     from wl_xcon.check import DELAY_WARNED_PAST_S, PACER_SAID
 
     settings = dict(settings or {})
@@ -485,6 +568,8 @@ def check_setting(rewards: Rewards, bounds: Bounds, name: str, value: object, *,
                        f"reward:rule:<rule>:<field>)")
     parts = name.split(":")
     what = f"setting {name!r}"
+    if name.startswith(TOKENS_PREFIX):
+        return _check_tokens(tokens, actions or {}, name, value, what)
     if len(parts) >= 4 and parts[1] == "rule":
         return _check_rule(rewards, parts, value, what)
     sizes = {size.name: size for size in rewards.sizes}
@@ -540,11 +625,62 @@ def _check_rule(rewards: Rewards, parts: list[str], value: object, what: str) ->
     raise Exceeded(f"{what} is no setting of rule {rule.name!r}")
 
 
-def defaults(rewards: Rewards) -> dict[str, object]:
+def _check_tokens(tokens: "Tokens | None", actions: Mapping[str, int], name: str, value: object,
+                  what: str) -> None:
+    """**A token setting, by its own rule** (the plan's Call 1; the controller's rulings F16 and
+    F38): an outcome's or a condition's gain or loss the tokens declare, and the every-N trigger's
+    count where they declare one, each a whole number from 1; a `Token`'s count a whole number of
+    its declared count's sign, never 0 (+n gains n, -n loses n). Refused otherwise, as is any of
+    them for a task declaring no tokens."""
+    if tokens is None:
+        raise Exceeded(f"{what} is a token setting, and this task declares no tokens")
+    for prefix, declared in ((GAIN_PREFIX, tokens.gain), (LOSS_PREFIX, tokens.loss)):
+        if name.startswith(prefix):
+            key = name[len(prefix):]
+            if key not in declared:
+                raise Exceeded(f"{what} names no {prefix.split(':')[2]} these tokens declare "
+                               f"({', '.join(declared) or 'none'})")
+            _whole_from_1(value, what)
+            return None
+    if name == EVERY:
+        if not any(isinstance(trigger, EveryN) for trigger in tokens.triggers):
+            raise Exceeded(f"{what} is the every-N exchange's count, and these tokens declare no "
+                           f"EveryN trigger")
+        _whole_from_1(value, what)
+        return None
+    if name.startswith(TOKEN_ACTION_SETTING):
+        token = name[len(TOKEN_ACTION_SETTING):]
+        if token not in actions:
+            raise Exceeded(f"{what} names no Token this task has ({', '.join(actions) or 'none'})")
+        declared = actions[token]
+        if not _real(value) or value != int(value) or value == 0 or (value > 0) != (declared > 0):
+            sign = "a gain, 1 or more" if declared > 0 else "a loss, -1 or less"
+            raise Exceeded(f"{what} is {_said(value)}, and Token {token!r} is {sign}, a whole "
+                           f"number; its sign is the task's")
+        return None
+    raise Exceeded(f"{what} is no token setting (reward:tokens:gain:<key>, "
+                   f"reward:tokens:loss:<key>, reward:tokens:every or "
+                   f"reward:tokens:action:<name>)")
+
+
+def token_actions(structures: Mapping[str, object]) -> dict[str, int]:
+    """**Each `Token`'s declared count, by its name** (the controller's ruling F16), over a task's
+    trial structures: the defaults of `reward:tokens:action:<name>`."""
+    found: dict[str, int] = {}
+    for trial in structures.values():
+        for _, action in actions_of(trial):
+            if isinstance(action, Token):
+                found.setdefault(action.name, action.count)
+    return found
+
+
+def defaults(rewards: Rewards, tokens: "Tokens | None" = None,
+             actions: "Mapping[str, int] | None" = None) -> dict[str, object]:
     """**Every reward setting's default, by the plan's Call 1 names**: each size's form, groups,
     gap and delay, a linked size's multiple and a task's own size's amount; each rule's count, a
-    timed schedule's seconds and a block's list as a word of places (the plan's Task 16 adds the
-    token ones)."""
+    timed schedule's seconds and a block's list as a word of places; **and, for a task declaring
+    `tokens`, the token ones** (the plan's Task 16): each outcome's and condition's gain and loss,
+    the every-N exchange's count, and each `Token`'s count (`actions`, by name)."""
     out: dict[str, object] = {}
     for size in rewards.sizes:
         at = f"reward:{size.name}:"
@@ -570,6 +706,16 @@ def defaults(rewards: Rewards) -> dict[str, object]:
                 out[at + "every_s"] = rule.every_s
             for block, places in (rule.trials or {}).items():
                 out[f"{at}trials:{block}"] = " ".join(str(place) for place in places)
+    if tokens is not None:
+        for key, count in tokens.gain.items():
+            out[GAIN_PREFIX + key] = count
+        for key, count in tokens.loss.items():
+            out[LOSS_PREFIX + key] = count
+        for trigger in tokens.triggers:
+            if isinstance(trigger, EveryN):
+                out[EVERY] = trigger.n
+        for token, count in (actions or {}).items():
+            out[TOKEN_ACTION_SETTING + token] = count
     return out
 
 

@@ -55,8 +55,10 @@ from wl_xcon import codelog
 from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
+from wl_xcon import exchange as _exchange
 from wl_xcon import link as _link
 from wl_xcon import pour as _pour
+from wl_xcon import resume as _resume
 from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
 from wl_xcon import sizes as _sizes
@@ -93,6 +95,7 @@ from wl_xcon.photometry import (
 )
 from wl_xcon.record import (
     CONFIG,
+    CONTROLS,
     WELFARE_NOTES,
     XCON_DIRNAME,
     SessionRecord,
@@ -137,7 +140,7 @@ from wl_xcon.task import (
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
     SHAPES, SHAPING, ANIMAL_DEFAULT, Background, ByChance, ByCondition, BySchedule, ByStreak,
-    Distribution, Factorial, Listed, Rewards, rewards_of,
+    Distribution, EndOfBlock, Factorial, Listed, Rewards, rewards_of,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import (
@@ -1203,6 +1206,25 @@ class _Climb:
         self.right = self.wrong = 0
 
 
+def _tokens_resumed(restoration) -> str:
+    """**What a resume says of its last run's token bank** (the token design's §10, item T6; the
+    reward structure plan's Task 16), for its `session resumed` row: the balance a run that goes on
+    from it starts at (`resume.bank_carried`), and how many trials' token changes may be missing --
+    those of each trial its process was stopped in, which wrote no line (`Restoration.in_flight`).
+    Nothing for a last run of a task declaring no tokens."""
+    last = getattr(restoration, "last_run", None)
+    if last is None or _resume.TOKENS_KEY not in last.start:
+        return ""
+    balance = _resume.bank_carried(last).balance
+    flying = getattr(restoration, "in_flight", 0)
+    said = f"; a run going on from its last run starts at a token balance of {balance}"
+    if not flying:
+        return said + ", and no trial's token changes are missing"
+    return (said + f", and up to {flying} {'trial' if flying == 1 else 'trials'}' token changes may "
+            f"be missing ({flying} {'trial' if flying == 1 else 'trials'} in flight, whose line was "
+            f"never written)")
+
+
 def _at_hardest(climb: "_Climb | None", held: "dict | None") -> bool:
     """**Whether a trial is at its stage's hardest step** (the PI, 2026-11-07, "Hardest step
     reached, 80% there"), between trials: always in a block with no staircase (`climb` `None`);
@@ -2003,6 +2025,9 @@ class Session:
     #: given to the rig (`Rig.bank`), whose `Token`s change it on their frames. `None` before a run
     #: of such a task; the last run's, ended, between runs.
     bank: object = field(init=False, default=None, repr=False)
+    #: **The run's completed trials an every-N exchange counts** (`_exchange_after`; the plan's
+    #: Task 16), carried on by a run that goes on (`resume.bank_carried`).
+    _tokens_completed: int = field(init=False, default=0, repr=False)
     #: **Whether the Rust trial engine runs this session's trials** (the reward structure's §10;
     #: the controller's ruling F5): false on every session of the Python loop, where a reward's
     #: pulses or a delay above 0 set by a person are refused naming the engine's pacer
@@ -2662,7 +2687,8 @@ class Session:
             "session resumed", now, by, how,
             reason=f"after its process stopped; its record was last written at "
                    f"{_local(restoration.last_written_at)}; it runs on calibration {on}"
-                   + "".join(f"; {why}" for why in restoration.damaged),
+                   + "".join(f"; {why}" for why in restoration.damaged)
+                   + _tokens_resumed(restoration),
         )
         for why in restoration.damaged:
             self._feed("warning", by, now, why)
@@ -2986,7 +3012,10 @@ class Session:
         maximum refused while the person is looking, and, until the Rust engine (`engine`),
         pulses and a delay above 0 -- then it is staged as a bounded change is, and applied at
         the next boundary (`_apply_staged`, off the list by item 13). A warning it is taken with
-        (a multiple that caps its size, a delay past 10 s) is said (`_reward_warned`).
+        (a multiple that caps its size, a delay past 10 s) is said (`_reward_warned`). **A token
+        setting** (`reward:tokens:*`; the reward structure plan's Task 16, the controller's ruling
+        F38) is checked against the task's tokens and its `Token`s (`_tokens_declared`): a gain,
+        a loss or the every-N count whole from 1, a `Token`'s count whole and of its own sign.
         """
         if is_reward_setting(name):
             if isinstance(value, bool) or not isinstance(value, (int, float, str)):
@@ -2997,7 +3026,7 @@ class Session:
             warned = _sizes.check_setting(
                 self._rewards(), self.spec.bounds, name, value,
                 settings=self.reward_settings(), ml_per_dose=self.ml_per_dose(),
-                engine=self.engine,
+                engine=self.engine, **self._tokens_declared(),
             )
             self._staged.append((name, self._reward_value(name), value, by, False))
             self._reward_warned(name, warned, by)
@@ -4012,11 +4041,15 @@ class Session:
             return ()
         held = self.reward_settings()
         rows = []
-        for name, start in _sizes.defaults(task.rewards).items():
+        for name, start in _sizes.defaults(task.rewards, **self._tokens_declared()).items():
             field_ = name.split(":")[-1] if name.count(":") in (2, 3) else "trials"
             unit = {"multiple": "×", "ml": "mL", "gap_s": "s", "delay_s": "s",
                     "every_s": "s"}.get(field_, "")
             whole = field_ in _REWARD_COUNTS
+            if name.startswith(_sizes.TOKENS_PREFIX):
+                # **A token setting** (the plan's Task 16): a whole count of tokens, or of trials
+                # for the every-N exchange.
+                unit, whole = "trials" if name == _sizes.EVERY else "tokens", True
             value = held.get(name, start)
             person = name in self._rewarded
             rows.append((
@@ -7618,7 +7651,16 @@ class Session:
         held = self.reward_settings()
         if name in held:
             return held[name]
-        return _sizes.defaults(self._rewards()).get(name)
+        return _sizes.defaults(self._rewards(), **self._tokens_declared()).get(name)
+
+    def _tokens_declared(self) -> dict:
+        """**The task's tokens and its `Token`s' counts by name** (`sizes.token_actions`), for a
+        token setting's check and default (`sizes.check_setting`, `sizes.defaults`; the plan's Task
+        16): the run's task's, the last run's between runs; none before any run."""
+        task = self._task
+        if task is None or task.tokens is None:
+            return {}
+        return {"tokens": task.tokens, "actions": _sizes.token_actions(task.structures)}
 
     def _reward_warned(self, name: str, warned: str | None, by: Actor | None) -> None:
         """**The warning a reward setting is taken with** (`set`; `sizes.check_setting`'s: a
@@ -7657,8 +7699,8 @@ class Session:
         number (the wire carries 5 as 5.0, `link._setting`), and a task's own amount marking the
         session from `trial_number` on, once (`task_amounts_changed_from`). `sizes.build` checks
         each again as the trial's table is built. Returns the value applied."""
-        if (name.split(":")[-1] in _REWARD_COUNTS and isinstance(now, float)
-                and now.is_integer()):
+        if ((name.split(":")[-1] in _REWARD_COUNTS or name.startswith(_sizes.TOKENS_PREFIX))
+                and isinstance(now, float) and now.is_integer()):
             now = int(now)
         self._rewarded[name] = now
         if self._departs(name) and self.task_amounts_changed_from is None:
@@ -7671,12 +7713,20 @@ class Session:
         (`sizes.build`), capped and, on a kiosk lane, in whole doses, the pick's entry under the
         task's default size; given to the rig, whose `Reward`s pay from it (`Rig.table`), and kept
         for a kiosk's charge (`table`). Between trials, never in a frame; a refusal of the build
-        raises before the trial opens in the stream."""
+        raises before the trial opens in the stream. **And, for a run with a token bank, an exchange
+        entry for every balance from 1 to the most it can hold this trial** (the token design's §6,
+        item T2; the plan's Task 16): its maximum balance in force (settled by the loop just before,
+        on the trial's values) or the balance now, if more."""
         rewards = rewards_of(task)
         settings = self.reward_settings()
         self.pick = _rules.pick(rewards, settings, at)
+        bank, balances = self.bank, range(0)
+        if bank is not None and task.tokens is not None:
+            balances = range(1, max(bank.max_balance, bank.balance) + 1)
         self.table = _sizes.build(rewards, settings, self.welfare.bounds, self.pick,
-                                  ml_per_dose=self.ml_per_dose())
+                                  ml_per_dose=self.ml_per_dose(),
+                                  exchange=None if task.tokens is None else task.tokens.exchange,
+                                  balances=balances)
         if isinstance(self.rig, Rig):
             self.rig.table = self.table
         self._sizes_warned(rewards)
@@ -7701,6 +7751,59 @@ class Session:
         at = self.wall_now()
         for entry in entries:
             self._feed("warning", None, at, f"{entry.code}: {entry.detail}")
+
+    def _exchange_after(self, task: Task, counted: str, scheduler: Scheduler, plan: Plan,
+                        index: int) -> None:
+        """**The boundary's token exchange, after a trial and before its line** (the token design's
+        §6, item T3; the reward structure plan's Task 16): the trial counted toward its condition
+        (`counted`, by its counting table) counts toward the every-N exchange; then, where
+        `exchange.due` says the boundary exchanges -- every N completed trials, or the open block
+        ending here (`_block_ending`) -- `exchange.at_boundary` pays it from the trial's table, its
+        row first. A thin call site, off the welfare list: what is paid and in what order is
+        `exchange`'s. Between trials, never in a frame."""
+        tokens = task.tokens
+        if tokens is None or tokens.exchange is None:
+            return
+        self._index = index
+        if counted == COUNTED:
+            self._tokens_completed += 1
+        ends_block = any(isinstance(trigger, EndOfBlock) for trigger in tokens.triggers)
+        trigger = _exchange.due(tokens.triggers, self.reward_settings(), self._tokens_completed,
+                                counted == COUNTED,
+                                ends_block and self._block_ending(scheduler, plan))
+        if trigger is not None:
+            _exchange.at_boundary(self, trigger)
+
+    def _block_ending(self, scheduler: Scheduler, plan: Plan) -> bool:
+        """**Whether the open block ends at the boundary after the trial just played**, asked before
+        its line for an end-of-block exchange (the plan's Task 16): its own rule, its plan's
+        fall-back or its time (`Scheduler.ends_if_expired`, nothing set), or the plan's time limit,
+        as the boundary will judge them. A person's stop or move, and a welfare limit, are read at
+        the boundary from what arrives there, so they pay no end-of-block exchange (XC-821)."""
+        held = scheduler.block.time_limit_s
+        timed = held is not None and self._elapsed - self._block_from >= held
+        if scheduler.ends_if_expired(timed) is not None:
+            return True
+        limit = plan.time_limit_s
+        return (limit is not None and self._elapsed - self._run_from >= limit
+                and scheduler.drum_waiting is None)
+
+    def _exchange_row(self, row: _tokens.Row, entry: _sizes.Entry) -> None:
+        """**An exchange's record, durable before its reward is commanded** (the token design's
+        §10, item T1; the controller's ruling F8; `exchange.exchange`'s `written`): a `controls.jsonl`
+        row of kind `exchange` -- the triggering trial's number, the tokens spent and kept, the mL
+        and doses its entry pays, the run's completed trials, and why -- synced to the disk
+        (`record.SessionRecord.sync`), so a process stopped before the reward finds the tokens
+        spent and the mL charged once (`resume.bank_carried`, `resume.read`), and said on the
+        changes feed."""
+        said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} exchanged for "
+                f"{entry.ml:.2f} mL of {entry.size} ({row.reason}); {row.kept} kept")
+        self._control(_resume.EXCHANGE_ROW, None, said, self._index,
+                      trial_number=self._levels.trials, spent=row.spent, kept=row.kept,
+                      ml=entry.ml, doses=entry.doses, size=entry.size,
+                      completed=self._tokens_completed, reason=row.reason)
+        if self._record is not None:
+            self._record.sync(CONTROLS)
 
     def _tokens_warned(self, bank: _tokens.Bank) -> None:
         """**The debt warning** (the token design's §7, item T7): the run's balance has ended the set
@@ -9892,6 +9995,16 @@ class Session:
                 self._feed("warning", None, self.wall_now(),
                            f"the stopped run's reward rules could not be read back ({unread}); "
                            f"this run's streak, schedule and chances start afresh")
+        # **And its token bank** (the token design's §10, item T6; the reward structure plan's Task
+        # 16): a run that goes on from the run its process stopped in starts its balance, and its
+        # count of completed trials for the every-N exchange, where that run's record left them
+        # (`resume.bank_carried`), never at zero; every other run of a token task at zero. Written
+        # on its start row (`resume.TOKENS_KEY`), so a second restart carries on.
+        tokens_from = None
+        if task.tokens is not None:
+            tokens_from = (_resume.bank_carried(restarted)
+                           if going is not None and restarted is not None
+                           else _resume.BankCarried(0, 0))
         if rules_carried is None:
             self._rules_seed, self._rules_run, self._rules_from_s = run.seed, self.run_index, 0.0
         else:
@@ -9997,6 +10110,7 @@ class Session:
             # plan's Task 13), on that run's start row alone, so a second restart carries on.
             **({} if rules_carried is None
                else {_rules.CARRIED_KEY: rules_carried.as_record()}),
+            **({} if tokens_from is None else {_resume.TOKENS_KEY: tokens_from.as_record()}),
         )
         self._tally = tally
         # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
@@ -10014,13 +10128,18 @@ class Session:
         if isinstance(self.rig, Rig):
             self.rig.table = None
         # **The run's token bank** (`tokens.Bank`; the token design's §5): a run of a task declaring
-        # tokens starts at zero, whatever the run before it left (lost as that run ended), and its
+        # tokens starts at zero, whatever the run before it left (lost as that run ended) -- but a
+        # run going on from one its process stopped in, at that run's (`tokens_from`) -- and its
         # rig keeps it for the `Token`s its trials take (`Rig.token`, a kiosk lane's own). A run of
         # one declaring none has none, and a `Token` reaching its rig is refused.
         self.bank = (None if task.tokens is None
                      else _tokens.Bank(task.tokens, {**self.spec.values, **self.reward_settings()}))
         if hasattr(self.rig, "bank"):
             self.rig.bank = self.bank
+        self._tokens_completed = 0
+        if self.bank is not None and tokens_from is not None:
+            self.bank.restore(tokens_from.balance)
+            self._tokens_completed = tokens_from.completed
         # **The sizes this run uses** (`sizes_used`; the reward structure's §11): every size its
         # first table holds, by the declaration that pays it, the last run's from now on.
         self._sizes_last = {name: declared for name in opened_with.sizes}
@@ -10514,6 +10633,10 @@ class Session:
                 # pay, capped, which its `Reward`s pay from (`_size_table`). A trial that eases pays
                 # what its rule picks, never more or less for the ease.
                 run_seconds = self._rules_clock()
+                if self.bank is not None:
+                    # The bank's numbers in force for this trial, as it will begin it, so its table
+                    # holds an exchange entry for every balance it can reach (`_size_table`).
+                    self.bank.settle({**values, **self.reward_settings()})
                 self._size_table(task, _rules.Moment(
                     seed=self._rules_seed, run=self._rules_run, trial=position.trial_number,
                     condition=condition.name, block=scheduler.block.name,
@@ -10722,6 +10845,10 @@ class Session:
                     # frame, before its line: its outcome's and its condition's gains and losses.
                     bank.outcome(None if result.outcome is None else result.outcome.value,
                                  condition.name, result.frames)
+                    # **The boundary's exchange** (the token design's §6, item T3; the plan's Task
+                    # 16): every N completed trials and at a block's end, before this trial's line,
+                    # so the line holds it (`_exchange_after`).
+                    self._exchange_after(task, counted, scheduler, plan, index)
                 stimuli = record.trial(
                     index=index,
                     outcome=recorded,

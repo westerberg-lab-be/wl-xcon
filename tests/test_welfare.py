@@ -2096,6 +2096,12 @@ NOT_ENTRY_POINTS = {
         "fluid and is compared against no welfare limit here"
     ),
     "Rig.token.frame": "the frame a token's change happened on, recorded with its row; not a quantity",
+    # The reward structure plan's Task 16 (the token design's §6, item T1): an exchange's balance is a
+    # key, never an amount. What is paid is the table's entry for it, which `deliver` checks.
+    "Rig.exchange.balance": (
+        "a token balance looked up in the trial table's exchange entries (sizes.Table.exchange); "
+        "one not a whole number, or with no entry, is refused; the entry's mL is what deliver checks"
+    ),
     # P4d-2b b1 (spec §4.1): the instant the last reward was commanded, kept once the
     # pump returns, for the console's time since the last reward. Compared against
     # nothing, so refusing a non-finite one would end a trial the animal completed

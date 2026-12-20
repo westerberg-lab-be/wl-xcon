@@ -2100,7 +2100,8 @@ build has none of them:
   - `size`, the size's name (`reward_correct`, `jackpot`, ...), the one actually paid where a rule picked it;
   - `kind`, `"animal"` or `"task"`, as `reward_sizes`;
   - `why`, what chose it: `default`, `named` (a `Reward` naming that size), `condition <name>`, `chance 1 in <N>`,
-    `streak of <K>`, `schedule every <N>`, `schedule every <T> s`, `schedule list`; later `exchange` (tokens);
+    `streak of <K>`, `schedule every <N>`, `schedule every <T> s`, `schedule list`; `exchange` (tokens, since this
+    build's Task 16: an exchange paid at the trial's boundary, after its outcome and before its line);
   - `ml`, the mL paid; `uncapped_ml`, the amount asked before any cap; `exact_ml`, after the cap and before rounding
     down to whole doses; `capped`, true where the size's maximum cut it;
   - `doses`, whole doses, or null where the session has no dose calibration (a chair rig until the Rust engine);
@@ -2127,17 +2128,19 @@ build has none of them:
 - **`tokens`** (this build's Task 15; token §10), on every line, **null for a task declaring no tokens**: `{"start":
   int, "end": int, "changes": [...]}`, the run's token balance as the trial started and as its line is written, and
   the trial's changes in order, each `{"kind", "count", "reason", "frame"}`. `kind` is `gain`, `loss`, `exchange`
-  (from the build's Task 16) or `refused` (a change the maximum balance, or a task allowing no debt, did not take);
-  `count` is signed, a gain above 0 and a loss below, and for `refused` the part not taken; `reason` is `action` for
-  a `Token` on an edge, an outcome's value (`correct`) or `condition:<name>` for the task's rules at the trial's end,
-  `exchange` later; `frame` is the trial's frame it happened on (a rule's: the trial's last). An exchange's change
-  adds `spent` and `kept`. Every change but a refused one sums to `end - start`; a hand token given between trials is
+  (since the build's Task 16) or `refused` (a change the maximum balance, or a task allowing no debt, did not take);
+  `count` is signed, a gain above 0 and a loss below, and for `refused` the part not taken; `reason` is
+  `action:<name>` for a `Token` on an edge, named by the `Token` (since Task 16; `action` before), an outcome's value
+  (`correct`) or `condition:<name>` for the task's rules at the trial's end, and for an exchange what triggered it,
+  `every <N> trials`, `end of block`, or both joined by ` and `; `frame` is the trial's frame it happened on (a rule's:
+  the trial's last; an exchange's null, at the boundary). An exchange's change adds `spent` and `kept`, and its count
+  is minus `spent`. Every change but a refused one sums to `end - start`; a hand token given between trials is
   no line's (its row will be `controls.jsonl`'s, below), so a line's `start` is the line before's `end` plus the hand
   tokens between them.
 - **The run's end row** (`runs.jsonl`, this build's Task 15) of a task declaring tokens gains **`token_balance`**, the
   balance as the run ended, and **`lost_at_end`**, how many tokens were lost with it (0 when it ended at or below
   zero), no fluid paid for them; both absent from every other end row. A run that goes on from one its process
-  stopped in keeps its balance (from the build's Task 16).
+  stopped in keeps its balance (since the build's Task 16): its start row's `tokens_from`, below.
 - **One more `warnings.jsonl` code** (this build's Task 15): `"token debt"`, "<animal>'s token balance has been at or
   below zero for <N> trials", accepted at the boundary by nobody (`how` `"boundary"`, `by` null), a warning only.
 
@@ -2155,7 +2158,11 @@ then (`one_in`, `after`, `every`, `every_s`, `trials:<block>` as a space-separat
 build it gains **`tokens`**, the token declaration (token §10). **A run that goes on from one its process stopped in**
 (this build's Task 13) also gains **`reward_rules_from`**, what its reward rules carried: `seed` and `run` (whose
 chances it draws, the first run of a chain of restarts), `paid_in_row`, `paid_trials`, `run_s` and
-`last_timed_pick_s` (null before a timed pick); absent on every other start row.
+`last_timed_pick_s` (null before a timed pick); absent on every other start row. **Every start row of a run of a task
+declaring tokens** (this build's Task 16) gains **`tokens_from`**, `{"balance": int, "completed": int}`: the balance
+its bank starts at and the completed trials its every-N exchange counts from, `0` and `0` for a fresh run, and for a
+run that goes on from one its process stopped in, what that run's record left (its last line's `end`, then any
+exchange or hand-token row after it).
 
 **Change rows** (`parameter_changes.jsonl`, since this build's Task 8): one `set` row for each change to a reward
 setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap_s`, `delay_s`) or
@@ -2164,9 +2171,13 @@ setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap
 
 **Hand rewards** (`controls.jsonl`, kind `reward`, this build's Task 10): `entry` and `ml` as today, `entry` now
 any size the session uses (the button's is still `reward_correct`), plus `size_kind` (`animal` or `task`, the size's
-declaration; written so because the row's own `kind` is the control's, `reward`), `uncapped_ml` and `capped`. **After the token build**: hand-token rows (each with the number of the trial it applies
-before) and exchange rows (kind `exchange`, written and synced before the exchange's first dose: the triggering
-trial's number, the tokens spent and kept, `ml`, `doses` and `at`), whose shapes will be told before they are written.
+declaration; written so because the row's own `kind` is the control's, `reward`), `uncapped_ml` and `capped`. **Exchange rows** (since this build's Task 16): kind `exchange`, written and synced
+before the exchange's reward is commanded, `by` null, with `trial_number` (the triggering trial's), `spent`, `kept`,
+`ml`, `doses` (null with no calibration), `size`, `completed` (the run's completed trials then), `reason` (as the
+line's change), `run`, `at` and `at_local`. The trial's line holds the same exchange in `rewards` and `tokens`, and
+its `fluid_ml` its mL; a row whose trial has no line is an exchange its process was stopped in, charged as given and
+on no line. **After the token build's Task 17**: hand-token rows (kind `tokens`, each with `trial_number`, the trial it
+applies before, and `count`, the tokens taken), whose shapes will be told before they are written.
 
 **Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
 on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,

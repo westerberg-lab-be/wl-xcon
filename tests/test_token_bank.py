@@ -46,8 +46,10 @@ STAGE = ('Block("Long", [Condition("c", {{\'set_size\': 1}}, target={trials})], 
          'counting=EVERY_TRIAL, trials={trials})')
 #: The tokens a test's task declares: a correct trial gains one and a wrong one loses one, beside
 #: its `Token`s, six at most; `debt` and `debt_warn_trials` as the test gives them.
+#: Exchanged every 1,000 completed trials, so never in these sessions: the exchange is
+#: `test_token_exchange.py`'s (the plan's Task 16), and the bank's tests count tokens alone.
 TOKENS = ("Tokens(gain={{'correct': 1}}, loss={{'wrong_target': 1}}, max_balance={most}, "
-          "debt={debt}, triggers=(EveryN(6),), exchange=TokenExchange('jackpot', False), "
+          "debt={debt}, triggers=(EveryN(1000),), exchange=TokenExchange('jackpot', False), "
           "look=TokenLook('disc', Gray(40.0), Polar(10.0, 270.0), 0.8, 1.2), "
           "debt_warn_trials={warn})")
 #: Why a run a person stopped ended (`stopped_because`), the reason its lost tokens' row gives.
@@ -192,7 +194,9 @@ def test_every_lines_end_is_the_next_lines_start_plus_hand_tokens_between(tmp_pa
     for line, held in zip(lines, tokens):
         landed = round(line["params"]["fix_hold"] * 240) + 30
         action, *rest = held["changes"]
-        assert (action["reason"], action["frame"]) == ("action", landed), held
+        # Its reason names the `Token` (the plan's Task 16): the saccade's or the distractor's.
+        named = "action:saccade" if line["outcome"] == "correct" else "action:distractor"
+        assert (action["reason"], action["frame"]) == (named, landed), held
         assert isinstance(action["frame"], int)
         outcome = [change for change in rest if change["reason"] == line["outcome"]]
         last = {change["frame"] for change in outcome}
@@ -201,11 +205,11 @@ def test_every_lines_end_is_the_next_lines_start_plus_hand_tokens_between(tmp_pa
 
     # The first right trials gain, the fourth's are refused at six, the wrong ones lose.
     assert [(c["kind"], c["count"], c["reason"]) for c in tokens[0]["changes"]] == [
-        ("gain", 1, "action"), ("gain", 1, "correct")]
+        ("gain", 1, "action:saccade"), ("gain", 1, "correct")]
     assert [(c["kind"], c["count"], c["reason"]) for c in tokens[3]["changes"]] == [
-        ("refused", 1, "action"), ("refused", 1, "correct")]
+        ("refused", 1, "action:saccade"), ("refused", 1, "correct")]
     assert [(c["kind"], c["count"], c["reason"]) for c in tokens[4]["changes"]] == [
-        ("loss", -1, "action"), ("loss", -1, "wrong_target")]
+        ("loss", -1, "action:distractor"), ("loss", -1, "wrong_target")]
 
     # The hand rows are the bank's, with who, between trials.
     rows = service.session.bank.rows
@@ -447,8 +451,9 @@ def test_a_token_reaches_the_runs_bank_through_the_rig_and_moves_no_fluid(tmp_pa
     session = service.session
     held = lambda s: s._rewarded.__setitem__("reward:tokens:action:saccade", 3)  # noqa: E731
     _run(service, ["right"] * 3, {1: held})
+    # Each `Token`'s row names it (`action:<name>`; the plan's Task 16).
     actions = [[(c["kind"], c["count"]) for c in line["tokens"]["changes"]
-                if c["reason"] == tokens.ACTION] for line in _lines(folders)]
+                if c["reason"] == f"{tokens.ACTION}:saccade"] for line in _lines(folders)]
     assert actions == [[("gain", 1)], [("gain", 3)], [("refused", 3)]]
     assert math.isclose(session.welfare.commanded, 3 * 0.35, abs_tol=1e-9)
 
@@ -492,6 +497,6 @@ def test_a_kiosk_lanes_token_reaches_its_own_animals_bank(tmp_path, monkeypatch)
     held = line["tokens"]
     assert (held["start"], held["end"]) == (0, 2)
     assert [(c["kind"], c["count"], c["reason"]) for c in held["changes"]] == [
-        ("gain", 1, "action"), ("gain", 1, "correct")]
+        ("gain", 1, "action:touch"), ("gain", 1, "correct")]
     assert a.session.bank is not None and a.session.rig.bank is a.session.bank
     assert cage.pump.delivered == [_cage.ML_PER_DOSE]

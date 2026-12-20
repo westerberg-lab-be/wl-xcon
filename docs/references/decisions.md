@@ -916,6 +916,31 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [the reward structure design §10](../superpowers/specs/2026-12-19-reward-structure-design.md#10-delivery-form-delay-the-total-against-the-maximum-and-the-15-dose-queue).
 - **Basis:** PI decision.
 
+### REW-29 — Tokens serve value studies, motivation and training; the task sets the rules, the engine keeps an exact bank
+- **Decided:** 2026-12-19, the PI (purpose); the split between the task's rules and the engine's bank is the session's call.
+- **Where:** [the token economy design §1, §5 and §15](../superpowers/specs/2026-12-19-token-economy-design.md#15-proposed-rows-for-docsreferencesdecisionsmd); `task.Tokens`, `tokens.Bank`.
+- **Basis:** PI decision, with precedent for an on-screen token exchanged for juice [@seo2009behavioral] (Materials and Methods, "Behavioral task"; Fig. 1a).
+
+### REW-30 — Unspent tokens are lost at the run's end; the daily floor covers the fluid
+- **Decided:** 2026-12-19, the PI (item T5). A bank lives for one run of a task, and switching task loses it the same way (the session's call). A run that goes on after its process stopped is the same run's bank, restored from its record (item T6).
+- **Where:** [the token economy design §5, §10 and §12](../superpowers/specs/2026-12-19-token-economy-design.md#5-the-bank); `tokens.Bank.end_run`, `resume.bank_carried`.
+- **Basis:** PI decision; no published basis.
+
+### REW-31 — Whether a balance may go below zero is the task's
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the token economy design §7](../superpowers/specs/2026-12-19-token-economy-design.md#7-gains-losses-and-debt); `task.Tokens.debt`.
+- **Basis:** PI decision.
+
+### REW-32 — A person may give or take tokens from the console, recorded with who and shown on screen
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the token economy design §9](../superpowers/specs/2026-12-19-token-economy-design.md#9-hand-tokens); the console's control is the reward structure plan's Task 17, and a resume reads its rows back after the last line (`resume.bank_carried`).
+- **Basis:** PI decision.
+
+### REW-33 — An exchange pays through the reward structure, capped at the size's maximum, spending only the tokens paid for; the maximum balance is a task setting
+- **Decided:** 2026-12-19, the session's call, approved by the PI in his welfare review of the token design (items T1-T3, T9); built 2026-12-20 (the reward structure plan's Task 16). A fixed exchange spends the whole positive balance; a per-token one spends the tokens its paid amount covers, rounded down to whole doses, the record keeping the uncapped amount (the plan's Call 9, the controller's rulings F6 and F7). The bank's row is written and synced before the reward is commanded, so a stop between them leaves the tokens spent and the fluid charged once.
+- **Where:** [the token economy design §6 and §10](../superpowers/specs/2026-12-19-token-economy-design.md#6-exchange-tokens-into-fluid); `exchange`, `sizes.build`'s exchange entries, `welfare.Rig.exchange`.
+- **Basis:** Engineering default. Revises REW-10.
+
 ## Welfare limits
 
 ### WEL-01 — The one welfare duration limit is out of the home cage to back in it, 8 hours; chair (head-fixation) time is recorded and bounds nothing; no session-length or trial maximum

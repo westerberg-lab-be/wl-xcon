@@ -764,6 +764,8 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `is no size in this trial's table, so it pays nothing` | **A name the trial's table does not hold**: a size the task does not declare, refused with nothing charged rather than paid at whatever the limits hold | the reward structure design §16 item 4 (the PI, 2026-12-19) |
 | **`welfare.py`: a token's count passed to the run's bank** (the reward structure's plan, Task 15; the token economy design's §5, no fluid) | | |
 | `and no run's token bank is open to keep them; nothing was kept` | **A token with no bank to count it**: `Rig.token` outside a run of a task declaring tokens, which the load check already refuses (`bad-tokens`); refused rather than dropped, so a count the record should hold is never lost quietly. It moves no fluid either way | the token economy design §5 (the PI, 2026-12-19) |
+| `an exchange of … tokens is refused: no trial's size table is in force` | **A token exchange with no table to pay it from**: `Rig.exchange` before any trial's table was built; refused with nothing charged, as `Rig.reward` is (the bank's row is never written: `exchange.exchange` finds the entry first) | the token economy design §12 item T1 (the PI, 2026-12-19) |
+| `tokens has no exchange entry in this trial's table, so it pays nothing` | **A balance the trial's table holds no exchange entry for**, or one that is not a whole number: refused with nothing charged rather than paid at an amount no table capped | the token economy design §12 items T1 and T2 (the PI, 2026-12-19) |
 | **`welfare.py`: the kiosk's doses** (the kiosk plan's Task 11; the PI's welfare review of 2026-12-06, items 6, 8, 10 and 12) | | |
 | `a kiosk reward, and a dose count is never charged as mL` | **A dose count read as a volume.** A kiosk reward is a whole number of doses; through `deliver`, one dose would be charged and pumped as 1 mL, twenty times a nominal 50 µL dose. Until Task 11 every kiosk reward path raised before `deliver` for this reason | kiosk design §5.4a, §5.9 item 12 |
 | `so no reward of it is given` | `deliver_doses`' own unknown name: a reward the bounds never named, refused before anything is charged rather than raising a bare `KeyError` mid-trial | §4 |
@@ -892,6 +894,16 @@ end and its changes with their frames (item 1 above, answered for a run rather t
 bank lives for one run, the design's §5). Tokens left as a run ends are lost (`lost_at_end`, on the
 end row), no fluid paid for them (item T5); a balance at or below zero for the set trials is a warning
 (item T7). The conversion rule (item 2) is the exchange, Task 16; the codes (item 3), Task 18.
+
+*Since 2026-12-20 (the plan's Task 16): the conversion rule exists (item 2 above), on the one route to
+the pump.* An exchange pays the trial size table's entry for the balance (`sizes.Table.exchange`,
+capped at the exchange size's maximum and in whole doses, spending only the tokens it paid for)
+through `welfare.Rig.exchange` and `Welfare.deliver` -- or a kiosk lane's `Kiosk.charge` -- so the
+day's accounting sees it as any reward, and `Rig` stays the one-file answer. It is triggered every N
+completed trials and at a block's end, at the boundary before the triggering trial's line, which
+holds it; the bank's row is written and synced before the reward is commanded, so a stop between
+them leaves the tokens spent and the fluid charged once, and a run that goes on after its process
+stopped restores its balance from the record rather than starting at zero (items T1, T3 and T6).
 
 ---
 

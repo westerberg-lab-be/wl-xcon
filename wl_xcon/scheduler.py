@@ -1073,6 +1073,18 @@ class Scheduler:
         finally:
             self._expired = held
 
+    def ends_if_expired(self, expired: bool) -> str | None:
+        """`ends`, asked as if the open block's time had run out where `expired` is true, **without
+        setting it**, as `following_if_expired` asks: what `taskd.Session` asks after a trial, before
+        its line, for a token exchange at a block's end (the reward structure plan's Task 16). The
+        end is still decided at the boundary."""
+        held = self._expired
+        self._expired = held or expired
+        try:
+            return self.ends
+        finally:
+            self._expired = held
+
     @property
     def next_block(self) -> Block | None:
         """The block the plan goes on to when the open one ends on its own rule or its time -- the

@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-821.**
+**Next free ID: XC-822.**
 
 ## Brainstorms queued for the PI
 
@@ -147,6 +147,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 ## Deferred defects
 
+- **XC-821** A block a person ends (a stop, a confirmed move, a move back), or a welfare limit or scheduled stop ends, pays no end-of-block token exchange: `taskd.Session._block_ending` judges the end before the trial's line by the scheduler's own rule, fall-back and time and the plan's time limit, and what a person sends arrives only at the boundary after the line, so the balance stays in the bank for the next exchange (or is lost at the run's end, item T5). — 2026-12-20, [the reward structure plan, Task 16](superpowers/plans/2026-12-19-reward-structure.md#task-16-the-exchange-and-the-boundary-exchange-t1-t3-t6) — waits on: nothing
 - **XC-807** A kiosk lane's trial line records no pour wait (`pour_wait_s` null): the kiosk waits for its pump in `Kiosk._poured`, at its boundary, before it knows which lane's trial is next, and nothing carries the seconds it waited to that lane's line, so only a rig's line says how long its trial waited. — 2026-12-20, [the reward structure plan, Task 12](superpowers/plans/2026-12-19-reward-structure.md#task-12-the-next-trial-waits-for-the-pour-item-11) — waits on: nothing
 - **XC-808** A hand reward given while a session is paused for the pump (`pour unfinished`) is still commanded: the pause stops trials, but `taskd.Session._manual_reward` and `_hold`, both welfare-listed, do not ask whether the pump has finished, so a person can add to a queue the pump has not given; refusing or warning there is a change to listed code for the PI's review. — 2026-12-20, [the reward structure plan, Task 12](superpowers/plans/2026-12-19-reward-structure.md#task-12-the-next-trial-waits-for-the-pour-item-11) — waits on: the PI's welfare review of `Session._manual_reward`
 - **XC-809** Carry the reward rules across a restart for a run that is not a plan's and for a kiosk lane, as a plan's run that goes on from its stopped run carries them (`rewardrules.carry`): a plain run and a kiosk lane's next run start their streak, paid count, timed-schedule clock and chance seed afresh, so a timed schedule may pay early and a streak restart after a crash; the kiosk's carry (`assignment.carried`, `Session.carried_on`) would gain the rules' state. — 2026-12-20, [the reward structure plan, Task 13](superpowers/plans/2026-12-19-reward-structure.md#task-13-the-label-and-the-warnings-on-the-console-and-the-long-session) — waits on: nothing

@@ -1054,10 +1054,14 @@ by nothing outside its own tests for a week, so a task could command reward, a s
 run to completion, and no ceiling was ever asked. A bound nothing calls reads as present and
 is not.
 
-**Not yet welfare-critical, because they do not exist:** token-to-fluid conversion (the token
-vocabulary exists since the reward structure plan's Task 14 and the run's bank since its Task 15,
-and neither converts anything; the exchange is its Task 16) and stimulation bounds and gating (no `Stim` action). Both belong on this list
-the day they are written.
+**Token-to-fluid conversion is welfare-critical since the reward structure plan's Task 16**
+(2026-12-20; the token design's items T1-T3, approved by the PI 2026-12-19): `exchange.py`, whole,
+joins the list at the plan's Task 20 with `sizes.py`, which holds the exchange's entries; until
+then its review is the welfare summary's. It pays nothing of its own: an exchange is the trial
+table's entry for the balance, charged by `welfare.Rig.exchange` through `Welfare.deliver` (a kiosk
+lane's through `kiosk.Kiosk.charge`, unchanged), as a reward is. **Not yet welfare-critical,
+because they do not exist:** stimulation bounds and gating (no `Stim` action). They belong on this
+list the day they are written.
 
 ## The task model
 
@@ -1213,7 +1217,8 @@ codes are asked of wl-xtasks (`docs/pending-wl-xtasks-amendments.md`).
 design's §5, §7 and §10; items T5 and T7; no welfare-listed code changed but `welfare.py`'s `Rig.token`,
 which moves no fluid). `tokens.Bank` is an exact whole number, zero as the run starts (`taskd.Session.bank`,
 one per run, given to the rig, `Rig.bank`, or a kiosk lane's `_Charged.bank`, its own animal's), ended
-with the run. A `Token` changes it on its frame (`Rig.token`, reason `action`); the task's outcome and
+with the run. A `Token` changes it on its frame (`Rig.token`, reason `action:<name>`, the `Token`'s
+name, since Task 16); the task's outcome and
 `condition:<name>` rules change it at the trial's end, on its last frame (`Bank.outcome`). Each change is
 a `tokens.Row` (`gain`, `loss`, `hand_give`, `hand_take`, `lost_at_end`, `exchange` from Task 16, and
 `refused` for the part a gain past the maximum balance, or a loss past zero where the task allows no
@@ -1227,12 +1232,40 @@ for a task declaring none; a change made between trials (a hand token, Task 17) 
 line's start is the line before's end plus the hand tokens between them. **A run's end loses what is
 left** (item T5): a `lost_at_end` row, its reason the run's stop, and the end row's `token_balance` and
 `lost_at_end`, written in the run's own end in `taskd`, never in `Service._end`; no fluid is paid for
-them, and the next run, of the same task or another, starts at zero. A run that goes on after its
-process stopped starts at zero until Task 16 restores the balance. **A balance at or below zero for
+them, and the next run, of the same task or another, starts at zero, but for a run that goes on after
+its process stopped (Task 16, below). **A balance at or below zero for
 `tokens:debt_warn_trials` trials in a row is warned** (item T7; `Session._tokens_warned`): "<animal>'s
 token balance has been at or below zero for <N> trials", on the changes feed every spell and on the
 warnings list (`warnings.jsonl`, code `token debt`, accepted at the boundary by nobody), never a
 refusal.
+
+**Since its Task 16, tokens are exchanged for fluid through the trial's size table** (the token
+design's §6 and §10; items T1, T2, T3 and T6). `sizes.build` gives the table an exchange entry for
+each balance from 1 to the most the trial can hold (`Table.exchange`, `why` `"exchange"`): a fixed
+exchange pays its size and spends the whole balance; a per-token one pays its size's amount per token
+for as many tokens as the size's maximum covers, rounded down to whole doses, spending only those,
+the entry keeping the whole balance's asked amount as `uncapped_ml` (the plan's Call 9; rulings F6
+and F7). `exchange.exchange` writes the bank's `exchange` row (tokens spent and kept) and, in a
+session, a `controls.jsonl` row of kind `exchange` (the trial's number, spent, kept, mL, doses, the
+run's completed trials, why), synced, **before** `Rig.exchange` commands the reward; a balance the
+table holds no entry for is refused with nothing spent. `exchange.due` says when: after every N
+completed trials of the run, counted by the trial's counting table (`EveryN`, its N the reward setting
+`reward:tokens:every`), and after a block's last trial (`EndOfBlock`, judged before the line by the
+scheduler's own rule, fall-back and time, `Scheduler.ends_if_expired`, and the plan's time limit),
+one exchange a boundary; `taskd.Session._exchange_after` pays it after the trial's outcome and before
+its line, so the line's `rewards` holds the entry and its `fluid_ml` the mL, once, and the next trial
+waits for the pour at the next boundary (`_await_pour`). A kiosk lane exchanges through
+`Kiosk.charge` with `sizes.Exchanged`, and its room count adds the dearest exchange once more for a
+boundary trigger. **A run that goes on after its process stopped restores its bank** (item T6;
+`resume.bank_carried`): the last line's `end`, then the rows after it -- an exchange whose trial wrote
+no line (its tokens spent, its mL charged by `resume.read` as given, never paid again) and a person's
+hand tokens before a trial with no line (Task 17's rows) -- and its count of completed trials, written
+on its start row (`tokens_from`); the `session resumed` row says the balance and how many trials in
+flight lost their changes. `Session.set` takes the token settings (`reward:tokens:gain:<key>`,
+`loss:<key>`, `every`, `action:<name>`), each whole, a `Token`'s of its declared sign (ruling F38),
+and the console lists them; `tokens:max_balance` and `tokens:debt_warn_trials` get their boxes in
+Task 17 (XC-820). A rebuilt reward tally counts a trial paid by its own rewards, never its exchange
+(`rewardrules.Tally.rebuild`).
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
