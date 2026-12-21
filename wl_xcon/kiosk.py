@@ -1040,6 +1040,20 @@ class _Charged:
                                f"kept")
         self.bank.change(count, frame, TOKEN_ACTION if name is None else f"{TOKEN_ACTION}:{name}")
 
+    def exchange_waits(self, entry) -> "str | None":
+        """**Why the pump cannot pour exchange `entry` now**, or `None` (the final review's I-7): its
+        queue has room for fewer doses than the entry (`bridge.Pump.room`; wl-juicer's queue holds
+        15 and drops what is past them), the trial's own reward still in it. A pump that says
+        nothing of its room has it, as `Kiosk._room` reads it."""
+        room = getattr(self.kiosk.pump, "room", None)
+        if room is None or entry.doses is None:
+            return None
+        free = room()
+        if free >= entry.doses:
+            return None
+        return (f"the pump's queue has room for {free} doses, and the exchange is {entry.doses}, so "
+                f"it waits for the pour")
+
     def exchange(self, balance: int):
         """**A token exchange at `balance`, charged as a reward** (the token design's §6 and §16,
         item T1; the reward structure plan's Task 16, the controller's ruling F20): the lane table's

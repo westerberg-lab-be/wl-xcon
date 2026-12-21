@@ -333,7 +333,11 @@ Not added here; numbered when added (REW-17 and REW-18 are taken on the `rust-en
   codes; optionally a payload escape for the count.
 - **wl-xonline**: told of the `tokens` field, for live views of the balance.
 - **wl-juicer, wl-touchtrain, wl-works**: nothing new. A kiosk lane keeps its own animal's bank, and its exchanges go
-  through `Welfare.deliver_doses` (reward item 5).
+  through `Welfare.deliver_doses` (reward item 5). *As built 2026-12-21 (the final review's I-7 and M-10): a lane's
+  boundary exchange never spends what the pump cannot pour -- after a trial ended `animal_changed` or `left`, or with
+  the queue short of room for it, it waits, an `exchange_owed` row, the tokens its animal's, and is paid at the lane's
+  next boundary that can pour it, else lost with the rest at the run's end. And an exchange that pays nothing (0 mL, or
+  no whole dose) is refused, nothing spent (M-8).*
 
 ## 17. What is left to the builder
 

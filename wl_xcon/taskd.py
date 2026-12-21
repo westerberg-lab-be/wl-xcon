@@ -2095,6 +2095,12 @@ class Session:
     #: **The run's completed trials an every-N exchange counts** (`_exchange_after`; the plan's
     #: Task 16), carried on by a run that goes on (`resume.bank_carried`).
     _tokens_completed: int = field(init=False, default=0, repr=False)
+    #: **A kiosk lane's boundary exchange that waits** (the final review's I-7 and M-10): its reason
+    #: (`exchange.due`'s), where a boundary that was due could not pour it -- its trial ended
+    #: `animal_changed` or `left`, or the pump's queue had no room for it -- so nothing was spent;
+    #: paid at the lane's next boundary that can pour it, the tokens its animal's until then, and lost
+    #: with the rest at the run's end (`lost_at_end`) if none comes. `None`: none waits.
+    _exchange_owed: "str | None" = field(init=False, default=None, repr=False)
     #: **The row of tokens' stimuli, kept while its look and most stand** (`_token_show`; the plan's
     #: Task 18): `((look, most), rows)`, or `None` before the first.
     _token_rows: object = field(init=False, default=None, repr=False)
@@ -8102,14 +8108,23 @@ class Session:
             self._feed("warning", None, at, f"{entry.code}: {entry.detail}")
 
     def _exchange_after(self, task: Task, counted: str, scheduler: Scheduler, plan: Plan,
-                        index: int) -> None:
+                        index: int, outcome: "Outcome | None" = None) -> None:
         """**The boundary's token exchange, after a trial and before its line** (the token design's
         §6, item T3; the reward structure plan's Task 16): the trial counted toward its condition
         (`counted`, by its counting table) counts toward the every-N exchange; then, where
         `exchange.due` says the boundary exchanges -- every N completed trials, or the open block
         ending here (`_block_ending`) -- `exchange.at_boundary` pays it from the trial's table, its
         row first. A thin call site, off the welfare list: what is paid and in what order is
-        `exchange`'s. Between trials, never in a frame."""
+        `exchange`'s. Between trials, never in a frame.
+
+        **On a kiosk lane it never spends what cannot be poured** (the final review's I-7 and M-10):
+        after a trial that ended `animal_changed` or `left` -- whose animal is not at the spout --
+        or with the pump's queue short of room for the entry (`kiosk._Charged.exchange_waits`, the
+        trial's own reward still in it), nothing is spent, the wait is recorded (an `exchange_owed`
+        row and the feed), and the exchange is paid at the lane's next boundary that can pour it.
+        **And an exchange the table pays nothing for is refused, nothing spent** (the final review's
+        M-8; `exchange.exchange`): said on the feed and recorded (`exchange_refused`), the run
+        going on."""
         tokens = task.tokens
         if tokens is None or tokens.exchange is None:
             return
@@ -8120,8 +8135,41 @@ class Session:
         trigger = _exchange.due(tokens.triggers, self.reward_settings(), self._tokens_completed,
                                 counted == COUNTED,
                                 ends_block and self._block_ending(scheduler, plan))
-        if trigger is not None:
-            _exchange.at_boundary(self, trigger)
+        owed = self._exchange_owed
+        reason = owed if owed is not None else trigger
+        if reason is None:
+            return
+        if self.spec.lane is not None:
+            waits = self._lane_exchange_waits(outcome)
+            if waits is not None:
+                if owed is None:
+                    self._exchange_owed = reason
+                    many = "token" if self.bank.balance == 1 else "tokens"
+                    self._control(
+                        "exchange_owed", None,
+                        f"the token exchange ({reason}) waits: {waits}; the {self.bank.balance} "
+                        f"{many} stay {self.spec.subject}'s, nothing spent", index,
+                        reason=reason, why=waits, balance=self.bank.balance)
+                return
+        self._exchange_owed = None
+        try:
+            _exchange.at_boundary(self, reason)
+        except Exceeded as refused:
+            self._control("exchange_refused", None, f"the token exchange ({reason}) is refused: "
+                          f"{refused}", index, reason=reason, why=str(refused),
+                          balance=self.bank.balance)
+
+    def _lane_exchange_waits(self, outcome: "Outcome | None") -> "str | None":
+        """**Why a kiosk lane's exchange cannot be poured at this boundary**, or `None` (the final
+        review's I-7 and M-10): its trial ended `animal_changed` or `left`, so the animal whose
+        tokens they are is not at the spout; or the pump's queue lacks room for the entry
+        (`kiosk._Charged.exchange_waits`)."""
+        if outcome in (Outcome.ANIMAL_CHANGED, Outcome.LEFT):
+            return f"its trial ended {outcome.value}, so {self.spec.subject} is not at the spout"
+        balance = self.bank.balance
+        entry = None if balance <= 0 or self.table is None else self.table.exchange.get(balance)
+        waits = getattr(self.rig, "exchange_waits", None)
+        return None if entry is None or waits is None else waits(entry)
 
     def _block_ending(self, scheduler: Scheduler, plan: Plan) -> bool:
         """**Whether the open block ends at the boundary after the trial just played**, asked before
@@ -10558,6 +10606,7 @@ class Session:
         if hasattr(self.rig, "bank"):
             self.rig.bank = self.bank
         self._tokens_completed = 0
+        self._exchange_owed = None
         if self.bank is not None and tokens_from is not None:
             self.bank.restore(tokens_from.balance)
             self._tokens_completed = tokens_from.completed
@@ -11294,7 +11343,7 @@ class Session:
                     # **The boundary's exchange** (the token design's §6, item T3; the plan's Task
                     # 16): every N completed trials and at a block's end, before this trial's line,
                     # so the line holds it (`_exchange_after`).
-                    self._exchange_after(task, counted, scheduler, plan, index)
+                    self._exchange_after(task, counted, scheduler, plan, index, result.outcome)
                 stimuli = record.trial(
                     index=index,
                     outcome=recorded,

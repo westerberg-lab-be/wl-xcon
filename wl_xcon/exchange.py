@@ -47,8 +47,8 @@ END_OF_BLOCK = "end of block"
 def exchange(bank: Bank, rig: Any, table: Table, frame: int | None, *, reason: str = "exchange",
              written: Callable[[Row, Entry], None] | None = None) -> Entry | None:
     """**Exchange the bank's balance** (item T1): `None` at a balance of 0 or below, nothing written.
-    Otherwise `table`'s exchange entry for the balance (`Exceeded` where it holds none, nothing spent
-    or charged), the bank's row spending the entry's tokens on `frame` for `reason`, `written` given
+    Otherwise `table`'s exchange entry for the balance (`Exceeded` where it holds none, or where it
+    pays nothing -- the final review's M-8 -- nothing spent or charged), the bank's row spending the entry's tokens on `frame` for `reason`, `written` given
     the row and the entry to record it durably, and only then the reward, through `rig.exchange`
     (`welfare.Rig.exchange`, a kiosk lane's `kiosk._Charged.exchange`). Returns the entry paid."""
     balance = bank.balance
@@ -58,6 +58,13 @@ def exchange(bank: Bank, rig: Any, table: Table, frame: int | None, *, reason: s
     if entry is None:
         raise Exceeded(f"a balance of {balance} tokens has no exchange entry in this trial's table, "
                        f"so nothing is exchanged; nothing was spent, charged or given")
+    if not entry.ml > 0.0:
+        # **Never tokens for nothing** (the final review's M-8): a size of 0 mL, or a per-token
+        # amount that rounds down to no whole dose.
+        raise Exceeded(f"a balance of {balance} tokens exchanges for {entry.size}, which pays "
+                       f"nothing ({entry.ml:g} mL"
+                       + ("" if entry.doses is None else f", {entry.doses} doses")
+                       + "), so nothing is exchanged; nothing was spent, charged or given")
     row = bank.spend(entry.spent, frame, reason)
     if written is not None:
         written(row, entry)

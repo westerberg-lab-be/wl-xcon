@@ -580,6 +580,130 @@ def test_a_kiosk_lanes_exchange_is_charged_through_its_kiosk(tmp_path, monkeypat
     assert service.kiosk._pays("ab01") == 4 + 5 + 5
 
 
+def _kiosk_token_lane(tmp_path, monkeypatch, reward: str, jackpot: str):
+    """The kiosk lane of `test_a_kiosk_lanes_exchange_is_charged_through_its_kiosk`: the fixture
+    touch task gaining a token on the touch and one for a correct trial, exchanging every completed
+    trial for `jackpot`, a fixed exchange; ab01's limits `reward` and `jackpot` (ceilings' source).
+    Returns the cage, the service and ab01's lane."""
+    import _cage
+    from test_kiosk_doses import _lanes
+    from test_kiosk_doses import _opened as _kiosk
+    from test_kiosk_lanes import _bounds as _lane_bounds
+
+    folder = tmp_path / "tasks"
+    folder.mkdir()
+    text = (_cage.FIXTURES / _cage.TASK).read_text(encoding="utf-8")
+    old = 'On(Touched("target"), Outcome.CORRECT, do=[Reward("reward_correct")])'
+    assert text.count(old) == 1
+    text = text.replace(old, 'On(Touched("target"), Outcome.CORRECT, do=[_Token(1, "touch"), '
+                             'Reward("reward_correct")])')
+    (folder / _cage.TASK).write_text(
+        "from wl_xcon.task import Token as _Token\n" + text + "\n\n"
+        "from dataclasses import replace as _replace\n"
+        "from wl_xcon.photometry import Gray as _Gray\n"
+        "from wl_xcon.task import EveryN, Polar, Rewards, Size, TokenExchange, TokenLook, Tokens\n"
+        "TASK = _replace(TASK, rewards=Rewards('animal', (Size('reward_correct'), "
+        "Size('jackpot')), 'reward_correct'), tokens=Tokens(gain={'correct': 1}, loss={}, "
+        "max_balance=6, debt=False, triggers=(EveryN(1),), exchange=TokenExchange('jackpot', "
+        "False), look=TokenLook('disc', _Gray(40.0), Polar(8.0, 90.0), 1.0, 1.5), "
+        "debt_warn_trials=20))\n", encoding="utf-8")
+    monkeypatch.setattr(_cage, "FIXTURES", folder)
+    import _token_codes
+    import test_kiosk_open
+    monkeypatch.setattr(test_kiosk_open, "ALLOCATION", str(_token_codes.allocation_file(tmp_path)))
+    cage, service = _kiosk(tmp_path / "cage", {1: "ab01"})
+    _lane_bounds(cage, "ab01", reward + ", " + jackpot)
+    (lane,) = _lanes(service, cage, "ab01")
+    return cage, service, lane
+
+
+def test_a_kiosk_exchange_with_no_room_in_the_queue_waits_and_is_paid_when_it_fits(
+        tmp_path, monkeypatch):
+    """The final review's I-7: a kiosk trial pays a 10-dose reward and its boundary is due a 10-dose
+    exchange in the same turn. The queue (15 doses) has room for 5 with the reward in it, so the
+    exchange is not spent, never poured past the queue: the line keeps the two tokens, an
+    `exchange_owed` row says why, the pump gave the reward alone and nothing was refused or
+    paused. At the next boundary with room it is paid: all four tokens for the jackpot."""
+    import _cage
+    from test_kiosk_doses import _earn
+
+    cage, service, a = _kiosk_token_lane(
+        tmp_path, monkeypatch, '"reward_correct": Ceiling(value=10, maximum=15, unit="doses")',
+        '"jackpot": Ceiling(value=10, maximum=10, unit="doses")')
+    each = _cage.ML_PER_DOSE
+    # The queue as the bridge counts it: every dose given this test still in it, never poured.
+    cage.pump.room = lambda: 15 - round(sum(cage.pump.delivered) / each)
+    _earn(service, "ab01")
+    first = json.loads((a.session.directory / "trials.jsonl").read_text().splitlines()[-1])
+    assert first["outcome"] == "correct"
+    assert (first["tokens"]["start"], first["tokens"]["end"]) == (0, 2)
+    assert [c["kind"] for c in first["tokens"]["changes"]] == ["gain", "gain"]
+    assert [(e["size"], e["doses"]) for e in first["rewards"]] == [("reward_correct", 10)]
+    assert cage.pump.delivered == [pytest.approx(10 * each)]
+    (owed,) = [row for row in _jsonl(a.session.directory / "controls.jsonl")
+               if row["kind"] == "exchange_owed"]
+    assert (owed["reason"], owed["balance"]) == ("every 1 trials", 2)
+    assert "room for 5 doses" in owed["why"] and "is 10" in owed["why"]
+    assert service.kiosk._faulting.pump_raised is None
+
+    cage.pump.room = lambda: 15
+    _earn(service, "ab01")
+    second = json.loads((a.session.directory / "trials.jsonl").read_text().splitlines()[-1])
+    assert [(c["kind"], c["count"], c["reason"]) for c in second["tokens"]["changes"]][-1] == (
+        "exchange", -4, "every 1 trials")
+    assert [(e["size"], e["why"], e["doses"]) for e in second["rewards"]] == [
+        ("reward_correct", "default", 10), ("jackpot", "exchange", 10)]
+    assert cage.pump.delivered == [pytest.approx(10 * each)] * 3
+
+
+def test_a_kiosk_exchange_after_animal_changed_or_left_waits_for_its_animal(tmp_path, monkeypatch):
+    """The final review's M-10: at a lane's boundary due an exchange after a trial that ended
+    `animal_changed` or `left`, nothing is poured -- the animal whose tokens they are is not at the
+    spout -- and nothing is spent: an `exchange_owed` row, the tokens kept. At the lane's next
+    boundary, its animal's trial ended right, the exchange is paid: the three kept and the two that
+    trial gained."""
+    from test_kiosk_doses import _earn
+    from wl_xcon.task import Outcome
+
+    cage, service, a = _kiosk_token_lane(
+        tmp_path, monkeypatch, '"reward_correct": Ceiling(value=1, maximum=3, unit="doses")',
+        '"jackpot": Ceiling(value=4, maximum=5, unit="doses")')
+    _earn(service, "ab01")
+    session = a.session
+    poured = list(cage.pump.delivered)
+    session.bank.change(3, None, "hand", by=JAKE)
+    for ended in (Outcome.ANIMAL_CHANGED, Outcome.LEFT):
+        session._exchange_after(session._task, "counted", None, None, 9, ended)
+    assert session.bank.balance == 3 and cage.pump.delivered == poured
+    (owed,) = [row for row in _jsonl(session.directory / "controls.jsonl")
+               if row["kind"] == "exchange_owed"]
+    assert "ended animal_changed" in owed["why"] and owed["balance"] == 3
+    _earn(service, "ab01")
+    line = json.loads((session.directory / "trials.jsonl").read_text().splitlines()[-1])
+    assert [(c["kind"], c["count"]) for c in line["tokens"]["changes"]][-1] == ("exchange", -5)
+    assert line["tokens"]["end"] == 0
+    assert [(e["size"], e["why"]) for e in line["rewards"]][-1] == ("jackpot", "exchange")
+
+
+def test_an_exchange_that_pays_nothing_is_refused_with_nothing_spent():
+    """The final review's M-8: a per-token size of 0 mL, or a per-token amount that rounds down to no
+    whole dose, would spend tokens for nothing; the exchange refuses it, nothing spent, charged or
+    given."""
+    from wl_xcon import exchange
+
+    for bounds, per_dose in ((_limits(reward_token=Ceiling(value=0.0, maximum=0.40, unit="mL")),
+                              None),
+                             (_limits(reward_token=Ceiling(value=0.02, maximum=0.40, unit="mL")),
+                              0.05)):
+        table = _built(bounds, "reward_token", True, range(1, 4), ml_per_dose=per_dose)
+        rig = _rig(bounds, table)
+        bank = _bank(1)
+        with pytest.raises(Exceeded, match="pays nothing"):
+            exchange.exchange(bank, rig, table, None)
+        assert bank.balance == 1 and bank.rows[-1].kind == "hand_give"
+        assert rig.welfare.commanded == 0.0 and rig.welfare.pump.delivered == []
+
+
 # --- a crash (T6; Review Focus 3 and 4) -------------------------------------------------------------
 
 
