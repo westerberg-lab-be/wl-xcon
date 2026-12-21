@@ -17,7 +17,12 @@ design time plus the delay plus `MARGIN_S` (`bound_s`). Past it nothing more is 
 caller is told item 11's sentence (`NotPoured`), which pauses its session (`hold`) or its kiosk.
 
 **No figure here is a measurement** (CLAUDE.md: "No timing claim without a measurement"). The
-chair rig's pace of a dose is wl-juicer's design figure. The margin is an
+chair rig's pace of a dose is wl-juicer's design figure. **Two dose-time figures are in use, neither
+measured** (the final review's M-3; XC-806 measures both): the chair rig's, `0.052 + 0.300 N` s here
+(`DOSE_BASE_S`, `DOSE_REVOLUTION_S`, from wl-juicer's fiber-interface draft), which the simulated
+chair pump's pace and `MARGIN_S` use; and the kiosk's, `0.05 + 0.2 N` s in `bridge.Pump.calibrated`
+(from wl-juicer's kiosk note §4), which the kiosk's pump reports as its pace and its wait
+(`still_owed_bound_s`) uses. The margin is an
 engineering default, unmeasured, proposed by the build and **awaiting the PI's approval** (the
 plan's Task 19, item 11). The wait's real length is a measurement still to make (XC-806).
 """
@@ -72,20 +77,25 @@ def unfinished(bound: float) -> str:
             f"is commanded until it has")
 
 
-def bound_s(doses: int | None, dose_s: float, delay_s: float) -> float:
+def bound_s(doses: int | None, dose_s: float, delay_s: float, rewards: int = 1) -> float:
     """**How long the wait may last** (item 11): `doses` at `dose_s` each, their design time, plus
     `delay_s`, plus `MARGIN_S`. **With no dose count** (`None`: a chair rig in mL on the Python loop,
     the plan's Call 3) the design time is 0, so the bound is the delay plus the margin (the
-    controller's ruling F14). A count that is not a whole number from 0, or a time that is not real
-    and 0 or more, is refused (`ValueError`)."""
+    controller's ruling F14) **for each of the `rewards` owed** (the final review's M-2): the margin
+    covers one reward of the most doses at the slowest preset, so several owed at once would
+    otherwise be taken for a stalled pump. A count that is not a whole number from 0, or from 1 for
+    `rewards`, or a time that is not real and 0 or more, is refused (`ValueError`)."""
     if doses is not None and (isinstance(doses, bool) or not isinstance(doses, int) or doses < 0):
         raise ValueError(f"a pour's doses are a whole number from 0, or none, not {doses!r}")
+    if isinstance(rewards, bool) or not isinstance(rewards, int) or rewards < 1:
+        raise ValueError(f"the rewards owed are a whole number from 1, not {rewards!r}")
     for what, value in (("a dose's time", dose_s), ("a pour's delay", delay_s)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not (
                 math.isfinite(value) and value >= 0.0):
             raise ValueError(f"{what} is real seconds, 0 or more, not {value!r}")
-    design = 0.0 if doses is None else doses * float(dose_s)
-    return design + float(delay_s) + MARGIN_S
+    if doses is None:
+        return float(delay_s) + MARGIN_S * rewards
+    return doses * float(dose_s) + float(delay_s) + MARGIN_S
 
 
 def pace(pump: object) -> float:
@@ -98,14 +108,17 @@ def pace(pump: object) -> float:
 def owed_bound_s(entries: Iterable, pump: object) -> float:
     """**The bound for the rewards `entries` commanded** (`sizes.Entry`, each paid since the last
     trial started, a hand reward among them): their doses at the pump's pace, and their delays one
-    after another, plus `MARGIN_S`; with any entry in mL, no dose count (ruling F14)."""
+    after another, plus `MARGIN_S`; with any entry in mL, no dose count (ruling F14), and the margin
+    once for each reward owed (the final review's M-2)."""
     doses: int | None = 0
     delay = 0.0
+    count = 0
     for entry in entries:
         if doses is not None:
             doses = None if entry.doses is None else doses + entry.doses
         delay += entry.delay_s
-    return bound_s(doses, pace(pump), delay)
+        count += 1
+    return bound_s(doses, pace(pump), delay, max(count, 1))
 
 
 def still_owed_bound_s(pump: object) -> float:

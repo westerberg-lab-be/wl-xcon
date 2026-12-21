@@ -106,6 +106,27 @@ def test_the_bound_is_the_doses_design_time_plus_the_delay_plus_the_margin():
             pour.bound_s(doses, dose_s, delay_s)
 
 
+def test_with_no_dose_count_the_margin_counts_once_for_each_reward_owed():
+    """The final review's M-2: on a chair rig in mL there is no dose count, and one margin covers one
+    reward of the most doses at the slowest preset; three rewards owed at once wait three margins
+    and their delays, never taken for a stalled pump after one. With a dose count the margin is
+    once. A count of rewards that is not a whole number from 1 is refused."""
+    from types import SimpleNamespace
+
+    from wl_xcon import pour
+
+    in_ml = [SimpleNamespace(doses=None, delay_s=0.5) for _ in range(3)]
+    assert pour.owed_bound_s(in_ml, None) == pytest.approx(1.5 + 3 * pour.MARGIN_S)
+    assert pour.owed_bound_s(in_ml[:1], None) == pytest.approx(0.5 + pour.MARGIN_S)
+    assert pour.owed_bound_s([], None) == pytest.approx(pour.MARGIN_S)
+    dosed = [SimpleNamespace(doses=4, delay_s=0.0) for _ in range(3)]
+    pump = SimpleNamespace(pace_s_per_dose=0.352)
+    assert pour.owed_bound_s(dosed, pump) == pytest.approx(12 * 0.352 + pour.MARGIN_S)
+    for rewards in (0, 1.5, True):
+        with pytest.raises(ValueError):
+            pour.bound_s(None, 0.352, 0.0, rewards)
+
+
 def test_the_margin_and_the_chair_rigs_pace_are_wl_juicers_design_figures():
     """The chair rig's pace is wl-juicer's draft's `0.052 + 0.300 N` s a dose (352 ms at one
     revolution); the margin is a whole queue at its slowest preset, four revolutions, so a pump

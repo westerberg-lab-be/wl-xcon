@@ -2763,6 +2763,12 @@ class Session:
         # Its last run as its record left it (the pop-out search build's Task 6), which the next
         # run goes on from where that run stopped with its process (`_going_on`).
         self._last_run = getattr(restoration, "last_run", None)
+        # **The sizes its last run used, for the hand reward between runs** (`sizes_used`; the final
+        # review's M-6, closing XC-803): its task loaded again from the path its start row names,
+        # taken only where its content is the one that row recorded; otherwise none, as before,
+        # and the button's own size is still given.
+        self._sizes_last = self._sizes_of(self._last_run)
+        self._sizes_runs = dict(self._sizes_last)
         # **Tokens its last run held for a pay-out, held again** (XC-823; the plan's Task 18): what
         # its end row held, less any pay-out since, with the exchange entries the row recorded, so a
         # person can still pay them out, or they are lost, recorded, as the next run starts or the
@@ -7975,6 +7981,25 @@ class Session:
                   else self._rewarded_by.get(content_hash(task), {}))
         return {**{name: value for name, value in held.items() if is_reward_setting(name)},
                 **person}
+
+    @staticmethod
+    def _sizes_of(last) -> dict:
+        """**The sizes a run used, from its record** (the final review's M-6): each size `last`'s
+        task declares, to its declaration, as the run's start kept them (`sizes.Table.sizes`, every
+        declared size under its own name); none where there is no last run, its task file cannot
+        be loaded, or its content is not the one its start row names."""
+        start = getattr(last, "start", None) or {}
+        path = start.get("task")
+        if not path:
+            return {}
+        try:
+            task = _load_task(Path(path))
+        except (Exception, SystemExit):  # noqa: BLE001 -- a task file is code; none is said
+            return {}
+        if (start.get("versions") or {}).get("task") != content_hash(task):
+            return {}
+        declared = rewards_of(task)
+        return {size.name: declared for size in declared.sizes}
 
     @property
     def sizes_used(self) -> "MappingProxyType":

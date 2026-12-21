@@ -1104,7 +1104,12 @@ class Pump:
 
     `calibrated` gives it the volume of one dose from the session's calibration snapshot; without it
     every dose is refused. `most` is the most doses one reward may be: a lane whose bounds allow more
-    is refused as it opens."""
+    is refused as it opens.
+
+    **Its dose time is the kiosk's figure, `0.05 + 0.2 N` s** (`calibrated`, from wl-juicer's kiosk
+    note §4), which its `pace_s_per_dose` reports and the kiosk's pour wait uses; the chair rig's is
+    `pour.DOSE_BASE_S + pour.DOSE_REVOLUTION_S * N`. Neither is measured (the final review's M-3;
+    XC-806)."""
 
     most = QUEUE
 

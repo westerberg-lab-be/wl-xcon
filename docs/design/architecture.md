@@ -1170,8 +1170,11 @@ given at the boundary delays the next trial too; it asks the pump (`pouring_s`: 
 its port's own account of when its queue empties, `welfare.Simulated` from a pace it is given, and
 `welfare.Absent` refuses to say) and waits, idling no longer than the pump says it still owes, up to
 a bound: the rewards' design time (their doses at the pump's pace, none on a rig with no dose
-count), plus their delays, plus a margin, which is an engineering default, unmeasured, and awaits
-the PI at the plan's Task 19 (backlog XC-806 measures the real wait). Past the bound the rig pauses
+count), plus their delays, plus a margin -- with no dose count, once for each reward owed (the
+final review's M-2, 2026-12-21) -- which is an engineering default, unmeasured, and awaits the PI at
+the plan's Task 19 (backlog XC-806 measures the real wait, and both dose-time figures: the chair
+rig's `pour.DOSE_BASE_S + pour.DOSE_REVOLUTION_S * N`, the kiosk's `0.05 + 0.2 N` in
+`bridge.Pump.calibrated`). Past the bound the rig pauses
 the session as `actor.System("pump")` (`taskd.SYSTEM_PUMP`, the record's
 `{"kind": "system", "name": "pump"}`), the sentence "the pump has not finished the last reward after
 N s; nothing more is commanded until it has" on the changes feed and accepted as the `pour unfinished`

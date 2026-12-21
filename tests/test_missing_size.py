@@ -545,3 +545,28 @@ def test_a_kiosk_lane_with_an_added_size_in_doses_past_10_ml_unaccepted_does_not
 
     added.write_text(json.dumps({**row, "warned_high": True}) + "\n")
     assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None
+
+
+def test_a_resumed_session_offers_the_last_runs_sizes_by_hand(tmp_path):
+    """The final review's M-6 (closes XC-803): after a restart, between runs, the hand reward
+    offers the sizes the last run used -- its task loaded again from its start row's path, its
+    content the one recorded -- so a press naming `jackpot` is given, as it was before the
+    restart; a task file changed since gives none, as before, and the button's size still is."""
+    folders, service = _service(tmp_path)
+    _step(service, _ask())
+    _step(service, _start())
+    _run_to_its_end(service)
+    assert set(service.session.sizes_used) == {"reward_correct", "jackpot"}
+
+    second = _made(folders)
+    _step(second, ResumeSession(by=BY, session_id=SESSION))
+    assert set(second.session.sizes_used) == {"reward_correct", "jackpot"}
+    assert [name for name, _, _ in second.session.hand_sizes()] == ["jackpot"]
+
+    _, tasks, _ = folders
+    (tasks / TASK).write_text((tasks / TASK).read_text() + (
+        "\nTASK = _dataclasses.replace(TASK, rewards=Rewards('animal', (Size('reward_correct'),), "
+        "'reward_correct'))\n"))
+    third = _made(folders)
+    _step(third, ResumeSession(by=BY, session_id=SESSION))
+    assert dict(third.session.sizes_used) == {}
