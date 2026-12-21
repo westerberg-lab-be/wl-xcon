@@ -1349,8 +1349,10 @@ and `TOKEN_LOST` are strobed on the frame the bank takes a `Token`'s change (`ru
 marker and before `TRIAL_END`; `TOKEN_EXCHANGED` with each `exchange` and `payout` row, and `HAND_TOKEN`
 with each hand-token row, each row carrying its code (`event_code`). The codes are looked up by name,
 and **a task declaring tokens is refused at load while the allocation lacks any of the four**
-(`check`'s `unallocated-token-code`, naming wl-xtasks; ADR-0007): no allocation gives them yet, so no
-token task runs on a rig until wl-xtasks numbers them. The run's start row records the declaration
+(`check`'s `unallocated-token-code`, naming wl-xtasks; ADR-0007). wl-xtasks numbered them on
+2026-12-21 (XC-873): `TOKEN_GAINED` 4146, `TOKEN_LOST` 4147, `TOKEN_EXCHANGED` 4148, `HAND_TOKEN` 4149, written
+by name in `tasks/allocation.py` until it publishes its own allocation, and held there by
+`tests/test_allocation_codes.py`. The run's start row records the declaration
 (`tokens`, every field). The console's bar adds the trials since the last exchange and, while the debt
 warning stands, the trials in debt (`link.TokenState`'s `since_exchange` and `debt_trials`). **Tokens held
 when the process stops between runs are held again** (XC-823): the run's end row records, beside

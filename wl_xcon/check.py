@@ -23,7 +23,7 @@ from statistics import NormalDist
 from typing import NamedTuple
 
 from wl_xcon.actor import TEXT_LIMIT
-from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, TOKEN_EVENTS, UNNUMBERED, Allocation
+from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, TOKEN_EVENTS, Allocation
 from wl_xcon.components import Registry
 from wl_xcon.declarations import (
     BOUNDED, bounded_names, canonical, is_reward_setting, resolved,
@@ -1971,9 +1971,10 @@ def _token_code_faults(task: Task, allocation: Allocation) -> list[Finding]:
     """**A task declaring tokens, refused while the allocation lacks any of the four token codes**
     (`codes.TOKEN_EVENTS`; the token economy design's §10): the framework strobes them for its
     gains, losses, exchanges and hand tokens, and a token change the recording cannot time would be
-    data no analysis can align. Their numbers are asked of wl-xtasks (`codes.UNNUMBERED`), which no
-    allocation here gives yet, so every token task is refused at load until it does -- named, never
-    numbered here. A task with no tokens needs none of them."""
+    data no analysis can align. wl-xtasks numbers them (XC-873: 4146 to 4149, in `tasks/allocation.py`
+    until it publishes its own), so a token task loads against that allocation; one that lacks any of
+    them refuses it, naming wl-xtasks -- never numbered here. A task with no tokens needs none of
+    them."""
     if task.tokens is None:
         return []
     given = set(allocation.task_events.values())
@@ -1983,8 +1984,9 @@ def _token_code_faults(task: Task, allocation: Allocation) -> list[Finding]:
     return [Finding(UNALLOCATED_TOKEN_CODE, (
         f"the task declares tokens, and the allocation gives no code for {', '.join(missing)}; "
         f"the framework strobes them for its token changes, and wl-xcon numbers no code "
-        f"(ADR-0007): their numbers are asked of wl-xtasks, "
-        f"{UNNUMBERED[missing[0]]}"))]
+        f"(ADR-0007): wl-xtasks numbers them, in its allocation (wl-xcon's tasks/allocation.py "
+        f"until it publishes its own, which gives the four token codes 4146 to 4149); run the "
+        f"task against an allocation that gives them"))]
 
 
 #: Every outcome's value, as a gain or a loss names one.

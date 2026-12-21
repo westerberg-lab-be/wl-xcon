@@ -91,9 +91,7 @@ def main(root: Path, stage: str, wall: str) -> None:
     import _sessions
 
     _sessions.WALL = float(wall)
-    from test_start_block import JAKE, UNKNOWN, _open, _start, _step, _trial
-
-    from _token_codes import service as _service
+    from test_start_block import JAKE, UNKNOWN, _open, _service, _start, _step, _trial
 
     from wl_xcon.link import Stop
 

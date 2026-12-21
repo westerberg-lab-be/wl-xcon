@@ -32,9 +32,9 @@ manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `ex
 twice; a hand reward is given any time but while the pump still pours, after a "stop after X mL" too; the pour wait's
 margin, `pour.MARGIN_S`, is 18.78 s, unmeasured (XC-806); tokens move fluid only through an exchange, charged as a
 reward; a kiosk lane whose largest reward and exchange pass the pump's queue is warned as it opens (XC-871, closed).
-**Before the merge**: the paired wl-xtasks branch `reward-structure` must number the four token codes (XC-873; the
-tests use stand-ins 4210-4213) and merge with this one; then one push, the hand sweep, clean CI and the PI's yes by
-name. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). This branch's `link.SCHEMA` is 31 (the
+The four token codes are numbered (XC-873, closed): wl-xtasks' paired branch `reward-structure-design` records
+4146-4149, written in `tasks/allocation.py`. **Before the merge**: that branch merges with this one; then one push,
+the hand sweep, clean CI and the PI's yes by name. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). This branch's `link.SCHEMA` is 31 (the
 session manifest took 30 on `main`). Open: XC-802 (wl-xpreproc reads the rewards), XC-804, XC-805, XC-807, XC-822,
 XC-824, XC-870.
 
@@ -75,8 +75,8 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
   hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch** (`reward-structure-design`): the paired wl-xtasks branch numbers the four token codes (XC-873),
-   then push once, the mutation sweep on the final commit, and the merge on the PI's yes once CI is clean;
+1. **This branch** (`reward-structure-design`): merged with its paired wl-xtasks branch (the four token codes),
+   push once, the mutation sweep on the final commit, and the merge on the PI's yes once CI is clean;
    wl-xpreproc is told its reward-structure section of the pending amendments then.
 2. **Stage E** (XC-872) once `rust-engine-build` is on `main`; the other merges on `main`, each on the PI's yes by
    name after clean CI (`paradigms` among them).

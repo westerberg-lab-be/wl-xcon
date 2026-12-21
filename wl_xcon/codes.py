@@ -32,8 +32,9 @@ TASK_SPECIFIC = range(4096, 32768)
 #: a kiosk's touch that a guard decided on (`RESPONSE_TOUCH`, `touch.response_touch`), and a token
 #: task's four (`TOKEN_EVENTS`, below).
 #: **Names, not numbers**: the allocation numbers them (`tasks/allocation.py` today, 4128 to
-#: 4137, provisionally; wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` and the four token
-#: events have no number anywhere yet** (`UNNUMBERED`, below). wl-preproc's frozen codec
+#: 4137 provisionally, and the four token events 4146 to 4149, numbered by wl-xtasks (XC-873);
+#: wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number anywhere yet**
+#: (`UNNUMBERED`, below). wl-preproc's frozen codec
 #: (`wl_preproc/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
 #: It declares three values beside them: `Escape.RUN_START` (0x8006) and `Marker.RUN_END` (4),
 #: which the framework strobes beside the allocation's `RUN_START` and `RUN_END`
@@ -54,9 +55,11 @@ FRAMEWORK_EVENTS = (
 #: **The four token events the framework strobes for a task declaring tokens** (the token economy
 #: design's §10; the reward structure plan's Task 18), among `FRAMEWORK_EVENTS`: a gain and a loss on
 #: the frame the bank takes it (`run._emit`; an outcome's at the trial's end, `taskd`), an exchange as
-#: its row is written, and a person's hand tokens at the boundary they apply. **No number anywhere
-#: yet** (`UNNUMBERED`): a task declaring tokens is refused at load while the allocation lacks any of
-#: them, naming wl-xtasks (`check`'s `unallocated-token-code`); a task with none never needs them.
+#: its row is written, and a person's hand tokens at the boundary they apply. **Numbered by wl-xtasks**
+#: (XC-873, 2026-12-21): 4146 to 4149, written by name in `tasks/allocation.py` until it publishes its
+#: own (`tests/test_allocation_codes.py` holds them). A task declaring tokens is still refused at load
+#: while the allocation it runs against lacks any of them, naming wl-xtasks (`check`'s
+#: `unallocated-token-code`); a task with none never needs them.
 TOKEN_EVENTS = ("TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN")
 
 #: **Framework events named here whose number is asked for and not given**, each with where the
@@ -70,8 +73,6 @@ TOKEN_EVENTS = ("TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN")
 UNNUMBERED = {
     "RESPONSE_TOUCH": "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — a code for "
                       "RESPONSE_TOUCH' (2026-12-06; backlog XC-654)",
-    **dict.fromkeys(TOKEN_EVENTS, "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — four "
-                                  "token codes' (2026-12-20; backlog XC-289)"),
 }
 
 

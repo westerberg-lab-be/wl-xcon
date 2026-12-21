@@ -13,8 +13,8 @@
 - **The four codes** -- `TOKEN_GAINED` and `TOKEN_LOST` on the frame the bank takes a change,
   `TOKEN_EXCHANGED` with an exchange's row and `HAND_TOKEN` with a hand token's at the boundary --
   looked up by name; a task declaring tokens is refused at load while any is unallocated, naming
-  wl-xtasks (ADR-0007). These tests run against `tasks/allocation.py` with stand-ins for the four
-  (`_token_codes`).
+  wl-xtasks (ADR-0007). These tests run against `tasks/allocation.py`, which gives the four the
+  numbers wl-xtasks allocated (XC-873).
 - **Tokens held when the process stops between runs are held again** (XC-823): a resume restores
   them from the end row, to be paid out or lost, recorded -- never dropped unrecorded.
 """
@@ -29,11 +29,10 @@ import sys
 
 import pytest
 
-import _token_codes
-from _token_codes import CODE
 from test_hand_tokens import _give
+from tasks.allocation import ALLOCATION
 from test_page_browser import rig  # noqa: F401 -- `rig`, a fixture
-from test_start_block import JAKE, UNKNOWN, _jsonl, _open, _start, _step, _trial, _xcon
+from test_start_block import JAKE, UNKNOWN, _jsonl, _open, _service, _start, _step, _trial, _xcon
 from test_token_bank import _token_task as _bank_task
 from test_token_exchange import _stage
 from test_token_exchange import _token_task as _exchange_task
@@ -41,8 +40,8 @@ from wl_xcon import link
 from wl_xcon.link import ResumeSession, Stop
 
 SESSION = "2027-01-14_01"
-GAINED, LOST = CODE["TOKEN_GAINED"], CODE["TOKEN_LOST"]
-EXCHANGED, HAND = CODE["TOKEN_EXCHANGED"], CODE["HAND_TOKEN"]
+GAINED, LOST = ALLOCATION.code_for("TOKEN_GAINED"), ALLOCATION.code_for("TOKEN_LOST")
+EXCHANGED, HAND = ALLOCATION.code_for("TOKEN_EXCHANGED"), ALLOCATION.code_for("HAND_TOKEN")
 TOKEN_CODES = (GAINED, LOST, EXCHANGED, HAND)
 
 
@@ -90,7 +89,7 @@ def _played(service, script: list[str], commands: dict | None = None):
 
 
 def _opened(folders):
-    service = _token_codes.service(folders)
+    service = _service(folders)
     _step(service, _open())
     return service
 
@@ -354,34 +353,45 @@ def test_each_code_is_strobed_on_its_frame(tmp_path):
 
 def test_a_task_whose_token_codes_are_unallocated_is_refused(tmp_path):
     """**Refused at load, naming wl-xtasks** (ADR-0007: wl-xcon allocates nothing): a task declaring
-    tokens against `tasks/allocation.py`, which numbers none of the four yet, is refused, each
-    missing name said and where it is asked; with the four it loads; and the reference tasks, which
-    declare no tokens, load as before. Through the session too: its start is refused, and no trial
-    runs."""
-    from _token_codes import BASE
-
+    tokens against an allocation that numbers none of the four -- `tasks/allocation.py` without them,
+    as it was before wl-xtasks numbered them (XC-873) -- is refused, each missing name said and who
+    numbers them; against `tasks/allocation.py` it loads; and the reference tasks, which declare no
+    tokens, load against either. Through the session too: its start is refused, and no trial runs."""
     from wl_xcon.check import UNALLOCATED_TOKEN_CODE, check_task
     from wl_xcon.cli import _load_allocation, _load_task
+    from wl_xcon.codes import TOKEN_EVENTS
     from test_reference_tasks import TASK_FILES, TASKS
 
     folders = _bank_task(tmp_path, 4)
     task = _load_task(folders[1] / "search.py")
-    real = _load_allocation(BASE)
-    (refused,) = [found for found in check_task(task, real) if found.code == UNALLOCATED_TOKEN_CODE]
+    path = tmp_path / "tokenless_allocation.py"
+    path.write_text(
+        "import dataclasses\n"
+        "from pathlib import Path\n"
+        "from wl_xcon.cli import _load_allocation\n"
+        f"_BASE = _load_allocation(Path({str(TASKS / 'allocation.py')!r}))\n"
+        "ALLOCATION = dataclasses.replace(_BASE, task_events={\n"
+        f"    code: name for code, name in _BASE.task_events.items() if name not in {TOKEN_EVENTS!r}}})\n",
+        encoding="utf-8")
+    lacking = _load_allocation(path)
+    assert set(TOKEN_EVENTS).isdisjoint(lacking.task_events.values())
+    assert set(TOKEN_EVENTS) <= set(ALLOCATION.task_events.values())
+    (refused,) = [found for found in check_task(task, lacking)
+                  if found.code == UNALLOCATED_TOKEN_CODE]
     assert refused.blocking
     for name in ("TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN", "wl-xtasks",
                  "four token codes"):
         assert name in refused.detail, (name, refused.detail)
-    assert not [found for found in check_task(task, _token_codes.given(real))
+    assert not [found for found in check_task(task, ALLOCATION)
                 if found.code == UNALLOCATED_TOKEN_CODE]
     for name in TASK_FILES:
         reference = _load_task(TASKS / f"{name}.py")
-        assert not [found for found in check_task(reference, real)
-                    if found.code == UNALLOCATED_TOKEN_CODE], name
-
-    from test_start_block import _service
+        for allocation in (lacking, ALLOCATION):
+            assert not [found for found in check_task(reference, allocation)
+                        if found.code == UNALLOCATED_TOKEN_CODE], name
 
     service = _service(folders)
+    service.allocation, service.allocation_path = lacking, str(path)
     _step(service, _open())
     session = service.session
     session.world = lambda trial, values, index: _trial("right", values)
@@ -480,7 +490,7 @@ def _killed_between_runs(tmp_path):
                            capture_output=True, text=True, timeout=180,
                            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
     assert ended.returncode == -9, (ended.returncode, ended.stderr[-3000:])
-    second = _token_codes.service(folders)
+    second = _service(folders)
     _step(second)
     resumed = _step(second, ResumeSession(by=JAKE, session_id=SESSION))
     assert resumed.phase == "between_runs", (resumed.refusals, resumed.stranded)

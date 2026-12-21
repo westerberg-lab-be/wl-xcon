@@ -2286,9 +2286,10 @@ and `tokens` row carries **`event_code`**, the code strobed with it.
 
 **Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
 on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,
-whatever the sizes. The four token codes (`TOKEN_GAINED`, `TOKEN_LOST`, `TOKEN_EXCHANGED`, `HAND_TOKEN`) are
-wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated. Since the build's Task 18 they are
-strobed: a gain or loss on the frame the bank takes it (an outcome's after the outcome marker and before
+whatever the sizes. The four token codes are wl-xtasks' to allocate, in 4096-32767, and it allocated them on
+2026-12-21 (wl-xcon's XC-873; held in wl-xcon's `tasks/allocation.py` until wl-xtasks publishes its own):
+**`TOKEN_GAINED` 4146, `TOKEN_LOST` 4147, `TOKEN_EXCHANGED` 4148, `HAND_TOKEN` 4149**. Since the build's Task 18 they
+are strobed: a gain or loss on the frame the bank takes it (an outcome's after the outcome marker and before
 `TRIAL_END`), an exchange and a hand token with their rows. One code for each `gain` or `loss` change on the line, so
 the n-th strobe of each times the n-th such change.
 
@@ -2303,7 +2304,7 @@ the n-th strobe of each times the n-th such change.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
    (`departs_from_task`), the `controls.jsonl` hand-reward fields `size_kind`, `uncapped_ml` and `capped`, and the
    hand-token and exchange rows.
-4. **Name the four token codes** once wl-xtasks allocates them.
+4. **Name the four token codes**, 4146 to 4149 above, in whatever table names the 4096-32767 codes you read.
 
 `fluid_ml` is unchanged in meaning; nothing you read today moves.
 
