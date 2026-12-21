@@ -3221,7 +3221,8 @@ class Service:
                 declared = rewards_of(loaded)
                 if not _sizes.lacking(declared, session.welfare.bounds):
                     table = _sizes.build(
-                        declared, session.reward_settings(_preflight.starting(loaded, values)),
+                        declared, session.reward_settings(_preflight.starting(loaded, values),
+                                                          task=loaded),
                         session.welfare.bounds, _rules.Pick(declared.default, _rules.DEFAULT),
                         ml_per_dose=session.ml_per_dose())
             except Exception:  # noqa: BLE001 -- see above

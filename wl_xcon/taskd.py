@@ -2088,13 +2088,17 @@ class Session:
     #: (`sizes.check_setting`), as the load refuses them (`check.check_task`). Stage E's engine
     #: session sets it; a test sets it to reach the 10-second warning.
     engine: bool = field(init=False, default=False)
-    #: **The reward settings a person set this session** (`declarations.is_reward_setting`; the
-    #: reward structure's item 7), by name, each at the value last applied (`_apply_staged`): over
-    #: the declaration's own, what each trial's size table and its rule's pick read
-    #: (`reward_settings`). **The session's, across its runs**, as a bounded value is (REW-11, its
-    #: b3a rule), never a run's starting value (`trials` refuses one there) and never reset as a
-    #: run starts; restored by a resume (`resume`).
+    #: **The reward settings a person set for the run's task** (`declarations.is_reward_setting`;
+    #: the reward structure's item 7), by name, each at the value last applied (`_apply_staged`):
+    #: over the declaration's own, what each trial's size table and its rule's pick read
+    #: (`reward_settings`). **Its task's, across the session's runs of it** (the PI's ruling R-D,
+    #: 2026-12-21, revising REW-11's "the session's"): `_rewarded_by`'s entry for the task's content
+    #: hash, so a later run of the same task starts from them and a different task from its own;
+    #: never a run's starting value (`trials` refuses one there); restored by a resume (`resume`).
     _rewarded: dict = field(init=False, default_factory=dict, repr=False)
+    #: **Each task's reward settings, by its content hash** (`content_hash`, as `versions.task` names
+    #: it on a run's start row; the PI's ruling R-D): `_rewarded` is the run's task's entry.
+    _rewarded_by: dict = field(init=False, default_factory=dict, repr=False)
     #: **The first trial a person's change to a task's own amount applied to** (`reward:<size>:ml`;
     #: the design's §9), by its number as its line numbers it, or `None` while none has: from it
     #: on the session no longer runs the task's exact amounts. **Never cleared in the session**,
@@ -2719,7 +2723,12 @@ class Session:
         # **The reward settings a person set, and the mark of a task amount changed** (the reward
         # structure's item 13: restored here, off the list), as the change log left them
         # (`resume.read`); each is checked again as the next trial's size table is built.
-        self._rewarded = dict(getattr(restoration, "rewarded", {}))
+        self._rewarded_by = {key: dict(held)
+                             for key, held in getattr(restoration, "rewarded_by", {}).items()}
+        last_start = getattr(getattr(restoration, "last_run", None), "start", None) or {}
+        last_task = (last_start.get("versions") or {}).get("task")
+        self._rewarded = self._rewarded_by.setdefault(
+            last_task, dict(getattr(restoration, "rewarded", {})))
         self.task_amounts_changed_from = getattr(restoration, "task_amounts_changed_from", None)
         self._levels = restoration.levels
         # What it had accepted (engine spec §19.3), so nothing accepted is asked again. Named
@@ -7898,13 +7907,17 @@ class Session:
         whole doses; `None` on a chair rig, whose tables are in mL until the Rust engine."""
         return None if self.dose_volume is None else self.dose_volume()
 
-    def reward_settings(self, values: dict | None = None) -> dict:
+    def reward_settings(self, values: dict | None = None, task: "Task | None" = None) -> dict:
         """**The reward settings in force** (`declarations.is_reward_setting`, the plan's Call 1),
         by name, from `values` or the session's: what a trial's size table and its rule's pick
-        read, over the declaration's numbers."""
+        read, over the declaration's numbers; a person's over them, **those set for `task`**, or
+        for the run's task where none is given (the PI's ruling R-D, 2026-12-21: a setting carries
+        to later runs of the same task only)."""
         held = self.spec.values if values is None else values
+        person = (self._rewarded if task is None
+                  else self._rewarded_by.get(content_hash(task), {}))
         return {**{name: value for name, value in held.items() if is_reward_setting(name)},
-                **self._rewarded}
+                **person}
 
     @property
     def sizes_used(self) -> "MappingProxyType":
@@ -10161,7 +10174,9 @@ class Session:
         # (`preflight.task`), the backstop for a caller that took none. Every declared size is
         # built whatever the pick, so the default's stands for it.
         declared = rewards_of(task)
-        opening = self.reward_settings({**starts, **given})
+        # **The settings a person set for this task, in earlier runs of it** (the PI's ruling R-D,
+        # 2026-12-21): a different task starts from its own.
+        opening = self.reward_settings({**starts, **given}, task=task)
         try:
             opened_with = _sizes.build(declared, opening, self.welfare.bounds,
                                        _rules.Pick(declared.default, _rules.DEFAULT),
@@ -10216,6 +10231,9 @@ class Session:
         # config go on. A change staged before `run()` is not dropped here: it applies
         # at this run's first boundary, as a live write always has.
         self._take(task)
+        # **The run reads and sets its task's reward settings** (the PI's ruling R-D, 2026-12-21),
+        # taken as the run is, so a start refused before here leaves the last run's in force.
+        self._rewarded = self._rewarded_by.setdefault(content_hash(task), {})
         self._run = run
         # **The run's description for the setting drawings is made at its first frame** (the
         # setting drawings plan's Task 6; `_publish`, `_describe`), between trials, never in one.

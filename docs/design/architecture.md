@@ -771,8 +771,10 @@ delay, a rule's N, K, T or list): its type guard takes a number or a word, and
 maximum, with the bounded sentence, and on the Python loop pulses or a delay above 0, naming the
 Rust engine (`Session.engine` false) -- then it is staged as a bounded change is and applied at the
 next boundary by `Session._apply_staged`, which with `Session.resume` stays off this list (item 13).
-A reward setting is the session's, across its runs; it is never drawn, factored, staircased,
-carried by a run's starting values, reverted or handed back (REW-11 extended).
+A reward setting is its task's, across the session's runs of that task (the PI's ruling R-D,
+2026-12-21: kept by the task's content hash, so a different task starts from its own values); it is
+never drawn, factored, staircased, carried by a run's starting values, reverted or handed back
+(REW-11 extended).
 `link._setting` is M8 where bytes become a command — in `_command_from` for the wire's
 `_decode_command`, and in `serve.parse_command` for a `POST /commands` body: a `set`'s
 value directly and, through `_command_from` since P4d-2b b3a-2, each starting value a

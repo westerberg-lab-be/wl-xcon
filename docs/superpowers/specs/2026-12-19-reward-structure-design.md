@@ -228,7 +228,10 @@ default [call]:
   maximum (REW-12's principle, widened).
 - **The rule's settings are reward settings** [call]: changed by a person between trials like a bounded setting,
   recorded in `parameter_changes.jsonl`, and never drawn, factored, staircased, carried by a preset, reverted or handed
-  back (REW-11 extended to them, because each changes how much fluid a session pays).
+  back (REW-11 extended to them, because each changes how much fluid a session pays). *Revised 2026-12-21 (the PI's
+  ruling R-D): a reward setting changed on the console carries to later runs of the same task only, kept by the task's
+  content hash as a run's start row names it (`versions.task`); a different task starts from its own values, and a
+  resume restores each task's.*
 - **"Plus more."** New rules join the table by the same shape: a pick at the boundary, a "why", settings that are
   reward settings. A rule that would pick by a number the task computes in a trial is outside this shape and comes
   back to the PI.

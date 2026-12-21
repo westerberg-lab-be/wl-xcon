@@ -268,10 +268,15 @@ class Restoration:
     #: Task 14 re-review's R2), by file name, earlier restarts' torn lines and any line damaged
     #: some other way alike; empty for a rig's.
     passed: dict = field(default_factory=dict)
-    #: **The reward settings a person set** (the reward structure's item 7; `taskd.Session.
-    #: _rewarded`), by name, each at the `now` of its last `set` row in the change log, in any of
-    #: the session's runs, since a reward setting is the session's (REW-11); empty for none.
+    #: **The reward settings a person set for the last run's task** (the reward structure's item 7;
+    #: `taskd.Session._rewarded`), by name, each at the `now` of its last `set` row in the change log
+    #: in a run of that task (the PI's ruling R-D, 2026-12-21: a reward setting carries to later
+    #: runs of the same task only); empty for none.
     rewarded: dict = field(default_factory=dict)
+    #: **Every task's, by the task's content hash** (`versions.task` on each run's start row; the PI's
+    #: ruling R-D): what `taskd.Session._rewarded_by` restores, so a later run of any task the
+    #: session ran starts from that task's settings.
+    rewarded_by: dict = field(default_factory=dict)
     #: **The first trial a person's change to a task's own amount applied to** (the design's §9;
     #: `taskd.Session.task_amounts_changed_from`): the least `trial_number` of a row carrying
     #: `departs_from_task`, or `None` for none.
@@ -721,10 +726,15 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
             bounded[change["name"]] = float(change["now"])
     # **The reward settings a person set, and the mark of a task amount changed** (the reward
     # structure's item 13: `Session.resume` restores them): the last `set` row of each, by its
-    # `sequence`, in any run, as a reward setting is the session's; a revert never names one.
-    rewarded = {change["name"]: change["now"]
-                for change in sorted(strobed, key=lambda c: c["sequence"])
-                if change.get("kind", "set") == "set" and is_reward_setting(change["name"])}
+    # `sequence`, **for each task, by the content hash its run's start row names** (the PI's ruling
+    # R-D, 2026-12-21: a setting carries to later runs of the same task only); a revert never names
+    # one. The last run's task's are `rewarded`.
+    task_of = {row["run"]: (row.get("versions") or {}).get("task") for row in run_rows}
+    rewarded_by: dict = {}
+    for change in sorted(strobed, key=lambda c: c["sequence"]):
+        if change.get("kind", "set") == "set" and is_reward_setting(change["name"]):
+            rewarded_by.setdefault(task_of.get(change["run"]), {})[change["name"]] = change["now"]
+    rewarded = dict(rewarded_by.get(task_of.get(run_index), {}))
     departed = [int(change["trial_number"]) for change in strobed
                 if change.get("departs_from_task") is True]
     # How the last run ended, for the frames and the summary (the final review's M1): its
@@ -789,6 +799,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         torn=len(torn_files), torn_files=torn_files, passed=passed,
         demo="demo" in config,
         rewarded=rewarded,
+        rewarded_by=rewarded_by,
         task_amounts_changed_from=min(departed, default=None),
     )
 

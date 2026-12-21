@@ -438,6 +438,32 @@ def test_a_resume_restores_the_reward_settings(tmp_path):
     assert json.loads((again.directory / "config.json").read_text())["subject"] == "A"
 
 
+def test_a_reward_setting_carries_to_later_runs_of_its_own_task_only(tmp_path):
+    """The PI's ruling R-D (2026-12-21, revising REW-11): a reward setting a person changes carries
+    to later runs of the same task only, kept by the task's content hash. Task A's amount set to
+    0.18 mL in its first run; task B, its own amount 0.10 mL under the same size's name, pays its
+    own; A's next run pays 0.18 again. A resume reads them back by task: the last run's task's
+    settings, and each task's by its hash."""
+    a = _task(tmp_path, OWN.format(rules=""))
+    b = _task(tmp_path, OWN.format(rules="").replace("ml=0.2", "ml=0.1"), name="other.py")
+    name = "reward:reward_correct:ml"
+    session = _opened(tmp_path / "s", _Drained({2: _set((name, 0.18))}))
+    _run(session, a, 3)
+    _run(session, b, 2)
+    assert session.reward_settings() == {}
+    _run(session, a, 2)
+    assert [round(ml, 9) for ml in _paid(session).values()] == [
+        0.2, 0.2, 0.18, 0.1, 0.1, 0.18, 0.18]
+    assert session.reward_settings() == {name: 0.18}
+    # Each run's start row records its task's own amounts as it starts.
+    starts = [row for row in _rows(session, "runs.jsonl") if row.get("event") == "start"]
+    assert [round(row["rewards"]["sizes"][0]["ml"], 9) for row in starts] == [0.2, 0.1, 0.18]
+
+    restoration = resume.read(session.directory, session.welfare.left_cage_wall_at)
+    assert restoration.rewarded == {name: 0.18}
+    assert list(restoration.rewarded_by.values()) == [{name: 0.18}]
+
+
 # --- the kiosk's room count ----------------------------------------------------------------------
 
 
