@@ -177,6 +177,9 @@ def test_the_controls_fit_uncut_at_1024_1280_1440(rig):
         at = [words.find(said) for said in SAID[place]]
         assert all(found >= 0 for found in at) and at == sorted(at), (place, words)
         assert (page.query_selector(PAY) is not None) == ("pay out held tokens" in SAID[place])
+        # **During a run, only while paused** (the PI's ruling R-B, 2026-12-21): greyed otherwise.
+        if place in ("paying", "paused"):
+            assert page.eval_on_selector(PAY, "b => b.disabled") == (place == "paying"), place
         assert (page.query_selector(GIVE) is not None) == (place != "awaiting return")
         for width in WIDTHS:
             page.set_viewport_size({"width": width, "height": 800})

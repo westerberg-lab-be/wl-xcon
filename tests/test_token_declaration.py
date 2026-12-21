@@ -152,8 +152,18 @@ def _malformed():
          "the tokens' gain is [('correct', 1)], and it is a dict of an outcome's value (such as "
          "'correct') or 'condition:<name>' to a whole number of tokens"),
         ("gain for no outcome", _with(tokens=_tokens(gain={"right": 1})),
-         "the tokens' gain names 'right', which is neither an outcome's value (such as 'correct') "
-         "nor 'condition:<name>'"),
+         "the tokens' gain names 'right', which is neither an outcome's value (such as 'correct'), "
+         "'condition:<name>' nor '<outcome>@condition:<name>'"),
+        # **An outcome named in a condition** (the PI's ruling R-C, 2026-12-21): never the kiosk's
+        # two ends, and a condition some plan has.
+        ("gain for a kiosk end in a condition",
+         _with(plans={"p": PLAN}, tokens=_tokens(gain={"left@condition:near": 1})),
+         "the tokens' gain names 'left@condition:near', and before '@condition:' is an outcome's "
+         "value (such as 'fixation_break'), never animal_changed or left, on which no condition's "
+         "tokens move"),
+        ("loss for an outcome in no condition",
+         _with(tokens=_tokens(loss={"fixation_break@condition:far": 1})),
+         "the tokens' loss names condition 'far', which no plan of the task has"),
         ("gain for no condition", _with(tokens=_tokens(gain={"condition:far": 1})),
          "the tokens' gain names condition 'far', which no plan of the task has"),
         ("gains and loses one outcome", _with(tokens=_tokens(loss={"correct": 1})),
@@ -238,6 +248,7 @@ def _malformed():
 #: Each case's label, so the cases are collected before the names they use exist.
 LABELS = (
     "gain not whole", "gain zero", "loss a bool", "gain not a dict", "gain for no outcome",
+    "gain for a kiosk end in a condition", "loss for an outcome in no condition",
     "gain for no condition", "gains and loses one outcome", "max balance zero",
     "max balance not whole", "debt not a bool", "debt warning zero", "triggers a list",
     "no trigger", "a trigger that is none", "every zero trials", "every 2.0 trials",
@@ -275,7 +286,8 @@ def test_a_well_formed_declaration_loads_with_conditions_debt_and_every_trigger(
     from wl_xcon.task import EndOfBlock, EveryN, Token, TokenExchange
 
     task = _with(Token(2, "saccade"), Token(2, "saccade"), plans={"p": PLAN}, tokens=_tokens(
-        gain={"correct": 2, "condition:near": 1}, loss={"fixation_break": 3}, debt=True,
+        gain={"correct": 2, "condition:near": 1},
+        loss={"fixation_break": 3, "no_response@condition:near": 1}, debt=True,
         triggers=(EveryN(3), EndOfBlock()),
         exchange=TokenExchange("reward_correct", per_token=True)))
     task = dataclasses.replace(task, structures={BASE.default: _edges(

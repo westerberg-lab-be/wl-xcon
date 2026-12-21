@@ -129,7 +129,7 @@ from wl_xcon.simulate import Census, Subject, Tally, agent
 from wl_xcon.run import LONGEST_TRIAL_S, TokenShow, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
-    COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
+    COUNTED, OWED, RIGHT, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
     Task, Trial, actions_of, at_hardest, chosen_places, color_choices, limit_reason, place_targets,
     position_of, set_light,
@@ -6892,7 +6892,7 @@ class Session:
             self._feed(_link.HandTokens.KIND, by, self.wall_now(),
                        f"{_tokens_said(count)} by {by} between runs was not applied: {why}")
 
-    def _pay_out(self, command: _link.PayOut, index: int) -> None:
+    def _pay_out(self, command: _link.PayOut, index: int, held: bool = False) -> None:
         """**A person pays out the tokens held** (the PI, 2026-12-20: a block ended early, by a
         person's stop or a welfare limit, never pays its end-of-block exchange automatically;
         "paying early should be explicitly clicked by the experimenter, not done auto"): the bank's
@@ -6901,14 +6901,18 @@ class Session:
         exchange), its `payout` row written and synced before the reward is commanded
         (`_payout_row`).
 
-        - **During a run, at this boundary**, as a hand token is: the `payout` row names the trial it
-          applies before, so a resume starts from what it kept.
+        - **During a run, only while the session is paused and its pause holds** (`held`, which only
+          `_hold` sets), **and never once a stop is decided** (the PI's ruling R-B, 2026-12-21: the
+          phase rules the hand reward had before R-A): the `payout` row names the trial it applies
+          before, so a resume starts from what it kept. The end of a run still holds the tokens for
+          a pay-out after it, as below.
         - **After a run whose tokens are held** (`tokens.Bank.hold`), between runs or while the
           animal's return is awaited, in a `wlx taskd` session: the row names no trial.
         - **Refused, recorded and said, nothing spent, charged or given** (`_payout_refused`): no
           tokens held or a balance of 0 or below, no exchange entry for the balance, an amount past
-          the size's maximum (the animal's limit), a fluid scheduled stop already reached during a
-          run, a kiosk's lane, or a session whose runs have closed.
+          the size's maximum (the animal's limit); during a run, a session not paused, a pause not yet
+          holding, a stop decided, or a fluid scheduled stop already reached; a kiosk's lane, or a
+          session whose runs have closed.
 
         **A pump fault is not caught**, as for any reward (`_manual_reward`): the row and the charge
         are written first."""
@@ -6921,6 +6925,20 @@ class Session:
             if bank is None or bank.held:
                 self._payout_refused(by, f"run {self.run_index + 1}'s task declares no tokens; "
                                      f"nothing was paid out", index)
+                return
+            if self.stopped_because:
+                self._payout_refused(by, f"the session is stopping ({self.stopped_because}); "
+                                     f"nothing was paid out", index)
+                return
+            if self.paused_at is None:
+                self._payout_refused(by, "the session is not paused, and during a run held tokens "
+                                     "are paid out only while it is; nothing was paid out", index)
+                return
+            if not held:
+                self._payout_refused(by, "the session's pause has not begun holding yet, and during "
+                                     "a run held tokens are paid out only while it holds; nothing "
+                                     "was paid out -- press again once the page shows the session "
+                                     "paused", index)
                 return
             if (self.scheduled_stop is not None and self.scheduled_stop[0] == "fluid"
                     and self.welfare.session_total()
@@ -7678,7 +7696,7 @@ class Session:
         if isinstance(command, _link.PayOut):
             # **A person's pay-out of the tokens held** (the PI, 2026-12-20): one exchange through
             # `exchange.pay_out`, which checks and pays it (`_pay_out`).
-            self._pay_out(command, index)
+            self._pay_out(command, index, held)
             return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp
@@ -11109,8 +11127,17 @@ class Session:
                     # reason the task strobed just before it, the pair read together -- and before
                     # `TRIAL_END`, so the trial's stream holds them (the plan's Task 18).
                     taken_from = len(bank.rows)
+                    # **A condition's tokens by the trial's own counting table** (the PI's ruling
+                    # R-C, 2026-12-21): its gain on a trial counted right, its loss on one counted
+                    # wrong, as the rules' counts read them below (`rewardrules.Tally.wrong`).
+                    judged = scheduler._table(condition.name)
                     bank.outcome(None if result.outcome is None else result.outcome.value,
-                                 condition.name, result.frames)
+                                 condition.name, result.frames,
+                                 right=result.outcome in RIGHT,
+                                 wrong=(result.outcome is not None and result.outcome not in RIGHT
+                                        and (judged is None
+                                             or judged.of(result.outcome, _appeared(trial, result))
+                                             != OWED)))
                     self._strobe_changes(bank, taken_from, token_show)
                 # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
                 # every trial `run_trial` returned from -- one that reached no outcome (a

@@ -268,7 +268,7 @@ def test_a_loss_past_zero_without_debt_stops_at_zero_and_records_the_refused_par
     assert bank.trial_changes() == (
         Row("gain", 1, "action", 12, None), Row("loss", -1, "action", 40, None),
         Row("refused", -2, "action", 40, None))
-    bank.outcome("wrong_target", "c", 90)
+    bank.outcome("wrong_target", "c", 90, right=False, wrong=True)
     assert bank.trial_changes()[-1] == Row("refused", -1, "wrong_target", 90, None)
     assert bank.balance == 0
 
@@ -318,7 +318,7 @@ def test_a_gain_past_the_maximum_balance_is_refused_and_recorded():
 
     bank = _bank()
     bank.begin_trial({"tokens:max_balance": 2, "reward:tokens:gain:correct": 4})
-    bank.outcome("correct", "hard", 60)
+    bank.outcome("correct", "hard", 60, right=True, wrong=False)
     # Four for the outcome, past the setting's two; the condition's two refused whole.
     assert bank.trial_changes() == (
         Row("gain", 2, "correct", 60, None), Row("refused", 2, "correct", 60, None),
@@ -517,3 +517,52 @@ def test_a_kiosk_lanes_token_reaches_its_own_animals_bank(tmp_path, monkeypatch)
         ("gain", 1, "action:touch"), ("gain", 1, "correct")]
     assert a.session.bank is not None and a.session.rig.bank is a.session.bank
     assert cage.pump.delivered == [_cage.ML_PER_DOSE]
+
+
+# --- a condition's tokens (the PI's ruling R-C, 2026-12-21) ----------------------------------------
+
+
+def test_a_conditions_tokens_move_by_the_counting_table_and_never_on_the_kiosks_two_ends():
+    """The PI's ruling R-C (2026-12-21): a condition's gain pays only on a trial its counting table
+    counts right, and its loss only on one it counts wrong; a trial it owes moves neither. A task
+    names another outcome in a condition explicitly (`"<outcome>@condition:<name>"`), and that one
+    moves on that outcome alone. On the kiosk's `animal_changed` and `left` no condition's tokens
+    move, whatever the call says."""
+    from wl_xcon.tokens import Row
+
+    bank = _bank(gain={"condition:hard": 2, "fixation_break@condition:hard": 1},
+                 loss={"condition:easy": 1}, debt=True)
+    bank.begin_trial({})
+    bank.outcome("correct", "hard", 10, right=True, wrong=False)
+    bank.outcome("wrong_target", "hard", 11, right=False, wrong=True)
+    bank.outcome("fixation_break", "hard", 12, right=False, wrong=False)
+    bank.outcome("wrong_target", "easy", 13, right=False, wrong=True)
+    bank.outcome("no_response", "easy", 14, right=False, wrong=False)
+    bank.outcome("animal_changed", "hard", 15, right=True, wrong=False)
+    bank.outcome("left", "easy", 16, right=False, wrong=True)
+    bank.outcome("correct", "easy", 17, right=True, wrong=False)
+    assert bank.trial_changes() == (
+        Row("gain", 2, "condition:hard", 10, None),
+        Row("gain", 1, "fixation_break@condition:hard", 12, None),
+        Row("loss", -1, "condition:easy", 13, None))
+
+
+def test_a_conditions_gain_is_not_paid_on_a_wrong_trial_in_a_session(tmp_path):
+    """Through a session (the PI's ruling R-C): the search task gaining three in its condition `c`,
+    right, wrong, right: each right trial gains its saccade's one and the condition's three (the
+    second to the maximum of six), and the wrong trial loses its distractor's one and its outcome's
+    one and gains nothing for its condition, as the counting table counts it wrong."""
+    folders = _token_task(tmp_path, 3)
+    path = folders[1] / "search.py"
+    text = path.read_text()
+    old = "Tokens(gain={'correct': 1}"
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, "Tokens(gain={'condition:c': 3}"))
+    _run(_opened(folders), ["right", "wrong", "right"])
+    lines = _lines(folders)
+    assert [[(c["kind"], c["count"], c["reason"]) for c in line["tokens"]["changes"]]
+            for line in lines] == [
+        [("gain", 1, "action:saccade"), ("gain", 3, "condition:c")],
+        [("loss", -1, "action:distractor"), ("loss", -1, "wrong_target")],
+        [("gain", 1, "action:saccade"), ("gain", 3, "condition:c")]]
+    assert [line["tokens"]["end"] for line in lines] == [4, 2, 6]

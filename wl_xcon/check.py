@@ -1792,6 +1792,10 @@ _TRIGGERS_SAID = "FullRow(), CashOut(), EveryN(n) and EndOfBlock()"
 
 #: What a gain or a loss names a condition by (the controller's ruling F16).
 _CONDITION_KEY = "condition:"
+#: An explicit outcome-in-condition key's joint, and the outcomes it may not name (`tokens.AT`,
+#: `tokens.NO_CONDITION_TOKENS`; the PI's ruling R-C, 2026-12-21).
+_AT = "@"
+_NO_CONDITION_TOKENS = frozenset({"animal_changed", "left"})
 
 
 def _token_faults(task: Task, engine: bool) -> list[Finding]:
@@ -1854,14 +1858,28 @@ def _token_faults(task: Task, engine: bool) -> list[Finding]:
             continue
         sides[side] = set(rules)
         for key, count in rules.items():
+            named, _, within = (key.partition(_AT + _CONDITION_KEY) if isinstance(key, str)
+                                else (key, "", ""))
             if isinstance(key, str) and key.startswith(_CONDITION_KEY):
                 condition = key[len(_CONDITION_KEY):]
                 if condition not in conditions:
                     refuse(f"the tokens' {side} names condition {condition!r}, which no plan of "
                            f"the task has")
+            elif within:
+                # **An outcome named in a condition** (the PI's ruling R-C, 2026-12-21: "a task may
+                # name other outcomes explicitly"): an outcome's value, never the kiosk's two ends,
+                # on which no condition's tokens move; and a condition some plan has.
+                if named not in _OUTCOME_VALUES or named in _NO_CONDITION_TOKENS:
+                    refuse(f"the tokens' {side} names {key!r}, and before '@condition:' is an "
+                           f"outcome's value (such as 'fixation_break'), never animal_changed or "
+                           f"left, on which no condition's tokens move")
+                if within not in conditions:
+                    refuse(f"the tokens' {side} names condition {within!r}, which no plan of the "
+                           f"task has")
             elif not (isinstance(key, str) and key in _OUTCOME_VALUES):
                 refuse(f"the tokens' {side} names {key!r}, which is neither an outcome's value "
-                       f"(such as 'correct') nor 'condition:<name>'")
+                       f"(such as 'correct'), 'condition:<name>' nor "
+                       f"'<outcome>@condition:<name>'")
             if not _whole_from(count, 1):
                 refuse(f"the tokens' {side} for {key!r} is {count!r}, and it is a whole number, 1 "
                        f"or more")

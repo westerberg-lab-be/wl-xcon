@@ -1287,7 +1287,8 @@ session it waits for the next run, applied as that run's bank starts, and droppe
 run's task declares no tokens or the session ends first; a run of a task declaring none refuses it.
 A hand token moves no fluid; since Task 18 it strobes `HAND_TOKEN` with its row. **The pay-out**
 (`link.PayOut`, `kind` `pay_out`; *pay out held tokens*, offered while the run's balance or the tokens
-a run held are above zero, while the session is open) exchanges the whole balance through the last
+a run held are above zero, while the session is open; during a run given only while the session is
+paused and held, and not once a stop is decided, the PI's ruling R-B of 2026-12-21) exchanges the whole balance through the last
 trial's size table, `exchange.pay_out`, which checks the balance, its entry and the animal's limits
 (`bounds.check_amount`) before anything is spent, then `exchange.exchange`, charged by `Welfare.deliver`
 as every exchange; its `controls.jsonl` row is kind `payout` (by, spent, kept, mL, doses, size), read by

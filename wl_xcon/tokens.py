@@ -62,6 +62,14 @@ KINDS = (GAIN, LOSS, EXCHANGE, HAND_GIVE, HAND_TAKE, LOST_AT_END, REFUSED)
 ACTION = "action"
 #: The key prefix a condition's gain or loss is declared under (`task.Tokens`; ruling F16).
 CONDITION = "condition:"
+#: **What joins an outcome to a condition in an explicit key** (the PI's ruling R-C, 2026-12-21: "a
+#: task may name other outcomes explicitly"): `"<outcome>@condition:<name>"`, that outcome's gain or
+#: loss in that condition alone.
+AT = "@"
+#: **The kiosk's two ends, on which no condition's tokens move** (the PI's ruling R-C): a trial the
+#: framework ended because another animal was confirmed or its animal left (`task.Outcome.
+#: ANIMAL_CHANGED`, `LEFT`), which counts for neither animal.
+NO_CONDITION_TOKENS = frozenset({"animal_changed", "left"})
 
 #: **The task settings** (the plan's Call 1; item T9 and the token design's §7): the most the balance
 #: holds, and after how many trials in a row at or below zero the console warns.
@@ -224,17 +232,30 @@ class Bank:
             raise TypeError(f"a token balance is a whole number, not {balance!r}")
         self.balance = self.start = balance
 
-    def outcome(self, outcome: str | None, condition: str, frame: int) -> None:
-        """**The task's rules, at the trial's end** (§7), on its last `frame`: the gain and the loss
-        its outcome's value names, then those its condition's (`condition:<name>`), each with its
-        key as the reason. A trial that reached no outcome (a hang) gains and loses nothing."""
+    def outcome(self, outcome: str | None, condition: str, frame: int, *, right: bool,
+                wrong: bool) -> None:
+        """**The task's rules, at the trial's end** (§7), on its last `frame`, each change with its
+        key as the reason: the gain and the loss its outcome's value names; then its condition's
+        (`condition:<name>`) **gain only on a trial its counting table counts right** (`right`) **and
+        its loss only on one it counts wrong** (`wrong`; the PI's ruling R-C, 2026-12-21), so a
+        trial the table owes or a break before the stimulus moves none; then those of an explicit
+        `"<outcome>@condition:<name>"`, the task naming that outcome in that condition. **No
+        condition's tokens on the kiosk's `animal_changed` or `left`** (`NO_CONDITION_TOKENS`). A
+        trial that reached no outcome (a hang) gains and loses nothing."""
         if outcome is None:
             return
-        for key in (outcome, CONDITION + condition):
-            if key in self.gain:
-                self.change(self.gain[key], frame, key)
-            if key in self.loss:
-                self.change(-self.loss[key], frame, key)
+        self._apply(outcome, frame, True, True)
+        if outcome in NO_CONDITION_TOKENS:
+            return
+        self._apply(CONDITION + condition, frame, right, wrong)
+        self._apply(outcome + AT + CONDITION + condition, frame, True, True)
+
+    def _apply(self, key: str, frame: int, gains: bool, loses: bool) -> None:
+        """`key`'s gain, where `gains`, and its loss, where `loses`, as the rules declare them."""
+        if gains and key in self.gain:
+            self.change(self.gain[key], frame, key)
+        if loses and key in self.loss:
+            self.change(-self.loss[key], frame, key)
 
     def trial_changes(self) -> tuple[Row, ...]:
         """The trial's changes, in order: every row since its boundary (`begin_trial`)."""

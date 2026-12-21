@@ -1370,6 +1370,10 @@ def _hand_sizes(frame: Telemetry, view: View) -> str:
 
 #: **The commands of the token controls** (`_token_controls`), whose newest refusal they show.
 TOKEN_COMMANDS = ("tokens", "pay_out")
+#: **Why *pay out held tokens* is greyed during a run** (the PI's ruling R-B, 2026-12-21): the rig
+#: pays held tokens out during a run only while the session is paused, and not once it is stopping.
+PAY_OUT_PAUSED = ("during a run, held tokens are paid out only while the session is paused, and "
+                  "not once it is stopping")
 
 
 def _token_controls(frame: Telemetry, view: View) -> str:
@@ -1393,6 +1397,11 @@ def _token_controls(frame: Telemetry, view: View) -> str:
     pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
            f'</button>')
     if tokens.balance is not None:
+        # **During a run, only while paused, and never once a stop is decided** (the PI's ruling
+        # R-B, 2026-12-21): otherwise greyed, its reason in its title.
+        if frame.paused_at is None or frame.stopped_because:
+            pay = (f'<button type="button" class="btn small" data-cmd="pay_out" disabled '
+                   f'title="{_e(PAY_OUT_PAUSED)}">pay out held tokens</button>')
         # **The balance signed, the trials since its last exchange, and the debt warning** (the
         # plan's Task 18 and Call 8: the screen draws none below zero, the console shows the debt):
         # each its own piece, so the row wraps between them and never cuts one.

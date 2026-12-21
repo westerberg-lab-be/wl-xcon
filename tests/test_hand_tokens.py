@@ -356,13 +356,32 @@ def test_a_pay_out_exchanges_the_held_tokens_charged_and_recorded_with_who(tmp_p
     assert math.isclose(restored.commanded, before + 0.30, abs_tol=1e-9)
 
 
-def test_a_pay_out_during_a_run_is_paid_at_the_next_boundary(tmp_path):
-    """Clicked during trial 3, the pay-out is paid at the boundary after it, before trial 4: the
-    `payout` row names trial 4, the bank's balance is then zero, trial 4 starts at zero, and its
-    fluid is on no line but charged once. A resume of a run killed then starts at what it kept."""
+def test_a_pay_out_during_a_run_is_paid_while_paused_and_held(tmp_path, monkeypatch):
+    """Paused as trial 3 is built, the run holds at the boundary before trial 4 (the PI's ruling
+    R-B, 2026-12-21: during a run only while paused and held); clicked while it holds, the pay-out
+    is paid there: the `payout` row names trial 4, the bank's balance is then zero, trial 4 starts
+    at zero, and its fluid is on no line but charged once. A resume of a run killed then starts at
+    what it kept."""
+    from wl_xcon.link import Pause, Resume
+
+    sent, armed = [], []
+
+    def idle(self, timeout):
+        if armed and not sent:
+            sent.append(True)
+            self.queue(_sent({"kind": "pay_out"}))
+            self.queue(Resume(by=JAKE))
+        return 0
+
+    def pause(session):
+        armed.append(True)
+        return [Pause(by=JAKE)]
+
+    monkeypatch.setattr(link.Simulated, "idle", idle)
     folders = _exchange_task(tmp_path)
     service = _opened(folders)
-    _run(service, ["right"] * 5, {2: [_sent({"kind": "pay_out"})]})
+    _run(service, ["right"] * 5, {2: pause})
+    assert sent
     (row,) = _controls(folders, "payout")
     assert (row["trial_number"], row["spent"], row["kept"], row["run"]) == (4, 6, 0, 0)
     lines = _lines(folders)
@@ -375,6 +394,33 @@ def test_a_pay_out_during_a_run_is_paid_at_the_next_boundary(tmp_path):
     run = LastRun(session_id=SESSION, run=0, start={}, end=None, lines=tuple(lines[:3]),
                   changes=(), controls=tuple(_controls(folders, "payout")))
     assert bank_carried(run) == BankCarried(0, 3)
+
+
+@pytest.mark.parametrize("before, said", [
+    ([], "the session is not paused, and during a run held tokens are paid out only while it is; "
+         "nothing was paid out"),
+    (["pause"], "the session's pause has not begun holding yet, and during a run held tokens are "
+                "paid out only while it holds; nothing was paid out -- press again once the page "
+                "shows the session paused"),
+    (["stop"], "the session is stopping (stopped by jake (box, unverified)); nothing was paid out"),
+], ids=["running", "pause-not-yet-held", "after-a-stop"])
+def test_a_pay_out_during_a_run_not_paused_and_held_or_after_a_stop_is_refused(tmp_path, before,
+                                                                               said):
+    """The PI's ruling R-B (2026-12-21): during a run a pay-out is refused, recorded with who and
+    why and nothing spent, charged or given, while the session runs, while its pause has not begun
+    holding (a pause drained with it), and once a stop is decided (a stop ahead of it)."""
+    from wl_xcon.link import Pause, Resume, Stop
+
+    folders = _exchange_task(tmp_path)
+    service = _opened(folders)
+    ahead = {"pause": Pause(by=JAKE), "stop": Stop(by=JAKE)}
+    # A pause drained with it is resumed in the same pass, so the run goes on to its end.
+    after = [Resume(by=JAKE)] if before == ["pause"] else []
+    _run(service, ["right"] * 5, {2: [*(ahead[name] for name in before),
+                                      _sent({"kind": "pay_out"}), *after]})
+    assert _controls(folders, "payout") == []
+    (row,) = _controls(folders, "payout_refused")
+    assert (row["reason"], row["by"]) == (said, JAKE_MAP)
 
 
 # --- the token settings' boxes -----------------------------------------------------------------

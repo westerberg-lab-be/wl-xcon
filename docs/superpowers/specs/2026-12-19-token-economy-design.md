@@ -101,7 +101,9 @@ The bank is the engine's, not the task's [call].
   clicked by the experimenter, not done auto"): a run or block ended early pays no exchange by itself; in a `wlx
   taskd` session a run's end holds its tokens, and a person's *pay out held tokens* exchanges them as one exchange
   under every rule of §6, charged and limit-checked; tokens not paid out are lost when the next run starts or the
-  session ends (built in the reward structure plan's Task 17; REW-34).*
+  session ends (built in the reward structure plan's Task 17; REW-34).* *Revised 2026-12-21 (the PI's ruling R-B): during
+  a run a pay-out is given only while the session is paused and its pause holds, and not once a stop is decided -- the
+  phase rules the hand reward had before R-A; the pay-out of the tokens a run's end holds is unchanged.*
 - **The maximum balance** is a task setting (the length of a row of tokens, for example), a console setting like
   every number in a task. A gain past it is not added and is recorded as `refused` [call]. Fluid is bounded by the
   exchange's own maximum (§6), not by this.
@@ -154,7 +156,10 @@ resume, which sums `fluid_ml` (REW-07), counts it once. The next trial waits for
 
 - **The task's rules** say what gains and loses tokens: an outcome (correct gains one, wrong loses one), a condition, a
   `Token(+n)` or `Token(-n)` action on an edge. Each amount is a reward setting with the task's default. `Token` names
-  a count, never fluid.
+  a count, never fluid. *Revised 2026-12-21 (the PI's ruling R-C): a condition's gain (`condition:<name>`) pays only on
+  a trial the counting table counts right, and its loss only on a trial it counts wrong, so a trial it owes moves
+  neither; a task names another outcome in a condition explicitly, `"<outcome>@condition:<name>"`; and no condition's
+  tokens move on the kiosk's `animal_changed` or `left`, which `check.py` refuses to name.*
 - **Below zero: the task decides** (PI). A task that allows debt keeps the balance below zero; one that does not stops
   at zero, and a loss past zero is recorded as `refused` for the part not taken.
 - **Debt and welfare.** An animal in debt works without being paid in fluid until it earns back. The daily floor covers
