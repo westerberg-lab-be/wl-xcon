@@ -241,15 +241,18 @@ fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceili
 token-to-fluid conversion, stimulation bounds and gating, and the bounded-config loader.
 
 **In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py`,
-`wl_xcon/stranded.py` and `wl_xcon/dosing.py`, two functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`),
+`wl_xcon/stranded.py`, `wl_xcon/dosing.py`, `wl_xcon/sizes.py`, `wl_xcon/pour.py` and
+`wl_xcon/exchange.py`, three functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`,
+`missing_sizes`),
 nine in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
 `Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`, `Service._route`,
 `Service._restart_kiosk`), three functions in
 `wl_xcon/cli.py` (`_load_bounds`, `_settle_departure`, `_settle_return`) plus one line inside a
 fourth — and, since
-P4d-2b b2a, six functions in `wl_xcon/taskd.py` plus two parts of a seventh
+P4d-2b b2a, eleven functions in `wl_xcon/taskd.py` plus two parts of a twelfth
 (`Session._command`'s `held` pass-through and one `except` line), one function in
-`wl_xcon/link.py`, two functions in `wl_xcon/kiosk.py` (`bind`, `Kiosk.charge`), and seven functions in
+`wl_xcon/link.py`, four functions in `wl_xcon/kiosk.py` (`bind`, `Kiosk.charge`, `Kiosk._pays`,
+`Kiosk._room`), and seven functions in
 `wl_xcon/bridge.py` (`Pump.calibrated`, `Pump.deliver`, `Port.dose`, `Port._send`, `Port._answered`,
 `Port._expire`, `Port.settle`).** The
 modules are kept small deliberately: everything in them can hurt an animal if it is
@@ -537,7 +540,7 @@ ruling's `kiosk.Unconverted`). **Changed in `welfare.py`**: `Welfare.deliver` re
 doses, so a dose count is never charged as mL; `Welfare.deliver_doses` is a lane's charge, its own
 ceiling, refusing a value past its maximum, charged in the kiosk's `welfare.Ledger` and then counted
 as `deliver` counts, all before the pump runs. *Since the reward structure's Task 6 (its items 3-5,
-design approved by the PI 2026-12-19; code awaiting his review), `deliver_doses` takes the entry the
+design approved by the PI 2026-12-19; the code by his welfare review of 2026-12-21), `deliver_doses` takes the entry the
 lane's trial table pays, its whole doses checked again against their maximum by
 `Bounds.check_amount` and its exact mL charged, refusing an entry with no doses or one built at
 another calibration; `Kiosk.charge` refuses a name not in that table before a dose is numbered; and
@@ -961,7 +964,7 @@ two calls** — `Bounds.validate` then `Bounds.set` (PI, 2026-09-19) — because
 refused when a console offers it and applied a trial boundary later; `set` goes through
 `validate`, so the ceiling rule has exactly one home. **An amount a size pays has one cap,
 and one way in** (the reward structure's items 1 and 2, design approved by the PI 2026-12-19;
-code awaiting his review): `Bounds.cap` pays the maximum past it and says so, the one copy the
+the code by his welfare review of 2026-12-21): `Bounds.cap` pays the maximum past it and says so, the one copy the
 size table, the hand reward and the start page share; `Bounds.check_amount`, built on `cap`,
 refuses at delivery an amount past its maximum, moving nothing; and `Bounds.add` is how a size a
 person entered joins an animal's limits, refused for a name already there or a starting value
@@ -995,7 +998,7 @@ declaration to fluid is readable in `welfare.py` alone**, which is the property 
 answers.
 
 **Every reward is paid from the trial's size table** (the reward structure's items 3 and 4, design
-approved by the PI 2026-12-19; code awaiting his review). `Rig.reward` resolves the `Reward`'s name
+approved by the PI 2026-12-19; the code by his welfare review of 2026-12-21). `Rig.reward` resolves the `Reward`'s name
 in the table in force (`Rig.table`, which `taskd.Session` sets at each trial boundary; or a table it
 is handed, as the hand reward hands its own), refusing a name not in it and any reward with no table,
 nothing charged; the default size's entry holds the rule's pick, so `Reward("reward_correct")` pays a
@@ -1064,11 +1067,20 @@ run to completion, and no ceiling was ever asked. A bound nothing calls reads as
 is not.
 
 **Token-to-fluid conversion is welfare-critical since the reward structure plan's Task 16**
-(2026-12-20; the token design's items T1-T3, approved by the PI 2026-12-19): `exchange.py`, whole,
-joins the list at the plan's Task 20 with `sizes.py`, which holds the exchange's entries; until
-then its review is the welfare summary's. It pays nothing of its own: an exchange is the trial
-table's entry for the balance, charged by `welfare.Rig.exchange` through `Welfare.deliver` (a kiosk
-lane's through `kiosk.Kiosk.charge`, unchanged), as a reward is. **Not yet welfare-critical,
+(2026-12-20; the token design's items T1-T3, approved by the PI 2026-12-19). It pays nothing of its
+own: an exchange is the trial table's entry for the balance, charged by `welfare.Rig.exchange`
+through `Welfare.deliver` (a kiosk lane's through `kiosk.Kiosk.charge`), as a reward is.
+**The reward structure's code joined the list at its welfare review** (the PI, 2026-12-21, asked in
+the UI, item 11 of its summary: "Add all of it"): `wl_xcon/sizes.py`, whole, the trial's size table,
+every amount it pays capped and each exchange entry; `wl_xcon/pour.py`, whole, the pour wait and its
+margin, its `MARGIN_S` of 18.78 s ("Approve 18.78 s for now", unmeasured, XC-806);
+`wl_xcon/exchange.py`, whole, the token exchange; `preflight.missing_sizes`, which stops a run whose
+task pays a size the animal's limits lack; and the call sites in `taskd` that decide fluid:
+`Session._size_table` (the table built at each boundary), `Session._await_pour` (no trial while the
+pump still pours), `Session._exchange_after` and `Session._block_ending` (when an exchange is paid),
+and `Session._pay_out` (a person's pay-out of held tokens, only while paused with the animal held and
+before a stop is decided); and the kiosk's `kiosk.Kiosk._pays` and `kiosk.Kiosk._room`, the doses a
+lane's trial may need and whether the pump's queue has room for them. **Not yet welfare-critical,
 because they do not exist:** stimulation bounds and gating (no `Stim` action). They belong on this
 list the day they are written.
 
@@ -1185,8 +1197,8 @@ boundary (`Kiosk._poured`, from `Kiosk._room`): its bound is the doses the pump 
 wait's start, at its pace, plus the margin, and past it the kiosk pauses for the pump with the same
 sentence (its `fault` row, by `System("pump")`) and asks again after `pump_retry_s`. While a kiosk's
 trial waits for the pour, its service waits between passes no longer than the pour has left
-(`Kiosk.pour_left_s`), so the trial starts as the pour ends without a pass spinning. `pour.py` joins the
-welfare-listed code with the plan's Task 20.
+(`Kiosk.pour_left_s`), so the trial starts as the pour ends without a pass spinning. `pour.py` is
+welfare-listed whole since the PI's welfare review of 2026-12-21.
 
 **Since its Task 13, the console says whose reward sizes a session pays, and every cap** (the
 design's §5, §7 and §9; no welfare-listed code changed). A run's start page, under its pre-flight,
