@@ -55,6 +55,7 @@ from importlib import resources
 from pathlib import PurePath
 
 from wl_xcon import animals as _names
+from wl_xcon import handoff
 from wl_xcon import health as _health
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
@@ -180,6 +181,7 @@ FRAGMENT_IDS = (
     "dn-demo",
     "dn-number",
     "dn-subject",
+    "dn-systems",
     "dn-warnings",
     "drawings",
     "drawing-values",
@@ -4804,6 +4806,32 @@ def _dn_number(frame: Idle) -> str:
     return f'<span data-sync-box="{_e(box)}">{said}</span>'
 
 
+def _dn_systems(frame: Idle, view: View) -> str:
+    """**Which systems record the session**, in the New session dialog (XC-356): a tick for each of
+    the data pipeline's systems this rig has (`Idle.systems`), the rig's own ticked
+    (`Idle.systems_ticked`), and what a tick does. And for a demo, which no system records, how one
+    is numbered for the pipeline to take it in; the script shows the one that applies
+    (`showNumber`)."""
+    demo = (
+        '<span class="sub" data-for="demo" hidden>none: the rig alone records a demo. The data '
+        "pipeline takes one in only if its id is a session number, such as "
+        '<span class="flag mono">YYYY-MM-DD_00</span>, which the sync box never gives</span>'
+    )
+    if frame.demo:
+        return demo
+    ticks = "".join(
+        f'<label class="pick"><input type="checkbox" data-system="{_e(name)}"'
+        f'{" checked" if name in frame.systems_ticked else ""}{_gate(view)}>'
+        f"<span>{_e(handoff.SYSTEM_NAMES.get(name, name))}</span></label>"
+        for name in frame.systems
+    ) or '<span class="nm">this rig\'s file lists no recording system</span>'
+    return (
+        f'<div data-for="rig"><div class="picks">{ticks}</div><span class="sub">tick each system '
+        "recording this session: the data pipeline waits for every one ticked, and takes the "
+        f"session in without the others</span></div>{demo}"
+    )
+
+
 def _idle(frame: Idle, view: View) -> dict[str, str]:
     """The page while `wlx taskd` has no session open (P4d-2b spec §6.1: "the page shows
     *no session open* beside the form that opens one"): every pane as before any frame,
@@ -4836,6 +4864,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["dn-number"] = _dn_number(frame)
     # A demo service offers `testmonk` alone, chosen (demo mode §4.1); a rig its animals.
     panes["dn-subject"] = _animal_choices(frame, view)
+    panes["dn-systems"] = _dn_systems(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
     return panes
@@ -5194,6 +5223,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "dn-demo": "",
         "dn-number": "",
         "dn-subject": _animal_choices(None, view),
+        "dn-systems": "",
         "dn-warnings": "",
         # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
         # none before a run or where it could not be made, and the rows' values.
@@ -8662,6 +8692,8 @@ _PAGE_SCRIPT = """
     // and focused, while it is still offered.
     var animal = id === "dn-subject" ? animalChosen() : null;
     var focused = id === "dn-subject" && node !== null && node.contains(document.activeElement);
+    // Its ticked systems too, each kept as the person left it while it is still offered (XC-356).
+    var ticks = id === "dn-systems" ? systemTicks() : {};
     if (node) { node.innerHTML = html; }
     if (chosen !== null) { choose(node, chosen); }
     // Before the hooks: `holdReward` must see a button as the sign-in leaves it.
@@ -8676,7 +8708,13 @@ _PAGE_SCRIPT = """
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
     if (id === "drawings" || id === "drawing-values") { queueDraw(); }
-    if (id === "dn-number") { showNumber(); }
+    if (id === "dn-systems") {
+      Array.prototype.forEach.call(systemBoxes(), function (box) {
+        var name = box.getAttribute("data-system");
+        if (ticks[name] !== undefined) { box.checked = ticks[name]; }
+      });
+    }
+    if (id === "dn-number" || id === "dn-systems") { showNumber(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8717,6 +8755,20 @@ _PAGE_SCRIPT = """
   function animalChosen() {
     var radio = el("dn-subject").querySelector('input[type="radio"]:checked');
     return radio ? radio.value : "";
+  }
+  // The systems recording the session, as the dialog's ticks (XC-356): each box, whether each is
+  // ticked by its name, and those ticked, which the open sends.
+  function systemBoxes() { return el("dn-systems").querySelectorAll("[data-system]"); }
+  function systemTicks() {
+    var ticks = {};
+    Array.prototype.forEach.call(systemBoxes(), function (box) {
+      ticks[box.getAttribute("data-system")] = box.checked;
+    });
+    return ticks;
+  }
+  function systemsTicked() {
+    var ticks = systemTicks();
+    return Object.keys(ticks).filter(function (name) { return ticks[name]; });
   }
   // The radio for `value` chosen, and focused when `focus`, while it is offered; none otherwise.
   function chooseAnimal(value, focus) {
@@ -9234,6 +9286,9 @@ _PAGE_SCRIPT = """
     el("dn-id").hidden = !demo;
     el("dn-number-k").hidden = demo;
     el("dn-number").hidden = demo;
+    Array.prototype.forEach.call(el("dn-systems").querySelectorAll("[data-for]"), function (part) {
+      part.hidden = (part.getAttribute("data-for") === "demo") !== demo;
+    });
     var ok = el("dn-ok");
     if (!demo && noBox()) {
       ok.setAttribute("data-nobox", "1");
@@ -9566,7 +9621,8 @@ _PAGE_SCRIPT = """
       amend_to: null,
       amend_reason: "",
       accepted: acceptedWarnings(),
-      demo: demo
+      demo: demo,
+      systems: demo ? null : systemsTicked()
     };
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
@@ -10757,6 +10813,7 @@ def page(
       <span class="sub" id="dn-number-k">session number</span><div id="dn-number">{p['dn-number']}</div>
       <label class="sub" for="dn-id" id="dn-id-k" hidden>id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="a demo's own, filled for it"{off} hidden>
       <label class="sub" for="dn-given">given today, mL</label><input class="field mono" id="dn-given" inputmode="decimal" autocomplete="off" placeholder="blank when not known"{off}>
+      <span class="sub top" id="dn-systems-k">recorded by</span><div id="dn-systems" role="group" aria-labelledby="dn-systems-k">{p['dn-systems']}</div>
     </div>
     <div id="dn-warnings">{p['dn-warnings']}</div>
     <div id="dn-msg" class="sub" role="status"></div>
@@ -11542,11 +11599,11 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
+    | {"BadCommand", "BadGaze", "BadQuery", "Behind", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
        "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
-       "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable",
-       "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
-       "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated",
+       "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable",
+       "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StillOpen", "StreamsFull", "TooLarge",
+       "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared",
        "Unknown", "Unreadable", "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})
 

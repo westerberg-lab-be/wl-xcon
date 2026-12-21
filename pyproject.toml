@@ -9,11 +9,13 @@ description = "Behavioural task controller for closed-loop NHP neurophysiology"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 # numpy: least squares and the SVD behind the conditioning gate. The gate is
 # wl-preproc's, computed with numpy on their side, and matching their numerics
 # matters more than saving the dependency (ADR-0004 inventory).
-dependencies = ["pydantic>=2", "numpy>=1.24"]
+# blake3: the checksum of each record file in `xcon/DONE`, the one wl-xpreproc's `contracts/done.py`
+# reads and checks, at its own pin; Python's hashlib has no BLAKE3 (XC-356; ADR-0004 inventory).
+dependencies = ["pydantic>=2", "numpy>=1.24", "blake3>=1.0,<2"]
 
 [project.scripts]
 wlx = "wl_xcon.cli:main"

@@ -211,6 +211,9 @@ RETURNS: dict[str, str] = {
     # The reward structure plan's Task 16: the token exchange (`exchange`, `due`, `at_boundary`).
     # Its tests run sessions on the simulators and kill a real process; nothing outside.
     "exchange": "None",
+    # XC-356: the two files the data pipeline takes a session in by. Its tests run sessions in
+    # tmp_path and read them with wl-xpreproc's own watcher; nothing outside the process.
+    "handoff": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

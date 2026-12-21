@@ -109,6 +109,8 @@ call*: they belong to the rig's network, not to a task.
 - **The New session dialog** shows, where the id field was, "Session number: from the sync box at
   wl-rig-sync0.local:8740". With no box named, it says "This rig names no sync box, so no session can open here", and
   Open is disabled; a demo still opens. The idle frame carries which box (a link schema bump).
+  *Since 2026-12-13 (XC-356) it also has a tick for each recording system the rig's file lists, the sync box's on unless
+  the box is simulated; the box's own word replaces that tick when this client can ask it (XC-740).*
 - **A refusal** shows where every open refusal shows today, in plain words, for example: *"Not opened: the sync box at
   wl-rig-sync0.local:8740 did not answer (connection refused, 3 tries). The session number comes only from the box,
   so no session opens without it. Nothing was recorded. Check that the box is on and on the rig network, then open

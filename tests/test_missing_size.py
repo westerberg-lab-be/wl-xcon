@@ -511,7 +511,7 @@ def test_a_change_in_another_unit_or_past_its_maximum_is_refused_nothing_written
 
 
 def test_the_added_sizes_travel_the_wire():
-    """`Preflight.added` survives the wire (schema 30), and a malformed row is a malformed frame."""
+    """`Preflight.added` survives the wire (schema 31), and a malformed row is a malformed frame."""
     from wl_xcon.link import AddedRow, Preflight, PreflightItem, _added_rows_in, decode, encode
     from _frames import frame
 
