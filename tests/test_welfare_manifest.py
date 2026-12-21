@@ -1,6 +1,6 @@
 """The welfare-listed code is the code the PI approved, and the list is architecture.md's.
 
-`docs/design/architecture.md`'s "Welfare-critical modules" section is the list: eight whole
+`docs/design/architecture.md`'s "Welfare-critical modules" section is the list: five whole
 modules, named functions in seven more files, a constant one of them reads, and three parts of
 functions that are otherwise not listed (`cli.main`'s one line, and `taskd.Session._command`'s
 reward pass-through and its `except` line). A change to any of it needs the PI's welfare review
