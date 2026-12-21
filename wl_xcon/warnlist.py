@@ -149,6 +149,13 @@ REWARD_NO_DOSE = "reward pays no dose"
 #: working unpaid in fluid, accepted at the boundary by nobody in every kind; a warning, never a
 #: refusal.
 TOKEN_DEBT = "token debt"
+#: **A kiosk lane whose largest reward and largest token exchange together pass the pump's queue**
+#: (`of_exchange_room`; XC-871, the PI's welfare review item 9, 2026-12-21: "Warn when it loads"):
+#: an exchange waits at a boundary while the pump's queue has no room for it (`kiosk._Charged.
+#: exchange_waits`), and the trial's own reward is in that queue, so it can never be paid while
+#: that reward still pours and its tokens may be lost at the run's end. Asked with the run's other
+#: warnings as the lane opens, accepted in every kind: a warning, never a refusal.
+EXCHANGE_NO_ROOM = "exchange no room"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
 #: The display's mode against the rig file's (`of_display`; build E's Task 7).
@@ -263,6 +270,29 @@ def of_sizes(table, rewards, bounds) -> list[Entry]:
         raise ValueError(f"the size table gives {len(said)} warning(s) for {len(codes)} cap(s) "
                          f"and dose(s) it holds")
     return [Entry(code, detail, SESSION_KINDS) for code, detail in zip(codes, said)]
+
+
+def of_exchange_room(table, most_doses: int) -> list[Entry]:
+    """**A kiosk lane's largest reward and largest token exchange past the pump's queue together**
+    (`EXCHANGE_NO_ROOM`; XC-871): `table` a size table built with the exchange entry at the most
+    the run's balance can hold (`sizes.build`), `most_doses` the queue's depth (`sizes.MOST_DOSES`).
+    The largest reward is the declared size paying the most whole doses, the first in the
+    declaration's order on a tie; the largest exchange, the exchange entry paying the most. One
+    warning naming both when their doses together pass `most_doses`, else none; none for a table
+    without whole doses (no calibration) or without an exchange."""
+    paid = [entry for entry in table.sizes.values() if entry.doses]
+    exchanged = [entry for entry in table.exchange.values() if entry.doses]
+    if not paid or not exchanged:
+        return []
+    reward = max(paid, key=lambda entry: entry.doses)
+    exchange = max(exchanged, key=lambda entry: entry.doses)
+    if reward.doses + exchange.doses <= most_doses:
+        return []
+    return [Entry(EXCHANGE_NO_ROOM, (
+        f"the largest reward, {reward.size} at {reward.doses} doses, and the largest token "
+        f"exchange, {exchange.size} at {exchange.doses} doses, together pass the pump's queue of "
+        f"{most_doses} doses: the exchange can never be paid while {reward.size} is still "
+        f"pouring, and the tokens it cannot pay will be lost at the run's end"), SESSION_KINDS)]
 
 
 def of_calibration(calibration: Calibration, today: date, unloaded: bool = False) -> list[Entry]:

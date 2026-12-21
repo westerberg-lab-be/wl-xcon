@@ -580,11 +580,12 @@ def test_a_kiosk_lanes_exchange_is_charged_through_its_kiosk(tmp_path, monkeypat
     assert service.kiosk._pays("ab01") == 4 + 5 + 5
 
 
-def _kiosk_token_lane(tmp_path, monkeypatch, reward: str, jackpot: str):
+def _kiosk_token_lane(tmp_path, monkeypatch, reward: str, jackpot: str, per_token: bool = False):
     """The kiosk lane of `test_a_kiosk_lanes_exchange_is_charged_through_its_kiosk`: the fixture
     touch task gaining a token on the touch and one for a correct trial, exchanging every completed
-    trial for `jackpot`, a fixed exchange; ab01's limits `reward` and `jackpot` (ceilings' source).
-    Returns the cage, the service and ab01's lane."""
+    trial for `jackpot`, a fixed exchange (or, `per_token`, `jackpot` for each token, at most 6
+    held); ab01's limits `reward` and `jackpot` (ceilings' source). Returns the cage, the service
+    and ab01's lane."""
     import _cage
     from test_kiosk_doses import _lanes
     from test_kiosk_doses import _opened as _kiosk
@@ -605,7 +606,7 @@ def _kiosk_token_lane(tmp_path, monkeypatch, reward: str, jackpot: str):
         "TASK = _replace(TASK, rewards=Rewards('animal', (Size('reward_correct'), "
         "Size('jackpot')), 'reward_correct'), tokens=Tokens(gain={'correct': 1}, loss={}, "
         "max_balance=6, debt=False, triggers=(EveryN(1),), exchange=TokenExchange('jackpot', "
-        "False), look=TokenLook('disc', _Gray(40.0), Polar(8.0, 90.0), 1.0, 1.5), "
+        f"{per_token}), look=TokenLook('disc', _Gray(40.0), Polar(8.0, 90.0), 1.0, 1.5), "
         "debt_warn_trials=20))\n", encoding="utf-8")
     monkeypatch.setattr(_cage, "FIXTURES", folder)
     import _token_codes
@@ -654,6 +655,79 @@ def test_a_kiosk_exchange_with_no_room_in_the_queue_waits_and_is_paid_when_it_fi
     assert [(e["size"], e["why"], e["doses"]) for e in second["rewards"]] == [
         ("reward_correct", "default", 10), ("jackpot", "exchange", 10)]
     assert cage.pump.delivered == [pytest.approx(10 * each)] * 3
+
+
+@pytest.mark.parametrize(("jackpot", "per_token", "warned"), [
+    ('"jackpot": Ceiling(value=6, maximum=10, unit="doses")', False, True),
+    ('"jackpot": Ceiling(value=5, maximum=10, unit="doses")', False, False),
+    ('"jackpot": Ceiling(value=1, maximum=10, unit="doses")', True, True),
+], ids=["16-doses", "15-doses", "per-token-at-its-most-balance"])
+def test_a_kiosk_lane_whose_reward_and_exchange_pass_the_queue_is_warned_as_it_opens(
+        tmp_path, monkeypatch, jackpot, per_token, warned):
+    """XC-871 (the PI's welfare review item 9, 2026-12-21: "Warn when it loads"): a kiosk lane whose
+    largest reward (`reward_correct`, 10 doses) and largest exchange (the fixed jackpot) together
+    pass the pump's 15-dose queue gets a warning among its run's, accepted at its start by its
+    assignment's acknowledgement and recorded in `warnings.jsonl`, naming both sizes and saying the
+    exchange can never be paid while the reward pours and its tokens are lost at the run's end. The
+    lane opens and runs: a warning, never a refusal. At exactly 15 doses together, none. A per-token
+    exchange of 1 dose a token is read at the run's most balance, 6: 6 doses, not 1."""
+    from wl_xcon import preflight, warnlist
+
+    cage, service, a = _kiosk_token_lane(
+        tmp_path, monkeypatch, '"reward_correct": Ceiling(value=10, maximum=15, unit="doses")',
+        jackpot, per_token)
+    assert service.kiosk.lanes["ab01"] is a and a.boundary is not None
+    rows = [row for row in _jsonl(a.session.directory / "warnings.jsonl")
+            if row["code"] == warnlist.EXCHANGE_NO_ROOM]
+    (start,) = _jsonl(a.session.directory / "runs.jsonl")
+    (listed,) = [row["said"] for row in start["preflight"] if row["name"] == preflight.WARNINGS]
+    assert (warnlist.EXCHANGE_NO_ROOM in listed) == warned
+    if not warned:
+        assert rows == []
+        return
+    (row,) = rows
+    assert row["how"] == "start"
+    assert row["detail"] == (
+        "the largest reward, reward_correct at 10 doses, and the largest token exchange, jackpot "
+        "at 6 doses, together pass the pump's queue of 15 doses: the exchange can never be paid "
+        "while reward_correct is still pouring, and the tokens it cannot pay will be lost at the "
+        "run's end")
+
+
+def test_the_exchange_room_warning_reads_the_largest_of_each_and_needs_whole_doses():
+    """`warnlist.of_exchange_room` (XC-871) on tables built directly, at 0.05 mL a dose: the
+    largest declared size and the largest exchange entry, whichever they are; none without a
+    calibration (no whole doses) or without an exchange; and a per-token exchange read at the
+    balance it was built at, 4 + 11 doses fitting the queue and 4 + 12 not."""
+    from wl_xcon import sizes, warnlist
+
+    fixed = _limits(reward_correct=Ceiling(value=0.20, maximum=0.75, unit="mL"),
+                    jackpot=Ceiling(value=0.60, maximum=0.60, unit="mL"))
+    for per_dose, balances, said in ((0.05, range(3, 4), True), (None, range(3, 4), False),
+                                     (0.05, range(0), False)):
+        found = warnlist.of_exchange_room(
+            _built(fixed, "jackpot", False, balances, ml_per_dose=per_dose), sizes.MOST_DOSES)
+        assert bool(found) == said, (per_dose, balances)
+        if said:
+            (entry,) = found
+            assert entry.code == warnlist.EXCHANGE_NO_ROOM
+            assert entry.detail.startswith("the largest reward, jackpot at 12 doses, and the "
+                                           "largest token exchange, jackpot at 12 doses,")
+    per_token = _limits(reward_correct=Ceiling(value=0.20, maximum=0.75, unit="mL"),
+                        jackpot=Ceiling(value=0.10, maximum=0.30, unit="mL"),
+                        reward_token=Ceiling(value=0.05, maximum=0.60, unit="mL"))
+    # The largest of several entries, a balance of 12 among 1 to 12, never the first.
+    (entry,) = warnlist.of_exchange_room(
+        _built(per_token, "reward_token", True, range(1, 13), ml_per_dose=0.05), sizes.MOST_DOSES)
+    assert "reward_token at 12 doses" in entry.detail
+    for balance, said in ((11, False), (12, True)):
+        found = warnlist.of_exchange_room(
+            _built(per_token, "reward_token", True, range(balance, balance + 1),
+                   ml_per_dose=0.05), sizes.MOST_DOSES)
+        assert bool(found) == said, balance
+        if said:
+            assert "reward_correct at 4 doses" in found[0].detail
+            assert "reward_token at 12 doses" in found[0].detail
 
 
 def test_a_kiosk_exchange_after_animal_changed_or_left_waits_for_its_animal(tmp_path, monkeypatch):

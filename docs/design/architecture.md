@@ -1281,7 +1281,14 @@ one exchange a boundary; `taskd.Session._exchange_after` pays it after the trial
 its line, so the line's `rewards` holds the entry and its `fluid_ml` the mL, once, and the next trial
 waits for the pour at the next boundary (`_await_pour`). A kiosk lane exchanges through
 `Kiosk.charge` with `sizes.Exchanged`, and its room count adds the dearest exchange once more for a
-boundary trigger. **A run that goes on after its process stopped restores its bank** (item T6;
+boundary trigger. **A kiosk lane whose largest reward and largest exchange pass the pump's 15-dose
+queue together is warned as it opens** (XC-871; the PI's welfare review item 9, 2026-12-21: "Warn
+when it loads"): an exchange waits while the queue lacks room for it (`kiosk._Charged.exchange_waits`)
+and the trial's own reward is in it, so such an exchange is never paid while that reward pours, and
+tokens it does not pay are lost at the run's end, recorded. The warning (`warnlist.of_exchange_room`,
+code `exchange no room`) names both sizes, read at the run's starting values and its most balance,
+and is asked with the run's other warnings in the lane's pre-flight (`Service._preflight`), accepted
+by its assignment's acknowledgement and recorded in `warnings.jsonl`; never a refusal. **A run that goes on after its process stopped restores its bank** (item T6;
 `resume.bank_carried`): the last line's `end`, then the rows after it -- an exchange whose trial wrote
 no line (its tokens spent, its mL charged by `resume.read` as given, never paid again) and a person's
 hand tokens before a trial with no line (Task 17's rows) -- and its count of completed trials, written

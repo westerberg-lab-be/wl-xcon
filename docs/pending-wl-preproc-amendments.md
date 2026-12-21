@@ -2227,6 +2227,9 @@ build has none of them:
   stopped in keeps its balance (since the build's Task 16): its start row's `tokens_from`, below.
 - **One more `warnings.jsonl` code** (this build's Task 15): `"token debt"`, "<animal>'s token balance has been at or
   below zero for <N> trials", accepted at the boundary by nobody (`how` `"boundary"`, `by` null), a warning only.
+- **And one more** (2026-12-21, XC-871): `"exchange no room"`, on a kiosk lane whose largest reward and largest token
+  exchange together pass the pump's 15-dose queue, naming both sizes, accepted with the run's other warnings at its
+  start (`how` `"start"`); a warning only.
 
 **`fluid_ml` is unchanged in meaning**: the trial's whole commanded difference. It equals the sum of its `rewards[].ml`
 on every line (a 500-trial simulated test and the session fuzzer's I23 hold them equal, within 1e-9 mL). `params` never

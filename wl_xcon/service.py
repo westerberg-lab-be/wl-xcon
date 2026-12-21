@@ -140,7 +140,7 @@ from wl_xcon.codes import UNNUMBERED, Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
-from wl_xcon.task import rewards_of
+from wl_xcon.task import TOKENS_MAX_BALANCE, rewards_of
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
@@ -3324,6 +3324,31 @@ class Service:
                 table = None
         priced = ([] if table is None
                   else warnlist.of_sizes(table, declared, session.welfare.bounds))
+        # **A kiosk lane whose largest reward and largest token exchange pass the pump's queue
+        # together** (XC-871; the PI's welfare review item 9, 2026-12-21: "Warn when it loads"): a
+        # warning of the run's, asked with its others as the lane opens, never a refusal. The
+        # exchange entry at the most the run's balance can hold (its starting maximum), the largest
+        # an exchange pays. A build that raises here is the run start's own table to refuse, so
+        # nothing is warned for it.
+        tokens = None if loaded is None else loaded.tokens
+        if (table is not None and tokens is not None and self.kiosk is not None
+                and session.spec.lane is not None):
+            try:
+                starting = _preflight.starting(loaded, values)
+                most = starting.get(TOKENS_MAX_BALANCE, tokens.max_balance)
+                if isinstance(most, float) and most.is_integer():
+                    most = int(most)
+                if isinstance(most, int) and not isinstance(most, bool) and most >= 1:
+                    priced = priced + warnlist.of_exchange_room(
+                        _sizes.build(
+                            declared, session.reward_settings(starting, task=loaded),
+                            session.welfare.bounds,
+                            _rules.Pick(declared.default, _rules.DEFAULT),
+                            ml_per_dose=session.ml_per_dose(), exchange=tokens.exchange,
+                            balances=range(most, most + 1)),
+                        _sizes.MOST_DOSES)
+            except Exception:  # noqa: BLE001 -- see above
+                pass
 
         def warned():
             try:
