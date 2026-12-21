@@ -215,7 +215,10 @@ A hand token shows on the screen like any other (PI: "shown on screen").
   Tokens a trial in flight gained are not restored, and the `session resumed` row says how many trials' changes may be
   missing (at most the one in flight). An exchange in flight is charged by the reward record's rule (charged, never
   received, if it may not have been given), and never paid again: its tokens are spent in the record before its first
-  dose.
+  dose. *Revised 2026-12-21 (the final review's I-1 and I-9): a run killed with tokens in its bank has them held again
+  on resume, and the `session resumed` row says "held"; a run that goes on from it -- a plain run and a kiosk lane as a
+  plan's, the same task by content and the same plan -- carries them, and any other run's start loses them, a
+  `tokens_lost` row. Their pay-out waits on XC-870: the record holds no exchange entries for them.*
 
 ## 11. How wl-xpreproc and wl-xtasks see it
 

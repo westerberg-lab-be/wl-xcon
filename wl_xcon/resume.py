@@ -141,6 +141,18 @@ def held_after(run: "LastRun | None") -> "HeldAfter | None":
     return HeldAfter(run.run, balance, tuple(run.end.get(HELD_EXCHANGE) or ()))
 
 
+def held_killed(run: "LastRun | None") -> "HeldAfter | None":
+    """**What a run killed mid-run still had in its token bank** (the final review's I-1): a run of a
+    task declaring tokens (its start row's `TOKENS_KEY`) with no end row, its balance as
+    `bank_carried` reads it back; `None` where nothing is held. No end row recorded exchange entries
+    for them, so none are given. Read, never judged: `taskd.Session.resume` holds them again, so a
+    run that goes on from it carries them and any other run's start loses them, recorded."""
+    if run is None or run.end is not None or TOKENS_KEY not in run.start:
+        return None
+    balance = bank_carried(run).balance
+    return HeldAfter(run.run, balance, ()) if balance > 0 else None
+
+
 @dataclass(frozen=True)
 class BankCarried:
     """**What a run that goes on starts its token bank from** (item T6): the balance and the count
@@ -176,6 +188,11 @@ def bank_carried(run: LastRun) -> BankCarried:
         last = max(last, int(line.get("trial_number") or 0))
     for row in run.controls:
         number = row.get("trial_number")
+        if number is None and row["kind"] in (PAYOUT_ROW, TOKENS_LOST_ROW):
+            # **After the run, between runs** (the final review's I-1): a pay-out of the tokens held
+            # keeps its `kept`, and their loss leaves none.
+            balance = int(row["kept"]) if row["kind"] == PAYOUT_ROW else 0
+            continue
         if not isinstance(number, int) or number <= last:
             continue
         if row["kind"] == EXCHANGE_ROW:

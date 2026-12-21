@@ -1253,8 +1253,8 @@ def _held_said(held) -> str:
 
 def _tokens_resumed(restoration) -> str:
     """**What a resume says of its last run's token bank** (the token design's §10, item T6; the
-    reward structure plan's Task 16), for its `session resumed` row: the balance a run that goes on
-    from it starts at (`resume.bank_carried`), and how many trials' token changes may be missing --
+    reward structure plan's Task 16), for its `session resumed` row: the balance held, which a run
+    that goes on from it starts at (`resume.bank_carried`) and any other run loses, and how many trials' token changes may be missing --
     those of each trial its process was stopped in, which wrote no line (`Restoration.in_flight`).
     Nothing for a last run of a task declaring no tokens."""
     last = getattr(restoration, "last_run", None)
@@ -1262,7 +1262,10 @@ def _tokens_resumed(restoration) -> str:
         return ""
     balance = _resume.bank_carried(last).balance
     flying = getattr(restoration, "in_flight", 0)
-    said = f"; a run going on from its last run starts at a token balance of {balance}"
+    # **Held, never "starts at"** (the final review's I-1): only a run that goes on from it carries
+    # the balance; any other run's start loses it, recorded (`resume.held_killed`, `_lose_held`).
+    said = (f"; its last run's token balance of {balance} is held: a run going on from it starts "
+            f"there, and any other run's start loses it, recorded")
     if not flying:
         return said + ", and no trial's token changes are missing"
     return (said + f", and up to {flying} {'trial' if flying == 1 else 'trials'}' token changes may "
@@ -1355,6 +1358,19 @@ def _with_its_process(last) -> bool:
     the next run of a resumed session goes on from (`Session._going_on`, `Session.trials`)."""
     return last is not None and (last.end is None
                                  or last.end.get("stopped_because") == INTERRUPTED)
+
+
+def _same_run_again(last, task: Task, plan: str | None, start_block: str | None) -> bool:
+    """**Whether a run is the run its process stopped in, going on** (the reward structure's §17:
+    reward rules hold across a resume; the final review's I-9, closing XC-809): `last` stopped with
+    its process (`_with_its_process`), the run names no block to start at, and it plays the same plan
+    -- none for a plain run -- of the same task by its content (`versions.task`). A plain run and a
+    kiosk lane are included, as a plan's run is; what else a plan's run carries (its stage, its
+    staircase) is `Session._going_on`'s."""
+    if not _with_its_process(last) or start_block is not None:
+        return False
+    return (last.start.get("plan") == plan
+            and (last.start.get("versions") or {}).get("task") == content_hash(task))
 
 
 def carry_dropped(last, task: Task, plan: str | None, task_name: str, *, starts: str,
@@ -2749,6 +2765,15 @@ class Session:
         if held is not None:
             self.bank = _tokens.HeldAfterRestart(held.balance)
             self.table = self.rig.table = _held_table(held)
+        else:
+            # **A run killed with tokens in its bank** (the final review's I-1): no end row holds
+            # them, so they are held again from its record (`resume.held_killed`), on a lane too --
+            # carried by a run that goes on from it, else lost, recorded, as the next run starts or
+            # the session closes (`_lose_held`); never dropped unrecorded. Its record holds no
+            # exchange entries for them, so a pay-out of them is refused, said (XC-870).
+            killed = _resume.held_killed(self._last_run)
+            if killed is not None:
+                self.bank = _tokens.HeldAfterRestart(killed.balance, killed=True)
         # And the change log's ids (engine build C3's spec §8), so its next act takes a new one.
         self._change = restoration.change
         # How its last run ended (the final review's M1), so `end_runs` never says "before
@@ -6961,6 +6986,14 @@ class Session:
                 self._payout_refused(by, "no run of a task declaring tokens has run in this "
                                      "session, so no tokens are held; nothing was paid out", index)
                 return
+            if getattr(bank, "killed", False) and bank.held:
+                self._payout_refused(
+                    by, f"the {bank.balance} {'token' if bank.balance == 1 else 'tokens'} held "
+                        f"were the bank of a run whose process was killed, and its record holds no "
+                        f"exchange entries for them, so they cannot be paid out (XC-870); a run "
+                        f"that goes on from it carries them, and any other run's start loses them, "
+                        f"recorded; nothing was paid out", index)
+                return
             number = None
         else:
             self._payout_refused(by, "the session has closed, so no tokens are held; nothing was "
@@ -10248,7 +10281,13 @@ class Session:
         else:
             self.spec.values = {**starts, **given}
         # **Tokens the run before held, never paid out, are lost as this one starts** (item T5; the
-        # PI's ruling of 2026-12-20, `_lose_held`), under that run's number.
+        # PI's ruling of 2026-12-20, `_lose_held`), under that run's number -- **unless this run is
+        # that run going on after its process stopped** (`_same_run_again`; the final review's I-1):
+        # then they are its bank's, carried below (`tokens_from`), and no row says them lost.
+        held_over = None
+        if (isinstance(self.bank, _tokens.HeldAfterRestart) and self.bank.held
+                and _same_run_again(self._last_run, task, run.plan, run.start_block)):
+            held_over, self.bank = self.bank.balance, None
         self._lose_held(f"run {1 if self.run_index is None else self.run_index + 2} started")
         self.run_index = 0 if self.run_index is None else self.run_index + 1
         levels = self._levels
@@ -10357,7 +10396,11 @@ class Session:
         # so it pays what the stopped run would have paid. A record it cannot read back starts its
         # rules afresh, said on the changes feed; every other run starts them afresh.
         rules_carried = None
-        if going is not None and restarted is not None:
+        # **Any run that goes on from the run its process stopped in** (the final review's I-9,
+        # closing XC-809): a plain run's and a kiosk lane's as a plan's (`_same_run_again`).
+        same = restarted is not None and _same_run_again(restarted, task, run.plan,
+                                                         run.start_block)
+        if same:
             try:
                 rules_carried = _rules.carry(restarted.start, restarted.lines,
                                              task.trial.counting, _counted_by(task, plan))
@@ -10372,9 +10415,11 @@ class Session:
         # on its start row (`resume.TOKENS_KEY`), so a second restart carries on.
         tokens_from = None
         if task.tokens is not None:
-            tokens_from = (_resume.bank_carried(restarted)
-                           if going is not None and restarted is not None
-                           else _resume.BankCarried(0, 0))
+            tokens_from = (_resume.bank_carried(restarted) if same else _resume.BankCarried(0, 0))
+            if same and held_over is not None:
+                # The tokens held for it since the restart, less any paid out since (the final
+                # review's I-1): what the run goes on with.
+                tokens_from = _resume.BankCarried(held_over, tokens_from.completed)
         if rules_carried is None:
             self._rules_seed, self._rules_run, self._rules_from_s = run.seed, self.run_index, 0.0
         else:

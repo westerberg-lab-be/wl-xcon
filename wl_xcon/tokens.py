@@ -327,11 +327,15 @@ class HeldAfterRestart:
     So earned tokens are never dropped unrecorded. What a held `Bank` gives those two: its
     `balance`, `held`, `spend` and `end_run`; it takes no other change."""
 
-    def __init__(self, balance: int) -> None:
+    def __init__(self, balance: int, *, killed: bool = False) -> None:
         if isinstance(balance, bool) or not isinstance(balance, int) or balance < 1:
             raise ValueError(f"tokens held are a whole number from 1, not {balance!r}")
         self.balance = balance
         self.held = True
+        #: **Whether they were the bank of a run killed mid-run** (the final review's I-1;
+        #: `resume.held_killed`): no end row recorded their exchange entries, so they are carried
+        #: by a run that goes on from it, or lost, never paid out (XC-870).
+        self.killed = killed
         self.rows: list[Row] = []
         self._ended = False
 

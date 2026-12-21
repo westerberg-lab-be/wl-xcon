@@ -203,3 +203,35 @@ def test_a_resume_counts_each_stopped_line_by_its_blocks_own_table(tmp_path):
     assert expected[5][1][0][1] == "streak of 3", expected
     assert {number: got[number] for number in got if number > 4} == {
         number: expected[number] for number in expected if number > 4}
+
+
+def test_a_plain_runs_rules_go_on_after_a_restart(tmp_path):
+    """The final review's I-9 (closes XC-809; the reward structure's §17: reward rules hold across a
+    resume): a run with no plan, killed after two right trials and resumed, goes on from the stopped
+    run as a plan's run does -- killed after three right trials, the trial after the kill pays the
+    streak size, as the unbroken run's fourth trial does -- and its start row names what its rules
+    carried."""
+    script = ["right"] * 5
+    whole = _declaring(tmp_path / "unbroken", STREAK, OWING)
+    unbroken = _opened(whole)
+    _plays(unbroken, script)
+    _step(unbroken, _start(plan=None, trials=5, acknowledged=(*UNKNOWN,)))
+    expected = _paid(whole)
+    assert [why for _, paid in expected.values() for _, why, _ in paid][3] == "streak of 3"
+
+    folders = _declaring(tmp_path / "killed", STREAK, OWING)
+    first = _opened(folders)
+    _plays(first, script[:3], dies_at=3)
+    with pytest.raises(KeyboardInterrupt):
+        _step(first, _start(plan=None, trials=5, acknowledged=(*UNKNOWN,)))
+    runs = _xcon(folders) / "runs.jsonl"
+    runs.write_text("".join(json.dumps(row) + "\n" for row in _jsonl(runs)[:-1]))
+    second = _service(folders)
+    _step(second)
+    _step(second, ResumeSession(by=JAKE, session_id="2027-01-14_01"))
+    _plays(second, script[3:])
+    _step(second, _start(plan=None, trials=2, acknowledged=(*UNKNOWN,)))
+
+    assert _paid(folders) == expected
+    (went,) = [row for row in _jsonl(runs) if row["event"] == "start" and row["run"] == 1]
+    assert went["reward_rules_from"]["paid_trials"] == 3

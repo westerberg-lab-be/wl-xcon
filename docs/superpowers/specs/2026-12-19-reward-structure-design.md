@@ -516,7 +516,9 @@ Each new check is run under `tools/mutate.py` before it is trusted (CLAUDE.md), 
 - By condition: a two-condition block pays each condition's size; every line's `rewards[].size` and `why` match.
 - By chance: with a fixed seed, a run of many trials at 1 in 20 pays the jackpot on the trials the seed predicts, and
   replaying the seed gives the same trials.
-- By streak and by schedule: the paid sizes follow K, N, T and a block's list across misses, aborts and resumes; a
+- By streak and by schedule: the paid sizes follow K, N, T and a block's list across misses, aborts and resumes (*as
+  built 2026-12-21, the final review's I-9, closing XC-809: any resume of the same run, a plain run's and a kiosk lane's
+  as a plan's -- the same task by content, the same plan, no start block named*); a
   streak breaks on exactly what the task's counting table counts wrong.
 - The first rule that applies wins; none applying pays the default.
 - A `Reward` naming a non-default size is never replaced by a rule.

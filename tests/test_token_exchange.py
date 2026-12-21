@@ -732,6 +732,39 @@ def _resumed_note(folders) -> str:
     return rows[0]["reason"]
 
 
+def test_a_killed_runs_tokens_are_held_and_lost_recorded_when_a_run_not_going_on_starts(tmp_path):
+    """The final review's I-1 (the token design's anti-goal: "a crash erasing tokens without a row
+    saying so"): a token run killed between trials with four tokens is resumed; its tokens are held
+    again, the resume's row says so, a pay-out of them is refused with its reason (no exchange
+    entries were recorded for them, XC-870), and a plain run -- which does not go on from it --
+    starts at zero with the four recorded lost: a `tokens_lost` row under the killed run."""
+    from wl_xcon.link import PayOut
+
+    folders = _token_task(tmp_path, [_stage("Long", 30)])
+    first = _opened(folders)
+    _plays(first, ["right"] * 4, dies_at=2)
+    with pytest.raises(KeyboardInterrupt):
+        _step(first, _start(acknowledged=(*UNKNOWN,)))
+    runs = _xcon(folders) / "runs.jsonl"
+    runs.write_text("".join(json.dumps(row) + "\n" for row in _jsonl(runs)[:-1]))
+    again = _service(folders)
+    _step(again)
+    _step(again, ResumeSession(by=JAKE, session_id=SESSION))
+    said = _resumed_note(folders)
+    assert "token balance of 4 is held" in said and "starts at a token balance" not in said, said
+
+    _step(again, PayOut(by=JAKE))
+    (refused,) = _controls(folders, "payout_refused")
+    assert "XC-870" in refused["reason"] and not _controls(folders, "payout")
+
+    _plays(again, ["right"])
+    _step(again, _start(plan=None, trials=1, acknowledged=(*UNKNOWN,)))
+    (lost,) = _controls(folders, "tokens_lost")
+    assert (lost["count"], lost["run"]) == (-4, 0)
+    (line,) = [line for line in _lines(folders) if line["run"] == 1]
+    assert line["tokens"]["start"] == 0
+
+
 def test_the_resumed_row_says_how_many_trials_changes_may_be_missing(tmp_path):
     """T6: a restart restores the balance from the last line, so the tokens a trial in flight gained
     are not restored, and the `session resumed` row says how many trials' token changes may be
