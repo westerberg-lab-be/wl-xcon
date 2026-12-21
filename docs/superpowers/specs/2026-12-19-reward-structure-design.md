@@ -275,8 +275,10 @@ name has no maximum yet).
   (`subjects/<animal>/bounds.py`, ADR-0006), which software should not rewrite. [call] A size a person adds goes in a
   second file beside it, `subjects/<animal>/sizes_added.jsonl`, one row per size: name, starting value, maximum, unit,
   who, when, and the run it was asked for. `cli._load_bounds` reads both and refuses a name defined in both, and a
-  row it cannot read, with a sentence naming the file and line. A person edits `bounds.py` to change an added size
-  later; the row stays as the record of who added it.
+  row it cannot read, with a sentence naming the file and line. *Revised 2026-12-21 (the PI's ruling R-E): an added
+  size is changed on the console, where it was added -- the start page offers each at the values in force, and a
+  change writes a new row with who and when and the new values; the latest row for a name wins, and the history
+  stays. The refusal of a name in both files stays. On a kiosk the page's form waits on XC-805.*
 - **The answer is checked** like any limit: both numbers finite and not negative (`bounds._magnitude`), the starting
   value not past the maximum, the unit the animal's other reward entries use (mL on a rig, doses on a kiosk).
 - **Who may answer, and how high: "Any signed-in person, warn high"** (PI, 2026-12-19). Anyone signed in may enter a

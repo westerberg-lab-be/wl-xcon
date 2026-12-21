@@ -1100,6 +1100,7 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="pf" data-task="{task}">{rows}</div>'
         + _sizes_table(frame.preflight, frame.subject)
         + _ask_sizes(frame.preflight, view)
+        + _change_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
     )
 
@@ -1183,6 +1184,38 @@ def _ask_sizes(preflight, view: View) -> str:
         + " this animal's limits lack: enter each one's starting value and maximum, saved beside "
         "its bounds.py with your name; the run starts once each has one</div>"
         + rows + "</div>"
+    )
+
+
+def _change_sizes(preflight, view: View) -> str:
+    """**A size a person added, changed where it was added** (the PI's ruling R-E, 2026-12-21:
+    "done on the console"): for each size people added to the animal's limits
+    (`Preflight.added`), its starting value and maximum as the limits hold them now, in its unit,
+    and *save change*, which sends the same `link.AddSize` the ask does; the rig checks it
+    (`sizes.ask`), writes a new row with the person's name and when, and changes the limits, or
+    refuses it. The warning on a maximum above 10 mL is the ask's. None where none was added."""
+    if not preflight.added:
+        return ""
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(row.name)}" data-unit="{_e(row.unit)}">'
+        f'<span class="ask-name">{_e(row.name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" value="{row.value:g}" data-ask-value aria-label="{_e(row.name)}: starting '
+        f'value in {_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'value="{row.maximum:g}" data-ask-maximum aria-label="{_e(row.name)}: maximum in '
+        f'{_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="chk ask-high"{"" if row.unit != "mL" or row.maximum > 10 else " hidden"}>'
+        f'<input type="checkbox" data-ask-high aria-label="{_e(row.name)}: accept a maximum '
+        f'above 10 mL"{_gate(view)}> above 10 mL per reward, the runaway bound (REW-03): accept '
+        "the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save change'
+        "</button></div>"
+        for row in preflight.added)
+    return (
+        '<div class="pf" id="change-sizes"><div class="sub">sizes added to this animal\'s limits: '
+        "change one's starting value or maximum here, saved beside its bounds.py with your name, "
+        "the earlier entry kept</div>" + rows + "</div>"
     )
 
 
@@ -5889,7 +5922,7 @@ button.pill { border: 0; cursor: pointer; }
 .pf .row.ask .ask-n { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .pf .row.ask .field { width: 6em; }
 .pf .row.ask .ask-high { color: var(--warn); }
-#ask-sizes { margin-top: 8px; }
+#ask-sizes, #change-sizes { margin-top: 8px; }
 #reward-sizes { margin-top: 8px; }
 #reward-sizes .sz-head { font-weight: 600; color: var(--ink); }
 #reward-sizes .sz { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
@@ -8769,10 +8802,11 @@ _PAGE_SCRIPT = """
       if (value !== undefined) { box.checked = value; }
     });
   }
-  // The ask for a missing size: what was typed and ticked put back, and each warning shown as its
-  // maximum says.
+  // The ask for a missing size, and the change of an added one: what was typed and ticked put back,
+  // and each warning shown as its maximum says.
+  var ASKING = "#ask-sizes [data-ask], #change-sizes [data-ask]";
   function restoreAsked() {
-    Array.prototype.forEach.call(document.querySelectorAll("#ask-sizes [data-ask]"), function (row) {
+    Array.prototype.forEach.call(document.querySelectorAll(ASKING), function (row) {
       var name = row.getAttribute("data-ask");
       ["value", "maximum"].forEach(function (field) {
         var typed = asked[name + "/" + field];
@@ -9858,7 +9892,7 @@ _PAGE_SCRIPT = """
       e.target.closest(inCards(".box"));
     if (edited) { refresh(edited); showBar(); }
     // What is typed in the ask for a missing size is kept, and its warning shown as it is typed.
-    var asking = e.target && e.target.closest && e.target.closest("#ask-sizes [data-ask]");
+    var asking = e.target && e.target.closest && e.target.closest(ASKING);
     if (asking && e.target.matches("[data-ask-value], [data-ask-maximum]")) {
       asked[asking.getAttribute("data-ask") + "/" +
             (e.target.hasAttribute("data-ask-value") ? "value" : "maximum")] = e.target.value;

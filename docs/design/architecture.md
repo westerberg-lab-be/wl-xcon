@@ -273,9 +273,12 @@ ceilings and floor are read from, and refuses a file that does not define a `Bou
 hold the limits as they were before a rewrite of the same size within the same second
 (changed 2026-11-08; the PI, asked that day: "Approve the fix"). Since the reward structure
 build (the PI's item 9, approved 2026-12-19) it then reads the sizes people added, the animal's
-`sizes_added.jsonl` beside that file (`sizes.read_added`), adding each row through `Bounds.add`,
-and refuses a row it cannot read, a name both files define, and a row `Bounds.add` refuses, each
-with a sentence naming the file and the line. A change to any of these, or to the two `preflight` functions, the nine
+`sizes_added.jsonl` beside that file (`sizes.read_added`), adding the latest row of each name
+through `Bounds.add` (since 2026-12-21, the PI's ruling R-E: a change of an added size, made on the
+console, is a new row, the latest standing and the history kept), and refuses a row it cannot
+read, a name both files define in any row, and a row `Bounds.add` refuses, each with a sentence
+naming the file and the line. `Bounds.amend` changes an added size in the session's limits, its
+unit kept and its value under its maximum. A change to any of these, or to the two `preflight` functions, the nine
 `service` functions, the `taskd` and `link` functions and the two parts of
 `Session._command` below, is a change requiring review; a change elsewhere is not.
 Since 2026-11-07 the list is also data, and enforced (the PI: "turn the welfare check ... into
@@ -1113,7 +1116,15 @@ it writes the row (who, when, the run) and adds the size to the session's limits
 the session; a process killed between the row and `config.json` is resumed all the same, a row
 entered since the session's departure that `config.json` lacks taken as the size added
 (`sizes.unrecorded`) and `config.json` repaired once resumed, while a size `config.json` lacks from
-before the departure is still a change and refused. `wlx run`, which has no console, refuses at
+before the departure is still a change and refused. **Since 2026-12-21 (the PI's ruling R-E), an
+added size is changed the same way** (`Preflight.added`, each a `link.AddedRow` at the values in
+force; the page's `#change-sizes` form sends the same `AddSize`): `sizes.ask` takes a name the
+added file already holds as a change, a new row, `Bounds.amend` applying it, its unit kept; a name
+`bounds.py` defines is still never changed so. `sizes.unrecorded` takes a size whose latest row
+differs from `config.json` as changed in the session. Each add and change is a `size` row of
+`controls.jsonl` (`change` `added` or `changed`, with what it was; the final review's M-7). A kiosk
+lane with an added size in doses past 10 mL at its calibration, its warning never accepted, does
+not open (`sizes.unwarned_high`; M-9). `wlx run`, which has no console, refuses at
 start with the item's sentence, naming its `--bounds` file, and a kiosk lane's run fails the item; the kiosk page's form is XC-805. Built between trials, never in a
 frame. **Since its
 Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was

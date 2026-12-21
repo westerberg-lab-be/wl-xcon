@@ -358,9 +358,11 @@ def _load_bounds(path: Path):
     as they were before a rewrite of the same size within the same second (the PI,
     2026-11-08: "Approve the fix").
 
-    **Then the sizes people added** (reward §8, the PI's item 9): `sizes.ADDED` beside it, each
-    row through `Bounds.add`. A row it cannot read, a name `path` defines too, and a row `add`
-    refuses are each refused with the file and the line, never guessed at.
+    **Then the sizes people added** (reward §8, the PI's item 9): `sizes.ADDED` beside it, **the
+    latest row of each name** through `Bounds.add` (the PI's ruling R-E, 2026-12-21: a change on
+    the console writes a new row, the latest wins, the history stays). A row it cannot read, a
+    name `path` defines too -- in any row -- and a row `add` refuses are each refused with the file
+    and the line, never guessed at.
     """
     module, code = _from_source(path)
     exec(code, vars(module))
@@ -373,10 +375,13 @@ def _load_bounds(path: Path):
     except _sizes.Unreadable as unread:
         raise SystemExit(f"refused: {unread}") from None
     own = set(found.ceilings)
+    latest = {}
     for line, row in enumerate(rows, start=1):
         if row.name in own:
             raise SystemExit(f"refused: {added}, line {line}: {row.name!r} is in {path} too; a "
                              f"size is in one file, and a person removes the other")
+        latest[row.name] = (line, row)
+    for line, row in latest.values():
         try:
             found.add(row.name, row.value, row.maximum, row.unit, row.by, row.at)
         except Exceeded as why:

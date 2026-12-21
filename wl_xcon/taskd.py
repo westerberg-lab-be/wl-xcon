@@ -7092,7 +7092,11 @@ class Session:
         ruling F10): a resume refuses a session whose limits differ from the ones `config.json`
         records, and the animal's limits now hold the size. A process killed between the row and
         `config.json` is resumed all the same, `config.json` then repaired from the row
-        (`service.Service._resume`, `sizes.unrecorded`). Said on the changes feed."""
+        (`service.Service._resume`, `sizes.unrecorded`). Said on the changes feed, **and a
+        `controls.jsonl` row** of kind `size` (the final review's M-7), so the session's record shows
+        it. **A size added so is changed the same way** (the PI's ruling R-E, 2026-12-21): its new
+        row, the bounds amended, `config.json` rewritten, its `size` row saying `changed` and what
+        it was."""
         name = command.name
         if not self.service or self.phase != "between_runs" or self.spec.lane is not None:
             self._refuse(command.KIND, command.by,
@@ -7102,6 +7106,7 @@ class Session:
             return
         path = Path(self.spec.bounds_config).parent / _sizes.ADDED
         per_dose = self.ml_per_dose()
+        was = self.spec.bounds.ceilings.get(name)
         try:
             added = _sizes.ask(
                 path, self.spec.bounds, name, command.value, command.maximum,
@@ -7111,21 +7116,34 @@ class Session:
         except Exceeded as refused:
             self._refuse(command.KIND, command.by, str(refused))
             return
+        except _sizes.Unreadable as unread:
+            self._refuse(command.KIND, command.by,
+                         f"the size {name!r} is not saved: {unread}; nothing was added")
+            return
         except OSError as unwritten:
             self._refuse(command.KIND, command.by,
                          f"the size {name!r} is not saved: {path} could not be written "
                          f"({unwritten}); nothing was added")
             return
         unit = added.unit
-        said = (f"{name} added to {self.spec.bounds.subject}'s limits for run {added.run + 1}: "
-                f"starts at {added.value:g} {unit}, maximum {added.maximum:g} {unit}"
-                + (", above 10 mL, its warning accepted" if added.warned_high else ""))
+        if was is None:
+            said = (f"{name} added to {self.spec.bounds.subject}'s limits for run "
+                    f"{added.run + 1}: starts at {added.value:g} {unit}, maximum "
+                    f"{added.maximum:g} {unit}")
+        else:
+            said = (f"{name} changed in {self.spec.bounds.subject}'s limits for run "
+                    f"{added.run + 1}: starts at {added.value:g} {unit}, maximum "
+                    f"{added.maximum:g} {unit} (was {was.value:g}, maximum {was.maximum:g})")
+        said += ", above 10 mL, its warning accepted" if added.warned_high else ""
         try:
             record_added_sizes(self.directory, {name: self.spec.bounds.ceilings[name]})
         except (OSError, ValueError, KeyError, TypeError) as unwritten:
             said += (f"; but this session's config.json could not be rewritten ({unwritten}); a "
                      f"resume of it still takes the size, from its row")
-        self._feed("size", command.by, added.at, said)
+        self._control("size", command.by, said, self._index, at=added.at, name=name,
+                      change="added" if was is None else "changed", value=added.value,
+                      maximum=added.maximum, unit=unit, warned_high=added.warned_high,
+                      **({} if was is None else {"was": was.value, "was_maximum": was.maximum}))
 
     def _refuse(self, name: str, by: Actor | None, why: str) -> None:
         """One refusal onto the capped list -- see `refusals` -- with what it answers beside it

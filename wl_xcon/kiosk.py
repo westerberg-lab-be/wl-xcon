@@ -2320,6 +2320,15 @@ class Kiosk:
             raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
                           f"folder is {animal!r}'s; ceilings belong to an animal")
         rewards = _doses(bounds, bounds_path, getattr(self.pump, "most", None))
+        # **An added size in doses past 10 mL at this calibration, never accepted** (the final
+        # review's M-9): the file's reader cannot judge a dose's volume, so the lane does.
+        try:
+            unwarned = _sizes.unwarned_high(_sizes.read_added(bounds_path.parent / _sizes.ADDED),
+                                            self.calibration.ml_per_dose)
+        except (_sizes.Unreadable, OSError) as unread:
+            raise _NoLane(f"its added sizes did not load: {unread}") from None
+        if unwarned:
+            raise _NoLane("; ".join(unwarned))
         resumed = self._resumed.get(animal)
         # The lines of its record read past, by file (`_said_passed`), none until one is.
         passed: dict = {}

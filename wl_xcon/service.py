@@ -698,6 +698,23 @@ def _unasked(
     )
 
 
+def _added_rows(session) -> tuple:
+    """**The sizes people added to the session's animal's limits, to change** (`link.Preflight.
+    added`; the PI's ruling R-E, 2026-12-21): each name of `sizes.ADDED` beside its `bounds.py`,
+    in the order first added, at the value and maximum its limits hold now. None on a kiosk lane,
+    whose page asks nothing (XC-805), and none where the file cannot be read: the session's load
+    already refused one it could not (`cli._load_bounds`)."""
+    if session.spec.lane is not None or not session.spec.bounds_config:
+        return ()
+    try:
+        rows = _sizes.read_added(Path(session.spec.bounds_config).parent / _sizes.ADDED)
+    except (_sizes.Unreadable, OSError):
+        return ()
+    held = session.welfare.bounds.ceilings
+    return tuple(_link.AddedRow(name, held[name].value, held[name].maximum, held[name].unit)
+                 for name in _sizes.latest_added(rows) if name in held)
+
+
 def _size_rows(rewards, table, bounds) -> tuple:
     """**The start page's sizes** (`link.SizeRow`; the reward structure's §5, §7 and §9, its plan's
     Task 13): each declared size, in order, as `table` -- its first trial's, at the run's starting
@@ -3308,6 +3325,7 @@ class Service:
             start_block=start_block,
             missing=missing,
             missing_unit=_sizes.ML if session.ml_per_dose() is None else _sizes.DOSES,
+            added=_added_rows(session),
             reward_sizes=None if declared is None else declared.kind,
             sizes=() if table is None else _size_rows(declared, table, session.welfare.bounds),
             **self._start_offers(session, task, loaded, values, plan, start_block),

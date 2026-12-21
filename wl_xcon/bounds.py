@@ -221,7 +221,10 @@ class Bounds:
         Refused (`Exceeded`): an amount that is not a magnitude, and a name with no
         ceiling here -- a size with no maximum is never paid unbounded.
         """
-        _magnitude(f"the amount for {name!r}", amount)
+        if not (math.isfinite(amount) and amount >= 0.0):
+            # Its sentence built only for a refusal (the final review's M-4): `cap` runs for every
+            # reward a trial pays, and the rule is `_magnitude`'s, one copy.
+            _magnitude(f"the amount for {name!r}", amount)
         ceiling = self.ceilings.get(name)
         if ceiling is None:
             raise Exceeded(
@@ -278,6 +281,42 @@ class Bounds:
             raise Exceeded(
                 f"{name!r} would start at {value} {unit}, past the maximum of "
                 f"{maximum} {unit} entered with it; it is not added"
+            )
+        self.ceilings[name] = ceiling
+
+    def amend(
+        self, name: str, value: float, maximum: float, unit: str, by: Actor, at: float
+    ) -> None:
+        """A size a person added, changed by a person: its starting value and maximum.
+
+        **The one way an added size changes after load** (the PI's ruling R-E, 2026-12-21:
+        "done on the console, where the size was added"; reward §8): the row saved beside
+        `bounds.py` holds who and when, the latest row of a name standing. Which names may
+        be changed so -- a size added beside `bounds.py`, never one `bounds.py` defines -- is
+        the caller's to say (`sizes.ask`), which reads the file that holds them.
+
+        Refused (`Exceeded`), nothing changed: a name not here (a size is added before it
+        is changed), a unit other than the one it holds, a value or maximum that is not a
+        magnitude, and a starting value past its maximum. `by` and `at` are who changed it
+        and when, which the caller records with the row; the refusal does not depend on them.
+        """
+        held = self.ceilings.get(name)
+        if held is None:
+            raise Exceeded(
+                f"{name!r} is not in the bounded config for subject {self.subject!r}; a "
+                f"size is added before it is changed"
+            )
+        if unit != held.unit:
+            raise Exceeded(
+                f"{name!r} is in {held.unit}, and a change of it in {unit} is refused; its "
+                f"unit stays the one it was added in"
+            )
+        # `Ceiling` refuses a value or maximum that is not a magnitude (`_magnitude`).
+        ceiling = Ceiling(value, maximum, unit)
+        if value > maximum:
+            raise Exceeded(
+                f"{name!r} would start at {value} {unit}, past the maximum of {maximum} "
+                f"{unit} entered with it; it is not changed"
             )
         self.ceilings[name] = ceiling
 

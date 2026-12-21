@@ -53,6 +53,13 @@ def _bounds(daily_fluid: float = 250.0, **over: float) -> Bounds:
     )
 
 
+def _amended() -> Bounds:
+    """`_bounds()` with a size a person added, `reward_jackpot`, for a change of it to amend."""
+    bounds = _bounds()
+    bounds.add("reward_jackpot", 0.1, 0.5, "mL", by=Box("jake"), at=WALL_NOW)
+    return bounds
+
+
 def _home_bounds(daily_fluid: float = 250.0) -> Bounds:
     """A cage-side config (S13): the same fluid floor and **no duration ceiling**.
 
@@ -1802,6 +1809,15 @@ ENTRY_POINTS = {
         MAGNITUDE,
         lambda v: _bounds().add("reward_jackpot", 0.1, v, "mL", by=Box("jake"), at=WALL_NOW),
     ),
+    # The PI's ruling R-E (2026-12-21): a size a person added, changed on the console.
+    "Bounds.amend.value": (
+        MAGNITUDE,
+        lambda v: _amended().amend("reward_jackpot", v, 1.0, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
+    "Bounds.amend.maximum": (
+        MAGNITUDE,
+        lambda v: _amended().amend("reward_jackpot", 0.1, v, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
     # --- welfare: the day's fluid -------------------------------------------
     "Welfare.already_today": (MAGNITUDE, lambda v: _welfare(already=v)),
     "Welfare.commanded": (
@@ -2087,6 +2103,10 @@ NOT_ENTRY_POINTS = {
     "Bounds.add.at": (
         "the instant a person entered a size, recorded by the caller with its row and "
         "compared against no limit, as Welfare.deliver.wall_now"
+    ),
+    "Bounds.amend.at": (
+        "the instant a person changed a size, recorded by the caller with its row and "
+        "compared against no limit, as Bounds.add.at"
     ),
     "Rig.mark.code": "an event code, not a welfare quantity; dio owns its range",
     # The reward structure plan's Task 15 (the token design's §5): a `Token`'s count and its frame,

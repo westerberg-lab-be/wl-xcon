@@ -860,6 +860,35 @@ def lacking(rewards: Rewards, bounds: Bounds) -> tuple[str, ...]:
     return tuple(name for name in names if name not in bounds.ceilings)
 
 
+def latest_added(rows: "tuple[Added, ...]") -> "dict[str, Added]":
+    """**Each added size's row in force**, by name, in the order the names first appear: the latest
+    row of each (the PI's ruling R-E, 2026-12-21: a change on the console writes a new row, the
+    latest for a name wins, and the history stays)."""
+    out: dict[str, Added] = {}
+    for row in rows:
+        out[row.name] = row
+    return out
+
+
+def unwarned_high(rows: "tuple[Added, ...]", ml_per_dose: "float | None") -> tuple[str, ...]:
+    """**An added size in doses whose maximum is above `HIGH_ML` mL at `ml_per_dose`, its warning
+    never accepted** (the final review's M-9): a sentence for each row in force (`latest_added`)
+    so; none without a calibration, which a size in doses is judged by, or for one in mL, whose
+    row the reader judges itself (`read_added`)."""
+    per_dose = _calibration(ml_per_dose)
+    if per_dose is None:
+        return ()
+    out = []
+    for row in latest_added(rows).values():
+        if row.unit == DOSES and not row.warned_high:
+            maximum_ml = _exact(row.maximum) * per_dose
+            if maximum_ml > _exact(HIGH_ML):
+                out.append(f"the added size {row.name!r}'s maximum is {row.maximum:g} doses, "
+                           f"{float(maximum_ml):g} mL at this calibration, above {HIGH_ML:g} mL per "
+                           f"reward, and no warning was accepted for it")
+    return tuple(out)
+
+
 def unrecorded(path: Path, recorded: "dict | frozenset | set", since: float) -> tuple[str, ...]:
     """**The sizes added to an animal's limits during a session that its `config.json` lacks**
     (item 10; the controller's ruling F10): the names of `path`'s rows (`read_added`) entered at or
@@ -867,9 +896,20 @@ def unrecorded(path: Path, recorded: "dict | frozenset | set", since: float) -> 
     `config.json` holds, does not. Each was written by `taskd.Session._add_size` in that session,
     since no other session of the animal opens while its return is missing, and the process was
     killed before `config.json` was rewritten: a resume takes each as the size it is, from its row
-    (`service.Service._resume`), and repairs `config.json`. `Unreadable` as `read_added`."""
-    return tuple(row.name for row in read_added(path)
-                 if row.at >= since and row.name not in recorded)
+    (`service.Service._resume`), and repairs `config.json`. **And each changed in that session**
+    (the PI's ruling R-E, 2026-12-21): its latest row's value, maximum or unit not the ceiling
+    `recorded` holds, where `recorded` maps names to ceilings as `config.json` writes them.
+    `Unreadable` as `read_added`."""
+    out = []
+    for row in latest_added(read_added(path)).values():
+        if row.at < since:
+            continue
+        held = recorded.get(row.name) if isinstance(recorded, dict) else None
+        if row.name not in recorded or (isinstance(held, dict) and (
+                held.get("value"), held.get("maximum"), held.get("unit"))
+                != (row.value, row.maximum, row.unit)):
+            out.append(row.name)
+    return tuple(out)
 
 
 #: **A maximum above `HIGH_ML` mL per reward a person has not accepted** (§8; the PI, 2026-12-19,
@@ -887,8 +927,13 @@ def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, 
     at `at` for run `run`, saved as one row of `path` (`write_added`) and added to `bounds`
     (`Bounds.add`), in that order, so a row that cannot be written adds nothing. Returns the row.
 
-    Refused (`Exceeded`), nothing written and nothing added: a name already in the animal's limits
-    (a size is added once); a starting value or maximum that is not a real number, 0 or more; a
+    **And a change of a size added so** (the PI's ruling R-E, 2026-12-21: "done on the console,
+    where the size was added"): a name `path` already holds is changed the same way -- its new row
+    written, with who and when, the latest row of a name standing and the history kept, then
+    `bounds` amended (`Bounds.amend`), in its own unit -- under every check below.
+
+    Refused (`Exceeded`), nothing written and nothing added: a name `bounds.py` defines (a size there
+    is its file's, and the one there stands); a starting value or maximum that is not a real number, 0 or more; a
     starting value past its maximum; a unit the animal's other reward entries are not in, or one
     that is no reward size's; a size in doses with no dose calibration, whose maximum in mL cannot
     be judged; and **a maximum above `HIGH_ML` mL per reward unless `accept_high`**, the person
@@ -899,9 +944,13 @@ def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, 
 
     if not isinstance(name, str):
         raise refused("its name is no text")
-    if name in bounds.ceilings or name in bounds.minima:
+    added_before = name in latest_added(read_added(path)) and name in bounds.ceilings
+    if (name in bounds.ceilings or name in bounds.minima) and not added_before:
         raise refused(f"it is in subject {bounds.subject!r}'s limits already; a size is added "
                       f"once, and the one there stands")
+    if added_before and unit != bounds.ceilings[name].unit:
+        raise refused(f"it is in {bounds.ceilings[name].unit}, and a change of it in {unit} is "
+                      f"refused; its unit stays the one it was added in")
     for what, number in (("starting value", value), ("maximum", maximum)):
         if not _real(number) or number < 0:
             raise refused(f"its {what} is {number!r}, and it is a finite number, 0 or more")
@@ -909,8 +958,8 @@ def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, 
         raise refused(f"its starting value {value:g} is past its maximum {maximum:g}")
     if unit not in UNITS:
         raise refused(f"it would be in {unit!r}, and a reward size is in {ML} or {DOSES}")
-    others = sorted({ceiling.unit for ceiling in bounds.ceilings.values()
-                     if ceiling.unit in UNITS})
+    others = sorted({ceiling.unit for other, ceiling in bounds.ceilings.items()
+                     if ceiling.unit in UNITS and other != name})
     if others and others != [unit]:
         raise refused(f"it would be in {unit}, and subject {bounds.subject!r}'s other reward "
                       f"entries are in {' and '.join(others)}")
@@ -929,14 +978,15 @@ def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, 
         raise refused(HIGH_UNACCEPTED.format(maximum=f"{float(maximum_ml):g}"))
     added = Added(name=name, value=float(value), maximum=float(maximum), unit=unit, by=by, at=at,
                   run=run, warned_high=high)
-    replace(bounds, ceilings=dict(bounds.ceilings)).add(
-        name, added.value, added.maximum, unit, by, at)
+    join = Bounds.amend if added_before else Bounds.add
+    join(replace(bounds, ceilings=dict(bounds.ceilings)), name, added.value, added.maximum, unit,
+         by, at)
     write_added(path, added)
-    bounds.add(name, added.value, added.maximum, unit, by, at)
+    join(bounds, name, added.value, added.maximum, unit, by, at)
     return added
 
 
 __all__ = ["ADDED", "Added", "Entry", "FORMS", "HIGH_ML", "HIGH_UNACCEPTED", "MOST_DOSES", "ML",
            "POUR", "PULSES", "Table", "UNITS", "Unreadable", "ask", "build", "check_setting",
-           "defaults", "is_reward_setting", "lacking", "now", "read_added", "unrecorded",
-           "warnings", "write_added"]
+           "defaults", "is_reward_setting", "lacking", "latest_added", "now", "read_added",
+           "unrecorded", "unwarned_high", "warnings", "write_added"]

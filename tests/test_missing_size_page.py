@@ -29,6 +29,7 @@ ITEMS = (
     PreflightItem("out of cage", "pass", "out 1:23:45 of 8:00:00"),
 )
 ROW = '#ask-sizes [data-ask="{}"]'
+CHANGE = '#change-sizes [data-ask="{}"]'
 
 #: **What the pre-flight panel cuts or overlaps, measured**: each shown element in it whose content
 #: is wider than it is, or whose right edge passes the panel's or the window's; each pair of the
@@ -50,7 +51,7 @@ _FLAWS = """() => {
   }
   const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
     a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
-  for (const row of document.querySelectorAll('#ask-sizes [data-ask]')) {
+  for (const row of document.querySelectorAll('#ask-sizes [data-ask], #change-sizes [data-ask]')) {
     // Each run of words, by its own box, and each field, box and button.
     const pieces = [];
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -123,3 +124,37 @@ def test_the_form_fits_uncut_at_1024_1280_1440(rig):
     page.click(f"{short} [data-cmd='add_size']")
     rig.wait_for(lambda: len(_sizes_sent(rig)) == 2)
     assert (_sizes_sent(rig)[1].name, _sizes_sent(rig)[1].accept_high) == ("jackpot", False)
+
+
+def test_the_change_of_an_added_size_fits_uncut_and_sends_the_new_values(rig):
+    """The PI's ruling R-E: each size people added is offered on the start page at the values in
+    force, uncut and overlapping nothing at 1024, 1280 and 1440 wide, beside the ask for a missing
+    one; *save change* sends an `AddSize` naming it with the values typed, as the person signed
+    in. A maximum above 10 mL shows its warning, already above it as here."""
+    from wl_xcon.link import AddedRow
+
+    added = (AddedRow(MISSING[1], 0.4, 12.0, "mL"), AddedRow("bonus", 0.2, 0.5, "mL"))
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK, preflight=Preflight(
+        "planned.py", ITEMS, missing=("jackpot",), missing_unit="mL", added=added)))
+    page = rig.browser_page()
+    _sign_in(page)
+    page.click('label[for="t-setup"]')
+    long = CHANGE.format(MISSING[1])
+    page.wait_for_selector(f"{long} [data-ask-maximum]:not([disabled])")
+    assert page.input_value(f"{long} [data-ask-value]") == "0.4"
+    assert page.input_value(f"{long} [data-ask-maximum]") == "12"
+    assert page.is_visible(f"{long} .ask-high")
+    assert page.is_hidden(f"{CHANGE.format('bonus')} .ask-high")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(100)  # housekeeping: a layout after the resize
+        assert page.evaluate(_FLAWS) == [], width
+        assert page.is_visible(f"{long} [data-cmd='add_size']"), width
+
+    bonus = CHANGE.format("bonus")
+    page.fill(f"{bonus} [data-ask-value]", "0.3")
+    page.click(f"{bonus} [data-cmd='add_size']")
+    rig.wait_for(lambda: len(_sizes_sent(rig)) == 1)
+    (sent,) = _sizes_sent(rig)
+    assert (sent.name, sent.value, sent.maximum, sent.accept_high) == ("bonus", 0.3, 0.5, False)
+    assert sent.by.name == "Jake Westerberg"

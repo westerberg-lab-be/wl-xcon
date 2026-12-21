@@ -401,3 +401,147 @@ def test_a_kiosk_lane_with_a_missing_size_fails_its_item(tmp_path):
     assert "'reward_correct'" in row["why"] and "subjects/ab01/bounds.py" in row["why"], row
     assert "task checks:" not in row["why"], row
     assert cage.pump.delivered == []
+
+
+# --- a size added, changed where it was added (the PI's ruling R-E, 2026-12-21) ---------------------
+
+
+def _controls_rows(service, kind: str) -> list[dict]:
+    path = service.session.directory / "controls.jsonl"
+    return [row for row in map(json.loads, path.read_text().splitlines()) if row["kind"] == kind]
+
+
+def test_an_added_size_is_changed_on_the_console_a_new_row_the_latest_standing(tmp_path):
+    """The PI's ruling R-E: a size a person added is changed on the console, where it was added.
+    The pre-flight offers it at the values in force; the change is a new row of
+    `sizes_added.jsonl` naming who and when, the earlier row kept; the session's limits, its
+    `config.json` and the next run hold the new values; the session's record has a `size` row for
+    each, the change saying what it was (the final review's M-7). A process started over the same
+    folders reads the latest row (`cli._load_bounds`), and a resume compares equal. A size
+    `bounds.py` defines is still never changed so."""
+    from wl_xcon.cli import _load_bounds
+    from wl_xcon.link import AddedRow
+
+    folders, service = _service(tmp_path)
+    _step(service, _ask())
+    assert _checked(service).preflight.added == (AddedRow("jackpot", 0.35, 0.5, "mL"),)
+
+    _step(service, _ask(value=0.2, maximum=0.4, by=ANA))
+
+    rows = _added_rows(folders)
+    assert [(row["value"], row["maximum"], row["by"]["name"]) for row in rows] == [
+        (0.35, 0.5, "jake"), (0.2, 0.4, "ana")]
+    assert service.session.spec.bounds.ceilings["jackpot"] == Ceiling(0.2, 0.4, "mL")
+    assert _config_bounds(service)["ceilings"]["jackpot"] == {
+        "value": 0.2, "maximum": 0.4, "unit": "mL"}
+    assert _checked(service).preflight.added == (AddedRow("jackpot", 0.2, 0.4, "mL"),)
+    sized = _controls_rows(service, "size")
+    assert [(row["change"], row["value"], row["maximum"]) for row in sized] == [
+        ("added", 0.35, 0.5), ("changed", 0.2, 0.4)]
+    assert (sized[1]["was"], sized[1]["was_maximum"], sized[1]["by"]["name"]) == (0.35, 0.5, "ana")
+    assert _load_bounds(folders[0] / "testmonk" / "bounds.py").ceilings["jackpot"] == Ceiling(
+        0.2, 0.4, "mL")
+    _step(service, _start())
+    _run_to_its_end(service)
+    assert set(service.session.welfare.pump.delivered) == {0.2}
+
+    refused = _step(service, _ask(name="reward_correct", value=0.1, maximum=0.2))
+    assert "'reward_correct'" in _refusals(refused)[-1], _refusals(refused)
+    assert len(_added_rows(folders)) == 2
+
+    second = _made(folders)
+    resumed = _step(second, ResumeSession(by=BY, session_id=SESSION))
+    assert resumed.phase == "between_runs", _refusals(resumed)
+    assert second.session.spec.bounds.ceilings["jackpot"] == Ceiling(0.2, 0.4, "mL")
+
+
+def test_a_process_killed_between_a_changes_row_and_config_json_resumes_with_the_change(
+    tmp_path, monkeypatch
+):
+    """The change's row written, the process killed before `config.json` gains it: the session is
+    resumed all the same, with the changed size, and `config.json` repaired -- the change taken
+    from its row as one made in this session (`sizes.unrecorded`), never as a change of limits."""
+    from wl_xcon import taskd
+
+    folders, service = _service(tmp_path)
+    _step(service, _ask())
+
+    def killed(*_args, **_kwargs):
+        raise _Killed
+
+    monkeypatch.setattr(taskd, "record_added_sizes", killed)
+    with pytest.raises(_Killed):
+        _step(service, _ask(value=0.2, maximum=0.4))
+    monkeypatch.undo()
+    assert _config_bounds(service)["ceilings"]["jackpot"]["value"] == 0.35
+
+    second = _made(folders)
+    resumed = _step(second, ResumeSession(by=BY, session_id=SESSION))
+
+    assert resumed.phase == "between_runs", _refusals(resumed)
+    assert second.session.spec.bounds.ceilings["jackpot"] == Ceiling(0.2, 0.4, "mL")
+    assert _config_bounds(second)["ceilings"]["jackpot"] == {
+        "value": 0.2, "maximum": 0.4, "unit": "mL"}, "config.json repaired"
+
+
+def test_a_change_in_another_unit_or_past_its_maximum_is_refused_nothing_written(tmp_path):
+    """A change keeps the unit the size was added in, and its starting value under its maximum;
+    each refused, nothing written and the limits unchanged (`sizes.ask`, `Bounds.amend`)."""
+    from wl_xcon.bounds import Bounds
+    from wl_xcon.sizes import ask
+
+    path = tmp_path / "sizes_added.jsonl"
+    bounds = Bounds(subject="k", ceilings={}, minima={})
+    ask(path, bounds, "jackpot", 0.3, 0.5, unit="mL", by=BY, at=WALL, run=0, accept_high=False)
+    with pytest.raises(Exceeded, match="unit stays"):
+        ask(path, bounds, "jackpot", 1, 3, unit="doses", by=BY, at=WALL, run=0,
+            accept_high=False, ml_per_dose=0.05)
+    with pytest.raises(Exceeded, match="past its maximum"):
+        ask(path, bounds, "jackpot", 0.6, 0.5, unit="mL", by=BY, at=WALL, run=0,
+            accept_high=False)
+    assert len(path.read_text().splitlines()) == 1
+    assert bounds.ceilings["jackpot"] == Ceiling(0.3, 0.5, "mL")
+    with pytest.raises(Exceeded, match="added before it is changed"):
+        bounds.amend("bonus", 0.1, 0.2, "mL", BY, WALL)
+    with pytest.raises(Exceeded, match="unit stays"):
+        bounds.amend("jackpot", 1, 2, "doses", BY, WALL)
+    with pytest.raises(Exceeded, match="past the maximum"):
+        bounds.amend("jackpot", 0.4, 0.3, "mL", BY, WALL)
+    assert bounds.ceilings["jackpot"] == Ceiling(0.3, 0.5, "mL")
+
+
+def test_the_added_sizes_travel_the_wire():
+    """`Preflight.added` survives the wire (schema 30), and a malformed row is a malformed frame."""
+    from wl_xcon.link import AddedRow, Preflight, PreflightItem, _added_rows_in, decode, encode
+    from _frames import frame
+
+    sent = frame(preflight=Preflight("t.py", (PreflightItem("out of cage", "pass", "ok"),),
+                                     added=(AddedRow("jackpot", 0.2, 0.4, "mL"),)))
+    assert decode(encode(sent)).preflight.added == (AddedRow("jackpot", 0.2, 0.4, "mL"),)
+    for bad in ([{"name": "jackpot"}], {"name": "jackpot"}):
+        with pytest.raises(TypeError):
+            _added_rows_in(bad)
+
+
+def test_a_kiosk_lane_with_an_added_size_in_doses_past_10_ml_unaccepted_does_not_open(tmp_path):
+    """The final review's M-9: a size in doses whose maximum, at the kiosk's calibration, is above
+    10 mL per reward, its warning never accepted, keeps the lane closed, naming it; its row's
+    reader cannot judge a dose's volume, so the lane does. Accepted, the lane opens."""
+    import _cage
+    from wl_xcon.sizes import ADDED
+
+    cage, service = _opened(tmp_path)
+    _lane_bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=3, unit="doses")')
+    doses = math.ceil(10.0 / _cage.ML_PER_DOSE) + 1
+    row = {"name": "bonus", "value": 1.0, "maximum": float(doses), "unit": "doses",
+           "by": {"kind": "box", "name": "ana"}, "at": WALL - 3600, "run": None,
+           "warned_high": False}
+    added = cage.subjects / "ab01" / ADDED
+    added.write_text(json.dumps(row) + "\n")
+
+    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is None
+    (refused,) = _rows(cage, "lane_refused", "ab01")
+    assert "'bonus'" in refused["why"] and "no warning was accepted" in refused["why"], refused
+
+    added.write_text(json.dumps({**row, "warned_high": True}) + "\n")
+    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None

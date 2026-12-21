@@ -359,6 +359,8 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: meaning. **And since the plan's Task 11** (2026-12-20; its design's §8, item 10):
 #: `Preflight.missing` and `missing_unit`, the sizes the run's task pays that the animal's limits
 #: lack, which the page asks a person for; and on the wire an `AddSize`, the answer (a command).
+#: **And since its Task 19** (2026-12-21; the PI's ruling R-E): `Preflight.added` (each an
+#: `AddedRow`), the sizes people added, which the page offers to change by the same `AddSize`.
 #: **And since its Task 13** (2026-12-20; its design's §5, §7 and §9): `Preflight.reward_sizes` and
 #: `sizes` (each a `SizeRow`), whose sizes the run pays and each one's amount, maximum and cap, on
 #: the start page; and `Telemetry.reward_sizes` and `task_amounts_changed_from`, the header's label.
@@ -910,6 +912,19 @@ class TokenState:
 
 
 @dataclass(frozen=True, slots=True)
+class AddedRow:
+    """**A size a person added to the animal's limits, as the start page offers it to change**
+    (`Preflight.added`; schema 30; the PI's ruling R-E, 2026-12-21: "done on the console, where the
+    size was added"): its name, and its starting value and maximum in its unit as the limits hold
+    them now. The change is an `AddSize` naming it, which `sizes.ask` checks and saves."""
+
+    name: str
+    value: float
+    maximum: float
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
 class SizeRow:
     """**One size the run about to start pays, as its start page lists it** (`Preflight.sizes`;
     schema 30; the reward structure's §5, §7 and §9, its plan's Task 13): its name; the mL it pays
@@ -1049,6 +1064,10 @@ class Preflight:
     #: the Rust engine (the plan's Call 3), doses on a kiosk. None where every size has a maximum.
     missing: tuple = ()
     missing_unit: str = "mL"
+    #: **The sizes people added to the animal's limits** (schema 30; the PI's ruling R-E,
+    #: 2026-12-21), each an `AddedRow` at the value and maximum in force, which the page offers to
+    #: change where they were added; none where none was added, and on a kiosk lane (XC-805).
+    added: tuple = ()
     #: **Whose sizes the run pays, and each one** (schema 30; the reward structure's §5, its plan's
     #: Task 13): its task's reward declaration's kind, `"animal"` or `"task"` (`None` where the task
     #: did not load), which the start page says as "Reward sizes: the animal's (from <animal>'s
@@ -2642,6 +2661,9 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
         # The sizes to ask a person for (schema 30; the reward structure's §8, item 10).
         "missing": list(preflight.missing),
         "missing_unit": preflight.missing_unit,
+        # The sizes added, to change (schema 30; the PI's ruling R-E).
+        "added": [{"name": row.name, "value": row.value, "maximum": row.maximum,
+                   "unit": row.unit} for row in preflight.added],
         # Whose sizes the run pays, and each (schema 30; the reward structure's Task 13).
         "reward_sizes": preflight.reward_sizes,
         "sizes": [{"name": row.name, "ml": row.ml, "maximum": row.maximum, "unit": row.unit,
@@ -3598,6 +3620,7 @@ def _telemetry_from(data: dict) -> Telemetry:
                 continues=data["preflight"]["continues"],
                 missing=tuple(_word_of(name) for name in data["preflight"]["missing"]),
                 missing_unit=_word_of(data["preflight"]["missing_unit"]),
+                added=_added_rows_in(data["preflight"]["added"]),
                 reward_sizes=(None if data["preflight"]["reward_sizes"] is None
                               else _word_of(data["preflight"]["reward_sizes"])),
                 sizes=_size_rows_in(data["preflight"]["sizes"]),
@@ -3706,6 +3729,20 @@ def _size_rows_in(value: object) -> tuple:
             base=None if row["base"] is None else _word_of(row["base"]),
             multiple=None if row["multiple"] is None else _real(row["multiple"]),
             unused=None if row["unused"] is None else _real(row["unused"])))
+    return tuple(rows)
+
+
+def _added_rows_in(value: object) -> tuple:
+    """**The sizes added, off the wire** (`Preflight.added`; schema 30; the PI's ruling R-E): a list
+    of `{name, value, maximum, unit}`, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a pre-flight's added sizes are a list, not {value!r}")
+    rows = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {"name", "value", "maximum", "unit"}:
+            raise TypeError(f"an added size is its name, value, maximum and unit, not {row!r}")
+        rows.append(AddedRow(name=_word_of(row["name"]), value=_real(row["value"]),
+                             maximum=_real(row["maximum"]), unit=_word_of(row["unit"])))
     return tuple(rows)
 
 

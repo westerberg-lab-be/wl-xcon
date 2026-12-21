@@ -75,8 +75,9 @@ def test_load_bounds_adds_each_added_row(tmp_path):
 def test_load_bounds_refuses_a_torn_row_and_a_name_in_both_files(tmp_path):
     """Each refusal is a `SystemExit` whose sentence names the added file and its line, and nothing
     loads: a row torn by a kill and written over by the next (line 2); a size `bounds.py` already
-    has (`reward_correct`, line 1, the sentence naming `bounds.py` too); a size added twice, which
-    `Bounds.add` refuses (line 2); and a file that is not text."""
+    has (`reward_correct`, line 1, the sentence naming `bounds.py` too); and a file that is not
+    text. A size added twice is no longer refused: it is a change, whose latest row stands (the
+    PI's ruling R-E)."""
     from wl_xcon.sizes import ADDED
 
     torn = tmp_path / "torn"
@@ -102,14 +103,12 @@ def test_load_bounds_refuses_a_torn_row_and_a_name_in_both_files(tmp_path):
     assert str(added) in said and "line 1" in said and "'reward_correct'" in said, said
     assert str(path) in said, said
 
+    # **A size added twice is a change** (the PI's ruling R-E, 2026-12-21): the latest row of a
+    # name stands, the earlier kept as its history.
     twice = tmp_path / "twice"
     path = _animal(twice)
-    added = _write(twice, _added("jackpot", 0.35, 0.5), _added("jackpot", 0.2, 0.3))
-
-    with pytest.raises(SystemExit) as refused:
-        _load_bounds(path)
-    said = str(refused.value.code)
-    assert str(added) in said and "line 2" in said and "'jackpot'" in said, said
+    _write(twice, _added("jackpot", 0.35, 0.5), _added("jackpot", 0.2, 0.3))
+    assert _load_bounds(path).ceilings["jackpot"] == Ceiling(0.2, 0.3, "mL")
 
     garbled = tmp_path / "garbled"
     path = _animal(garbled)
