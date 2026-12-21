@@ -6081,35 +6081,35 @@ def test_a_manual_reward_while_paused_is_one_correct_trial_reward_through_the_ta
 
 
 @pytest.mark.parametrize(
-    ("first", "script", "said"),
+    ("first", "script", "where"),
     [
-        ([ManualReward(by=Box("jake"))], {}, "the session is not paused"),
+        ([ManualReward(by=Box("jake"))], {}, "given between trials, before trial 0"),
         (
             [Pause(by=Box("jake")), ManualReward(by=Box("jake"))],
             {1: [Resume(by=Box("sam"))]},
-            "the session's pause has not begun holding yet",
+            "given while paused before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Stop(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is stopping (stopped by sam (box, unverified))",
+            "given as the run stops, before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Resume(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is not paused",
+            "given between trials, before trial 0",
         ),
     ],
     ids=["while-running", "pause-not-yet-held", "after-a-stop", "after-a-resume"],
 )
-def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
-    tmp_path, first, script, said
+def test_a_manual_reward_during_a_run_is_given_paused_or_not_and_after_a_stop(
+    tmp_path, first, script, where
 ):
-    """Only while paused, meaning held at the boundary (Plan decision 16). Pressed while
-    trials run; in the same drain as the pause, before the boundary holds it; or after
-    a stop or a resume ahead of it in the paused loop's drain -- refused with a
-    sentence, nothing strobed, nothing given, and the session goes on. Every delivery
-    left is a trial's, each with its `REWARD_COMMANDED`."""
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". Pressed while
+    trials run (drained at the boundary), in the same drain as a pause before the boundary holds
+    it, after a stop ahead of it in the paused loop's drain, or after a resume there: each is one
+    reward of `reward_correct`, `MANUAL_REWARD` strobed, its row saying where it was given, and
+    nothing refused. A press is never given in a frame: it waits for its boundary."""
     link = _Scripted(script=script)
     for command in first:
         link.queue(command)
@@ -6118,12 +6118,38 @@ def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
 
     session.run()
 
+    assert [r for r in session.refusals if r[0] == "reward"] == []
+    (row,) = _manual_rows(session)
+    assert (row["entry"], row["ml"], row["where"]) == ("reward_correct", 0.15, where)
+    assert session.card.codes.count(REWARD_CODE) == 1
+    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE) + 1
+
+
+def test_a_hand_reward_whose_size_cannot_be_built_now_is_refused_and_the_session_goes_on(
+    tmp_path, monkeypatch
+):
+    """The final review's M-1: `sizes.now` refusing the size a press names (a setting or a limit
+    changed since the list was shown) refuses the press with its sentence, nothing strobed or
+    given, and the session runs on -- never a fault of the trial loop."""
+    from wl_xcon import taskd as _taskd
+
+    def unbuilt(*args, **kwargs):
+        raise _taskd.Exceeded("a limit moved under it")
+
+    monkeypatch.setattr(_taskd._sizes, "now", unbuilt)
+    link = _Scripted()
+    link.queue(ManualReward(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, trials=2)
+    link.wall = wall
+
+    session.run()
+
     ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
     assert (name, by) == ("reward", Box("jake"))
-    assert said in why and "no reward was given" in why
+    assert why == "'reward_correct' cannot be paid now (a limit moved under it); no reward was given"
     assert REWARD_CODE not in session.card.codes
     assert _manual_rows(session) == []
-    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE)
+    assert session.stop_kind != "fault" and _trials_run(session) == 2
 
 
 def test_after_the_loop_a_manual_reward_is_refused_and_nothing_is_given(tmp_path):
@@ -6285,17 +6311,14 @@ def test_a_pump_that_fails_a_manual_reward_faults_the_session_as_a_tasks_would(t
     assert session.card.codes[-1] == REWARD_CODE
 
 
-def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_refused(
+def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_given(
     tmp_path,
 ):
-    """Welfare-critical review round 1 of Task 13 (2026-09-28). The reviewer's probe:
-    target 0.15 mL, two presses drained in the same pass, 0.30 mL delivered before
-    this fix. There is one REQ socket and `REWARD_HOLD_MS` on the page, so it cannot
-    send two in one drain -- but another loopback peer can, and the check must not
-    depend on the page being the only sender. The first reward reaches the fluid
-    stop; the second, drained in the same pass, finds it already due and is refused
-    before any strobe or delivery -- exactly one delivery, and the session ends by
-    the schedule, as one press alone does."""
+    """Welfare-critical review round 1 of Task 13 (2026-09-28) refused a second press drained in
+    the same pass as one reaching a "stop after X mL"; the PI's ruling R-A (2026-12-21) gives a
+    hand reward after a stop is decided, so both presses are given, each charged and capped, and
+    the session still ends by the schedule in that pass: two deliveries, two rows, the session's
+    fluid the two together."""
     link = _Scripted(script={1: [ManualReward(by=Box("jake")), ManualReward(by=Box("jake"))]})
     link.queue(ScheduleStop(kind="fluid", value=0.15, by=Box("sam")))
     link.queue(Pause(by=Box("jake")))
@@ -6306,23 +6329,16 @@ def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_st
 
     assert session.stop_kind == "operator"
     assert session.stopped_because == "scheduled stop (after 0.15 mL this session) set by sam (box, unverified)"
-    assert session.welfare.session_total() == pytest.approx(0.15), "exactly one delivery"
-    assert session.welfare.deliveries == 1
-    assert session.card.codes.count(REWARD_CODE) == 1, "nothing strobed for the refused press"
-    (reward_row,) = _manual_rows(session)
-    assert reward_row["by"] == {"kind": "box", "name": "jake"}
-    ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
-    assert (name, by) == ("reward", Box("jake"))
-    assert why == (
-        "the session has reached its scheduled stop after 0.15 mL this session, so no "
-        "reward is given; it ends at this pass"
-    )
+    assert session.welfare.session_total() == pytest.approx(0.30), "both given"
+    assert session.welfare.deliveries == 2
+    assert session.card.codes.count(REWARD_CODE) == 2
+    assert [row["by"] for row in _manual_rows(session)] == [{"kind": "box", "name": "jake"}] * 2
+    assert [r for r in session.refusals if r[0] == "reward"] == []
 
 
 # --- a session between runs (b3a-1 Task 3) ------------------------------------
 
 MARK_CODE_B3A = 4133  # OPERATOR_MARK
-
 
 def _service_session(tmp_path, link=None, **spec) -> Session:
     """A `wlx taskd` session, opened: its spec names no run, and it waits between runs.

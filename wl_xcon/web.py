@@ -294,11 +294,12 @@ NO_MARK_ENDPOINT = (
     "this console was started without the session's mark endpoint: give wlx serve "
     "--link PUB,REP,MARK, as wlx run was given it"
 )
-#: Why *give reward* is greyed while a run's trials run: during a run the rig gives a
-#: manual reward only while it is paused (PI, 2026-09-28); outside a run, in a `wlx
-#: taskd` session, it gives one between runs and while the return is awaited (PI,
-#: 2026-09-29, spec §6.0; `taskd.Session._manual_reward`).
-REWARD_ONLY_PAUSED = "a manual reward is given only while the session is paused: pause first"
+#: Why *give reward* is greyed when the rig gives none: it gives one any time a session is open
+#: -- during a run, paused or not (the PI's ruling R-A, 2026-12-21), and in a `wlx taskd` session
+#: between runs and while the return is awaited (PI, 2026-09-29, spec §6.0) -- and none after a
+#: `wlx run` session's run (XC-184) or once a session has closed (`taskd.Session._manual_reward`).
+REWARD_UNAVAILABLE = ("a manual reward is given while a session is open: during a run, or in a "
+                      "wlx taskd session between runs or while the return is awaited")
 #: **The most changes Apply all sends as one act** (the console interface rework's Task 6): a
 #: refused act writes a refusal per change, and a frame keeps only the last
 #: `link.REFUSAL_HISTORY` (50) of them, so an act of more could lose some boxes' own reasons. Below
@@ -1327,23 +1328,25 @@ def _accepted(frame: Telemetry) -> dict:
 
 
 def _hand_reward_now(frame: Telemetry) -> bool:
-    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): a run
-    held paused (PI, 2026-09-28), or a `wlx taskd` session between runs or awaiting its
-    animal's return (PI, 2026-09-29, spec §6.0). During a trial it waits on XC-157, and
-    after a `wlx run` session's run on XC-184."""
-    return frame.paused_at is not None or (
+    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): during a
+    run, paused or not (the PI's ruling R-A, 2026-12-21: "Any time, except pump still
+    pouring"; a press during a trial is given at its end, and one while the pump's own pause
+    holds the session is refused by the rig with its sentence), or a `wlx taskd` session
+    between runs or awaiting its animal's return (PI, 2026-09-29, spec §6.0). After a `wlx
+    run` session's run it waits on XC-184."""
+    return frame.phase == "running" or (
         frame.service and frame.phase in ("between_runs", "awaiting_return")
     )
 
 
 def _reward_button(frame: Telemetry, view: View) -> str:
     """The manual reward's button (PI, 2026-09-28 and 2026-09-29): live whenever the rig
-    gives one (`_hand_reward_now`), and greyed with `REWARD_ONLY_PAUSED` while a run's
-    trials run, and with the §2 sentence away from the box. **One button and no key**:
+    gives one (`_hand_reward_now`), and greyed with `REWARD_UNAVAILABLE` when it gives none,
+    and with the §2 sentence away from the box. **One button and no key**:
     a click is one command, and the script holds the button until that command's
     answer."""
     live = _hand_reward_now(frame)
-    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_ONLY_PAUSED)}"')
+    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_UNAVAILABLE)}"')
     return f'<button type="button" class="btn" data-cmd="reward"{off}>give reward</button>'
 
 

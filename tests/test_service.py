@@ -5315,18 +5315,17 @@ def test_with_no_session_open_a_hand_reward_is_refused_and_says_what_it_waits_fo
     )
 
 
-def test_during_a_run_a_hand_reward_is_still_given_only_while_paused(tmp_path):
-    """XC-157 is the reward during a trial, given the moment it is pressed; until it is
-    built, a press while trials run is refused as b2a refused it, and nothing is given.
-    This passes before the change too: it pins that the change did not widen it."""
+def test_during_a_run_a_hand_reward_is_given_at_the_boundary_its_press_is_drained_at(tmp_path):
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". A press while
+    trials run is given at the next boundary, unpaused, `MANUAL_REWARD` strobed and its row saying
+    so; giving it *in* the frame it reaches the rig stays XC-157's."""
     link = _Script({2: [ManualReward(by=BY)]})
     service = _service(tmp_path, link=link)
 
     frame = _step(service, _open(), _start())
 
-    (refusal,) = [r for r in frame.refusals if r.name == "reward"]
-    assert "the session is not paused" in refusal.why and "no reward was given" in refusal.why
-    assert 4134 not in service.session.card.codes
+    assert [r for r in frame.refusals if r.name == "reward"] == []
+    assert 4134 in service.session.card.codes
 
 
 def test_a_reward_drained_after_the_end_that_records_the_return_gives_nothing(tmp_path):

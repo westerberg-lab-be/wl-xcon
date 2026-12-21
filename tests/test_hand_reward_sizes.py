@@ -209,8 +209,8 @@ def test_a_linked_size_by_hand_pays_its_capped_amount(tmp_path):
 def test_the_held_pass_through_carries_the_size(tmp_path):
     """`_command`'s listed pass-through hands the press's size to `_manual_reward` with `held`: the
     jackpot named on the page is the jackpot given, in the pause it was drained in. A press during
-    a run but not drained by the held loop is still refused, whatever it names; and the wire and
-    `wlx serve` carry the size, a press without one carrying none."""
+    a run but not drained by the held loop is given too since the PI's ruling R-A (2026-12-21), at
+    its size; and the wire and `wlx serve` carry the size, a press without one carrying none."""
     from wl_xcon import serve
 
     session = _paused_press(tmp_path, JACKPOT, _pressed(size="jackpot"))
@@ -226,12 +226,12 @@ def test_the_held_pass_through_carries_the_size(tmp_path):
         with pytest.raises(serve.BadCommand):
             serve.parse_command({"kind": "reward", "by": "jake", "size": bad})
 
-    # Not held: refused, nothing given, whatever it names.
+    # Not held (R-A): given all the same, at the size it names, between trials.
     session.phase, session.paused_at, session.stopped_because = "running", None, ""
     given = session.welfare.commanded
     session._command(_pressed(size="jackpot"), 7, held=False)
-    assert session.welfare.commanded == given
-    assert "not paused" in session.refusals[-1][2]
+    assert session.welfare.commanded == pytest.approx(given + 0.35)
+    assert _hand_rows(session)[-1]["where"] == "given between trials, before trial 7"
 
 
 # --- the frame: the list beside the button ---------------------------------------------------------
@@ -240,7 +240,8 @@ def test_the_held_pass_through_carries_the_size(tmp_path):
 def test_the_frame_carries_each_size_and_its_amount_while_a_hand_reward_can_be_given(tmp_path):
     """`Telemetry.hand_sizes` lists each size the session uses that the button does not already
     give, with its amount now and whether it is capped, on every frame published while a press
-    is taken (paused, or between runs), across the wire; and none while trials run."""
+    is taken -- during a run, paused or not, since the PI's ruling R-A (2026-12-21), or between
+    runs -- across the wire; none at a run's first boundary, before any table names a size."""
     from wl_xcon import link
 
     session = _paused_press(tmp_path, OWN)
@@ -250,7 +251,8 @@ def test_the_frame_carries_each_size_and_its_amount_while_a_hand_reward_can_be_g
                if frame.paused_at is None and frame.phase == "running"]
     want = (link.HandSize("reward_correct", 0.2, False), link.HandSize("jackpot", 0.5, True))
     assert paused and all(frame.hand_sizes == want for frame in paused)
-    assert running and all(frame.hand_sizes == () for frame in running)
+    assert running and all(frame.hand_sizes in ((), want) for frame in running)
+    assert any(frame.hand_sizes == want for frame in running)
     assert link.decode(link.encode(paused[-1])).hand_sizes == want
 
     session.service, session.phase = True, "between_runs"

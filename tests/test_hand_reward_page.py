@@ -72,7 +72,8 @@ def test_the_list_beside_the_button_shows_each_size_and_amount_uncut_at_1024_128
     """Paused, the bar lists each size with its amount, a capped one saying so, beside *give
     reward*, uncut and overlapping nothing at each width; a press of one sends its size and holds
     every hand-reward button until the answer, and *give reward* still sends none. While trials
-    run the list is gone, as the button is greyed."""
+    run the list stays, as the button is live (the PI's ruling R-A, 2026-12-21); in a frame of no
+    phase, before a run, where the rig gives none, the list is gone and the button greyed."""
     rig.hub.offer(frame(paused_at=PAUSED_AT, hand_sizes=SIZES))
     page = rig.browser_page()
     _sign_in(page)
@@ -101,8 +102,13 @@ def test_the_list_beside_the_button_shows_each_size_and_amount_uncut_at_1024_128
     assert [reward.size for reward in _rewards(rig)] == ["jackpot", None]
 
     rig.hub.offer(frame(hand_sizes=SIZES))
+    page.wait_for_timeout(300)  # housekeeping: the running frame drawn
+    assert _listed(page) == SAID, "the list stays while trials run"
+    assert not page.is_disabled(REWARD)
+
+    rig.hub.offer(frame(hand_sizes=SIZES, phase=""))
     end = time.monotonic() + WAIT_S
     while page.query_selector(LISTED) is not None and time.monotonic() < end:
         page.wait_for_timeout(50)
-    assert page.query_selector(LISTED) is None, "no list while trials run"
+    assert page.query_selector(LISTED) is None, "no list where the rig gives no hand reward"
     assert page.is_disabled(REWARD)

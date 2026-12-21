@@ -721,19 +721,22 @@ trials and on every pass of a paused session alike, and where a scheduled stop �
 mL this session" among them, read from `welfare.session_total()` — ends a session; it asks
 the limit first, so a session at its limit ends as `limit`. `_hold` is the paused loop:
 no trial runs, so the task rewards nothing; each pass still drains, publishes and asks
-`_ends`; and during a run the commands it drains are the only ones a manual reward is
-given for. `_manual_reward` gives one: a person's press of *give reward*, one delivery of
+`_ends`. `_manual_reward` gives one: a person's press of *give reward*, one delivery of
 the bounded config's `reward_correct` through `welfare.Rig.reward`, strobed
-`MANUAL_REWARD` first — during a run only while it is held paused, and since P4d-2b b3a-2
-(spec §6.0, PI 2026-09-29) in a `wlx taskd` session between runs and while its animal's
-return is awaited — and refused at any other time: during a trial (XC-157), with no
-session open (XC-158), after a `wlx run` session's run (XC-184). **Which phases outside a
+`MANUAL_REWARD` first — during a run at the boundary its press is drained at, paused or
+not and after a stop is decided (the PI's ruling R-A, 2026-12-21: "Any time, except pump
+still pouring"; until then only while held paused), refused while the pump's own pause holds
+the session and the pump still owes a pour; and since P4d-2b b3a-2 (spec §6.0, PI
+2026-09-29) in a `wlx taskd` session between runs and while its animal's return is awaited —
+and refused at any other time: in the frame a press reaches the rig (a press during a trial
+waits for that trial's end; XC-157), with no session open (XC-158), after a `wlx run`
+session's run (XC-184). **Which phases outside a
 run give one is `taskd.OUTSIDE_A_RUN`**, a constant `_manual_reward` reads, so it is part
 of that function's rule: a change to it is a change requiring review (the b3a-2 final
 review, m3; the page's `web._hand_reward_now` repeats it, pinned equal by a test).
 `Session._command` hands every reward to `_manual_reward` first, in every phase, with
-`held`, which only `_hold` sets, and since the reward structure (item 8, 2026-12-19) the size the
-press names — so a change to that pass-through is also a change to welfare-critical behavior. All
+`held`, which only `_hold` sets and which `_manual_reward` no longer reads since R-A, and since the
+reward structure (item 8, 2026-12-19) the size the press names — so a change to that pass-through is also a change to welfare-critical behavior. All
 three call `welfare` unchanged, and none holds a clock or a limit of its own; they are on
 this list because a plausible mistake in any — the limit asked on one path and not the
 other, a paused session that forgot to ask, a reward given while trials run, given outside

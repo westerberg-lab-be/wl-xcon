@@ -2123,6 +2123,10 @@ class Session:
     #: the next trial's start has waited for the pour so far, its line's `pour_wait_s`.
     _poured_deliveries: int = field(init=False, default=0, repr=False)
     _pour_waited: float = field(init=False, default=0.0, repr=False)
+    #: **The pause the pump made** (`_pump_unfinished`): its `paused_at`, so a hand reward knows the
+    #: session is paused because the pump has not finished pouring (`_pump_pouring`; the PI's ruling
+    #: R-A, 2026-12-21); `None` before any. A later pause has another `paused_at`.
+    _pump_paused_at: float | None = field(init=False, default=None, repr=False)
     allocation: Allocation = field(init=False)
     #: Why the session ended. Empty until it has.
     stopped_because: str = field(init=False, default="")
@@ -6629,6 +6633,7 @@ class Session:
         the rig's pump, `PAUSE` strobed, and item 11's sentence said and accepted on the warnings
         list by it, in every kind (`warnlist.POUR_UNFINISHED`)."""
         self._pause(SYSTEM_PUMP, index, why=said)
+        self._pump_paused_at = self.paused_at
         at = self.wall_now()
         self._feed("warning", SYSTEM_PUMP, at, said)
         self.accept([Entry(POUR_UNFINISHED, said, SESSION_KINDS)], by=SYSTEM_PUMP, how="pump",
@@ -6647,25 +6652,33 @@ class Session:
         the record, with the mL given and where it was given (`where`), at the instant the
         reward was commanded, and a feed row saying the same.
 
-        **When, by phase** (the b3a-2 plan, decision 4):
+        **When: any time the session is open, except while the pump is still pouring** (the PI's
+        ruling R-A, 2026-12-21, "Any time, except pump still pouring"; it replaces the b3a-2 plan's
+        decision 4, which gave one during a run only while held paused, and closes XC-808):
 
-        - **During a run, only while held** (`held`: drained by `_hold`), as since b2a.
-          Refused, with a sentence and nothing given, when the session is stopping -- a
-          `Stop` ahead of it in the drain -- or not paused -- trials running, or a
-          `Resume` ahead of it -- or paused in this same drain and not yet held; and when
-          a fluid scheduled stop is already due (welfare review round 1, 2026-09-28: two
-          presses drained in the same pass, the first reaching it, must not both be
-          given, since nothing stops a loopback peer other than the page from sending
-          two), checked the same way `_ends` checks it, with nothing strobed or
-          delivered on this refusal either. A press during a trial, given the moment it
-          is pressed, is XC-157's.
+        - **During a run, at the boundary its press is drained at**, paused or not, held or not,
+          and after a stop is decided -- a `Stop` ahead of it in the drain, or a scheduled stop
+          reached -- as before the run ends. A press made while a trial runs is drained at that
+          trial's end, as every command is, and given there, before the next trial and before the
+          wait for the pour (`_await_pour`), which then waits for it too. **Never in a frame**: the
+          trial loop's frames drain nothing (the hand reward *in* the frame it reaches the rig is
+          XC-157's). Each press is one reward; two in one drain are two, each charged and capped.
+        - **Refused while the session is paused because the pump has not finished pouring** (the
+          pause the pour wait makes past its bound, `_pump_unfinished`, `SYSTEM_PUMP`) **and the pump
+          still says it owes a pour** (`pour.finished`), with a sentence and nothing given: another
+          dose is never queued to a pump that has not drained. Once the pump has caught up a press
+          is given, the session still paused until a person resumes it.
         - **Outside a run, in a `wlx taskd` session between runs or awaiting its animal's
           return** (`OUTSIDE_A_RUN`, b3a-2): given, with no pause to hold, since no trial
-          runs and no task rewards. No scheduled stop is asked: one belongs to the run it
-          was set on (spec §6.1), and outside a run there is none to end.
+          runs and no task rewards.
         - **Anywhere else, refused**: a `wlx run` session after its run, whose return is
           taken at its terminal on another thread (XC-184), and a session that has
           closed. With no session open, `service.Service._route` refuses it (XC-158).
+
+        **The daily limits cap it as always**: its amount is held to its size's maximum
+        (`sizes.now`, `Bounds.cap`) and checked again by `Welfare.deliver` before the pump. A
+        scheduled "stop after X mL" no longer refuses it: that stop ends the run, and a person's
+        reward after the decision to stop is given (R-A), its mL in the session's total.
 
         Refused everywhere when the bounded config has no `MANUAL_REWARD_ENTRY`, which
         **no other entry replaces**, and when the allocation has no `MANUAL_REWARD` code,
@@ -6675,6 +6688,9 @@ class Session:
         during a run the session ends on it as a fault, with the reward charged; outside
         one it goes on to `wlx taskd`, which ends on it, records the return as not
         recorded, and leaves the animal stranded for its next start.
+
+        **`held`** (`_command`'s pass-through, from `_hold`) is no longer read: since R-A a press is
+        given paused or not.
 
         **Which size** (the reward structure's §11, item 8; the PI, 2026-12-19: "the usual size by
         default, any named size the session uses one tap away"): `size` `None`, the button, gives
@@ -6703,44 +6719,18 @@ class Session:
             )
             return
         if self.phase == "running":
-            if self.stopped_because:
+            if (self.paused_at is not None and self.paused_at == self._pump_paused_at
+                    and not _pour.finished(self.welfare.pump)):
                 self._refuse(
                     "reward",
                     by,
-                    f"the session is stopping ({self.stopped_because}); no reward was given",
+                    "the pump is still pouring the last reward, and the session is paused until "
+                    "it finishes; no reward was given -- press again when it finishes",
                 )
                 return
-            if self.paused_at is None:
-                self._refuse(
-                    "reward",
-                    by,
-                    "the session is not paused, and a manual reward is given only while it "
-                    "is; no reward was given",
-                )
-                return
-            if not held:
-                self._refuse(
-                    "reward",
-                    by,
-                    "the session's pause has not begun holding yet, and a manual reward is "
-                    "given only while it is; no reward was given -- press again once the "
-                    "page shows the session paused",
-                )
-                return
-            if (
-                self.scheduled_stop is not None
-                and self.scheduled_stop[0] == "fluid"
-                and self.welfare.session_total()
-                >= self.scheduled_stop[1] - FLUID_TOLERANCE_ML
-            ):
-                self._refuse(
-                    "reward",
-                    by,
-                    f"the session has reached its scheduled stop {self.scheduled_stop[3]}, "
-                    f"so no reward is given; it ends at this pass",
-                )
-                return
-            where = f"given while paused before trial {index}"
+            where = (f"given as the run stops, before trial {index}" if self.stopped_because
+                     else f"given while paused before trial {index}" if self.paused_at is not None
+                     else f"given between trials, before trial {index}")
         elif self.service and self.phase in OUTSIDE_A_RUN:
             where = (
                 "given between runs"
@@ -6790,8 +6780,16 @@ class Session:
         # **Paid from a table of its one size** (the reward structure's §11 and item 4; the
         # controller's ruling F1): the size at its amount now, capped (`sizes.now`), never the
         # trial's table, whose default size may hold a rule's pick.
-        entry = _sizes.now(name, declared, settings, self.spec.bounds,
-                           ml_per_dose=self.ml_per_dose(), why="hand")
+        # **A size whose amount cannot be built now is refused, nothing given** (the final review's
+        # M-1): a setting or a limit changed since the list was shown, which `sizes.now` refuses
+        # (`Exceeded`, `ValueError`), said to the person who pressed, never a fault of the session.
+        try:
+            entry = _sizes.now(name, declared, settings, self.spec.bounds,
+                               ml_per_dose=self.ml_per_dose(), why="hand")
+        except (Exceeded, ValueError) as unbuilt:
+            self._refuse("reward", by, f"{name!r} cannot be paid now ({unbuilt}); no reward was "
+                                       f"given")
+            return
         ml = entry.ml
         self.card.emit(code)
         self.rig.reward(name, _sizes.Table(named={name: entry}))
@@ -7642,9 +7640,9 @@ class Session:
         animal's return is awaited.
 
         **`held` is true only for a command `_hold` drained** (P4d-2b b2a, amended
-        2026-09-28): the session held paused at this boundary. Only a manual reward
-        reads it (`_manual_reward`): during a run the PI's manual reward is given while
-        paused, and never while a pause drained in this same pass has yet to hold.
+        2026-09-28): the session held paused at this boundary. It is passed on to a manual
+        reward, which no longer reads it: since the PI's ruling R-A (2026-12-21) a hand
+        reward is given at any boundary, paused or not (`_manual_reward`).
         """
         if isinstance(command, _link.ManualReward):
             # **Welfare-critical, this pass-through** (`docs/design/architecture.md`):
@@ -7904,13 +7902,14 @@ class Session:
         §11): each size the session uses (`sizes_used`) that the button does not already give --
         every one but `MANUAL_REWARD_ENTRY` as the animal's own -- as `(name, mL now, capped)`, at
         the amount a press of it pays now (`sizes.now`, at the settings in force), while a press is
-        taken: paused, or a `wlx taskd` session outside a run; `()` otherwise. Built at the boundary
+        taken: during a run, paused or not (the PI's ruling R-A, 2026-12-21), or a `wlx taskd`
+        session outside a run; `()` otherwise. Built at the boundary
         a frame is published at, never in a trial. A size whose amount cannot be built now (a setting
         or a limit its build refuses) is left out, since a press of it could not be paid. Not
         welfare-critical: what a press pays is
         `_manual_reward`'s. **A kiosk lane lists none**: its hand reward is the kiosk's, unchanged."""
         if self.spec.lane is not None or not (
-                self.paused_at is not None or (self.service and self.phase in OUTSIDE_A_RUN)):
+                self.phase == "running" or (self.service and self.phase in OUTSIDE_A_RUN)):
             return ()
         listed = []
         settings = self.reward_settings()

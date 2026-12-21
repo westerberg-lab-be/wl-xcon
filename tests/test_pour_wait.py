@@ -263,6 +263,55 @@ def test_a_pump_that_never_finishes_pauses_the_session_at_the_bound_and_commands
     assert session.stopped_because and "jake" in session.stopped_because
 
 
+def test_a_hand_reward_is_refused_while_the_pump_still_pours_and_given_once_it_has(tmp_path):
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring" (closes XC-808). A
+    session the pour wait paused because its pump has not finished (`System("pump")`) refuses a
+    hand reward with the sentence, nothing strobed or given; once the pump has caught up, the same
+    press, the session still paused, is given."""
+    class Stuck(welfare.Simulated):
+        stuck = True
+
+        def pouring_s(self) -> float:
+            return 3.0 if self.delivered and self.stuck else 0.0
+
+    pump = Stuck()
+    link = _Scripted(script={1: [ManualReward(by=JAKE)], 2: [ManualReward(by=JAKE)],
+                             3: [Stop(by=JAKE)]}, step=10.0)
+    session, _, clock, starts = _paced(tmp_path, link, trials=6, pump=pump)
+    link.each = lambda: setattr(pump, "stuck", len(link.waits) < 2)
+
+    session.run()
+
+    ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
+    assert (name, by) == ("reward", JAKE)
+    assert why == ("the pump is still pouring the last reward, and the session is paused until it "
+                   "finishes; no reward was given -- press again when it finishes")
+    hand = [row for row in _controls_rows(session) if row["kind"] == "reward"]
+    assert len(hand) == 1 and hand[0]["where"] == "given while paused before trial 1"
+    lines = _lines(session)
+    assert len(lines) == 1
+    assert pump.delivered == [entry["ml"] for entry in lines[0]["rewards"]] + [0.15]
+
+
+def test_a_hand_reward_while_a_person_holds_the_session_is_given_though_the_pump_still_pours(
+        tmp_path):
+    """The one refusal is the pump's own pause (R-A): a person's pause, with the last trial's reward
+    still pouring, gives the press, and the next trial waits for both."""
+    link = _Scripted(script={1: [ManualReward(by=JAKE)], 2: [Resume(by=JAKE)]}, step=10.0)
+    session, pump, clock, starts = _paced(tmp_path, link, trials=3)
+    _scheduled_at_trial(link, session, 1, Pause(by=JAKE))
+    poured: list[float] = []
+    link.each = lambda: poured.append(pump.pouring_s())
+
+    session.run()
+
+    assert [r for r in session.refusals if r[0] == "reward"] == []
+    assert poured[0] > 0.0, "the first trial's reward was still pouring at the press"
+    hand = [row for row in _controls_rows(session) if row["kind"] == "reward"]
+    assert len(hand) == 1
+    assert starts == [0.0] * 3
+
+
 def test_the_wait_is_recorded_on_the_line_of_the_trial_that_waited(tmp_path):
     """`pour_wait_s` on each line is how long that trial's start waited for the pour before it: 0.0
     for the first, and for each after it the last trial's reward poured in full."""

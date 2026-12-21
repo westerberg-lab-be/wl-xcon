@@ -353,7 +353,11 @@ says pulses. One pour with no delay runs on both loops.
   base times its multiple, capped, and a task-defined size at its current amount, capped.
 - **Recorded with its name** (PI): the `controls.jsonl` row already has `entry` and `ml`; it gains `kind` (built as
   `size_kind`, §13), `uncapped_ml` and `capped`.
-- **When a hand reward is given is unchanged** (`taskd.OUTSIDE_A_RUN`, paused and held during a run).
+- **When a hand reward is given is unchanged** (`taskd.OUTSIDE_A_RUN`, paused and held during a run). *Revised
+  2026-12-21 (the PI's ruling R-A, "Any time, except pump still pouring"; closes XC-808): during a run a press is
+  given at the boundary it is drained at, paused or not and after a stop is decided -- a press during a trial at that
+  trial's end, never in a frame (XC-157) -- and refused only while the session is paused because the pump has not
+  finished pouring and the pump still owes a pour; the daily limits cap it as always.*
 - **A kiosk's hand reward is unchanged** [call]: it names no animal, so it has no one animal's sizes to offer.
 
 ## 12. The next trial waits for the pour
