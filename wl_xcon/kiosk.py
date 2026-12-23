@@ -5242,7 +5242,7 @@ class Kiosk:
         assignment's own, on a session built as its lane's is and never opened, so nothing is
         written. **Kept while what it reads stands**: its version, its bounds file and the sizes added
         beside it (`sizes.ADDED`), its task file, the library beside its task -- its neighbors,
-        whose names and codes the rig judges its own by, its configs, paradigms and parts
+        whose names and codes the rig judges its own by, its configs, paradigms, parts and stimuli
         (`library.library_stamp`) -- and the calibration; dropped when a command changes a file the
         page reads (`page_changed`) and when a lane's gate refuses (`_lane`). A lane's open takes
         its own again, which its gate judges."""

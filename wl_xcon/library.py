@@ -458,13 +458,15 @@ def library_stamp(task_path: Path) -> tuple:
     """**Everything beside `task_path` its pre-flight reads, as a cache sees it changed**: the path
     and `file_stamp` of each `*.py` in its own folder (the neighbors `rig_findings` judges its name
     and code against), in its library's `tasks/<name>/` folders (its configs), in `paradigms/`, and
-    in `parts/` -- whichever task reads them, so a neighbor's change takes a pre-flight again that
-    may not have needed it, and never leaves a stale one standing. Stamps alone: nothing is opened.
+    in `parts/`, and of everything under `stimuli/`, whatever its kind (a task or part loads its
+    color sets there) -- whichever task reads them, so a neighbor's change takes a pre-flight again
+    that may not have needed it, and never leaves a stale one standing. Stamps alone: nothing is opened.
     Read between trials (the kiosk page's kept pre-flights, `kiosk.Kiosk._preview`)."""
     task_path = Path(task_path)
     root = library_root(task_path)
     files = {*task_path.parent.glob("*.py"), *(root / "tasks").glob("*/*.py"),
-             *(root / "paradigms").glob("*.py"), *(root / "parts").glob("*.py")}
+             *(root / "paradigms").glob("*.py"), *(root / "parts").glob("*.py"),
+             *(root / "stimuli").rglob("*")}
     return tuple((str(path), file_stamp(path)) for path in sorted(files))
 
 

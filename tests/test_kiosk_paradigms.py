@@ -239,11 +239,13 @@ def _assigned(service, animal: str) -> link.AssignmentRow:
 
 
 @pytest.mark.parametrize("changed", ["a neighbor takes its name", "its paradigm goes",
-                                     "a part it imports breaks", "two of its configs share a name"])
+                                     "a part it imports breaks", "two of its configs share a name",
+                                     "a stimulus file it reads goes bad"])
 def test_the_approvals_pre_flight_is_taken_again_when_its_library_changes(tmp_path, changed):
     """The pre-flight staff approve from is kept while what it reads stands. Since the paradigms
-    build it reads the task's neighbors, its configs, paradigms and parts too, so each changing beside an
-    unchanged task file takes it again, with no command sent."""
+    build it reads the task's neighbors, its configs, paradigms and parts too, and the stimulus files
+    its task loads (the join review's m4), so each changing beside an unchanged task file takes it
+    again, with no command sent."""
     cage, service = _opened(tmp_path)
     root = cage.tasks.parent
     if changed == "a part it imports breaks":
@@ -253,6 +255,16 @@ def test_the_approvals_pre_flight_is_taken_again_when_its_library_changes(tmp_pa
         path.write_text(path.read_text().replace(
             "from wl_xcon.photometry import Gray",
             "from parts.point import SIZE\nfrom wl_xcon.photometry import Gray", 1))
+        service.kiosk.page_changed()
+    if changed == "a stimulus file it reads goes bad":
+        (root / "stimuli" / "sets").mkdir(parents=True)
+        (root / "stimuli" / "sets" / "dot.json").write_text("{}")
+        path = cage.tasks / "first_file.py"
+        path.write_text(path.read_text().replace(
+            "from wl_xcon.photometry import Gray",
+            "import json\nfrom pathlib import Path\nfrom wl_xcon.photometry import Gray\n"
+            'json.loads((Path(__file__).resolve().parents[1] / "stimuli" / "sets" / "dot.json")'
+            ".read_text())", 1))
         service.kiosk.page_changed()
     before = _assigned(service, "ab01")
     assert not [item for item in before.checks if item.result == preflight.FAIL]
@@ -273,6 +285,9 @@ def test_the_approvals_pre_flight_is_taken_again_when_its_library_changes(tmp_pa
         (failed,) = [item for item in _assigned(service, "ab01").checks
                      if item.result == preflight.FAIL]
         assert "easy_start" in failed.said and "easystart" in failed.said
+    elif changed == "a stimulus file it reads goes bad":
+        (root / "stimuli" / "sets" / "dot.json").write_text("{not json")
+        assert "could not be taken" in _assigned(service, "ab01").checks_said
     else:
         (root / "parts" / "point.py").write_text("SIZE = \n")
         assert "part point did not load" in _assigned(service, "ab01").checks_said

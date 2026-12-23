@@ -174,7 +174,7 @@ recorded as a rig's is, its code beside the session-wide run and block numbers o
 config is null, since an assignment names none (XC-712); a duplicate name refuses a lane by name,
 and a shared code or an unread paradigm is a warning its assignment's approval accepts; the kiosk's
 page names each task by its title and declared name; and the pre-flight staff approve from is taken
-again when the library beside the task changes (`library_stamp`). **The trial stream's envelope
+again when the library beside the task changes, its `stimuli/` files included (`library_stamp`). **The trial stream's envelope
 names the task as the trial's start row does**: the declared name.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
