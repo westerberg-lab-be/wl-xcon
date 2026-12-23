@@ -4,7 +4,7 @@
 `window`" -- and hands every other question to the world it wraps. A touch a guard decided on
 strobes once (`strobe`, a kiosk's `RESPONSE_TOUCH`, whose number is asked of wl-xtasks and not
 written here). `Evdev` reads the panel through the kernel's event interface with each event's own
-kernel stamp, after setting that stamp's clock to `CLOCK_MONOTONIC` (agreed with wl-touchtrain on
+kernel stamp, after setting that stamp's clock to `CLOCK_MONOTONIC` (agreed with wl-xarcade on
 2026-12-06; its interface note §6 at `f80f1b9`). What is held here: the guard inside its window
 only; one word per decided touch, none while the finger rests; the demo pointer and the panel
 agreeing on 20 points around a window's edge; the clock set before the first read; a recorded

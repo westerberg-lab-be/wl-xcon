@@ -1,8 +1,8 @@
-"""**A kiosk on its real pump is refused until wl-touchtrain's protocol 2 is built in** (XC-746; the
+"""**A kiosk on its real pump is refused until wl-xarcade's protocol 2 is built in** (XC-746; the
 PI, 2026-12-19: "Merge, real kiosk pump refuses").
 
 The USB bridge paces a kiosk's doses by a timer, which can overrun wl-juicer's queue of 15 doses
-(the PI held the kiosk's merge for it on 2026-12-14), until wl-touchtrain's protocol 2 paces them by
+(the PI held the kiosk's merge for it on 2026-12-14), until wl-xarcade's protocol 2 paces them by
 the pump's witness line. Until then:
 
 - **a kiosk session on the bridge, its real pump, is refused as it opens** (`Service._route`), in a
@@ -83,7 +83,7 @@ def test_a_kiosk_on_its_real_pump_is_refused_and_nothing_reaches_the_pump(tmp_pa
 
     assert _refused(frame) == [services.REAL_PUMP_REFUSED]
     said = services.REAL_PUMP_REFUSED
-    assert "wl-touchtrain's protocol 2 (witness pacing)" in said and "XC-746" in said
+    assert "wl-xarcade's protocol 2 (witness pacing)" in said and "XC-746" in said
     assert service.kiosk is None and service.session is None
     assert sorted(cage.sessions.iterdir()) == listed and asked == []
     assert built == [] and cable.frames[sent:] == []

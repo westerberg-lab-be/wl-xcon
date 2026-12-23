@@ -62,6 +62,14 @@ rule is the 2026-12-06 README's:
 The 30 weighed 0.89 together. The next full sweep times them all; weighing from it drops this
 file.
 
+**Added 2026-12-23 for the rewards build: 207 functions** its tree has and the sweep's had not
+(`taskd` 46, `sizes` 43, `tokens` 21, `rewardrules` 15, others). At their modules' medians they
+weighed 4.9 together, which is too light to trust: sweep 47539866157 timed 101 functions of the
+then new `library.py` well above the median (XC-882, on the `paradigms` branch). So each takes the
+larger of its module's **mean** weight here and the mean of every weight, 0.0894: 21.5 together.
+With them 42 shards predict 4.07 h for the heaviest on the slowest runner seen, 45 shards 3.91 h;
+the PI chose 45 (2026-12-23, asked in the UI, "45 parts"). The next full sweep times them.
+
 ## The cut these give
 
 A job takes its fixed part plus (1 + its mutants' restored-suite runs) times its restored

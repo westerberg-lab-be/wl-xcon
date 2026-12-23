@@ -642,7 +642,7 @@ class Settings:
     the walk-away grace, `grace_s` seconds, at least 0; the unknown-face frames kept, at most
     `frames` and `frame_bytes` in a session, whole numbers from 0; and the bridge's heartbeat,
     `heartbeat_s`, and its timeout, `heartbeat_timeout_s`, above 0 and the timeout not below the
-    heartbeat nor past the 1 s after which the bridge turns its dose line off (wl-touchtrain's
+    heartbeat nor past the 1 s after which the bridge turns its dose line off (wl-xarcade's
     interface note, §4; §5.4a). And the doses a manual reward's press gives,
     `manual_doses`, a whole number from 1: **three to start, the PI's number** (2026-12-06), not an
     engineering default. And **how wide a finger is on the panel**, `finger_mm`, above 0, which a

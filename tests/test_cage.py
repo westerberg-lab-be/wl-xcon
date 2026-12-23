@@ -46,7 +46,7 @@ from _rig import DIRECT
 
 #: What `wlx taskd --kiosk` waits for since the kiosk plan's Task 21, which built its bridge: its
 #: camera.
-WAITS = "its camera (wl-touchtrain's interface note, identity-sample format (its spec §14))"
+WAITS = "its camera (wl-xarcade's interface note, identity-sample format (its spec §14))"
 
 
 # --- what the cage writes ------------------------------------------------------------------------

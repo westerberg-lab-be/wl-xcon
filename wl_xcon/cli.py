@@ -2083,7 +2083,7 @@ def main(argv: list[str] | None = None) -> int:
     service_parser.add_argument(
         "--bridge", type=Path, default=None, metavar="PATH",
         help="the kiosk's USB bridge, which strobes its events and gives its water: its device node, "
-        "/dev/wl-touchtrain-bridge by wl-touchtrain's udev rule. Refused when no device answers "
+        "/dev/wl-xarcade-bridge by wl-xarcade's udev rule. Refused when no device answers "
         "there or it speaks a protocol version wl-xcon does not know. Beside --kiosk alone",
     )
     service_parser.add_argument(
@@ -2688,7 +2688,7 @@ def main(argv: list[str] | None = None) -> int:
                         # the two rig kinds is `--deployment`'s to say since
                         # 2026-09-20 (PI). There is still no flag for the cage-side
                         # deployment because there is no kiosk to run one on: S13 is
-                        # a proposed spec, and `wl-touchtrain` owns the hardware
+                        # a proposed spec, and `wl-xarcade` owns the hardware
                         # (S13 §6 item 2).
                         deployment=deployment,
                         geometry=geometry,

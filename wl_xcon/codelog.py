@@ -32,7 +32,7 @@ The first runs (`docs/measurements/wh-dws0/2026-12-03-lab-time.md` and
 what that second read adds is unmeasured until the script runs again (XC-655).
 
 **Each word's monotonic send instant** (`mono`; the kiosk design §5.4a, agreed with
-`wl-touchtrain` 2026-12-06, its interface note §6 at `f80f1b9`): the host's `CLOCK_MONOTONIC`
+`wl-xarcade` 2026-12-06, its interface note §6 at `f80f1b9`): the host's `CLOCK_MONOTONIC`
 read in the same `emit`, just after the anchored stamp, so on the same side of the inner card's
 write for every word, as that note asks ("a fit absorbs a constant offset, but not one that
 varies"). A kiosk's touch device stamps its events on that clock (`touch.Evdev` sets it with
@@ -81,7 +81,7 @@ _MONOTONIC = time.CLOCK_MONOTONIC
 def monotonic() -> float:
     """The host's `CLOCK_MONOTONIC`, in seconds: each word's `mono`, the clock a kiosk's touch
     device stamps its events on (`touch.Evdev`, `EVIOCSCLOCKID`). Read through
-    `time.clock_gettime` by the clock's name, the one wl-touchtrain's note §6 agrees on, rather
+    `time.clock_gettime` by the clock's name, the one wl-xarcade's note §6 agrees on, rather
     than `time.monotonic`, whose clock is the platform's choice."""
     return _gettime(_MONOTONIC)
 
