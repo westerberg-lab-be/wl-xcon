@@ -4,7 +4,7 @@
 `window`" -- and hands every other question to the world it wraps. A touch a guard decided on
 strobes once (`strobe`, a kiosk's `RESPONSE_TOUCH`, whose number is asked of wl-xtasks and not
 written here). `Evdev` reads the panel through the kernel's event interface with each event's own
-kernel stamp, after setting that stamp's clock to `CLOCK_MONOTONIC` (agreed with wl-touchtrain on
+kernel stamp, after setting that stamp's clock to `CLOCK_MONOTONIC` (agreed with wl-xarcade on
 2026-12-06; its interface note §6 at `f80f1b9`). What is held here: the guard inside its window
 only; one word per decided touch, none while the finger rests; the demo pointer and the panel
 agreeing on 20 points around a window's edge; the clock set before the first read; a recorded
@@ -375,3 +375,39 @@ def test_happened_allocates_nothing():
         tracemalloc.stop()
     assert _growth(before, after) == []
     assert world.happened(Touched("pad"), "s", 1) and not world.happened(Touched("far"), "s", 1)
+
+
+def test_join_waits_for_a_reader_still_reading_to_stop():
+    """**`Evdev.join`**: the reader is held inside its first read until a timer lets it go; `join`
+    returns only once it has stopped, so the panel is then no longer alive. A join that waits for
+    nothing returns at once, the reader still holding the panel alive. A panel never started has
+    nothing to wait for."""
+    import threading
+    import time
+
+    assert Evdev(Path("/dev/input/event5")).join(0.01) is None
+
+    device = _Device([RECORDED])
+    let_go = threading.Event()
+    read = device.read
+
+    def held(fd, size):
+        assert let_go.wait(5.0)
+        return read(fd, size)
+
+    panel = Evdev(Path("/dev/input/event5"), ioctl=device.ioctl, opener=device.open,
+                  read=held, close=device.close)
+    panel.start()
+    assert panel.alive()
+    timer = threading.Timer(0.2, let_go.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        panel.join(5.0)
+        waited = time.monotonic() - began
+    finally:
+        let_go.set()
+        timer.join()
+
+    assert not panel.alive(), "join returned with the reader still reading"
+    assert waited >= 0.1

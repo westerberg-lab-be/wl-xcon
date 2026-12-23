@@ -1,7 +1,8 @@
 # Where this build is
 
-**Last updated 2026-12-12**, on the eye-calibration branch `calibration-block`, at the commit this file was committed in
-(`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
+**Last updated 2026-12-23**, on the eye-calibration branch `calibration-block`, with `paradigms` (`8064d7a9`: the paradigms, rewards and
+tokens builds, and `main` at `4da3a5be`) merged in, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`).
+**This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
 
@@ -23,48 +24,69 @@ screen: built (build E), its 120 Hz proof on wh-dws0, to repeat on the PG32UCDM3
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
 ## Where this branch is
-**`calibration-block`: the eye calibration at session start, drift, and reruns**, on the PI's "Yes, plan and build it"
-(2026-12-12). **Being built; unmerged.**
-- **Phase A, Tasks 1 to 5, is built** (`8f597d80`): validity per eye (`eye.py`), the simulated eye's optics and faults
-  (`simeye.py`), the fit that chooses its map by the dots left out (`calibration.py`), one position from one eye or both
-  (`eyes.py`), and the chooser of dots and keeper of maps (`calblock.py`, `eyemaps.py`). **No session uses them yet.**
-- **The whole kiosk branch is merged in** (`kiosk-design` at `7f320ae8`, 2026-12-12), since Phase B lifts code out of the
-  trial loop the kiosk rewrote. **So this branch reaches main only after the kiosk**, and any change his approval makes
-  there comes here by a second, small merge.
-- **Phase B has begun.** Task 6 is built: the boundary and the playing of one trial are lifted out of the trial loop
-  (`Session._boundary`, `Session._play`) with no change in any record, held by six sessions' digests
-  (`tests/test_play_one_trial.py`). **Task 7, the calibration task, its key and its reward entry, is next**, then the
-  block in a session, a live source, drift, the rerun, the console; Task 13 waits for `paradigms`.
-- **With the PI before its merge**: three welfare items (the plan's W1 to W3).
+**`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
+**Tasks 1 to 12 are built and reviewed; unmerged**, and it reaches `main` only after `paradigms`.
+- **`paradigms` was merged in on 2026-12-23.** What the merge joined: a calibration dot pays from a size table of its own,
+  `reward_calibration` alone, no rule and no token; a rerun's dots move no token, streak or schedule of the run they
+  interrupt, live or on a resume; the calibration's missing entry is the one `reward sizes` refusal, with the line it
+  starts from; and the lifted boundary and trial leave byte for byte what `paradigms`' loop leaves
+  (`tests/test_play_one_trial.py`). **`link.SCHEMA` is 33.** This branch's XC-743 is XC-906.
+- **Task 13**, the calibration task's code and the specs it changed, is next, then the whole-build review.
 
-## Where the kiosk branch is
-**`kiosk-design`: one kiosk session, several face-identified animals, each in its own lane, and a source of their
-water** (`docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`, approved 2026-12-06; its ledger
-`.superpowers/sdd/2026-12-06-kiosk-several-animals/`, git-ignored). **Built and reviewed; unmerged.**
-- **All 21 tasks are built and reviewed**, and the final whole-branch review (2026-12-12: no Critical finding, four
-  Important, ten Minor) is answered: I1 to I4 and M1 to M7 are fixed, its re-review found each addressed, and what was
-  put off is XC-698 to XC-704 (**XC-704 is needed before the first real night**). The fixes: who drank a dose outlasts a full disk, "today" on the console is the lab day and not the session, `/health` is
-  `down` when a restart cannot rebuild a lane or a kiosk has no pump calibration, and unknown-face pictures go on after
-  a restart. `tests/test_kiosk_full_disk.py` plays random kiosk days with the disk refusing writes and holds the pump,
-  the ledger, the session log, each `doses.jsonl` and the listing to one another (`WLX_KIOSK_DAYS=200` runs more).
-- **It waits for the PI's welfare approval of the bridge's dose path, and nothing merges before it.** Its seven
-  `bridge.py` entries in `tests/welfare_manifest.json` say so in words only: neither the suite nor
-  `tools/welfare_diff.py` stops on them (XC-703). The summary to approve from is "For the PI" in the final review
-  (`final-review.md` beside the ledger). Every other listed change on the branch names his approval.
-- **The merge-time welfare summary** names: `Service._open` (the pump retry wait and the manual doses, each approved),
-  `_Charged.reward` (a pump fault pauses the kiosk; not listed), and `welfare.py`'s pump-raised change (the PI,
-  2026-12-11, "Don't count it"). Welfare-file wording left for its next approved change: XC-658 and the Task 19 review's
-  m7.
-- **At the merge**: wl.works copies `docs/ops/lab-host-protocol-kiosk.md` as its Appendix C (XC-677), and is told first
-  of the two causes of `down` added 2026-12-12 (its rows 5a and 6). The other asks are XC-654, XC-678, XC-680 and XC-681.
-- **`origin/main` is merged in to `a5f1b819`** (2026-12-12), here too. The kiosk's `link.SCHEMA` is 29 over main's 27. Its
-  backlog items XC-633 to XC-639 are now XC-683 to XC-689 (commits before that merge use the old IDs).
+## Where the paradigms branch is
+**`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
+(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`), **unmerged**.
+- **`reward-structure-design` was merged in on 2026-12-23**, so `paradigms` follows it into `main`. What the merge
+  joined (`tests/test_rewards_paradigms.py`): a resumed session finds its sizes by the start row's `task_file`; a
+  config may set a token setting, never a reward setting or a size; a config is attached in `Service._routed`,
+  `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
+  calibration (on `reward-structure-design` too since `5e15ba47`), kept while the library beside its task stands.
+- **Merged again the same day** (`8075cc54`, `b4f5e855`): the sweep's shards and their weights (`sweep-weights`), 45
+  since the PI's choice of 2026-12-23, with an estimate for each of this branch's functions no weight named (the
+  weights' README; predicted 3.97 h for the heaviest shard, against the test's 4 h). The join
+  review's minor findings m1 to m4 are fixed; m5 is the animal-settings design's (its §6 and §9).
+- **Numbers taken at the merge**: `link.SCHEMA` is 32 (the rewards' 31 over the session manifest's 30). This branch's
+  XC-705 is XC-880 and its pitfall P46 is P53; commits before the merge use the old numbers.
+- **wl-xtasks `paradigms` merges right after ours**, that repository's `reward-structure-design` already merged into
+  it; its index is current by this branch's `wlx describe`. Then its index check is made required on its `main` (the PI,
+  2026-12-06), and XC-880, XC-618 and XC-619 follow.
+- **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
+  --check`; the pop-out has 100, and 101 is free.
+- **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep),
+  clean CI and the PI's yes by name.
+
+## Where the reward structure branch is
+**`reward-structure-design`: named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
+closed; the designs above, approved by the PI 2026-12-19). **Stages A to D built, Tasks 1-20: the PI's welfare review
+approved 2026-12-21** (items 1-12 of the ledger's `pi-summary.md`; `welfare-summary.md` items 1-65), and the
+manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `exchange.py` (whole),
+`preflight.missing_sizes`, `taskd.Session._size_table`, `_await_pour`, `_exchange_after`, `_block_ending` and
+`_pay_out`, and `kiosk.Kiosk._pays` and `_room` joined the list. A trial pays from its size table, every amount capped
+twice; a hand reward is given any time but while the pump still pours, after a "stop after X mL" too; the pour wait's
+margin, `pour.MARGIN_S`, is 18.78 s, unmeasured (XC-806); tokens move fluid only through an exchange, charged as a
+reward; a kiosk lane whose largest reward and exchange pass the pump's queue is warned as it opens (XC-871, closed).
+The four token codes are numbered (XC-873, closed): wl-xtasks' paired branch `reward-structure-design` records
+4146-4149, written in `tasks/allocation.py`. **Before the merge**: that branch merges with this one; then one push,
+the hand sweep, clean CI and the PI's yes by name. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). That branch's `link.SCHEMA` is 31 (the
+session manifest took 30 on `main`). Open: XC-802 (wl-xpreproc reads the rewards), XC-804, XC-805, XC-807, XC-822,
+XC-824, XC-870.
+
+**The session manifest is on `main`** (XC-356, XC-678; `wl_xcon/handoff.py`): `session_manifest.yaml` as a session
+opens and `xcon/DONE` once it has closed, a kiosk's per animal. Left: XC-740, XC-741, XC-742, XC-791, XC-660.
+**`blake3` is a dependency**: install it into each environment (`pip install -e .`).
+
+## The kiosk (on `main` since 2026-12-19)
+One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
+design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`). Every dose is on the disk before the
+pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-xarcade's protocol 2
+is built in (XC-746). **XC-704 is needed before the first real night.** Open with other repositories: XC-677 (wl.works'
+Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
-  tasks in `tasks/` are engine fixtures; real tasks come from wl-xtasks, written with the PI. **The first real task,
+  tasks in `tasks/` are engine fixtures, each declaring its stem as its name; real tasks come from wl-xtasks, written with the PI. **The first real task,
   the pop-out search**, is wl-xtasks' `tasks/popout_search.py` (its main, `64929fe`), tested here by path
-  (`tests/test_popout_search.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
+  (`tests/test_popout_search.py`, `tests/test_popout_paradigm.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
   a session gets wrong: a crashed session's first run goes on from the run its process stopped in
   (`Session._going_on`), the previous session's end only *shown* at a start; a value held at a staircase's hardest
   level counts toward moving up.
@@ -77,18 +99,20 @@ water** (`docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`, ap
 - **Welfare** (`bounds.py`, `welfare.py`, `marks.py`, `stranded.py` and the functions architecture.md lists, held to
   `tests/welfare_manifest.json`): one limit, out of the cage to back in, eight hours (the institution's); the day's
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
-  record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
-- **The kiosk** (`kiosk-design`, merged in here): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`,
-  the kiosk page (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
+  record**: the session folder `xcon/` that wl-preproc reads (`record.py`), and the two files that hand it over
+  (`handoff.py`).
+- **The kiosk** (on `main`): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, `dosing.py`, the kiosk page
+  (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
   are not on the trial stream (XC-690). `wlx taskd --kiosk --bridge PATH` is refused today for its camera: identity's
-  hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
+  hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
-1. **The kiosk**: the PI's welfare approval of the seven `bridge.*` items, then its merge ask.
-2. **This branch**: the plan's Tasks 7 to 12, one whole-build review, the three welfare items, then the merge ask.
-3. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
-4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
+1. **`paradigms`**, with its paired wl-xtasks branch: one push, the hand sweep on the final commit, and its merge on the PI's
+   yes once CI is clean; then **Stage E** (XC-872) once `rust-engine-build` is on `main`.
+2. **This branch**, with wl-xtasks' `calibration-block`, the same way: the whole-build review, one push, the hand sweep,
+   the merge ask.
+3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the
 whole build, and his welfare review of any welfare-listed change; every merge waits for his yes by name and clean CI.
@@ -96,11 +120,11 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8947 passed on the
-  kiosk branch** at `7f320ae8`, none skipped; this branch's own count is in its ledger.
-- **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
-  a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 36, skipping a
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9729 passed on this
+  branch** at `172aec36`, 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
+  test now and then times out on a busy machine and passes alone.
+- **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
+  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 42 before), skipping a
   tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
   (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and

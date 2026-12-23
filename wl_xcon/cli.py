@@ -21,9 +21,11 @@ from pathlib import Path
 
 from wl_xcon import actor as actors
 from wl_xcon import animals as _names
+from wl_xcon import handoff
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
+from wl_xcon import sizes as _sizes
 from wl_xcon import trialstream as _trialstream
 from wl_xcon import warnlist
 from wl_xcon.marks import TIME_FORMATS as _TIME_FORMATS
@@ -36,6 +38,10 @@ from wl_xcon.review import position_words
 from wl_xcon.review import render_task as render_review
 from wl_xcon.codes import PROVISIONAL, Allocation
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, VIEWS, Geometry, Rig, SubjectSettings
+from wl_xcon.library import LoadedTask
+from wl_xcon.library import PartFailed as _PartFailed
+from wl_xcon.library import library_root as _library_root
+from wl_xcon.library import run_scoped as _run_scoped
 from wl_xcon.photometry import SRGB, Calibration, read_calibration
 from wl_xcon.actor import Actor, Box
 from wl_xcon.task import Block, Condition, Task, Trial
@@ -301,20 +307,28 @@ def _from_source(path: Path):
     return module, code
 
 
-def _load_task(path: Path) -> Task:
+def _load_task_parts(path: Path) -> LoadedTask:
     """Import a task file and return the task object it defines (engine spec §3.5; engine build
-    C1): exactly one `Task`, which holds its trial structures and says what its settings mean, what
-    it offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
+    C1), **with the shared parts it imported, each by its version** (the paradigms design §5.4):
+    exactly one `Task`, which holds its trial structures and says what its settings mean, what it
+    offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
     and no task object -- one written before engine build C1 -- is refused, saying how to wrap
     them**, never run as a task that declares nothing about itself (the engine C1 plan's call 2).
 
     Tasks are plain Python declarations (ADR-0006), so loading one is an import. That is also why
     the checks run *at load*: by the time this returns, the task is a data structure that can be
-    inspected rather than a program to be trusted.
+    inspected rather than a program to be trusted. **Its `parts` imports are this load's own**
+    (`library.scoped_import`): each part compiled from its source, once per load, never put in
+    `sys.modules`; every other import is the interpreter's. **A part that does not load is one
+    sentence**, `"<task file>: part <name> did not load: <Type>: <message>"`, as a `SystemExit`,
+    which the pre-flight's task checks item fails with (`preflight.task`).
     """
-    module, code = _from_source(path)
-    exec(code, vars(module))
-    found = list(vars(module).values())
+    loaded: dict[str, str] = {}
+    try:
+        namespace = _run_scoped(path, _library_root(path), loaded)
+    except _PartFailed as failed:
+        raise SystemExit(f"{path}: {failed}") from failed
+    found = list(namespace.values())
     tasks = [value for value in found if isinstance(value, Task)]
     if len(tasks) != 1:
         trials = sum(isinstance(value, Trial) for value in found)
@@ -325,7 +339,80 @@ def _load_task(path: Path) -> Task:
             if not tasks and trials else ""
         )
         raise SystemExit(f"{path} defines {len(tasks)} task objects; expected exactly 1{why}")
-    return tasks[0]
+    return LoadedTask(tasks[0], dict(loaded))
+
+
+def _load_task(path: Path) -> Task:
+    """The task `_load_task_parts` loads from `path`, alone: what every caller that does not record
+    the parts a task used needs."""
+    return _load_task_parts(path).task
+
+
+def _describe(args) -> int:
+    """**`wlx describe LIBRARY [--check] --references BIB [--allocation PATH] [--against INDEX]`**
+    (the paradigms design §5.5; its plan's Task 4 and Ruling 10): writes `LIBRARY/tasks/index.json`,
+    the index wl.works reads, and says where. What it could not describe (a file that does not
+    load, a citation key the references do not hold) is left out of the index and printed, one
+    line each, to stderr, and the command exits 1, the index written all the same so the rest of
+    it can be read. A library with no `tasks/`, a references file that is not there or not the
+    lab's format, an earlier index that is not there or not JSON, are each one sentence.
+
+    **With `--check`** (§5.6; the plan's Task 5), wl-xtasks' CI: it builds the same index in memory,
+    **writes nothing**, and prints one line per failure of the library's eight checks
+    (`library.check_index`) against the committed index and the earlier one, exiting 1 with any,
+    else 0."""
+    import json
+
+    from wl_xcon.library import INDEX_PATH, BibMalformed, check_index, describe, write_index
+
+    library = args.library
+    if not (library / "tasks").is_dir():
+        raise SystemExit(f"refused: {_printable(str(library))} has no tasks/ folder, so it is "
+                         f"not a task library")
+    _require_file(args.references, "--references")
+    _require_file(args.allocation, "--allocation")
+    _require_file(args.against, "--against")
+    earlier = None
+    if args.against is not None:
+        try:
+            earlier = json.loads(args.against.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as unread:
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: {unread}") from unread
+        if not isinstance(earlier, dict):
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: it holds no JSON object")
+    problems: list[str] = []
+    try:
+        index = describe(library, references=args.references, allocation=args.allocation,
+                         earlier=earlier, problems=problems)
+    except BibMalformed as malformed:
+        raise SystemExit(f"refused: --references {_printable(str(args.references))}: "
+                         f"{malformed}") from malformed
+    if args.check:
+        committed = library / INDEX_PATH
+        try:
+            text = committed.read_bytes().decode("utf-8") if committed.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            # Not the index `describe` writes, which is ASCII: check 1 says so.
+            text = ""
+        failures = check_index(library, index, text, earlier, problems=problems)
+        for line in failures:
+            print(_printable(line))
+        if failures:
+            print(f"{len(failures)} failure(s) of the library's checks: each line above, led by "
+                  f"its check's number (the paradigms design §5.6)", file=sys.stderr)
+            return 1
+        print(f"every check passes: {_printable(str(committed))}")
+        return 0
+    written = write_index(library, index)
+    print(f"wrote {_printable(str(written))}")
+    for line in problems:
+        print(_printable(line), file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} thing(s) left out of {INDEX_PATH.as_posix()}: each line above",
+              file=sys.stderr)
+    return 1 if problems else 0
 
 
 def _load_allocation(path: Path | None) -> Allocation:  # noqa: C901
@@ -356,12 +443,35 @@ def _load_bounds(path: Path):
     source each time** (`_from_source`), never a bytecode cache that could hold the limits
     as they were before a rewrite of the same size within the same second (the PI,
     2026-11-08: "Approve the fix").
+
+    **Then the sizes people added** (reward §8, the PI's item 9): `sizes.ADDED` beside it, **the
+    latest row of each name** through `Bounds.add` (the PI's ruling R-E, 2026-12-21: a change on
+    the console writes a new row, the latest wins, the history stays). A row it cannot read, a
+    name `path` defines too -- in any row -- and a row `add` refuses are each refused with the file
+    and the line, never guessed at.
     """
     module, code = _from_source(path)
     exec(code, vars(module))
     found = vars(module).get("BOUNDS")
     if not isinstance(found, Bounds):
         raise SystemExit(f"{path} must define BOUNDS")
+    added = path.parent / _sizes.ADDED
+    try:
+        rows = _sizes.read_added(added)
+    except _sizes.Unreadable as unread:
+        raise SystemExit(f"refused: {unread}") from None
+    own = set(found.ceilings)
+    latest = {}
+    for line, row in enumerate(rows, start=1):
+        if row.name in own:
+            raise SystemExit(f"refused: {added}, line {line}: {row.name!r} is in {path} too; a "
+                             f"size is in one file, and a person removes the other")
+        latest[row.name] = (line, row)
+    for line, row in latest.values():
+        try:
+            found.add(row.name, row.value, row.maximum, row.unit, row.by, row.at)
+        except Exceeded as why:
+            raise SystemExit(f"refused: {added}, line {line}: {why}") from None
     return found
 
 
@@ -1592,6 +1702,33 @@ def main(argv: list[str] | None = None) -> int:
     reviewer.add_argument("task", type=Path)
     reviewer.add_argument("--allocation", type=Path, default=None)
 
+    describer = sub.add_parser(
+        "describe",
+        help="write a task library's index, tasks/index.json, which wl.works reads",
+    )
+    describer.add_argument("library", type=Path,
+                           help="the library's root: the folder holding tasks/, as wl-xtasks")
+    describer.add_argument(
+        "--check", action="store_true",
+        help="write nothing; run the library's eight checks against the committed index and "
+        "the earlier one, one line per failure, exiting 1 with any",
+    )
+    describer.add_argument(
+        "--references", type=Path, required=True, metavar="BIB",
+        help="the reference library citation keys resolve from: wl-xcon's "
+        "docs/references/library.bib",
+    )
+    describer.add_argument(
+        "--allocation", type=Path, default=None, metavar="PATH",
+        help="the event-code allocation each task is reviewed against; omitted, the "
+        "provisional one, as wlx review's",
+    )
+    describer.add_argument(
+        "--against", type=Path, default=None, metavar="INDEX",
+        help="the index this one follows, whose retired names it carries and whose names now "
+        "gone it retires; omitted, a first index, nothing retired",
+    )
+
     runner = sub.add_parser("run", help="run a session headless against simulators")
     runner.add_argument("task", type=Path)
     runner.add_argument("--allocation", type=Path, default=None)
@@ -1791,7 +1928,8 @@ def main(argv: list[str] | None = None) -> int:
         "host that can reach the REP port can, under an invented name, send every "
         "command the link accepts: `set` (change a setting, a reward volume among "
         "them), `stop`, `pause`, `resume`, `reward` (a manual reward, "
-        "while paused), `schedule` and `cancel` (a scheduled stop), `mark` (a mark's "
+        "while paused), `tokens` (tokens given or taken, at the next trial), `pay_out` (the "
+        "tokens held paid out as fluid), `schedule` and `cancel` (a scheduled stop), `mark` (a mark's "
         "note), `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`eye` (the eye-calibration block's: a dot skipped or repeated, the block ended, a map's "
         "kind, a poor result's choice, or one of its settings), "
@@ -1800,10 +1938,12 @@ def main(argv: list[str] | None = None) -> int:
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "thirteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "fourteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
-        "acknowledging unknown pre-flight items), `end` (end a session, recording the "
+        "acknowledging unknown pre-flight items), `add_size` (a reward size the animal's "
+        "limits lack, its starting value and maximum, saved beside its limits between runs), "
+        "`end` (end a session, recording the "
         "return time), `resume_session`, `lane` (one animal's lane of a kiosk session sent "
         "any of the run's commands above but `reward`), the kiosk's `enroll`, `assert_animal` "
         "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
@@ -2063,7 +2203,7 @@ def main(argv: list[str] | None = None) -> int:
     service_parser.add_argument(
         "--bridge", type=Path, default=None, metavar="PATH",
         help="the kiosk's USB bridge, which strobes its events and gives its water: its device node, "
-        "/dev/wl-touchtrain-bridge by wl-touchtrain's udev rule. Refused when no device answers "
+        "/dev/wl-xarcade-bridge by wl-xarcade's udev rule. Refused when no device answers "
         "there or it speaks a protocol version wl-xcon does not know. Beside --kiosk alone",
     )
     service_parser.add_argument(
@@ -2094,7 +2234,9 @@ def main(argv: list[str] | None = None) -> int:
         "invented name, send every command it accepts: here `open` (open a session, "
         "recording the departure time and the fluid the animal has already had today, "
         "and accepting warnings), `check`, `start` (start a run, acknowledging unknown "
-        "pre-flight items), `end` (end a session, recording the return time), "
+        "pre-flight items), `add_size` (a reward size the animal's limits lack, its starting "
+        "value and maximum, saved beside its limits between runs), `end` (end a session, "
+        "recording the return time), "
         "`resume_session`, `lane` (one animal's lane of a kiosk session sent a command for its "
         "run), the kiosk's `enroll`, `assert_animal` and `end_assertion` (a staff word on which "
         "animal is at it, crediting its trials and doses), `edit_assignment` and "
@@ -2103,7 +2245,8 @@ def main(argv: list[str] | None = None) -> int:
         "longer told of it), and `define_color` (write a new color as a color set's proposed "
         "file beside the tasks folder), and `wlx run`'s as well: `set` (a reward volume among the "
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
-        "reward, also while the animal's return is awaited), `schedule`, `cancel`, "
+        "reward, also while the animal's return is awaited), `tokens` (also between runs, for "
+        "the next), `pay_out` (also the tokens a run held), `schedule`, `cancel`, "
         "`mark`, `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`eye`, `hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and "
         "`revert`; "
@@ -2253,7 +2396,34 @@ def main(argv: list[str] | None = None) -> int:
         help="print the demo screen's address rather than opening the default browser on it",
     )
 
+    demo_parser.add_argument(
+        "--session-id", default=None, metavar="ID",
+        help="the demo session's number, or the demo kiosk's; omitted, demo-YYYYMMDD-HHMMSS. The "
+        "data pipeline takes a demo in only under a session number, YYYY-MM-DD_NN: give today's with "
+        "00, which the sync box never gives (a demo kiosk takes no other), and --keep a folder of "
+        "that name",
+    )
+
+    hand_help = (
+        "write the two files the data pipeline waits for in a closed session's folder, "
+        "session_manifest.yaml and xcon/DONE, where wlx taskd could not"
+    )
+    hand_parser = sub.add_parser("hand-over", help=hand_help, description=(
+        f"{hand_help}. wlx taskd writes both itself, the second once a session has closed, and "
+        f"tries again as it starts, so this is for a session whose console said it could not, "
+        f"once what stopped it is put right."))
+    hand_parser.add_argument("session", metavar="FOLDER",
+                             help="the session's folder, the one that holds xcon/")
+    hand_parser.add_argument(
+        "--again", action="store_true",
+        help="write xcon/DONE again over the one there, after a file of the record was repaired by "
+        "hand; a session the pipeline took in before stays as it took it",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "hand-over":
+        return handoff.command(args)
 
     if args.command == "trial-stream-key":
         return _make_trial_stream_key(args)
@@ -2476,16 +2646,6 @@ def main(argv: list[str] | None = None) -> int:
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}" for f in no_answer)
             )
 
-        # **A reward entry the bounds file lacks, refused before the session opens** (the
-        # eye-calibration block's design §11; the Task 7 review's I2): `wlx run` takes no
-        # pre-flight, so this is its `reward entries` item, the same sentence naming the file and
-        # the line to add; `Session.run`'s backstop refuses it too, after the departure is marked.
-        from wl_xcon import preflight as _preflight
-        paid = _preflight.rewards(task, _load_bounds(args.bounds), Path(args.bounds))
-        if paid.result == _preflight.FAIL:
-            raise SystemExit("task refused, session not started, nothing recorded: "
-                             + _printable(paid.said))
-
         # **The animal's names** (the rig readings design §4; the PI, 2026-11-21): its Nickname
         # beside `--bounds` when that file's folder is named as `--subject`, the animal folder's
         # layout, and otherwise none; a subject that gives no animal ID, or a Nickname file not
@@ -2649,7 +2809,7 @@ def main(argv: list[str] | None = None) -> int:
                         # the two rig kinds is `--deployment`'s to say since
                         # 2026-09-20 (PI). There is still no flag for the cage-side
                         # deployment because there is no kiosk to run one on: S13 is
-                        # a proposed spec, and `wl-touchtrain` owns the hardware
+                        # a proposed spec, and `wl-xarcade` owns the hardware
                         # (S13 §6 item 2).
                         deployment=deployment,
                         geometry=geometry,
@@ -2684,6 +2844,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except Exceeded as refused:
                 raise SystemExit(f"refused: {refused}") from refused
+            # **A size the task pays that the animal's limits lack** (the reward structure's §8,
+            # item 10; its plan's Call 7): `wlx run` has no console to ask on, so it refuses here,
+            # before the session's clock starts and its departure is asked about, with the
+            # pre-flight item's sentence. Imported here: `preflight` imports this module.
+            from wl_xcon.preflight import PASS, reward_sizes
+            asked = reward_sizes(task, session.spec.bounds, where=str(args.bounds))
+            if asked.result != PASS:
+                raise SystemExit(
+                    f"task refused, session not started, nothing recorded: {_printable(asked.said)}")
 
             # **Guarantees `session.end()` on every exit from here on** (Task 9 fix
             # round 1). Before this, `session.end()` ran only inside
@@ -2978,6 +3147,9 @@ def main(argv: list[str] | None = None) -> int:
         allocation = _load_allocation(args.allocation)
         print(render_review(_load_task(args.task), allocation.task_events))
         return 0
+
+    if args.command == "describe":
+        return _describe(args)
 
     _require_file(args.task, "task")
     _require_file(args.allocation, "--allocation")

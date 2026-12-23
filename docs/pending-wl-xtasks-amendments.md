@@ -13,9 +13,19 @@ citation convention (XC-293, done by wl-xtasks in `ffeb62f`, 2026-10-08, and not
 **A third, opened 2026-12-06 and not yet delivered: a code for `RESPONSE_TOUCH`** (the kiosk plan's Call 10), the
 section after the build F codes. It goes with the kiosk's other cross-repo asks (the kiosk plan's Task 20).
 
+**A fourth, opened 2026-12-20, is answered: four token codes** (`TOKEN_GAINED`, `TOKEN_LOST`,
+`TOKEN_EXCHANGED`, `HAND_TOKEN`; the token economy design's §10 and §16), the section after `RESPONSE_TOUCH`.
+wl-xtasks numbered them 4146 to 4149 on 2026-12-21 (XC-873), on its paired branch `reward-structure-design`, which
+merges with wl-xcon's branch of that name.
+
 **Read against** wl-xtasks `main` at `ffeb62f` (its `wl.yaml`: `lifecycle: scaffolded`, "The repository holds no
 code yet"; `task-event-vocabulary` published with stability `planned`). That is wl-xtasks' own state as its
 2026-10-11 handover read it, not rechecked here.
+
+**And a third, written 2026-12-03** by wl-xcon's paradigms build: the library's layout (paradigms, parts, a
+config folder per task, `designing.py`, `tasks/index.json`), the pop-out's migration in three commits, the CI
+workflow that runs `wlx describe --check`, and the `wl.yaml` and `CLAUDE.md` edits, each made with the PI on a
+wl-xtasks branch once `drawings-revision` has merged there (XC-620); under "the paradigms build", at the end.
 
 ---
 
@@ -138,7 +148,8 @@ are allocated and never renumbered. wl-xcon's `tasks/allocation.py` holds a prov
 No renumbering of anything allocated. No change to wl-preproc's frozen codec: the codes ride the existing
 framing. No codes for the XC-288 training records, which are not strobed. No review of the provisional
 4096-32767 allocation. The token codes S2 §5.1 lists as proposed (`TOKEN_AWARDED`, `TOKEN_LOST`, `TOKEN_CASHED`;
-XC-289) are **not** to be allocated yet.
+XC-289) are **not** to be allocated here; since 2026-12-20 they are asked, under the token economy's names, in
+"ANSWERED — four token codes" below, and numbered 4146 to 4149 since 2026-12-21.
 **Blocks** wl-xcon build F (the stimulus codes) and build K (the anchor). Neither is the next build; C comes first.
 Backlog XC-330.
 
@@ -182,11 +193,146 @@ kiosk's other new outcomes (`animal_changed`, `left`): the kiosk plan makes them
 
 ---
 
+# ANSWERED — four token codes: `TOKEN_GAINED`, `TOKEN_LOST`, `TOKEN_EXCHANGED`, `HAND_TOKEN`
+
+*The reward structure plan's Task 14, 2026-12-20* ([`superpowers/plans/2026-12-19-reward-structure.md`](superpowers/plans/2026-12-19-reward-structure.md);
+the token economy design [`superpowers/specs/2026-12-19-token-economy-design.md`](superpowers/specs/2026-12-19-token-economy-design.md)
+§10 and §16, approved by the PI 2026-12-19). **Answered 2026-12-21** (XC-873), below.
+
+## The ask
+
+Allocate four codes, once and in one commit, **in the task-specific range 4096-32767**, on the paired wl-xtasks
+branch `reward-structure-design` (which merges together with wl-xcon's branch of that name):
+
+1. **`TOKEN_GAINED`**: strobed on the frame a trial's tokens are gained (a `Token(+n)` on an edge, or an outcome's
+   gain at the trial's end).
+2. **`TOKEN_LOST`**: strobed on the frame tokens are lost (a `Token(-n)`, or an outcome's loss).
+3. **`TOKEN_EXCHANGED`**: strobed on the frame tokens are exchanged for fluid (a full row, the animal's cash-out,
+   or at the boundary for every N trials and the end of a block).
+4. **`HAND_TOKEN`**: strobed at the trial boundary where tokens a person gave or took from the console apply.
+
+**The count is not strobed**: each trial line holds the balance at its start and end and each change with its
+frame (the design's §10). A payload carrying the count would be an ask of wl-xpreproc (a payload escape), not of
+wl-xtasks, and the design does not need it.
+
+**Names.** S2 §5.1 listed `TOKEN_AWARDED`, `TOKEN_LOST` and `TOKEN_CASHED` as proposed (2026-08-31). The token
+economy design (2026-12-19) names them `TOKEN_GAINED` and `TOKEN_EXCHANGED`, because a token is gained by a rule or
+an action rather than awarded by a person, and an exchange is the word the design uses throughout; `HAND_TOKEN` is
+new. wl-xcon asks for the design's four names; wl-xtasks is asked to say otherwise if it would keep S2's.
+
+## The answer (2026-12-21, XC-873)
+
+wl-xtasks keeps the design's four names and numbers them at the next free codes after the pop-out's 4145, recorded
+on its branch `reward-structure-design` in its `HANDOVER-wl-xcon.md` (under XC-289):
+
+| Code | Name |
+|---|---|
+| 4146 | `TOKEN_GAINED` |
+| 4147 | `TOKEN_LOST` |
+| 4148 | `TOKEN_EXCHANGED` |
+| 4149 | `HAND_TOKEN` |
+
+As wl-xtasks' `CLAUDE.md` has it ("Event codes"), they are written by name in wl-xcon's `tasks/allocation.py` until
+wl-xtasks publishes its own allocation (XC-108). `tests/test_allocation_codes.py` holds them there, fixed and
+unique; they left `codes.UNNUMBERED` in the same commit, and the tests' stand-ins (4210-4213, `tests/_token_codes.py`)
+went with it. A task declaring tokens is still refused at load against an allocation lacking any of the four
+(`check`'s `unallocated-token-code`). wl-xpreproc is told the four in its reward-structure section of
+`pending-wl-preproc-amendments.md`.
+
+## Not asked
+
+No renumbering. No range outside 4096-32767. No token tasks: a task that uses tokens is written with the PI
+(tasks are curated with him). Backlog XC-289.
+
+---
+
 # Not an ask — what waits on wl-xtasks, recorded so it is visible
 
 The 2026-10-11 handover lists these against wl-xtasks without asking anything new: XC-108 (move `tasks/` and
 `tasks/allocation.py` there; follows the first ask), XC-150 (the library pull before a session's first run;
 wl-xcon's to build, waits on tasks existing there), XC-207 (block plans and conditions; waits on tasks there and
-on the format), XC-289 (the token economy; do not allocate its codes yet), XC-142 (wl-xcon's own documents still
+on the format), XC-289 (the token economy; its four codes numbered 2026-12-21, above), XC-142 (wl-xcon's own documents still
 say `wl-exptasks` or `wl-mllib` in places; wl-xcon's to fix), and XC-294 and XC-295 (the reference library's
 round trip and citation scan; wl-xcon's, though the library is shared).
+
+---
+
+# OPEN — the paradigms build: the library's layout, the pop-out's migration, its CI, `wl.yaml` and `CLAUDE.md` (2026-12-03)
+
+Written 2026-12-03 by wl-xcon's paradigms build (Task 10), from its design
+([`superpowers/specs/2026-12-02-paradigms-design.md`](superpowers/specs/2026-12-02-paradigms-design.md) §5.1, §5.6,
+§5.12 and §5.13.3, approved by the PI 2026-12-02) and its plan
+([`superpowers/plans/2026-12-02-paradigms.md`](superpowers/plans/2026-12-02-paradigms.md), Tasks 11-14). **Every
+change here is made with the PI**, as every change to the library is, on a wl-xtasks branch `paradigms` cut from its
+`main` once `drawings-revision` has merged there, after wl-xcon's tools are built (wl-xcon's `paradigms` branch:
+`wl_xcon/library.py`, `wlx describe`, the rig's reading of names and configs; ADR-0014). Nothing is asked of wl-xtasks
+before then; this section says what its own commits will hold, so they surprise no one.
+
+## The layout (the design §5.1)
+
+```
+paradigms/<paradigm name>.py           one Paradigm each (wl_xcon.library.Paradigm): its text in declared fields
+parts/<part name>.py                   shared code any task imports as parts.<name>, each versioned by its bytes
+tasks/<file>.py                        one Task each, flat, as the rig's --tasks reads them today
+tasks/<task name>/<config name>.py     one Config each (wl_xcon.library.Config), in a folder named by the task's declared name
+tasks/index.json                       written by `wlx describe`; never edited by hand
+designing.py                           DESIGNING: a tuple of wl_xcon.library.Designing, what has a design document and no file
+stimuli/                               as now
+```
+A paradigm file runs nothing a task uses; anything a task imports is a part. A task, part, config or paradigm name
+follows one rule, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2-48 characters, never changes and is never reused; a task's `name`
+and `code` are literals in its `Task(...)` call. A part may import only `wl_xcon`, `parts` and the standard library.
+
+## The pop-out's migration (the design §5.12), three commits
+
+Each behind wl-xcon's full suite and its pins (`tests/test_popout_paradigm.py`, which reads which step the checkout
+holds, the plan's Ruling 6):
+1. **The parts move; the version does not.** `parts/fixation.py` (the two looks and their hues, `_looks`, `_hues`, and
+   `FIX`), `parts/ring.py` (`_ring`, its layouts and target place) and `parts/next_saccade.py` (the answer rule
+   `SEARCHED`); `CAUGHT` and the four `Special`s stay in the task. Each part exports its settings for the task to
+   splice into `params` where they stand, so the content hash and the review are the same bytes.
+2. **The identity; the version does not move.** `name="popout_search"`, `title="Pop-out search"`, `designed_by` the
+   PI as the design documents name him, `design_documents` wl-xcon's
+   `docs/superpowers/specs/2026-11-07-popout-search-design.md` and `docs/superpowers/specs/2026-11-16-popout-revision-design.md`
+   (each `"wl-xcon:<path>"`), `code=100`.
+3. **The home; the version moves once.** `home="search_and_attention"` and `paradigms/search_and_attention.py` (title
+   "Search and attention"; its summary and description the PI's own words, approved by him before the merge; its
+   knowledge and design considerations may start empty); `also_in` empty until a Basics paradigm file exists;
+   `tasks/popout_search/standard.py`, `Config(name="standard", task="popout_search", title="Standard", ...,
+   settings={})`; `designing.py` with whatever has a design document then; and the first `tasks/index.json`.
+
+## Its CI (the design §5.6)
+
+A workflow beside `manifest.yml`, `.github/workflows/index.yml`, on every push and pull request: check out wl-xcon's
+`main` unpinned (as `wl.yaml` says a task is read by the wl-xcon that runs it), install it, and run
+`wlx describe . --check --against <main's tasks/index.json, or on main the parent commit's; none for the first>
+--references <wl-xcon>/docs/references/library.bib`. It fails, one line per failure led by the check's number, on:
+1. the index not current (not the bytes `wlx describe` writes now);
+2. names: a citation key `library.bib` does not hold; a name breaking the rule; a task or paradigm with no name, title
+   or designer; a task with no design document; a paradigm with no summary or description; a name that is not a
+   literal; a duplicate at its level (a config's level is its task), live, designing or retired, compared as wl.works
+   compares names;
+3. a task with no `home`, or a `home` or `also_in` entry naming no paradigm file, or a retired one;
+4. configs: a file in a folder named for no task; a setting the task does not declare; a bounded setting; a value
+   `link._setting` refuses; a value outside the task's declared range; a value the pre-flight's starting-values item
+   refuses, for the plain run and each plan;
+5. codes: none, outside 100-255, shared with another task live or retired, or different from the earlier index's;
+6. history: a name in the earlier index, live or retired, that this one holds neither way;
+7. designing: an entry with no design document or title, a designing task's `alsoIn` naming no paradigm file or a
+   retired one, or an entry whose name is now built;
+8. imports: a task or part importing anything but `wl_xcon`, `parts` and the standard library (read by the parser).
+
+A file that does not load is one line, never a traceback, led by the check the parser's read of it points to, and
+it is the index's `leftOut`, which wl.works refuses while it is not empty.
+
+**Whether the check is required before a merge to `main`** (branch protection) is the PI's, asked when the workflow
+lands. A difference in the index that only a wl-xcon change caused (its review's text, for one) is reported and
+regenerated, not held against an author (the build's ruling of 2026-12-03).
+
+## `wl.yaml` and `CLAUDE.md`
+
+`wl.yaml` gains `tasks/index.json` under `publishes` (wl.works reads it, without a token: the repository is public).
+`CLAUDE.md`'s "Where things go" gains `parts/`, `paradigms/`, the config folders, `designing.py` and the generated
+index.
+
+Our XC-620.

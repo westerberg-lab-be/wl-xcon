@@ -7,8 +7,9 @@ one two-part ZeroMQ message (the plan's Call 2):
 
 - part 0, the envelope, compact JSON with its keys sorted: `schema` (`SCHEMA`), `publisher` (16
   hex characters, fixed for the stream's life), `seq` (from 0, rising by 1 on every line offered,
-  **sent or dropped**, so a reader sees a lost line as a gap), `session`, `task`, `run` and
-  `demo`;
+  **sent or dropped**, so a reader sees a lost line as a gap), `session`, `task` (as the trial's
+  row in `trial_starts.jsonl` names it: the task's declared name, its file's stem for a task
+  declaring none; its file's path until the paradigms build), `run` and `demo`;
 - part 1, the line's UTF-8 bytes as `record.SessionRecord.trial` wrote them (`last_line`).
 
 **One animal a session: a kiosk's trials are never on the stream** (the merge of 2026-12-12). The

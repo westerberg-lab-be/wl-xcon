@@ -26,7 +26,9 @@ from _frames import view
 from _ports import endpoints as free_endpoints
 from _rig import PATH as RIG_FILE
 from _rig import RIG, naming
-from _sessions import OPEN_ACCEPTED, WALL, cue_task, malformed_task, planned_task, typed
+from _sessions import (
+    OPEN_ACCEPTED, WALL, cue_task, fixture_text, malformed_task, planned_task, typed,
+)
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from wl_xcon import preflight, resume, stranded, syncbox, warnlist
 from wl_xcon.actor import Box
@@ -1646,10 +1648,9 @@ def test_a_check_shows_the_runs_preflight_and_starts_nothing(tmp_path):
     assert (frame.phase, frame.run_index) == ("between_runs", None)
     assert frame.preflight.task == TASK
     assert [(i.name, i.result) for i in frame.preflight.items] == [
-        ("task checks", "pass"), ("warnings", "unknown"), ("starting values", "pass"),
-        ("bounded config", "pass"), ("reward entries", "pass"), ("out of cage", "pass"),
-        ("pump calibration", "unknown"),
-        ("eye tracker", "unknown"),
+        ("task checks", "pass"), ("reward sizes", "pass"), ("warnings", "unknown"),
+        ("starting values", "pass"), ("bounded config", "pass"), ("out of cage", "pass"),
+        ("pump calibration", "unknown"), ("eye tracker", "unknown"),
     ]
     assert _runs(service.root) == [] and service.session.card.codes == [4128], "nothing ran"
 
@@ -1732,7 +1733,7 @@ def test_a_task_with_a_state_nothing_reaches_runs_and_is_asked_nothing_about_it(
     take effect, so it is a review note: `wlx check` shows it, and at the rig it neither fails the
     task checks nor joins the warnings a start accepts."""
     service = _service(tmp_path)
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     states = "    states=[\n"
     assert text.count(states) == 1
     (service.tasks / "orphaned.py").write_text(text.replace(
@@ -1753,7 +1754,7 @@ def test_a_direct_view_task_runs_in_the_stereoscope_once_its_setup_warning_is_ac
     for `wrong-setup` with what the stereoscope changes, and a start accepting it runs, recording
     it in `warnings.jsonl`."""
     service = _service(tmp_path)
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for axis, start in (("x", "10.0"), ("y", "0.0")):
         wide = f'Param("target_{axis}", unit="deg", start={start})'
         assert text.count(wide) == 1
@@ -1805,7 +1806,7 @@ CALIBRATION_LINE = '        "reward_calibration": Ceiling(value=0.025, maximum=1
 
 def test_a_bounds_file_without_the_entry_refuses_a_calibration_and_not_a_task(tmp_path):
     """The design's §11, the block's one refusal: an animal's bounds file without
-    `reward_calibration` refuses a calibration run before it starts -- its `reward entries` item
+    `reward_calibration` refuses a calibration run before it starts -- its `reward sizes` item
     fails, naming the file and the line to add, half its `reward_correct` with the same maximum,
     never the full reward -- with no word strobed and nothing delivered; and the visual search,
     which pays through `reward_correct`, starts in the same session."""
@@ -1822,11 +1823,11 @@ def test_a_bounds_file_without_the_entry_refuses_a_calibration_and_not_a_task(tm
                                     values={"target_x": 0.0, "target_y": 0.0}))
 
     assert refused.run_index is None and refused.preflight is not None, "the calibration started"
-    item = {i.name: i for i in refused.preflight.items}["reward entries"]
+    item = {i.name: i for i in refused.preflight.items}["reward sizes"]
     line = '"reward_calibration": Ceiling(value=0.025, maximum=10, unit="mL"),'
     assert item.result == "fail"
-    assert str(bounds) in item.said and line in item.said
-    assert "pre-flight failed, so the run does not start: reward entries: " in _refused(refused)[-1]
+    assert "subjects/testmonk/bounds.py" in item.said and line in item.said
+    assert "pre-flight failed, so the run does not start: reward sizes: " in _refused(refused)[-1]
     assert (refused.phase, refused.run_index) == ("between_runs", None)
     assert service.session.card.codes == codes, "no word strobed"
     assert service.session.pump.delivered == [] and _runs(service.root) == []
@@ -1836,42 +1837,44 @@ def test_a_bounds_file_without_the_entry_refuses_a_calibration_and_not_a_task(tm
     assert started.run_index == 0
     (start, _) = _runs(service.root)
     items = {row["name"]: row for row in start["preflight"]}
-    assert items["reward entries"]["result"] == "pass"
-    assert items["reward entries"]["said"].endswith(": reward_correct")
+    assert items["reward sizes"]["result"] == "pass"
 
 
-def test_the_reward_entries_item_names_each_entry_a_task_pays_through(tmp_path):
-    """`preflight.rewards`, by itself: a pass names the entries; a fail names each missing one with
-    its line, the calibration's from `reward_correct` (half of it, the same maximum), any other's
-    with its numbers left to the person; a task that did not load fails."""
+def test_a_calibration_lacking_its_own_entry_is_told_the_line_it_starts_from(tmp_path):
+    """`preflight.reward_sizes`, by itself: `missing_sizes`' own result and sentence, and for a
+    calibration without `reward_calibration` the line it starts from, half its `reward_correct` at
+    the same maximum (the PI, 2026-12-13, W1); none where there is no `reward_correct` to halve, nor
+    for another task's missing size."""
     from wl_xcon.bounds import Bounds, Ceiling
     from wl_xcon.cli import _load_task
 
     calibration = _load_task(Path("tasks/calibration.py"))
-    path = tmp_path / "bounds.py"
-    full = Bounds(subject="testmonk", ceilings={
-        "reward_correct": Ceiling(value=0.2, maximum=0.5, unit="mL"),
-        "reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL")})
-    without = Bounds(subject="testmonk", ceilings={
-        "reward_correct": Ceiling(value=0.2, maximum=0.5, unit="mL")})
-    bare = Bounds(subject="testmonk", ceilings={})
+    search = _load_task(Path("tasks/visual_search.py"))
+    where = str(tmp_path / "bounds.py")
+    correct = {"reward_correct": Ceiling(value=0.2, maximum=0.5, unit="mL")}
+    own = {"reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL")}
+    line = '"reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL"),'
 
-    passed = preflight.rewards(calibration, full, path)
-    failed = preflight.rewards(calibration, without, path)
-    unknown = preflight.rewards(calibration, bare, path)
+    def items(task, ceilings):
+        bounds = Bounds(subject="testmonk", ceilings=ceilings)
+        return (preflight.reward_sizes(task, bounds, where),
+                preflight.missing_sizes(task, bounds, where))
 
-    assert (passed.name, passed.result) == ("reward entries", "pass")
-    assert passed.said.endswith(": reward_calibration")
-    assert failed.result == "fail" and str(path) in failed.said
-    assert '"reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL"),' in failed.said
-    assert unknown.result == "fail"
-    assert '"reward_calibration": Ceiling(value=..., maximum=..., unit="mL"),' in unknown.said
-    assert preflight.rewards(None, full, path).result == "fail"
+    passed, plain = items(calibration, {**correct, **own})
+    assert passed == plain and (passed.name, passed.result) == ("reward sizes", "pass")
+    failed, plain = items(calibration, correct)
+    assert failed.result == plain.result == "fail"
+    assert failed.said.startswith(plain.said) and failed.said.endswith(line)
+    assert where in failed.said
+    bare, plain = items(calibration, {})
+    assert bare == plain and bare.result == "fail"
+    other, plain = items(search, own)
+    assert other == plain and other.result == "fail"
 
 
 def _narrow(service) -> str:
     """`fixation_detection`, its target held to ±10° so the stereoscope's ±12° mask shows it."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for axis, start in (("x", "10.0"), ("y", "0.0")):
         wide = f'Param("target_{axis}", unit="deg", start={start})'
         assert text.count(wide) == 1
@@ -2310,9 +2313,9 @@ def test_a_task_whose_declarations_are_malformed_fails_its_preflight_and_the_ser
 
 #: What a check of the reference task shows, item by item, when nothing raises.
 CHECKED = {
-    "task checks": "pass", "warnings": "unknown", "starting values": "pass",
-    "bounded config": "pass", "reward entries": "pass", "out of cage": "pass",
-    "pump calibration": "unknown", "eye tracker": "unknown",
+    "task checks": "pass", "reward sizes": "pass", "warnings": "unknown", "starting values": "pass",
+    "bounded config": "pass", "out of cage": "pass", "pump calibration": "unknown",
+    "eye tracker": "unknown",
 }
 
 
@@ -2320,10 +2323,11 @@ CHECKED = {
     ("builder", "names"),
     [
         ("task", ("task checks",)),
+        # The reward structure's §8, item 10: the sizes its task pays that the animal lacks.
+        ("reward_sizes", ("reward sizes",)),
         ("warnings", ("warnings",)),
         ("values", ("starting values",)),
         ("files", ("bounded config",)),
-        ("rewards", ("reward entries",)),
         ("out_of_cage", ("out of cage",)),
         ("unmeasured", ("pump calibration", "eye tracker")),
     ],
@@ -2349,13 +2353,16 @@ def test_an_item_whose_check_raises_fails_by_its_name_and_the_service_goes_on(
     ended = _step(service, _end())
 
     shown = {i.name: i for i in checked.preflight.items}
-    assert list(shown) == list(CHECKED), "every item shows, in its place"
+    # A task that did not load pays no size anyone knows of, so none is asked about: the task
+    # checks item's fail says why the run does not start (the reward structure's ruling F37).
+    expected = [name for name in CHECKED if not (builder == "task" and name == "reward sizes")]
+    assert list(shown) == expected, "every item shows, in its place"
     for name in names:
         assert shown[name].result == "fail"
         assert "RuntimeError: broken on purpose" in shown[name].said
     for name, result in CHECKED.items():
-        if name not in names and not (builder == "task" and name in (
-                "starting values", "warnings", "reward entries")):
+        if name not in names and not (builder == "task" and name in ("starting values", "warnings",
+                                                                       "reward sizes")):
             assert shown[name].result == result, name
     assert (started.phase, started.run_index) == ("between_runs", None)
     assert f"pre-flight failed, so the run does not start: {names[0]}: " in _refused(started)[-1]
@@ -2405,7 +2412,9 @@ def test_an_item_whose_check_raises_a_fault_that_cannot_be_said_fails_by_its_typ
     ended = _step(service, _end())
 
     shown = {i.name: i for i in checked.preflight.items}
-    assert list(shown) == list(CHECKED), "every item shows, in its place"
+    # As above: a task file that did not load is asked no size.
+    expected = [name for name in CHECKED if not (where == "task file" and name == "reward sizes")]
+    assert list(shown) == expected, "every item shows, in its place"
     for name in names:
         assert (shown[name].result, shown[name].said) == (
             "fail", f"this item's check did not finish: {said}",
@@ -2436,8 +2445,8 @@ def test_an_acknowledged_run_starts_records_who_acknowledged_what_and_ends_betwe
     assert (frame.phase, frame.run_index, frame.stop_kind) == ("between_runs", 0, "completed")
     start, end = _runs(service.root)
     assert {r["name"]: r["acknowledged_by"] for r in start["preflight"]} == {
-        "task checks": None, "warnings": BY_MAP, "starting values": None, "bounded config": None,
-        "reward entries": None, "out of cage": None, "pump calibration": BY_MAP,
+        "task checks": None, "reward sizes": None, "warnings": BY_MAP, "starting values": None,
+        "bounded config": None, "out of cage": None, "pump calibration": BY_MAP,
         "eye tracker": BY_MAP,
     }
     assert (start["by"], start["seed"], start["trials"]) == (BY_MAP, 7, 3)
@@ -3198,7 +3207,7 @@ def test_a_run_its_session_refuses_as_it_starts_is_a_refusal_and_runs_nothing(
     def blocked(path):
         raise SystemExit("task refused, session not started:\n  E1: a finding")
 
-    monkeypatch.setattr(taskd, "_load_task", blocked)
+    monkeypatch.setattr(taskd, "_load_task_parts", blocked)
     service = _service(tmp_path)
     _step(service, _open())
 
@@ -3224,7 +3233,7 @@ def test_a_run_that_fails_before_it_starts_says_why_on_the_feed_and_on_stderr(
     def broken(path):
         raise RuntimeError("the task file changed under the run")
 
-    monkeypatch.setattr(taskd, "_load_task", broken)
+    monkeypatch.setattr(taskd, "_load_task_parts", broken)
     service = _service(tmp_path)
     _step(service, _open())
 
@@ -3257,7 +3266,7 @@ def test_a_run_that_fails_before_it_starts_on_a_fault_that_cannot_be_said_is_ref
     def broken(path):
         raise raised()
 
-    monkeypatch.setattr(taskd, "_load_task", broken)
+    monkeypatch.setattr(taskd, "_load_task_parts", broken)
     service = _service(tmp_path)
     _step(service, _open())
 
@@ -5383,18 +5392,17 @@ def test_with_no_session_open_a_hand_reward_is_refused_and_says_what_it_waits_fo
     )
 
 
-def test_during_a_run_a_hand_reward_is_still_given_only_while_paused(tmp_path):
-    """XC-157 is the reward during a trial, given the moment it is pressed; until it is
-    built, a press while trials run is refused as b2a refused it, and nothing is given.
-    This passes before the change too: it pins that the change did not widen it."""
+def test_during_a_run_a_hand_reward_is_given_at_the_boundary_its_press_is_drained_at(tmp_path):
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". A press while
+    trials run is given at the next boundary, unpaused, `MANUAL_REWARD` strobed and its row saying
+    so; giving it *in* the frame it reaches the rig stays XC-157's."""
     link = _Script({2: [ManualReward(by=BY)]})
     service = _service(tmp_path, link=link)
 
     frame = _step(service, _open(), _start())
 
-    (refusal,) = [r for r in frame.refusals if r.name == "reward"]
-    assert "the session is not paused" in refusal.why and "no reward was given" in refusal.why
-    assert 4134 not in service.session.card.codes
+    assert [r for r in frame.refusals if r.name == "reward"] == []
+    assert 4134 in service.session.card.codes
 
 
 def test_a_reward_drained_after_the_end_that_records_the_return_gives_nothing(tmp_path):

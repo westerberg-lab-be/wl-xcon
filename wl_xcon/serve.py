@@ -902,7 +902,9 @@ _SHAPES = {
     "pause": frozenset(),
     "resume": frozenset(),
     "cancel": frozenset(),
-    "reward": frozenset(),
+    # The size a press names (the reward structure's §11, item 8; `link.ManualReward.size`), none
+    # for the button.
+    "reward": frozenset({"size"}),
     "schedule": frozenset({"at", "trials", "ml"}),
     "mark": frozenset({"pressed_at"}),
     "note": frozenset({"mark", "note"}),
@@ -916,10 +918,23 @@ _SHAPES = {
         # The kiosk plan's Task 18: a kiosk's open, its block decoded by the wire's own rule
         # (`link._kiosk`).
         "kiosk",
+        # XC-356: the systems recording the session, as ticked.
+        "systems",
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
-    "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block"}),
+    # The reward structure's Task 11 (its design's §8, item 10): a person's answer to the ask for a
+    # size the run's task pays and the animal's limits lack (`link.AddSize`).
+    "add_size": frozenset({"name", "value", "maximum", "accept_high"}),
+    # The reward structure's Task 17 (the token design's §9, item T4): a person's hand tokens, a
+    # count above 0 to give and below to take (`link.HandTokens`); and the pay-out of the tokens
+    # held, which carries nothing (`link.PayOut`; the PI, 2026-12-20).
+    "tokens": frozenset({"count"}),
+    "pay_out": frozenset(),
+    # And the config it starts from, by its name in its task, absent for none (`StartRun.config`;
+    # the paradigms build's Tasks 7 and 9).
+    "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block",
+                        "config"}),
     "end": frozenset({"session_id", "returned", "confirm"}),
     "resume_session": frozenset({"session_id"}),
     # Engine build C2a: a run's count and its drumming (the PI, 2026-10-11).
@@ -997,7 +1012,13 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
                                 "approve_assignment", "acknowledge_restart",
                                 # The eye-calibration block's (its Task 8).
-                                "eye"}
+                                "eye",
+                                # The ask for a missing size (the reward structure's §8, item 10):
+                                # its shape checked by the wire's rule (`link._add_size`).
+                                "add_size",
+                                # Hand tokens and the pay-out (the reward structure's Task 17): a
+                                # count checked by the wire's rule (`link._hand_count`).
+                                "tokens", "pay_out"}
 
 
 def _finite(value: int | float) -> bool:
@@ -1217,6 +1238,13 @@ def parse_command(data: object, actor: Member | None = None):
     extra = set(data) - allowed - _SHAPES[kind]
     if extra:
         raise BadCommand(f"a {kind} command takes no {', '.join(sorted(extra))}")
+    if kind == "reward":
+        # **The size a press names, by the wire's own rule** (`link._hand_size`): `None` for the
+        # button, else a name, so the page hears a malformed one at once and the rig never sees it.
+        try:
+            return _link.ManualReward(by=by, size=_link._hand_size(data.get("size"), by))
+        except _link.CommandRefused as refused:
+            raise BadCommand(refused.why) from refused
     if kind == "apply_many" and isinstance(data.get("changes"), list):
         # Each change by its own kind's fields, as a command of that kind is refused one it does
         # not take; what each is, and how many, the wire's rule says (`link._changes`).
@@ -1293,7 +1321,6 @@ def parse_command(data: object, actor: Member | None = None):
         "pause": _link.Pause,
         "resume": _link.Resume,
         "cancel": _link.CancelScheduledStop,
-        "reward": _link.ManualReward,
     }[kind](by=by)
 
 

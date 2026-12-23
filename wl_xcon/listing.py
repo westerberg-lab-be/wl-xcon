@@ -8,10 +8,11 @@ so the two never disagree: each kiosk session's log, `<root>/<sid>/kiosk/session
 where it was last read (it is only appended to), and each lane's `trial_starts.jsonl` by the reader's
 rule (`record.whole_lines`, the rows the session log carries for it among them). **Nothing in
 memory of `wlx taskd`'s is read**: a dose counts only once its `charged` row *and* its `attributed`
-row are on disk, so a charge buffered in memory and lost in a crash was never listed, and **a
-received total never falls** (the field draft §3, rule 1; the ledger's ruling, line 57). A row is
-read once by its dose's number: a write taken back after a fault (`codelog.append_lines`) and
-written again is the same row, read once.
+row are on disk, so one a crash kept from being written is listed only once the restart has filed
+it, marked `uncertain` and never received (the kiosk design §5.5a), and **a received total never
+falls** (the field draft §3, rule 1; the ledger's ruling, line 57). A row is read once by its dose's
+number: a write taken back after a fault (`codelog.append_lines`) and written again is the same row,
+read once.
 
 **The listing** (`Listing.page`): wl-xpreproc's `{"cursor", "sessions"}` paging (its
 `docs/ops/lab-host-protocol.md`, "landed-session listing"), one entry per kiosk session with a flat
@@ -32,7 +33,8 @@ that was not given, so no day says "delivered below commanded".
 
 **A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI: "Don't
 count it"): it is in its earner's `earned` and its day's `commanded_ml`, and listed apart as
-`pump_raised`, never in `received`.
+`pump_raised`, never in `received`. **So is a dose a stop of `wlx taskd` left uncertain** (the kiosk
+design §5.5a; the PI, 2026-12-13), and `uncertain` says how much of `pump_raised` that is.
 
 Demo sessions are never listed (their `opened` row says `demo`). Standard library only.
 """
@@ -265,7 +267,8 @@ class _Session:
             found = subjects.get((animal, day))
             if found is None:
                 found = subjects[(animal, day)] = {
-                    "activity": [], "earned": [0.0, 0], "raised": [0.0, 0], "asserted": [],
+                    "activity": [], "earned": [0.0, 0], "raised": [0.0, 0],
+                    "uncertain": [0.0, 0], "asserted": [],
                     "received": {mark: [0.0, 0, 0.0, None] for mark in MARKS}}
             return found
 
@@ -276,11 +279,13 @@ class _Session:
             day, ml, at = charge["lab_day"], float(charge["ml"]), float(charge["at"])
             doses = _count(charge.get("doses"))
             raised = charge.get("pump_raised") is True
-            figure = commanded.setdefault(day, [0.0, 0, 0.0])
+            figure = commanded.setdefault(day, [0.0, 0, 0.0, 0.0])
             figure[0] += ml
             figure[1] += doses
             if raised:
                 figure[2] += ml
+                if charge.get("uncertain") is True:
+                    figure[3] += ml
             earner = charge.get("earned_by")
             if isinstance(earner, str):
                 held = subject(earner, day)
@@ -305,6 +310,9 @@ class _Session:
                 # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
                 held["raised"][0] += ml
                 held["raised"][1] += doses
+                if charge.get("uncertain") is True:
+                    held["uncertain"][0] += ml
+                    held["uncertain"][1] += doses
                 continue
             mark = held["received"][basis]
             mark[0] += ml
@@ -335,6 +343,7 @@ class _Session:
                              for mark, figure in held["received"].items()},
                 "asserted_by": held["asserted"],
                 "pump_raised": {"ml": _ml(held["raised"][0]), "doses": held["raised"][1]},
+                "uncertain": {"ml": _ml(held["uncertain"][0]), "doses": held["uncertain"][1]},
                 "earned": {"ml": _ml(held["earned"][0]), "doses": held["earned"][1]},
                 "day_closed": closed(day),
                 "pending_rewards": pending.get(day, 0),
@@ -352,6 +361,7 @@ class _Session:
                 "commanded_ml": _ml(commanded.get(day, [0.0, 0, 0.0])[0]),
                 "commanded_doses": commanded.get(day, [0.0, 0, 0.0])[1],
                 "pump_raised_ml": _ml(commanded.get(day, [0.0, 0, 0.0])[2]),
+                "uncertain_ml": _ml(commanded.get(day, [0.0, 0, 0.0, 0.0])[3]),
                 # No row carries them yet (XC-384, XC-389): not measured, never a fault.
                 "delivered_ml": None,
                 "reservoir_start_ml": None,

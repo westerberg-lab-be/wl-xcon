@@ -49,6 +49,7 @@ from test_kiosk_open import _service
 from test_service import BY, _refused, _Script, _start, _step
 from test_service import _open as _rig_open
 from test_service import _service as _rig_service
+from wl_xcon import actor as actors
 from wl_xcon import assignment, kiosk, link, welfare
 from wl_xcon import service as kiosk_service
 from wl_xcon.run import Interrupted
@@ -669,3 +670,20 @@ def test_a_lanes_hand_back_is_carried_where_it_was_made_among_its_trials(tmp_pat
 
     assert [line["params"]["target_window"]
             for line in _lines(service.kiosk.lanes["ab01"])] == [3.5, 3.0]
+
+
+def test_who_opened_the_kiosk_and_who_paused_a_lane_are_named_on_its_page(tmp_path):
+    """**`kiosk._words_of`**, who a session-log row names, in words: the page says who opened the
+    kiosk, and who paused ab01's lane, beside its state and in the recent list."""
+    cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")])
+    _at(service, cage, 5.0)
+    page = _step(service, _to("ab01", link.Pause(by=BY))).kiosk_frame
+
+    (opened,) = _rows(cage, "opened")
+    (paused,) = _rows(cage, "lane_paused")
+    opener, who = (str(actors.read(row["by"])) for row in (opened, paused))
+    assert who == "jake (box, unverified)" and opener
+    assert page.opened_by == opener
+    (row,) = [row for row in page.lanes if row.animal == "ab01"]
+    assert (row.state, row.said) == ("paused", f"by {who}")
+    assert f"ab01's lane paused by {who}" in [event.said for event in page.recent]

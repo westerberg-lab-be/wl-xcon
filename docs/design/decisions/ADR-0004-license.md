@@ -43,7 +43,7 @@ and every runtime dependency is permissive.
 **Apache-2.0 over MIT** for the explicit patent grant, and because it is what the rest
 of the family already uses; `wl-sync` is public under it already.
 
-**If ADR-0002 ever chooses PsychoPy**, the adapter that imports it goes in a *separate*
+**If ADR-0002 ever chooses PsychoPy** (it is a V1-only comparison tool outside wl-xcon's install since 2026-12-20, ADR-0002 "Amended 2026-12-20", so it is not in the inventory below), the adapter that imports it goes in a *separate*
 package under GPL-3, behind the `DisplayAdapter` seam that already exists for this
 purpose. That is option (b), taken then rather than now, and the seam is what keeps it
 cheap. **The core does not become GPL because a display backend did.**
@@ -107,6 +107,7 @@ justification and a license entry here.
 |---|---|---|
 | `pydantic` >= 2 | MIT | Bounded configuration and session-snapshot validation |
 | `numpy` >= 1.24 | BSD-3-Clause | Least squares for the gaze calibration fit, and the SVD behind its conditioning gate. The gate is `wl-preproc`'s and is computed with numpy on their side; agreeing with their numerics on a refusal threshold is worth more than saving the dependency. Applying a fitted map in the trial loop is plain float arithmetic (`calibration.Mapping.degrees_of`). *Amended 2026-10-10 (engine build A2):* no longer fitting only -- the exact drawer (`exact` and its `viewport`, engine build A1) computes with it, and so does `cones`, which `photometry` imports as it builds `SRGB` at module load, so `check`, `taskd` and the CLI import numpy too |
+| `blake3` >= 1.0, < 2 | CC0-1.0 OR Apache-2.0 (the installed package's own `METADATA`, `License-Expression`, 1.0.12, with its `licenses/LICENSE` beside it, read 2026-12-13); taken under Apache-2.0, permissive | The checksum of each record file in `xcon/DONE` (XC-356), which wl-xpreproc's verifier computes again with the same package at the same pin (its `pyproject.toml`, read at `2bf19f91`); Python's `hashlib` has no BLAKE3. Imported only as a `DONE` is written (`wl_xcon/handoff.py`), so a rig without it still runs sessions and says so |
 | `pytest` >= 8 (dev) | MIT | Test runner |
 | `coverage` >= 7.10 (dev) | Apache-2.0 (pypi.org/pypi/coverage/json `.info.license`, 7.17.4, read 2026-11-21; `.info.license_expression` is null there, and the wheel's `METADATA` reads `License: Apache-2.0`) | Per-test line contexts, so a mutant runs the tests that reach it first (`tools/mutate.py --build-map`). Never installed on a rig. No pytest-cov: our progress plugin switches the contexts. It relies on one coverage internal: a child gets the parent's config already filled in through `COVERAGE_PROCESS_CONFIG`, so `tools/suite_progress/wlx_suite_progress.py` swaps that for `COVERAGE_PROCESS_START` (coverage 7.17.4's `patch.py:118` and `control.py:1490-1497`, read 2026-11-21), and `tests/test_mutate.py`'s `test_a_map_records_a_test_whose_child_process_reaches_the_function` fails if an upgrade changes it |
 | `pyyaml` >= 6 (contract extra) | MIT | Only so `wl-preproc`'s own `eye/xcon.py` (`eye/expcontroller.py` until 2026-09-28) can be imported by the contract tests, which read YAML. Never installed on a rig, and deliberately not `pip install -e ./wl-preproc`, which would pull DataJoint, Kilosort and SpikeInterface |

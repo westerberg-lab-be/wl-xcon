@@ -129,7 +129,8 @@ def test_a_lane_opens_the_first_time_its_animal_is_confirmed(tmp_path):
     config = json.loads((session.directory / "config.json").read_text())
     assert config["assignment"] == assignment.recorded(held)
     (start,) = _runs(session.directory)
-    assert start["event"] == "start" and Path(start["task"]).name == _cage.TASK
+    assert start["event"] == "start" and Path(start["task_file"]).name == _cage.TASK
+    assert start["task"] == Path(_cage.TASK).stem, "a task declaring no name goes by its file's"
     assert start["by"] == actors.to_map(_cage.STAFF)
     signed = {row["name"]: row["acknowledged_by"] for row in start["preflight"]
               if row["result"] == preflight.UNKNOWN}

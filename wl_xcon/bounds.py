@@ -15,10 +15,16 @@ earned?" is a lookup.
 - **`Ceiling` and `Floor` are different types**, because they were the same one when
   the daily figure came to be compared with `>`. A `Floor` cannot be passed to `set`;
   a `Ceiling` cannot be asked for a shortfall.
-- **A task cannot name a magnitude at all**: `Reward` takes the name of an entry here
-  and the type refuses a number (S1 §2.3), so the guardrail is what a task can
-  *express* rather than what review notices -- which matters because the task was
-  probably written by a model (P15).
+- **A task names a size; a person sets its maximum** (the PI's item 1, 2026-12-19,
+  replacing "a task cannot name a magnitude at all", S1 §2.3). `Reward` still takes
+  only a name and the type still refuses a number, so an amount a task writes can
+  appear only in its one declared table of sizes, where a reviewer finds them all.
+  **Every amount, written by a task or computed, is held under a maximum a person set
+  for that animal**: capped at load (`cap`, the one copy of the cap) and checked again
+  at every delivery (`check_amount`). A size the animal's limits lack is added by a
+  person (`add`), never created by a task or a console. The guardrail is still what a
+  task can *express* rather than what review notices -- which matters because the task
+  was probably written by a model (P15).
 - **A console may move a value within its ceiling and not past it**, and **checking
   and moving are two calls** (`validate`, then `set`) because they happen at two
   moments -- see `validate`.
@@ -203,6 +209,116 @@ class Bounds:
         self.validate(name, value)
         ceiling = self.ceilings[name]
         self.ceilings[name] = Ceiling(value, ceiling.maximum, ceiling.unit)
+
+    def cap(self, name: str, amount: float) -> tuple[float, bool]:
+        """The amount a size pays, and whether its maximum cut it: the one cap.
+
+        **One copy** (the PI's item 2, 2026-12-19), so the trial's size table, the hand
+        reward and the start page cannot disagree about what a size pays. Past the
+        maximum it pays the maximum and says so; the caller warns and records the
+        amount asked (reward §7). Moves nothing.
+
+        Refused (`Exceeded`): an amount that is not a magnitude, and a name with no
+        ceiling here -- a size with no maximum is never paid unbounded.
+        """
+        if not (math.isfinite(amount) and amount >= 0.0):
+            # Its sentence built only for a refusal (the final review's M-4): `cap` runs for every
+            # reward a trial pays, and the rule is `_magnitude`'s, one copy.
+            _magnitude(f"the amount for {name!r}", amount)
+        ceiling = self.ceilings.get(name)
+        if ceiling is None:
+            raise Exceeded(
+                f"{name!r} has no maximum in the bounded config for subject "
+                f"{self.subject!r}; an amount for it is refused, never paid unbounded"
+            )
+        return min(amount, ceiling.maximum), amount > ceiling.maximum
+
+    def check_amount(self, name: str, amount: float) -> None:
+        """The delivery-time check: refuses (`Exceeded`) an amount past its size's
+        maximum, and **moves nothing**.
+
+        Asked by the pump's charge before it charges (the PI's items 2 and 3). Every
+        amount was capped when the trial's table was built, so one past its maximum
+        here means the table is wrong, and the reward is refused with nothing given.
+        Built on `cap`, so what the delivery refuses is exactly what the cap would
+        have cut. An unknown name and a non-magnitude are refused as `cap` refuses
+        them.
+        """
+        _, capped = self.cap(name, amount)
+        if capped:
+            ceiling = self.ceilings[name]
+            raise Exceeded(
+                f"{name!r} was to pay {amount} {ceiling.unit}, past its maximum of "
+                f"{ceiling.maximum} {ceiling.unit} for subject {self.subject!r}; every "
+                f"amount is capped before delivery, so the table it came from is wrong, "
+                f"and nothing is given"
+            )
+
+    def add(
+        self, name: str, value: float, maximum: float, unit: str, by: Actor, at: float
+    ) -> None:
+        """A size a person entered for this animal: its starting value and maximum.
+
+        **The one way a size joins an animal's limits after load** (the PI's item 2;
+        reward §8): a person is asked for a size the task pays and the limits lack,
+        and the row saved beside `bounds.py` holds who and when. `validate` and `set`
+        still refuse to create a name, so a console or a task never makes one.
+
+        Refused (`Exceeded`), nothing added: a name already here (a size is added
+        once), a value or maximum that is not a magnitude, and a starting value past
+        its maximum. `by` and `at` are who entered it and when, which the caller
+        records with the row; the refusal does not depend on them, as `set`'s does not.
+        """
+        if name in self.ceilings:
+            raise Exceeded(
+                f"{name!r} is already in the bounded config for subject "
+                f"{self.subject!r}; a size is added once, and the one there stands"
+            )
+        # `Ceiling` refuses a value or maximum that is not a magnitude (`_magnitude`):
+        # one copy of that rule, not a second here.
+        ceiling = Ceiling(value, maximum, unit)
+        if value > maximum:
+            raise Exceeded(
+                f"{name!r} would start at {value} {unit}, past the maximum of "
+                f"{maximum} {unit} entered with it; it is not added"
+            )
+        self.ceilings[name] = ceiling
+
+    def amend(
+        self, name: str, value: float, maximum: float, unit: str, by: Actor, at: float
+    ) -> None:
+        """A size a person added, changed by a person: its starting value and maximum.
+
+        **The one way an added size changes after load** (the PI's ruling R-E, 2026-12-21:
+        "done on the console, where the size was added"; reward §8): the row saved beside
+        `bounds.py` holds who and when, the latest row of a name standing. Which names may
+        be changed so -- a size added beside `bounds.py`, never one `bounds.py` defines -- is
+        the caller's to say (`sizes.ask`), which reads the file that holds them.
+
+        Refused (`Exceeded`), nothing changed: a name not here (a size is added before it
+        is changed), a unit other than the one it holds, a value or maximum that is not a
+        magnitude, and a starting value past its maximum. `by` and `at` are who changed it
+        and when, which the caller records with the row; the refusal does not depend on them.
+        """
+        held = self.ceilings.get(name)
+        if held is None:
+            raise Exceeded(
+                f"{name!r} is not in the bounded config for subject {self.subject!r}; a "
+                f"size is added before it is changed"
+            )
+        if unit != held.unit:
+            raise Exceeded(
+                f"{name!r} is in {held.unit}, and a change of it in {unit} is refused; its "
+                f"unit stays the one it was added in"
+            )
+        # `Ceiling` refuses a value or maximum that is not a magnitude (`_magnitude`).
+        ceiling = Ceiling(value, maximum, unit)
+        if value > maximum:
+            raise Exceeded(
+                f"{name!r} would start at {value} {unit}, past the maximum of {maximum} "
+                f"{unit} entered with it; it is not changed"
+            )
+        self.ceilings[name] = ceiling
 
     def shortfall(self, name: str, delivered_today: float | None) -> float | None:
         """How much of a daily minimum is still owed, or `None` if nobody knows.

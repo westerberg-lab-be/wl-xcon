@@ -476,7 +476,13 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
         return published
 
     host[0], steady[0] = wall + 10.0, 110.0
-    session.rig.reward("reward_correct")
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    session.rig.reward("reward_correct", build(
+        ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+        ml_per_dose=None))
     host[0], steady[0] = wall + 30.0, 130.0
     publish()
     # The host clock stepped back an hour, by NTP or by a person: thirty seconds later
@@ -2698,12 +2704,17 @@ PAGE = Box("jake")
             by=PAGE, task="fixation_detection.py", values={}, trials=3,
             acknowledged=("pump calibration", "eye tracker"),
         )),
+        # The paradigms build's Task 9: the config a start names, by its name in its task, absent for
+        # None (`StartRun.config`), and its values as the run's.
+        ({**START_BODY, "values": {"fix_hold": 0.5, "look": "Ring"}, "config": "standard"},
+         StartRun(by=PAGE, task="fixation_detection.py", values={"fix_hold": 0.5, "look": "Ring"},
+                  trials=3, acknowledged=("pump calibration", "eye tracker"), config="standard")),
         ({**END_BODY, "session_id": "2027-01-14_01", "returned": "now"},
          EndSession(by=PAGE, session_id="2027-01-14_01", returned="now", confirm=False)),
         (END_BODY, EndSession(by=PAGE, session_id=None, returned=None, confirm=False)),
     ],
     ids=["open", "open-amended", "check", "start", "check-plan", "start-plan", "start-plain",
-         "end-with-return", "end-return-later"],
+         "start-config", "end-with-return", "end-return-later"],
 )
 def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(body, expected):
     """The b3a-2 plan, decision 3: a page's body is built by the wire's own function, so
@@ -2738,6 +2749,11 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
         ({**END_BODY, "confirm": "yes"}, "confirm is true or false"),
         ({**END_BODY, "returned": ""}, "returned is text of 1 to 200"),
         ({**END_BODY, "extra": 1}, "a end command takes no extra"),
+        # A config's name is held to the name rule before any path is built (Task 7), and a check
+        # names none: its values are the config's (Task 9).
+        ({**START_BODY, "config": "../tasks"}, "a run's config is named by one name"),
+        ({"kind": "check", "by": "jake", "task": "t.py", "values": {}, "config": "standard"},
+         "a check command takes no config"),
         ({**OPEN_BODY, "by": " "}, "every command records who sent it"),
     ],
 )
@@ -2823,9 +2839,10 @@ def test_a_stream_on_the_boxs_page_renders_controls_that_work():
 
     controls = first["frags"]["controls"]
     assert 'data-cmd="pause"' in controls
-    # Every control but the manual reward, which waits for a pause (Task 13).
-    assert controls.count(" disabled") == 1
-    assert 'data-cmd="reward" disabled' in controls
+    # Every control, the manual reward among them: since the PI's ruling R-A (2026-12-21) it is
+    # given during a run, paused or not.
+    assert controls.count(" disabled") == 0
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 # --- P4d-2b b2a: the outboxes, where each ZMQ socket has its one thread ---------------
@@ -4061,30 +4078,30 @@ def test_a_reward_the_rig_takes_and_never_acknowledges_is_unknown_and_sent_once(
     ]
 
 
-def test_e2e_a_reward_pressed_while_paused_is_one_correct_trial_reward_on_the_record(
+def test_e2e_a_reward_pressed_running_or_paused_is_one_correct_trial_reward_on_the_record(
     tmp_path, monkeypatch, zmq_cleanup, server_cleanup
 ):
-    """PI, 2026-09-28, end to end. While trials run, the page's *give reward* is greyed,
-    and a press that reaches the rig anyway is refused on the feed. Paused, the button
-    is live; the POST it sends crosses `wlx serve`'s command thread to the held
-    session, which gives exactly one `reward_correct` -- and the next frame's fluid
-    total, the page, `controls.jsonl` and the recorded event stream all show it, while
-    the trial count stands still."""
+    """PI, 2026-09-28, end to end, as his ruling R-A (2026-12-21, "Any time, except pump still
+    pouring") has it. While trials run, the page's *give reward* is live, and a press is given at
+    the boundary it reaches the rig at, never refused. Paused, the button is live too; the POST it
+    sends crosses `wlx serve`'s command thread to the held session, which gives exactly one
+    `reward_correct` -- and the next frame's fluid total, the page, `controls.jsonl` and the
+    recorded event stream all show it, while the trial count stands still."""
     with _Session(tmp_path, monkeypatch, zmq_cleanup, cleanup=server_cleanup) as run:
         port = run.server.address[1]
         running = run.frame(lambda f: f.trial_index >= 2)
         with _stream(port) as response:
-            greyed = next(_events(response))["frags"]["controls"]
+            live_running = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "reward", "by": "jake"}) == (
             200, {"status": "sent", "said": REWARD_SENT}
         )
-        refused = run.frame(lambda f: any(r.name == "reward" for r in f.refusals))
+        run.frame(lambda f: any(c.kind == "reward" for c in f.controls))
         assert run.post({"kind": "pause", "by": "jake"})[0] == 200
         paused = run.frame(lambda f: f.paused_at is not None)
         with _stream(port) as response:
             live = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "reward", "by": "jake"})[0] == 200
-        given = run.frame(lambda f: any(c.kind == "reward" for c in f.controls))
+        given = run.frame(lambda f: [c.kind for c in f.controls].count("reward") == 2)
         with _stream(port) as response:
             shown = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "stop", "by": "jake"})[0] == 200
@@ -4092,25 +4109,25 @@ def test_e2e_a_reward_pressed_while_paused_is_one_correct_trial_reward_on_the_re
     run.finished()
 
     assert running.stop_kind is None
-    assert 'data-cmd="reward" disabled' in greyed
-    (refusal,) = [r for r in refused.refusals if r.name == "reward"]
-    assert refusal.by == Box("jake")
-    assert "the session is not paused" in refusal.why
-    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in live
+    button = '<button type="button" class="btn" data-cmd="reward">give reward</button>'
+    assert button in live_running and button in live
+    assert not [r for r in ended.refusals if r.name == "reward"]
     assert given.paused_at is not None and given.trial_index == paused.trial_index
     assert given.fluid_session_ml == pytest.approx(paused.fluid_session_ml + REWARD_ML)
     assert f"fluid session {given.fluid_session_ml:.2f} mL" in shown
     assert ended.fluid_session_ml == pytest.approx(given.fluid_session_ml)
     assert ended.trial_index == paused.trial_index
-    pause, reward, stop = run.controls()
-    assert (pause["kind"], reward["kind"], stop["kind"]) == ("pause", "reward", "stop")
-    assert reward["by"] == {"kind": "box", "name": "jake"}
-    assert (reward["ml"], reward["entry"]) == (REWARD_ML, "reward_correct")
+    first, pause, reward, stop = run.controls()
+    assert [row["kind"] for row in (first, pause, reward, stop)] == [
+        "reward", "pause", "reward", "stop"]
+    assert first["by"] == reward["by"] == {"kind": "box", "name": "jake"}
+    assert (first["ml"], first["entry"]) == (reward["ml"], reward["entry"]) == (
+        REWARD_ML, "reward_correct")
     assert reward["trial_index"] == paused.trial_index
     assert reward["at"] == given.last_reward_at
     codes = run.cards[0].codes
-    assert codes.count(MANUAL_REWARD_CODE) == 1
-    at = codes.index(MANUAL_REWARD_CODE)
+    assert codes.count(MANUAL_REWARD_CODE) == 2
+    at = len(codes) - 1 - codes[::-1].index(MANUAL_REWARD_CODE)
     assert codes.index(PAUSE_CODE) < at
     assert FIX_ON not in codes[at:], "no trial ran after the pause"
 
@@ -4557,8 +4574,9 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
 ):
     """PI, 2026-09-29 (spec §6.0), through the page: between runs and while the return is
     awaited, one press is one `reward_correct` on the fluid total, the record and the
-    recorded event stream; while a run's trials run it is still refused (XC-157), and
-    with no session open too (XC-158)."""
+    recorded event stream; while a run's trials run it is given at the boundary its press reaches
+    (the PI's ruling R-A, 2026-12-21; never in a frame, XC-157); with no session open it is
+    refused (XC-158)."""
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup) as taskd:
         taskd.post(_open_body())
         opened = taskd.seen(_between)
@@ -4568,7 +4586,8 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
         taskd.post(_start_body(trials=300))
         taskd.seen(lambda f: isinstance(f, Telemetry) and f.phase == "running" and f.trial_index >= 2)
         taskd.post({"kind": "reward"})
-        running = taskd.seen(lambda f: isinstance(f, Telemetry) and any(r.name == "reward" for r in f.refusals))
+        running = taskd.seen(lambda f: isinstance(f, Telemetry) and f.phase == "running"
+                             and [c.kind for c in f.controls].count("reward") == 2)
         taskd.post({"kind": "stop"})
         taskd.seen(lambda f: _between(f) and f.run_index == 0)
         taskd.post(_end_body(returned=None))
@@ -4577,7 +4596,7 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
         taskd.post({"kind": "reward"})
         awaiting = taskd.seen(
             lambda f: isinstance(f, Telemetry) and f.phase == "awaiting_return"
-            and [c.kind for c in f.controls].count("reward") == 2
+            and [c.kind for c in f.controls].count("reward") == 3
         )
         taskd.post(_end_body())
         taskd.seen(lambda f: isinstance(f, Idle))
@@ -4588,16 +4607,16 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
     assert button in live and button in waiting
     assert between.fluid_session_ml == pytest.approx(opened.fluid_session_ml + REWARD_ML)
     assert between.controls[-1].said == "0.05 mL of reward_correct, given between runs"
-    (during,) = [r for r in running.refusals if r.name == "reward"]
-    assert "the session is not paused" in during.why and "no reward was given" in during.why
+    assert not [r for r in running.refusals if r.name == "reward"]
+    assert running.controls[-1].said.startswith("0.05 mL of reward_correct, given between trials")
     assert awaiting.controls[-1].said == (
         "0.05 mL of reward_correct, given while the animal's return is awaited"
     )
     (none,) = [r for r in idle_frame.refusals if r.name == "reward"]
     assert "no session is open, so no reward was given" in none.why and "XC-158" in none.why
-    assert taskd.cards[0].codes.count(MANUAL_REWARD_CODE) == 2, "one press, one reward, none refused"
+    assert taskd.cards[0].codes.count(MANUAL_REWARD_CODE) == 3, "one press, one reward, none refused"
     rows = [row for row in _record(taskd.folders[2], "controls.jsonl") if row["kind"] == "reward"]
-    assert [(r["by"], r["ml"], r["entry"]) for r in rows] == [(BY_MAP, REWARD_ML, "reward_correct")] * 2
+    assert [(r["by"], r["ml"], r["entry"]) for r in rows] == [(BY_MAP, REWARD_ML, "reward_correct")] * 3
 
 
 def test_a_resume_command_from_the_page_is_the_one_the_wire_would_decode_and_is_dispatched():
@@ -6354,7 +6373,7 @@ def test_the_wl_works_sees_pane_shows_the_readings_health_sends_streams_included
     assert ("Streams", "1 open of at most 3") in pane
     # The rig readings build's contract rows (2026-11-21), as `/health` sends them.
     assert pane[:4] == [("Session", "2027-01-14_01"), ("ID", "ziggy"), ("Kind", "piloting"),
-                        ("Task", "tasks/fixation_detection.py")]
+                        ("Task", "fixation_detection")]
     assert "Out of cage since" in [label for label, _ in pane]
 
 

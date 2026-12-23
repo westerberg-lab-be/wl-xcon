@@ -2701,7 +2701,7 @@ def test_wlx_run_refuses_a_calibration_its_bounds_file_cannot_pay_before_anythin
 ):
     """The Task 7 review's I2: `wlx run` takes no pre-flight, so a calibration on a bounds file
     without `reward_calibration` (`_FAR_BOUNDS`, as every animal's file was) is refused before its
-    session opens, with the `reward entries` item's sentence naming the file and the line to add,
+    session opens, with the `reward sizes` item's sentence naming the file and the line to add,
     half its `reward_correct` with the same maximum -- never a `KeyError` at its first hold. The
     detection task, paying through `reward_correct`, is not refused by it."""
     bounds = _far_bounds(tmp_path)

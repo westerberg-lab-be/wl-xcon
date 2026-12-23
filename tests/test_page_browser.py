@@ -1520,6 +1520,71 @@ def test_the_new_session_dialog_says_when_no_box_is_named(rig):
     assert page.is_enabled("#dn-ok"), "a box named, open session is live again"
 
 
+#: The dialog's recording systems (XC-356), each `[name, ticked]`, as shown.
+_SYSTEMS = """() => Array.from(document.querySelectorAll('#dn-systems [data-system]'))
+  .filter((box) => box.offsetParent !== null).map((box) => [box.dataset.system, box.checked])"""
+
+
+def test_the_dialog_ticks_which_systems_record_the_session_and_sends_them(rig):
+    """XC-356: the rig's systems, the sync box's tick on; what a person changes stays through a frame
+    and goes with the open, and the next session's starts from the rig's ticks again. A demo has none, and
+    says how one is numbered for the data pipeline. Nothing overlaps or is cut at 1024, 1280 and 1440
+    wide, a rig with every system named."""
+    from wl_xcon import handoff
+
+    def offer(*animals, systems=handoff.SYSTEMS):
+        rig.hub.offer(idle(sync_box="wl-rig-sync0.local:8740", gaze=True,
+                           animals=(*animals, "testmonk"), systems=systems,
+                           systems_ticked=("syncbox",)))
+
+    page = rig.browser_page()
+    _sign_in(page)
+    offer("A")
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="attached")
+    _fill_open(page)
+    off = [[name, name == "syncbox"] for name in handoff.SYSTEMS]
+    assert page.evaluate(_SYSTEMS) == off
+    box = "from the sync box at wl-rig-sync0.local:8740"
+    _dialog_whole(page, box)
+    shown = page.inner_text("#dn-systems")
+    assert all(name in shown for name in handoff.SYSTEM_NAMES.values())
+    assert "waits for every one ticked" in shown and "YYYY-MM-DD_00" not in shown
+
+    page.check('#dn-systems [data-system="spikeglx"]')
+    page.uncheck('#dn-systems [data-system="syncbox"]')
+    # A frame that draws the ticks again, with one system fewer (the last).
+    offer("A", "B", systems=handoff.SYSTEMS[:-1])
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="detached")
+    page.wait_for_selector(_ANIMAL.format("B"), state="attached")
+    kept = [[name, name == "spikeglx"] for name in handoff.SYSTEMS[:-1]]
+    assert page.evaluate(_SYSTEMS) == kept, "a frame keeps the person's ticks"
+
+    page.check("#dn-demo-box")
+    assert page.evaluate(_SYSTEMS) == [] and "YYYY-MM-DD_00" in page.inner_text("#dn-systems")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_DIALOG_OVERLAPS) == [], width
+    page.uncheck("#dn-demo-box")
+    assert page.evaluate(_SYSTEMS) == kept
+
+    page.check(_ANIMAL.format("A"))
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    rig.wait_for(lambda: _opens(rig))
+    (opened,) = _opens(rig)
+    assert opened.systems == ("spikeglx",)
+    page.wait_for_selector("#dlg-new", state="hidden")
+    page.click('[data-cmd="new"]')
+    assert page.evaluate(_SYSTEMS) == kept, "kept for a retry until the session opens"
+    page.click("#dn-cancel")
+    rig.hub.offer(frame())
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="detached")
+    offer("A")
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="attached")
+    page.click('[data-cmd="new"]')
+    assert page.evaluate(_SYSTEMS) == off, "the next session's starts from the rig's own"
+
+
 # --- Plans (engine build C2b) ----------------------------------------------------------------
 
 
@@ -4093,16 +4158,14 @@ def _popout_own(tmp_path, **over):
     for the summary and editor build's Task 3: "a new test on the wl-xtasks pop-out's own rows"):
     nothing changed in them -- no long plain name, no staged change -- but a setting that holds no
     value yet shown at its task's start (`Param.start`), as a run shows it."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from wl_xcon.link import GroupRow, ParamRow
     from _demo import POPOUT, xtasks_or_skip
 
     session = _popout_session(tmp_path)
-    spec = importlib.util.spec_from_file_location("popout_own", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # Loaded as the rig loads it, since its shared parts resolve only through the load's own
+    # import (the paradigms design §5.4), never a plain one.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     rows = tuple(ParamRow.of(*row) for row in session.parameters)
     rows = tuple(dataclasses.replace(row, value=starts[row.name])
                  if row.value is None and isinstance(starts.get(row.name), (int, float)) else row
@@ -6566,15 +6629,12 @@ def _popout_started(tmp_path, **over):
     """`_popout_frame` with each setting that holds no value yet at its task's start (the pop-out's
     `Param.start`), as a run shows them: the values a line says, and so how much of its width
     they take."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from _demo import POPOUT, xtasks_or_skip
 
     made = _popout_frame(tmp_path, **over)
-    spec = importlib.util.spec_from_file_location("popout_started", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # As `_popout_own` loads it: as the rig does, its parts through the load's own import.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     return dataclasses.replace(made, params=tuple(
         dataclasses.replace(row, value=starts[row.name])
         if row.value is None and isinstance(starts.get(row.name), (int, float)) else row
@@ -8763,15 +8823,12 @@ def _started_looks() -> dict:
     """**Each fixation look as a run starts it** (the pop-out's `Param.start`, in the rig's words,
     `review.appearance_words`), a row's `words` (`ParamRow.of`): the hold look a disc, the act look
     a ring."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from wl_xcon.review import appearance_words
     from _demo import POPOUT, xtasks_or_skip
 
-    spec = importlib.util.spec_from_file_location("popout_looks", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # As `_popout_own` loads it: as the rig does, its parts through the load's own import.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     return {name: {"words": appearance_words(starts[name])} for name in ("fix_look", "fix_act_look")}
 
 
@@ -12568,3 +12625,450 @@ def test_every_miss_drawn_stays_inside_the_field(eyes):
       }));
     }""")
     assert room >= 0.5, room
+
+
+# --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
+
+#: The offered tasks' titles as the rig reads them (`offered_titles`, `(file, name, title)`): one
+#: titled and named, one declaring neither.
+_TITLES = (("planned.py", "planned", "Planned search"), ("fixation_detection.py", "", ""))
+#: **The longest fixture title** the polish test measures (the Config select's widest option is
+#: still *None*'s sentence, `web.NO_CONFIG`, which every rig offers).
+LONGEST_CONFIG_TITLE = "A gentle start for a new animal"
+
+
+def _offered_configs():
+    """The two configs the planned task's pre-flight offers, each setting with what the page shows
+    it by (`ConfigRow.params`: the loaded task's label, unit, limits, step), as `_start_offers`
+    fills them."""
+    from wl_xcon.link import ConfigRow, ConfigSetting
+
+    hold = ConfigSetting("fix_hold", "Target hold", "s", 0.1, 1.0, 0.05)
+    return (
+        ConfigRow("standard", "Standard", "the pop-out as designed", "sha256:1",
+                  {"fix_hold": 0.5, "target_x": 10.0, "look": "Ring"},
+                  (hold, ConfigSetting("target_x", "Target's distance across from the fixation "
+                                       "point", "deg", -20.0, 20.0, 0.5),
+                   ConfigSetting("look", "Fixation look"))),
+        ConfigRow("gentle_start", LONGEST_CONFIG_TITLE, "for an animal's first weeks with the task",
+                  "sha256:2", {"fix_hold": 0.25, "fade_in_step": 0.05},
+                  (hold, ConfigSetting("fade_in_step", "Fade-in step", "fraction", 0.01, 0.5, 0.05,
+                                       percent=True))),
+    )
+
+
+def _configs_of(taken="train", *, preflight=None, **over):
+    """A between-runs frame offering the one task, its pre-flight taken for `taken`, offering the
+    two configs (`_offered_configs`) and whatever `preflight` adds."""
+    fields = dict(task="planned.py", items=PASSING, plan=taken, plans=("train", "test"),
+                  configs=_offered_configs())
+    fields.update(preflight or {})
+    shown = Preflight(**fields)
+    return _between_runs(offered_tasks=ONE_TASK, offered_titles=_TITLES[:1], preflight=shown,
+                         **over)
+
+
+def _starts(rig) -> list:
+    return [seen for seen in rig.dispatch.seen if isinstance(seen, StartRun)]
+
+
+def _configs_shown(rig, page, **over):
+    """The one-task rig's first run offered with its plan preselected (`_preselected`), then the
+    pre-flight for it offering the configs."""
+    _preselected(rig, page)
+    rig.hub.offer(_configs_of(**over))
+    page.locator("#config-sel option").nth(2).wait_for(state="attached")
+
+
+STANDARD_VALUES = {"fix_hold": 0.5, "target_x": 10, "look": "Ring"}
+
+
+def test_the_task_picker_shows_titles_and_sends_file_names(rig):
+    """The paradigms design §5.8: each offered task's title with its declared name beside it, a
+    file declaring none by its file name alone; choosing one by its words takes the pre-flight of
+    its file, as before, so the rig's `_task` and `_folder_name` are unchanged."""
+    rig.hub.offer(_between_runs(offered_titles=_TITLES))
+    page = rig.browser_page()
+    _sign_in(page)
+    page.locator("#task-sel option", has_text="Planned search").wait_for(state="attached")
+
+    said = page.eval_on_selector_all("#task-sel option", "os => os.map((o) => [o.value, o.text])")
+    page.select_option("#task-sel", label="Planned search · planned")
+    rig.wait_for(lambda: _checks(rig))
+
+    assert said == [["fixation_detection.py", "fixation_detection.py"],
+                    ["planned.py", "Planned search · planned"]]
+    assert [(check.task, check.plan) for check in _checks(rig)] == [("planned.py", None)]
+
+
+def test_none_is_first_and_starts_with_the_tasks_own_values(rig):
+    """§5.8: the Config select's first option is *None: the task's own starting values*, chosen
+    until a person picks another; the Task parameters tab shows no config's values, and *start run*
+    sends the task's own values (none) and names no config."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+
+    options = page.eval_on_selector_all("#config-sel option", "os => os.map((o) => [o.value, o.text])")
+    chosen = page.evaluate('document.getElementById("config-sel").value')
+    page.click('label[for="t-task"]')
+    pane_hidden = page.evaluate('document.getElementById("start-pane").hidden')
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: _starts(rig))
+
+    (start,) = _starts(rig)
+    assert options == [["", web.NO_CONFIG], ["standard", "Standard"],
+                       ["gentle_start", LONGEST_CONFIG_TITLE]]
+    assert chosen == "" and pane_hidden is True
+    assert (start.task, start.plan, start.values, start.config) == ("planned.py", "train", {}, None)
+
+
+def test_picking_a_config_loads_its_values_and_checks_again(rig):
+    """§5.8: picking a config puts its settings into the run's starting values on the Task
+    parameters tab, each in a field, and takes the pre-flight again for them (`CheckRun`, as any
+    edit does); picking None again takes it for the task's own and shows none."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    before = len(_checks(rig))
+
+    page.select_option("#config-sel", "standard")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    shown = page.eval_on_selector_all(
+        '#start-values .cfg:not([hidden]) input[data-start-value]',
+        "fs => fs.map((f) => [f.getAttribute('data-start-value'), f.value])")
+    said = page.inner_text("#start-pane")
+    # The bar is the Runtime tab's: the settings tabs fold the session away (`.session`).
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    page.wait_for_selector("#start-pane", state="hidden")
+
+    # Another member's pre-flight for another task, offering a config of the same name: this page's
+    # check is still for its own task, and sends none of that task's values.
+    page.select_option("#config-sel", "standard")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 3)
+    foreign = Preflight("fixation_detection.py", PASSING, configs=_offered_configs())
+    rig.hub.offer(_between_runs(offered_tasks=("fixation_detection.py",) + ONE_TASK,
+                                preflight=foreign))
+    page.locator('#config-sel option[data-for="fixation_detection.py"]').first.wait_for(
+        state="attached")
+    page.click('[data-cmd="check"]')
+    rig.wait_for(lambda: len(_checks(rig)) == before + 4)
+
+    picked, none, _, own = _checks(rig)[before:]
+    assert (own.task, own.values) == ("planned.py", {})
+    assert (picked.task, picked.plan, picked.values) == ("planned.py", "train", STANDARD_VALUES)
+    assert shown == [["fix_hold", "0.50"], ["target_x", "10.0"], ["look", "Ring"]]
+    assert "Standard" in said and "the pop-out as designed" in said
+    assert (none.task, none.plan, none.values) == ("planned.py", "train", {})
+
+
+def test_a_value_changed_from_the_config_is_marked(rig):
+    """§5.8: each value that then differs from the config's carries a small *changed from <config
+    title>* mark, and only it; a value typed back to the config's, as a number (10.0 is 10), loses
+    it; an edit takes the pre-flight again with it; what was typed and its mark outlive a frame
+    redrawing the values; and picking the config again loads its own values afresh."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    before = len(_checks(rig))
+    target = '#start-values .cfg:not([hidden]) .cfgrow[data-setting="target_x"]'
+
+    def marked() -> list:
+        return page.eval_on_selector_all(
+            "#start-values .cfg:not([hidden]) .cfgrow",
+            "rows => rows.filter((r) => !r.querySelector('.chg').hidden).map((r) => "
+            "[r.getAttribute('data-setting'), r.querySelector('.chg').textContent])")
+
+    unmarked = marked()
+    page.fill(f"{target} input", "12")
+    changed = marked()
+    page.press(f"{target} input", "Tab")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+    # The rig's answer redraws the values (a config's purpose reworded), as a new pre-flight may.
+    reworded = tuple(dataclasses.replace(row, purpose=row.purpose + ", reworded")
+                     for row in _offered_configs())
+    rig.hub.offer(_configs_of(stopped_because=FRAME_MARKER, preflight={"configs": reworded, "items": (
+        PreflightItem("task checks", "pass", "planned.py passes its load-time checks again"),)}))
+    page.locator("#start-pane", has_text="reworded").wait_for(state="attached")
+    _marker_shown(page)
+    page.locator("#preflight", has_text="again").wait_for(state="attached")
+    kept = (page.input_value(f"{target} input"), marked())
+    page.fill(f"{target} input", "10.0")
+    back = marked()
+    page.fill(f"{target} input", "13")
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "gentle_start")
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    afresh = (page.input_value(f"{target} input"), marked())
+
+    edited = _checks(rig)[before]
+    assert unmarked == []
+    assert changed == [["target_x", "changed from Standard"]]
+    assert edited.values == {**STANDARD_VALUES, "target_x": 12}
+    assert kept == ("12", [["target_x", "changed from Standard"]])
+    assert back == []
+    assert afresh == ("10.0", [])
+
+
+def test_an_unread_config_is_named_under_the_select(rig):
+    """§5.8: a config the rig left out of its offer is named, with why, in one quiet line under the
+    Config select, and the line takes no room when none is left out."""
+    unread = ("tasks/planned/fast.py: it names fix_holdd, which the task does not declare",)
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page, preflight={"configs_unread": unread})
+    page.wait_for_selector("#config-unread", state="visible")
+
+    said = page.inner_text("#config-unread")
+    under = page.evaluate("""() => {
+      const line = document.getElementById('config-unread').getBoundingClientRect();
+      const select = document.getElementById('config-sel').getBoundingClientRect();
+      return line.top >= select.bottom - 0.5;
+    }""")
+    quiet = page.evaluate("""() => {
+      const line = getComputedStyle(document.getElementById('config-unread'));
+      const head = getComputedStyle(document.querySelector('.tsel .k'));
+      return [line.color === head.color, parseFloat(line.fontSize) >= 11, line.opacity];
+    }""")
+    rig.hub.offer(_configs_of())
+    page.wait_for_selector("#config-unread", state="hidden")
+
+    assert said == f"{web.CONFIGS_UNREAD} {unread[0]}"
+    assert under is True
+    assert quiet == [True, True, "1"]
+
+
+def test_a_continued_run_preselects_its_config(rig):
+    """§5.8's call: a run that goes on from an interrupted one preselects the config that run
+    recorded (`Preflight.continues_config`) and takes the pre-flight for its values; once, so a
+    person's own choice afterwards stands across frames; *start run* names it."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _preselected(rig, page)
+    before = len(_checks(rig))
+    going_on = {"continues": "run 3 of plan train, at Crowd, trial 41",
+                "continues_config": "gentle_start"}
+    rig.hub.offer(_configs_of(preflight=going_on))
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+
+    preselected = page.evaluate('document.getElementById("config-sel").value')
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 1)
+    page.select_option("#config-sel", "")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    # A later frame redraws the select (a config retitled), still naming the run gone on from.
+    retitled = (dataclasses.replace(_offered_configs()[0], title="Standard, retitled"),
+                _offered_configs()[1])
+    rig.hub.offer(_configs_of(preflight={**going_on, "configs": retitled},
+                              stopped_because=FRAME_MARKER))
+    _marker_shown(page)
+    page.locator("#config-sel option", has_text="retitled").wait_for(state="attached")
+    stands = page.evaluate('document.getElementById("config-sel").value')
+
+    check = _checks(rig)[before]
+    (start,) = _starts(rig)
+    assert preselected == "gentle_start"
+    assert check.values == {"fix_hold": 0.25, "fade_in_step": 0.05}
+    assert (start.config, start.values) == ("gentle_start", {"fix_hold": 0.25, "fade_in_step": 0.05})
+    assert stands == "" and len(_checks(rig)) == before + 2
+
+
+def test_start_sends_the_picked_config_and_none_sends_none(rig):
+    """§5.8: *start run* names the config picked (`StartRun.config`) with its values as edited, over
+    which the start's own picks lie; None sends none and the task's own values; a field holding no
+    number where its config gives one sends nothing and says why."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] input', "0.75")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="look"] input', "Disc")
+
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 1)
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="target_x"] input', "ten")
+    page.click('[data-cmd="start"]')
+    page.locator("#sent", has_text="not sent: target_x").wait_for()
+    refused = len(_starts(rig))
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "")
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 2)
+
+    picked, none = _starts(rig)
+    assert (picked.config, picked.values) == (
+        "standard", {"fix_hold": 0.75, "target_x": 10, "look": "Disc"})
+    assert refused == 1
+    assert (none.config, none.values) == (None, {})
+
+
+#: **The bar's and the starting values' text, measured** (the PI's polish rule): each text in
+#: `roots` under 11 px, and each pair of the bar's own items that overlap.
+_BAR_CROWDED = """(roots) => {
+  const found = [];
+  for (const root of roots) {
+    for (const node of document.querySelectorAll(root + ', ' + root + ' *')) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) { continue; }
+      const own = Array.from(node.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim());
+      if ((own || node.tagName === 'SELECT' || node.tagName === 'INPUT') &&
+          parseFloat(getComputedStyle(node).fontSize) < 11) {
+        found.push(root + ': ' + (node.textContent || node.value).slice(0, 30) + ' under 11 px');
+      }
+    }
+  }
+  const items = Array.from(document.querySelectorAll('.controlbar > *')).filter((n) => {
+    const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+  });
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i].getBoundingClientRect(), b = items[j].getBoundingClientRect();
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+        found.push((items[i].id || items[i].className) + ' overlaps ' + (items[j].id || items[j].className));
+      }
+    }
+  }
+  for (const row of document.querySelectorAll('#start-values .cfg:not([hidden]) .cfgrow')) {
+    const parts = Array.from(row.children).filter((n) => !n.hidden);
+    for (let i = 0; i < parts.length; i++) {
+      for (let j = i + 1; j < parts.length; j++) {
+        const a = parts[i].getBoundingClientRect(), b = parts[j].getBoundingClientRect();
+        if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+          found.push(row.getAttribute('data-setting') + ': ' + parts[i].className + ' overlaps ' + parts[j].className);
+        }
+      }
+    }
+  }
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("unread", [False, True], ids=["all-offered", "one-left-out"])
+def test_the_config_select_never_overlaps_or_clips(rig, unread):
+    """The PI's polish rule (2026-11-20, "i hate unpolished elements"), for the paradigms build's
+    Task 9: with the longest fixture title picked and a value changed from it (its mark shown), in
+    light and dark, at 1024, 1280 and 1440 by 800 and 390 by 844, with and without the line naming a
+    config left out: the Task, Plan and Config selects each as wide as their widest option needs
+    (`_SELECT_FITS`), no text in the bar or the starting values cut or past its container
+    (`_NAME_OVERRUNS`), none under 11 px, none of the bar's items or a row's parts overlapping
+    (`_BAR_CROWDED`), and nothing scrolling sideways (`_ACROSS`). With `WLX_SHOTS` set, the bar and
+    the Task parameters tab are saved there at each size, in each theme. Run with
+    `WLX_BROWSER=webkit` too, for Safari."""
+    import os
+    from pathlib import Path
+
+    from _browser import ENGINE
+
+    left_out = ("tasks/planned/" + "a_config_named_at_length_" * 2 + "x.py: it names fix_holdd, "
+                "which the task does not declare, so it is left out of the offer",)
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK, offered_titles=_TITLES[:1]))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page, preflight={"configs_unread": left_out} if unread else None)
+    page.select_option("#config-sel", "gentle_start")
+    assert page.is_visible("#config-unread") is unread
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] input', "0.3")
+    assert page.is_visible('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] .chg')
+    # Past its limits too, so the warning is measured with the mark beside it.
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fade_in_step"] input', "80")
+    assert page.is_visible(
+        '#start-values .cfg:not([hidden]) .cfgrow[data-setting="fade_in_step"] .beyond')
+    shots = os.environ.get("WLX_SHOTS")
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width, height in _DRAWING_SIZES:
+            page.set_viewport_size({"width": width, "height": height})
+            name = f"t9-{ENGINE}-{scheme}-{width}-{'unread' if unread else 'offered'}"
+            # The bar on the Runtime tab (the settings tabs fold the session away), then the
+            # starting values on the Task parameters tab.
+            for tab, roots in (("t-runtime", [".controlbar"]), ("t-task", ["#start-pane"])):
+                page.click(f'label[for="{tab}"]')
+                at = (scheme, width, tab)
+                if tab == "t-runtime":
+                    for select in ("task-sel", "plan-sel", "config-sel"):
+                        needs, has, _ = page.evaluate(_SELECT_FITS, select)
+                        assert needs <= has + 0.5, (at, select, needs, has)
+                assert page.evaluate(_NAME_OVERRUNS, [roots, [LONGEST_CONFIG_TITLE]]) == [], at
+                assert page.evaluate(_BAR_CROWDED, roots) == [], at
+                assert page.evaluate(_ACROSS) == [], at
+                if shots:
+                    Path(shots).mkdir(parents=True, exist_ok=True)
+                    shot = Path(shots) / f"{name}-{'bar' if tab == 't-runtime' else 'tab'}.png"
+                    page.locator(roots[0]).screenshot(path=str(shot))
+
+
+def test_the_starting_values_show_labels_not_names(rig):
+    """The coordinator's review of Task 9's screenshots and its ruling (the PI's polish rule): at a
+    session's first run -- the frame carrying none of the task's settings -- each starting value is
+    shown as the console shows a setting, by its label with its unit beside its field, from what
+    the offer carries for it (`ConfigRow.params`); its code name kept in its title as a summary
+    line's is; in the console's text, never monospace; its field the editor's own -- − and +
+    stepping by its step within its limits, which a pre-flight is taken again for -- with its limits
+    in short and a warning while it is typed past them; a percent shown x100 and sent as the
+    fraction. Run with `WLX_BROWSER=webkit` too, for Safari."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK, run_index=None, params=()))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page, run_index=None, params=())
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    shown = '#start-values .cfg:not([hidden])'
+
+    named = page.eval_on_selector_all(f"{shown} .cfgrow > .cfgn", """ns => ns.map((n) => [
+      n.textContent, n.title, getComputedStyle(n).fontFamily.includes('Mono')])""")
+    units = page.eval_on_selector_all(f"{shown} .cfgrow", """rows => rows.map((r) => [
+      r.getAttribute('data-setting'), (r.querySelector('.unit') || {}).textContent || '',
+      (r.querySelector('.lim') || {}).textContent || ''])""")
+    before = len(_checks(rig))
+    page.click(f'{shown} .cfgrow[data-setting="fix_hold"] [data-dir="1"]')
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+    stepped = (page.input_value(f'{shown} .cfgrow[data-setting="fix_hold"] input'),
+               page.is_visible(f'{shown} .cfgrow[data-setting="fix_hold"] .chg'))
+    page.fill(f'{shown} .cfgrow[data-setting="target_x"] input', "25")
+    beyond = page.inner_text(f'{shown} .cfgrow[data-setting="target_x"] .beyond')
+    page.fill(f'{shown} .cfgrow[data-setting="target_x"] input', "12")
+    within = page.is_visible(f'{shown} .cfgrow[data-setting="target_x"] .beyond')
+    # A percent's field shows the fraction x100, and sends the fraction, as the editor's does.
+    # Leaving the typed field (this click) is its `change`, which takes the pre-flight again for
+    # target_x 12: counted only once it has landed, or a loaded runner's late one answers the
+    # wait for the config's below (CI run 47629244490).
+    page.click('label[for="t-runtime"]')
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    typed = _checks(rig)[-1].values
+    picking = len(_checks(rig))
+    page.select_option("#config-sel", "gentle_start")
+    rig.wait_for(lambda: len(_checks(rig)) == picking + 1)
+    percent = page.input_value(f'{shown} .cfgrow[data-setting="fade_in_step"] input')
+
+    assert named == [
+        ["Target hold", "Target hold (fix_hold)", False],
+        ["Target's distance across from the fixation point",
+         "Target's distance across from the fixation point (target_x)", False],
+        ["Fixation look", "Fixation look (look)", False]]
+    assert units == [["fix_hold", "s", "0.10 to 1.00"], ["target_x", "deg", "-20.0 to 20.0"],
+                     ["look", "", ""]]
+    assert stepped == ("0.55", True)
+    assert _checks(rig)[before].values == {**STANDARD_VALUES, "fix_hold": 0.55}
+    assert beyond == web.START_BEYOND and within is False
+    assert typed == {**STANDARD_VALUES, "fix_hold": 0.55, "target_x": 12}
+    assert percent == "5"
+    assert _checks(rig)[-1].values == {"fix_hold": 0.25, "fade_in_step": 0.05}

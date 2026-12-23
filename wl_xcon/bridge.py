@@ -1,12 +1,12 @@
 """**The kiosk's USB bridge: `dio`'s first hardware form, and the kiosk's pump** (the kiosk plan's
 Task 21; its design §5.4a).
 
-A home-cage kiosk's computer has no DIO card. `wl-touchtrain`'s carrier board holds a
+A home-cage kiosk's computer has no DIO card. `wl-xarcade`'s carrier board holds a
 microcontroller on USB that strobes our event codes onto the recorder, drives wl-juicer's dose line,
 streams the scale's samples and lights the cage's status light. **wl-xcon owns the port.** This
-module speaks its protocol, version 1, from `wl-touchtrain`'s interface note alone
+module speaks its protocol, version 1, from `wl-xarcade`'s interface note alone
 (`docs/wl-xcon-interface-note.md` at `7c3e530`, revision 4, read 2026-12-12; "the note" below):
-nothing here imports `wl-touchtrain`. The note's two vector files are the conformance test, copied
+nothing here imports `wl-xarcade`. The note's two vector files are the conformance test, copied
 whole under `tests/fixtures/wl-touchtrain/` and replayed by `tests/test_bridge.py`. **The carrier
 board does not exist yet**, so every test runs against a stand-in built from the note
 (`tests/_bridge.py`), itself held to the note's policy vectors.
@@ -65,7 +65,7 @@ from wl_xcon.welfare import dose_ml
 #: refused, and sent nothing more.
 PROTOCOL = 1
 #: The device's node, by the note's udev rule (§1).
-DEVICE = Path("/dev/wl-touchtrain-bridge")
+DEVICE = Path("/dev/wl-xarcade-bridge")
 
 # --- the note's own numbers (its "Timing constants" and §4) ------------------------------------
 #: A session is disarmed at this long without a heartbeat, and only a close and an open re-arm it.
@@ -1104,7 +1104,12 @@ class Pump:
 
     `calibrated` gives it the volume of one dose from the session's calibration snapshot; without it
     every dose is refused. `most` is the most doses one reward may be: a lane whose bounds allow more
-    is refused as it opens."""
+    is refused as it opens.
+
+    **Its dose time is the kiosk's figure, `0.05 + 0.2 N` s** (`calibrated`, from wl-juicer's kiosk
+    note §4), which its `pace_s_per_dose` reports and the kiosk's pour wait uses; the chair rig's is
+    `pour.DOSE_BASE_S + pour.DOSE_REVOLUTION_S * N`. Neither is measured (the final review's M-3;
+    XC-806)."""
 
     most = QUEUE
 
@@ -1139,6 +1144,27 @@ class Pump:
 
     def room(self) -> int:
         return self.port.room()
+
+    def pouring_s(self) -> float:
+        """**Seconds of pour still owed** (the reward structure's §12, item 11; `pour`): what wl-juicer,
+        at the calibration's revolutions, has still to give of what it was sent, by its own design
+        times (`Port._drained_at`), since the bridge cannot see its queue; 0.0 once given. Not
+        welfare-listed: `pour` decides what is done with it. The pump's witness line (wl-touchtrain's
+        protocol 2, XC-746) is what will say it from the pump itself."""
+        owed = self.port._drained_at - self.port._clock()
+        return owed if owed > 0.0 else 0.0
+
+    @property
+    def pace_s_per_dose(self) -> float | None:
+        """wl-juicer's design time for one dose at the calibration's revolutions (`calibrated`), or
+        `None` before a calibration gives one."""
+        return self.port._dose_s or None
+
+    @property
+    def threaded(self) -> bool:
+        """Whether time passes by itself: what writes each dose down first (`dosing.Recorded`) has a
+        thread where the port has one."""
+        return self.port._threaded
 
     def settle(self, wait: bool = True) -> tuple[str | None, ...]:
         """What became of each dose since the last `settle` (`Port.settle`)."""

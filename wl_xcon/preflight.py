@@ -14,7 +14,9 @@ number key (`demo_inputs`; demo mode §3.4).
 
 **Welfare-critical: `out_of_cage` and `gate`** (`docs/design/architecture.md`). The first
 is what refuses a new run once the out-of-cage limit is reached between runs (spec §6.1);
-the second is what lets an unknown through. The other items are ordinary: each is an
+the second is what lets an unknown through. **And `missing_sizes`, proposed for the list** (the
+reward structure's item 10, approved as a design by the PI 2026-12-19; it joins the list with its
+code's review, the plan's Task 20): it fails a run whose task pays a size with no maximum. The other items are ordinary: each is an
 item a person reads, and a wrong one fails or passes a run that `taskd` still checks
 itself -- `Session.run` refuses a blocking finding and a missing mark on its own.
 `unmeasured`'s pump rule is off the list by the PI's ruling (2026-09-30), with
@@ -37,18 +39,22 @@ from wl_xcon import actor as actors
 from wl_xcon import link as _link
 from wl_xcon import pointer, warnlist
 from wl_xcon.actor import Actor, Box, Member
-from wl_xcon.bounds import Exceeded
+from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.check import (
     IMPOSSIBLE, _outside, _staircase_levels, beyond_range, check_task, impossible,
     in_reach, parameters_used, pool_swaps, undrawable, unplaced, unpooled, unstarted,
 )
 from wl_xcon.check import laid_out as check_laid_out
-from wl_xcon.bounds import Bounds
-from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
-from wl_xcon.declarations import rewarded_through
+from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task_parts, _setup_words
 from wl_xcon.findings import Finding
+from wl_xcon.library import rig_findings
 from wl_xcon.link import Preflight, PreflightItem
-from wl_xcon.task import FIXATION_SETTLE, Block, Condition, Distribution, Param, Task
+from wl_xcon.rewardrules import DEFAULT, Pick
+from wl_xcon.sizes import build
+from wl_xcon.sizes import lacking as sizes_lacking
+from wl_xcon.task import (
+    FIXATION_SETTLE, Block, Condition, Distribution, Param, Task, rewards_of,
+)
 from wl_xcon.variation import directions, expanded, extremes, in_force, own_ranges
 from wl_xcon.welfare import OUT_OF_CAGE, Absent, Simulated
 
@@ -59,15 +65,15 @@ TASK_CHECKS = "task checks"
 WARNINGS = "warnings"
 STARTING_VALUES = "starting values"
 BOUNDED_CONFIG = "bounded config"
-#: **Each reward entry the task pays through, in the session's bounds** (`rewards`; the
-#: eye-calibration block's design §11).
-REWARDS = "reward entries"
 SUBJECT_SETTINGS = "subject settings"
 OUT_OF_CAGE_MARK = "out of cage"
 PUMP_CALIBRATION = "pump calibration"
 EYE_TRACKER = "eye tracker"
 #: A demo's alone (demo mode §3.4): whether each input the task waits on has a number key.
 DEMO_INPUTS = "demo inputs"
+#: **Whether every size the run's task pays has a maximum** in the animal's limits
+#: (`missing_sizes`; the reward structure's §8, item 10).
+REWARD_SIZES = "reward sizes"
 
 #: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): dated
 #: after today, or a volume per turn of the pump more than this factor off wl-juicer's nominal 50 µL
@@ -98,7 +104,9 @@ def _said(refused: SystemExit, path: Path) -> str:
 def task(path: Path, allocation, geometry, calibration, deployment=None,
          plan: str | None = None,
          start_block: str | None = None,
-         frame_period: float | None = None) -> tuple[PreflightItem, Task | None, list]:
+         frame_period: float | None = None,
+         bounds=None, ml_per_dose: float | None = None,
+         ) -> tuple[PreflightItem, Task | None, list]:
     """The task's load-time checks in the session's setup: **fail** if it will not load -- a file
     with trials and no task object among them (engine build C1) --, if its checks do not finish,
     or if any finding blocks (`check.check_task`: each structure's and the task object's own).
@@ -115,9 +123,19 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     declare fails it too** (engine build C2b), so `gate` refuses a start naming one unchanged;
     **and a block of it the run cannot start at** (`start_block`; `check.unstarted`; the pop-out
     search build's Task 6). **Timings are counted in the session's frames** (`frame_period`,
-    `check.FRAME_PERIOD` where none is named; XC-505's warning)."""
+    `check.FRAME_PERIOD` where none is named; XC-505's warning). **And a duplicate name fails it**
+    (the paradigms design §5.7; `library.rig_findings`): its declared name another task file beside
+    it declares, or two of its configs sharing one, naming both files; a shared code or a home or
+    also-in paradigm the rig cannot read is a warning among its findings. **And its sizes, built once
+    as its first trial's table would be** (`sizes.build`; the reward structure's §8 and §10),
+    against the animal's `bounds` at the session's `ml_per_dose` (a kiosk lane's calibration;
+    `None` on a rig): one past 15 doses fails it with the build's sentence, so the run does not
+    start. With no `bounds`, no table is built, **nor where a size has no maximum**: the `reward
+    sizes` item (`missing_sizes`) fails for that, and asks for it, so one cause fails one item
+    (the controller's ruling F37)."""
     try:
-        loaded = _load_task(path)
+        parts = _load_task_parts(path)
+        loaded = parts.task
     except SystemExit as refused:
         return PreflightItem(TASK_CHECKS, FAIL, _said(refused, path)), None, []
     except Exception as broken:  # noqa: BLE001 -- a task file is code; its fault is this item's
@@ -132,6 +150,10 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
         findings = check_task(loaded, allocation, geometry=geometry, calibration=calibration,
                               deployment=deployment, source=path, frame_period=frame_period)
         blocking = [f for f in findings if f.blocking]
+        # **The task among its library** (the paradigms design §5.7): a duplicate name fails this
+        # item, and a shared code or an unread paradigm joins the run's warnings.
+        duplicates, among = rig_findings(path, parts)
+        findings = [*findings, *among]
     except Exception as broken:  # noqa: BLE001 -- the checks run on code; their fault is this item's
         # Fix round 1 of Task 8: `check` can raise on a task shape it does not expect (it did,
         # XC-156, closed 2026-10-29; a check is code), and a pre-flight that raised took
@@ -147,13 +169,28 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
             loaded,
             [],
         )
-    unknown = [] if plan is None or plan in loaded.plans else [
-        f"the task declares no plan {plan!r}; its plans are "
-        + (", ".join(map(repr, loaded.plans)) or "none")
-    ]
+    unknown = list(duplicates)
+    if plan is not None and plan not in loaded.plans:
+        unknown.append(f"the task declares no plan {plan!r}; its plans are "
+                       + (", ".join(map(repr, loaded.plans)) or "none"))
     started = unstarted(loaded, plan, start_block)
     if started is not None:
         unknown.append(started)
+    # **Not where a size has no maximum** (the controller's ruling F37): the `reward sizes` item
+    # (`missing_sizes`) fails for that, with the ask, so one cause fails one item -- and for its
+    # own check raising, which that item says (`service.Service._preflight` contains it).
+    priced = False
+    if bounds is not None and not blocking:
+        try:
+            priced = missing_sizes(loaded, bounds).result == PASS
+        except Exception:  # noqa: BLE001 -- the `reward sizes` item says what raised
+            priced = False
+    if priced:
+        try:
+            declared = rewards_of(loaded)
+            build(declared, {}, bounds, Pick(declared.default, DEFAULT), ml_per_dose=ml_per_dose)
+        except ValueError as refused:
+            unknown.append(str(refused))
     if blocking or unknown:
         return (
             PreflightItem(
@@ -173,6 +210,33 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
         loaded,
         findings,
     )
+
+
+def missing_sizes(task: Task, bounds, where: "str | None" = None) -> PreflightItem:
+    """**Welfare-critical, to be listed** (the reward structure's §8 and §16, item 10, approved by
+    the PI 2026-12-19; it joins the list at the plan's Task 20). **Fail** naming each size `task`
+    pays that has no maximum in the animal's limits (`bounds`), else **pass**: every size its
+    reward declaration declares, and the base of each linked size, which covers every size a token
+    exchange pays, since one must be declared (the controller's ruling F40). The run does not start
+    on a fail (`gate`, unchanged) until a person enters the size's starting value and maximum (the
+    console's ask, `link.AddSize`, saved by `sizes.ask`) or adds it to the file this names. **The
+    sentence names the bounded config `where` the limits were read from**, by default
+    `subjects/<animal>/bounds.py` (the plan's Call 7), the file a kiosk lane's sizes are added to by
+    hand; `wlx run`, which has no console, refuses with it, naming its `--bounds` file (the
+    controller's follow-up to Task 11)."""
+    lacking = sizes_lacking(rewards_of(task), bounds)
+    animal = bounds.subject
+    where = f"subjects/{animal}/bounds.py" if where is None else where
+    if not lacking:
+        return PreflightItem(REWARD_SIZES, PASS,
+                             f"every size the task pays has a maximum in {animal}'s limits")
+    listed = ", ".join(repr(name) for name in lacking)
+    has, whose = ("has", "its") if len(lacking) == 1 else ("have", "each one's")
+    return PreflightItem(
+        REWARD_SIZES, FAIL,
+        f"{listed} {has} no maximum in {animal}'s limits ({where}), and a "
+        f"size is never paid unbounded: a person enters {whose} starting value and maximum "
+        f"before the run starts")
 
 
 def warnings(entries, kind: str, accepted) -> tuple[PreflightItem, list]:
@@ -675,46 +739,27 @@ CALIBRATION_ENTRY, CORRECT_ENTRY = "reward_calibration", "reward_correct"
 
 
 def _line_to_add(ref: str, bounds: Bounds) -> str:
-    """The ceiling `ref` needs, as a person types it into a bounds file's `ceilings`: for the
-    calibration's entry, half the file's `reward_correct` and its maximum (the design's §11); for
-    any other, a line whose numbers are the person's to give. **Never the full reward**."""
-    correct = bounds.ceilings.get(CORRECT_ENTRY)
-    if ref == CALIBRATION_ENTRY and correct is not None:
-        return (f'"{ref}": Ceiling(value={correct.value / 2:g}, maximum={correct.maximum:g}, '
-                f'unit="{correct.unit}"),')
-    return f'"{ref}": Ceiling(value=..., maximum=..., unit="mL"),'
+    """The calibration's ceiling, `ref`, as a person types it into a bounds file's `ceilings`: half
+    the file's `reward_correct` and its maximum (the design's §11). **Never the full reward**."""
+    correct = bounds.ceilings[CORRECT_ENTRY]
+    return (f'"{ref}": Ceiling(value={correct.value / 2:g}, maximum={correct.maximum:g}, '
+            f'unit="{correct.unit}"),')
 
 
-def rewards(task: Task | None, bounds: Bounds, bounds_path: "Path | str") -> PreflightItem:
-    """**Each bounded entry the task rewards through is in the session's bounds** (the
-    eye-calibration block's design §11; `declarations.rewarded_through`): **fail** for one that is
-    not, naming the file and the line to add to its ceilings, since its first reward would fail
-    mid-trial (`bounds.Bounds.value`); **pass** otherwise, naming them. Judged against the bounds
-    the session opened with (`SessionSpec.bounds`), which it runs under, never the file as it is
-    now. A task that did not load fails: what it pays through is not known. **The one refusal the
-    calibration block makes** (§11): a calibration whose animal's file lacks `reward_calibration`
-    does not start, and never falls back to the full reward; a task paying through entries the
-    file holds starts as before. `bounds_path` empty (a session given its bounds in code) is said
-    as the session's bounds file. Also `wlx run`'s refusal before its session opens (`cli.main`) and
-    `Session.run`'s backstop (the Task 7 review's I2), each with this sentence."""
-    if task is None:
-        return PreflightItem(REWARDS, FAIL,
-                             "the task did not load, so what it rewards through is not known")
-    paid = sorted(rewarded_through(task))
-    missing = [ref for ref in paid if ref not in bounds.ceilings]
-    if missing:
-        lines = " ".join(_line_to_add(ref, bounds) for ref in missing)
-        where = str(bounds_path) or "the session's bounds file"
-        return PreflightItem(REWARDS, FAIL, _link.cut(
-            f"the task rewards through {', '.join(repr(ref) for ref in missing)}, which "
-            f"{where} does not hold, so the run does not start: add {lines} to its "
-            f"ceilings while no session of this animal is open, and open a new session",
-            _link.NOTE_LIMIT))
-    if not paid:
-        return PreflightItem(REWARDS, PASS, "the task rewards nothing")
-    return PreflightItem(REWARDS, PASS, _link.cut(
-        f"each entry the task rewards through is in the session's bounds: "
-        f"{', '.join(paid)}", _link.NOTE_LIMIT))
+def reward_sizes(task: Task, bounds: Bounds, where: "str | None" = None) -> PreflightItem:
+    """**The run's `reward sizes` item**: `missing_sizes`, whose result and sentence are its own, and,
+    for a calibration whose own entry is the one lacking (the eye-calibration block's design §11;
+    the PI, 2026-12-13, W1: "start at half reward_correct, same maximum, refuse to start without
+    it"), **the line its entry starts from**, so a person answering the page's ask, or adding it to
+    the file, sees the numbers. Never the full reward, and never entered by itself. Also `wlx run`'s
+    refusal (`cli.main`), `Session.trials`' backstop and a rerun's (`Session._rerun_task`)."""
+    item = missing_sizes(task, bounds, where)
+    if item.result != FAIL or CALIBRATION_ENTRY not in sizes_lacking(rewards_of(task), bounds) \
+            or CORRECT_ENTRY not in bounds.ceilings:
+        return item
+    return dataclasses.replace(item, said=(
+        f"{item.said}; a calibration's starts at half the correct-trial reward, with the same "
+        f"maximum: {_line_to_add(CALIBRATION_ENTRY, bounds)}"))
 
 
 def out_of_cage(session) -> PreflightItem:

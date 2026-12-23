@@ -645,11 +645,14 @@ def test_a_rerun_is_refused_with_no_map_and_without_its_reward_entry(tmp_path, m
     with pytest.MonkeyPatch.context() as alone:
         session = _calibrated(tmp_path / "unpaid", alone)
         session.spec = replace(session.spec, bounds=_bounds(calibration=None))
+        session.welfare.bounds = session.spec.bounds
         session.phase, session._gazing = "running", True
         session._eye_command(EyeCommand(JAKE, "rerun"), 0)
     assert session._aside_due is None
-    assert refused[-1].startswith("the task rewards through 'reward_calibration', which ")
-    assert "does not hold, so the rerun is refused: add " in refused[-1]
+    assert refused[-1].startswith("'reward_calibration' has no maximum in ")
+    assert '"reward_calibration": Ceiling(value=0.075, maximum=0.4, unit="mL"),' in refused[-1]
+    assert "before the dots are run again" in refused[-1]
+    assert refused[-1].endswith("; so the rerun is refused")
 
 
 def test_while_the_dots_run_again_a_second_rerun_and_a_shift_are_refused(tmp_path, monkeypatch):
@@ -740,8 +743,8 @@ def test_a_rerun_in_a_session_whose_block_never_ran_plays_the_checkouts_and_resu
     assert [line["trial_in_task"] for line in aside] == list(range(1, 20))
     starts = [row for row in _rows(tmp_path, TRIAL_STARTS) if row["trial_in_run"] == 0]
     assert len(starts) == 19
-    assert {Path(row["task"]) for row in starts} == {
-        Path(calblock.__file__).resolve().parents[1] / "tasks" / "calibration.py"}
+    # By its declared name, as every trial's start row names its task (the paradigms design §5.9).
+    assert {row["task"] for row in starts} == {"calibration"}
 
     runs = _xcon(tmp_path) / "runs.jsonl"
     runs.write_text("".join(line for line in runs.read_text().splitlines(keepends=True)

@@ -1,0 +1,39 @@
+# Amendments to wl-xonline
+
+Notes for wl-xonline, the live-analysis PC, which reads every trial line wl-xcon writes from the trial stream
+(`trialstream`; `SessionRecord.last_line` is the file's line by construction). Written here in wl-xcon, following the
+lab's `pending-wl-*-amendments.md` convention; wl-xonline's own asks of wl-xcon are in its
+`docs/pending-wl-xcon-amendments.md`. A change that renames or removes a key of the line is told here before it is made
+(wl-xonline's plan, Call 1).
+
+**Told, not asked, 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** four new keys on every
+trial line, and later a fifth. Nothing renamed or removed. The last section of this file.
+
+---
+
+# TOLD, NOT ASKED — the reward structure: four new keys on every trial line (the reward structure plan's Task 9, 2026-12-19; XC-451)
+
+> Written 2026-12-20 from wl-xcon's branch `reward-structure-design` (built through its Task 9, not yet merged to its
+> `main`); the design is [`superpowers/specs/2026-12-19-reward-structure-design.md`](superpowers/specs/2026-12-19-reward-structure-design.md)
+> §13 and §20, approved by the PI 2026-12-19. Read against wl-xonline's `main` at `96aab81` (2026-12-20):
+> `wl_xonline/lines.py` (`USED`, the keys a line must carry) and `tests/test_lines.py`. No key in `USED` is renamed,
+> removed or changes meaning, and a line's other keys are passed over, so every line reads as before.
+
+## What changes on our side
+
+Every trial line gains, beside the keys you read:
+
+- **`reward_sizes`**, `"animal"` or `"task"`: whose amounts the task's sizes are.
+- **`rewards`**, a list, one map per reward the trial paid, in order (`[]` for none): its `size`, `kind`, `why` (what
+  chose it: `default`, `named`, `condition <name>`, `chance 1 in <N>`, `streak of <K>`, `schedule every <N>`,
+  `schedule every <T> s`, `schedule list`; later `exchange`), `ml` paid, `uncapped_ml` asked, `exact_ml` after the cap,
+  `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s` and `at`.
+- **`task_amounts_changed`**, `true` from the first trial a person's change to a task's own amount applied to; absent
+  otherwise.
+- **`pour_wait_s`**, how long the trial waited for the previous pour, in seconds: `0.0` when nothing was pouring, null
+  on a kiosk lane's line (wl-xcon's plan Task 12, 2026-12-20).
+- After the token build, **`tokens`**: the trial's balances and token changes (told before it is written).
+
+**`fluid_ml`, which you read, is unchanged in meaning**: the trial's whole commanded difference, equal to the sum of
+its `rewards[].ml`. A live view that groups trials by the size paid, or marks capped trials, can read `rewards`; none
+is asked for.

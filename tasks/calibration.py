@@ -29,8 +29,9 @@ sets. **A person may accept a hold by key** (`ByHand`, the design's §3): in eit
 ends the trial `CORRECT` and pays, read before the gaze signal's test, so it works while no eye is
 tracked; `lost_for` gives a lost signal the time to press it. **It pays from its own entry**,
 `reward_calibration` (§11; the PI: "it stays put"), half the correct-trial reward where an animal's
-bounds file starts it, never moved by a change to `reward_correct`; a bounds file without it
-refuses a calibration run before it starts (`preflight.REWARDS`).
+bounds file starts it, never moved by a change to `reward_correct`; declared as the task's one
+size (`Task.rewards`; the reward structure's §5), so an animal's limits without it refuse a
+calibration run before it starts, and a person is asked for it (`preflight.reward_sizes`).
 """
 
 from wl_xcon.photometry import Gray
@@ -60,8 +61,11 @@ from wl_xcon.task import (
     STIMULUS,
     Meaning,
     OWED,
+    ANIMAL,
     Counting,
     ReactionTime,
+    Rewards,
+    Size,
     Task,
     Tolerances,
     Trial,
@@ -164,6 +168,9 @@ calibration = Trial(
 #: target goes is the constellation's schedule, so its two positions are set by the schedule more
 #: than by a trainer.
 TASK = Task(
+    # An engine fixture, not a lab task (those are wl-xtasks'): its name is its file's stem, and it
+    # declares no home paradigm and no code (the paradigms design, 2026-12-02, §5.2).
+    name="calibration",
     structures={"calibration": calibration},
     default="calibration",
     reaction_time=ReactionTime(
@@ -175,6 +182,8 @@ TASK = Task(
         ),
     ),
     choice=NO_CHOICE,
+    # The one size it pays, the animal's own (the design's §11), with no rule to pick another.
+    rewards=Rewards(ANIMAL, (Size("reward_calibration"),), "reward_calibration"),
     meanings={
         "cal_window": Meaning(CLEAR_CUT, CRITERION, raising=EASIER),
         "cal_hold": Meaning(CLEAR_CUT, CRITERION, raising=HARDER),

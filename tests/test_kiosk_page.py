@@ -33,7 +33,7 @@ from _ports import endpoints as free_endpoints
 from _rig import DIRECT
 from test_kiosk_open import FIRST, _block, _kiosk_open, _log, _service
 from test_service import _step
-from wl_xcon import assignment, check, identity, link, preflight, welfare
+from wl_xcon import assignment, check, identity, link, preflight, sizes, welfare
 from wl_xcon import web as _web
 from wl_xcon.cli import _load_task
 from wl_xcon.codes import PROVISIONAL
@@ -618,6 +618,65 @@ def test_the_approvals_pre_flight_is_taken_again_when_its_task_file_changes(tmp_
     assert "dot-under-finger" in codes()
 
 
+def test_the_approvals_pre_flight_reads_sizes_in_doses_and_is_taken_again_when_one_is_added(
+        tmp_path):
+    """The approval's task checks build the lane's sizes at the kiosk's calibration, as the lane
+    will, so an animal's limits in doses pass them; and a size added beside those limits takes the
+    kept pre-flight again, with no command sent -- here one the limits file defines too, which no
+    lane opens on."""
+    cage, service = _opened(tmp_path, [])
+
+    def approval():
+        service.kiosk._page.frame = None
+        service.kiosk._page.files_read_at = None
+        (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+        return row
+
+    before = approval()
+    (checked,) = [item for item in before.checks if item.name == preflight.TASK_CHECKS]
+    assert (checked.result, before.checks_said) == (preflight.PASS, ""), checked.said
+
+    (cage.subjects / "cd02" / sizes.ADDED).write_text(json.dumps({
+        "name": "reward_correct", "value": 1.0, "maximum": 2.0, "unit": "doses",
+        "by": {"kind": "box", "name": "ana"}, "at": cage.clock.wall() - 60, "run": None,
+        "warned_high": False}) + "\n")
+
+    assert "'reward_correct' is in" in approval().checks_said
+
+
+@pytest.mark.parametrize("limits, said", [
+    ("in mL", "is in mL, and a kiosk reward is a whole number of doses"),
+    ("past the pump", "the kiosk's pump takes at most"),
+    ("an added size nobody accepted", "no warning was accepted for it")])
+def test_the_approval_says_which_limits_no_lane_opens_on(tmp_path, limits, said):
+    """**The join review's m1** (2026-12-23): limits the lane's open refuses are refused on the page
+    staff approve from too, in the lane's own words, never shown as a pre-flight that passed: the
+    animal would have been approved and then earned nothing."""
+    cage, service = _opened(tmp_path, [])
+    bounds = cage.subjects / "cd02" / "bounds.py"
+    ceiling = 'Ceiling(value=1, maximum=3, unit="doses")'
+    assert ceiling in bounds.read_text()
+    if limits == "in mL":
+        bounds.write_text(bounds.read_text().replace(
+            ceiling, 'Ceiling(value=0.1, maximum=0.3, unit="mL")'))
+    elif limits == "past the pump":
+        service.kiosk.pump.most = 2  # as the USB bridge's pump has (`bridge.Pump.most`)
+        bounds.write_text(bounds.read_text() + "\n")
+    else:
+        (cage.subjects / "cd02" / sizes.ADDED).write_text(json.dumps({
+            "name": "jackpot", "value": 2, "maximum": 120, "unit": "doses",
+            "by": {"kind": "box", "name": "ana"}, "at": cage.clock.wall() - 60, "run": None,
+            "warned_high": False}) + "\n")
+
+    service.kiosk._page.frame = None
+    service.kiosk._page.files_read_at = None
+    (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+    assert said in row.checks_said and row.checks == ()
+
+    assert service.kiosk.open_lane("cd02", cage.clock.wall()) is None
+    assert said in service.kiosk._refused["cd02"]
+
+
 def test_a_gaze_tasks_approval_says_nothing_untrue_of_a_settle_a_lane_never_uses(tmp_path):
     """**The merge review's M2** (2026-12-12): a gaze task proposed for cd02 with a fixation hold no
     longer than the settle before the fixation code. On a rig that is a warning; a lane strobes no
@@ -1024,11 +1083,13 @@ def test_the_roster_is_set_at_the_start_empty_by_default(tmp_path, launched):
     """A service with a camera and a panel and no kiosk open shows the kiosk's open form, its roster
     empty. Opened as it stands, the kiosk lets any enrolled face work: its `opened` row's roster is
     empty, and the page that loads in its place says who may work is any face in the group. Each
-    setting's box starts at the kiosk's own start, the manual reward three doses."""
+    setting's box starts at the kiosk's own start, the manual reward three doses. It no longer says
+    that the data pipeline takes no kiosk session in: it does, an animal at a time (XC-678)."""
     cage, service, rig = _open_page(tmp_path, launched)
     try:
         page = rig.page
         assert page.input_value("#ko-roster") == ""
+        assert "data pipeline" not in page.inner_text("body")
         assert page.input_value('[data-open="manual_doses"]') == "3"
         assert page.input_value('[data-open="pump_retry_s"]') == "600"
         assert page.input_value('[data-open="threshold"]') == "0.9"
@@ -1271,6 +1332,17 @@ CHECK = r"""
     if (!vis(el)) continue;
     texts.push({node: null, el, rects: [el.getBoundingClientRect()], label: name(el)});
   }
+  // A select's chosen words, cut by its own box, scroll nowhere: its width beside its own words' width.
+  for (const el of document.querySelectorAll('select')) {
+    if (!vis(el) || !el.selectedOptions.length) continue;
+    const alone = el.cloneNode(false);
+    alone.append(el.selectedOptions[0].cloneNode(true));
+    alone.style.cssText = 'position:absolute;visibility:hidden;width:auto;min-width:0;max-width:none';
+    el.parentElement.append(alone);
+    const needs = alone.getBoundingClientRect().width;
+    alone.remove();
+    if (needs > el.getBoundingClientRect().width + 1) problems.push(`cut across: ${name(el)} "${el.selectedOptions[0].textContent.trim()}"`);
+  }
   const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
                         Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
   const seen = new Set();
@@ -1371,10 +1443,18 @@ def _under_border(page, where: str) -> list[str]:
 
 def _busy(tmp_path, *, paused: bool):
     """A kiosk with both animals' lanes, an unknown face, a swap, a proposal waiting and run
-    warnings; paused for its pump's retry wait when `paused`."""
+    warnings; paused for its pump's retry wait when `paused`. Its tasks declare a title and a name,
+    the longest text the page gives a task (`web._task_said`)."""
+    from test_rig_names import _declaring
+
     cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(5.5, "cd02"),
                                        _cage.unknown(20.0), _cage.arrive(26.0, "ab01")],
-                            finger_mm=500.0, pump=_DeadPump() if paused else None)
+                            finger_mm=500.0, pump=_DeadPump() if paused else None,
+                            second_task=True)
+    for file, name, title in ((_cage.TASK, "touch_after_the_dot_dims", "Touch the target after the dot dims"),
+                              (SECOND_TASK, "touch_the_second_target", "Touch the second target")):
+        path = cage.tasks / file
+        path.write_text(_declaring(path.read_text(), name=name, title=title))
     return cage, service
 
 
@@ -1457,6 +1537,8 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
                                     big ? getComputedStyle(big).fontSize : null, big ? big.textContent : null, larger]; }""")
                         assert "paused" in bar[0].split() and bar[1] == "rgb(179, 38, 30)", bar
                         assert bar[2] == "24px" and bar[4] == [], bar
+                    assert "Touch the target after the dot dims · touch_after_the_dot_dims" in (
+                        rig.page.text_content("#k-lanes"))
                     for tab in TABS:
                         _tab(rig.page, tab)
                         found += _problems(rig.page, f"{state} {theme} {width} {tab}")

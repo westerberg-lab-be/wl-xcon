@@ -220,6 +220,9 @@ _GAP = (
 #: The task object (engine spec §3.5; engine build C1): `visual_search`'s, and the two luminance
 #: settings only this variant has.
 TASK = Task(
+    # An engine fixture, not a lab task (those are wl-xtasks'): its name is its file's stem, and it
+    # declares no home paradigm and no code (the paradigms design, 2026-12-02, §5.2).
+    name="visual_search_training",
     structures={"search": search},
     default="search",
     reaction_time=ReactionTime(

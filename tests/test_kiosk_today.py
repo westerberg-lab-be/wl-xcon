@@ -216,3 +216,22 @@ def test_a_demo_kiosks_session_is_no_animals_water_today(tmp_path):
     _step(service, _kiosk_open(kiosk=_block(enrolled=ANIMALS)))
     page = _page(service)
     assert _shown(page)["ab01"] == (0.0, 0.0, 0, None) and page.earlier_unread == ""
+
+
+def test_a_session_closed_on_an_earlier_lab_day_is_passed_over_by_its_last_line(
+        tmp_path, monkeypatch):
+    """**`kiosk._closed_before`**: an earlier session whose `closed` row is of a lab day before today
+    holds nothing of today, so the kiosk opened the next day reads only that last line, never the log
+    through (`_log_lines`); one closed today is read, as the tests above have it."""
+    cage, service = _morning(tmp_path)
+    _step(service, _end(returned=None))
+    _to(cage, "2027-01-15T09:00:00")
+    read = []
+    lines = kiosk._log_lines
+    monkeypatch.setattr(kiosk, "_log_lines", lambda path: (read.append(path), lines(path))[1])
+
+    _step(service, _kiosk_open(kiosk=_block(enrolled=ANIMALS)))
+
+    assert service.kiosk is not None
+    assert _log(cage) not in read
+    assert _page(service).earlier_unread == ""

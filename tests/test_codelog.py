@@ -576,7 +576,7 @@ def test_the_module_cites_its_measurements_not_a_wait():
 
 def test_each_word_has_its_monotonic_instant_beside_its_stamp(tmp_path):
     """**Each word's `CLOCK_MONOTONIC` send instant** (the kiosk design §5.4a; agreed with
-    wl-touchtrain 2026-12-06, its interface note §6 at `f80f1b9`): read once in the same `emit`,
+    wl-xarcade 2026-12-06, its interface note §6 at `f80f1b9`): read once in the same `emit`,
     after the anchored stamp and after the card's own emit, so on the same side of the write for
     every word, and written once per word, beside `at`, never on an overflow row. The clocks here
     answer only the reads they are given (`_clock`), so a second read in one emit, or one for a

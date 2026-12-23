@@ -1,4 +1,5 @@
-"""The reference allocation's codes: the pop-out revision's seven are allocated by name.
+"""The reference allocation's codes: the pop-out revision's seven and the four token codes are
+allocated by name, fixed and unique.
 
 They are told to wl-preproc before any record shape is written
 (docs/pending-wl-preproc-amendments.md, the pop-out revision's section). The codes are
@@ -80,6 +81,32 @@ def test_the_revisions_seven_codes_are_allocated_by_name_and_new():
         assert held.get(code) == name, (
             "the earlier code " + str(code) + " " + name + " moved or went: "
             + str(held.get(code)))
+    assert len(set(held.values())) == len(held), "two codes share a name"
+
+
+#: **The four token codes** (XC-873, 2026-12-21), numbered by wl-xtasks on its branch
+#: `reward-structure-design` (its HANDOVER-wl-xcon.md, XC-289's answer), the next free after the
+#: revision's 4145, and named to wl-xpreproc. Never renumbered.
+TOKENS = {4146: "TOKEN_GAINED", 4147: "TOKEN_LOST", 4148: "TOKEN_EXCHANGED", 4149: "HAND_TOKEN"}
+
+
+def test_the_four_token_codes_are_allocated_by_name_fixed_and_unique():
+    """**Each token event at its number, once** (`codes.TOKEN_EVENTS`): no other code shares a
+    number or a name with them, every code is in ADR-0007's task-specific range, none of the
+    earlier codes moved, and none of the four is still listed as unnumbered (`codes.UNNUMBERED`:
+    a name leaves it in the commit that loads its number)."""
+    from wl_xcon.codes import TASK_SPECIFIC, TOKEN_EVENTS, UNNUMBERED
+
+    held = ALLOCATION.task_events
+    assert tuple(TOKENS.values()) == TOKEN_EVENTS
+    for code, name in TOKENS.items():
+        assert held.get(code) == name, (code, name, held.get(code))
+        assert ALLOCATION.code_for(name) == code
+        assert [other for other, named in held.items() if named == name] == [code]
+        assert name not in UNNUMBERED
+    for code, name in {**BEFORE, **REVISION}.items():
+        assert held.get(code) == name, (code, name, held.get(code))
+    assert all(code in TASK_SPECIFIC for code in held)
     assert len(set(held.values())) == len(held), "two codes share a name"
 
 

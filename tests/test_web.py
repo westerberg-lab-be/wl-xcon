@@ -62,6 +62,10 @@ from wl_xcon.web import (
     _clock_time,
     CONTROLS_AT_THE_BOX,
     CONTROLS_ELSEWHERE,
+    CHANGED_FROM,
+    CONFIGS_UNREAD,
+    NO_CONFIG,
+    START_VALUES_SAID,
     APPLY_ALL_LIMIT,
     END_CONFIRM,
     FONTS,
@@ -70,7 +74,7 @@ from wl_xcon.web import (
     NO_MARK_ENDPOINT,
     PLAIN_RUN,
     PLAIN_RUN_LABEL,
-    REWARD_ONLY_PAUSED,
+    REWARD_UNAVAILABLE,
     RUN_TRIALS,
     SIGN_IN_FIRST,
     KEYS_RECHECK_MS,
@@ -1380,9 +1384,10 @@ def test_the_controls_offer_pause_mark_and_stop_while_running():
     assert '<button type="button" class="btn" data-cmd="pause">pause (P)</button>' in controls
     assert '<button type="button" class="btn" data-cmd="mark">mark (M)</button>' in controls
     assert '<button type="button" class="btn danger" data-cmd="stop">stop run</button>' in controls
-    # Every control but the manual reward, which waits for a pause (Task 13).
-    assert controls.count(" disabled") == 1
-    assert 'data-cmd="reward" disabled' in controls
+    # Every control, the manual reward among them: since the PI's ruling R-A (2026-12-21) it is
+    # given during a run, paused or not.
+    assert controls.count(" disabled") == 0
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 def test_a_paused_session_offers_resume_and_says_since_when_in_its_pill():
@@ -1784,26 +1789,30 @@ def test_the_script_pins_the_box_only_write_guard():
 # --- P4d-2b b2a, amended 2026-09-28 (PI): a manual reward during a pause -------------
 
 
-def test_during_a_run_the_reward_button_is_live_only_while_paused_and_greyed_otherwise():
-    """PI, 2026-09-28: a manual reward during a pause. During a run the button works only
-    while the session is paused (`paused_at`), and otherwise says why: greyed with its
-    reason while trials run, with the §2 sentence away from the box, and gone once a
-    `wlx run` session has ended. One button and no key: a click is one command. Outside a
-    run, in a `wlx taskd` session, it is live too (PI, 2026-09-29): see
+def test_during_a_run_the_reward_button_is_live_paused_or_not_and_greyed_otherwise():
+    """PI, 2026-09-28: a manual reward during a pause; the PI's ruling R-A (2026-12-21): any time,
+    except while the pump still pours, which the rig refuses with its sentence. During a run the
+    button works paused or not; greyed with its reason where the rig gives none (a frame of no
+    phase, before a run), with the §2 sentence away from the box, and gone once a `wlx
+    run` session has ended. One button and no key: a click is one command. Outside a run, in a
+    `wlx taskd` session, it is live too (PI, 2026-09-29): see
     `test_outside_a_run_the_hand_reward_and_mark_are_live_with_what_the_last_press_did`."""
     at = 1_700_000_030.0
     paused = _controls(paused_at=at)
     running = _controls()
+    awaiting = _controls(phase="")
     lan = fragments(frame(paused_at=at), view(on_box=False, can_write=False))["controls"]
     ended = fragments(frame(**STATES["returned"], paused_at=at), view())["controls"]
 
     assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in paused
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in running
     assert (
         f'<button type="button" class="btn" data-cmd="reward" disabled '
-        f'title="{REWARD_ONLY_PAUSED}">give reward</button>'
-    ) in running
-    assert REWARD_ONLY_PAUSED == (
-        "a manual reward is given only while the session is paused: pause first"
+        f'title="{REWARD_UNAVAILABLE}">give reward</button>'
+    ) in awaiting
+    assert REWARD_UNAVAILABLE == (
+        "a manual reward is given while a session is open: during a run, or in a wlx taskd "
+        "session between runs or while the return is awaited"
     )
     assert re.search(r'data-cmd="reward" disabled title="[^"]+">give reward', lan)
     assert CONTROLS_AT_THE_BOX in lan
@@ -1838,7 +1847,8 @@ def test_while_paused_the_controls_show_the_fluid_total_and_what_the_last_press_
         in controls
     )
     assert "last refused: the session is &lt;not&gt; paused" in controls
-    assert "fluid session" not in _controls(), "said beside the live button alone"
+    assert "fluid session" in _controls(), "said beside the live button, running too (R-A)"
+    assert "fluid session" not in _controls(phase=""), "said beside the live button alone"
 
 
 def test_the_scripts_top_level_names_are_each_declared_once():
@@ -1938,11 +1948,32 @@ def test_the_page_uses_the_lab_navy():
     assert token(dark_root, "--hair") in (None, "#8894a6")
     near = [(name, said) for name, rgb, said in _css_colors(_CSS)
             if name != "--screen" and all(abs(a - b) <= 12 for a, b in zip(rgb, (3, 7, 17)))
-            and rgb != (3, 7, 17)]
+            and rgb != (3, 7, 17) and rgb != (11, 17, 29)]  # (11, 17, 29), `#0b111d`: the lab's raised step
     assert near == []
     assert "050c19" not in _CSS.lower() and "5 12 25" not in _CSS
     assert any(rgb == (3, 7, 17) and said.startswith("rgb") for name, rgb, said in _css_colors(_CSS)
                if name in ("--edge", "--shadow"))
+
+
+def test_the_dark_surfaces_are_the_labs_table_and_the_retired_hexes_are_gone():
+    """The PI's ask of 2026-12-13 (XC-594): dark mode stands on the lab's surface table
+    (`wl-style` BRAND.md §2): frame and navy `#030711`, raised `#0b111d`, selected `#0f1725`,
+    hairline `#131f32` for the rules and edges. The page's old surfaces, `#112037` and `#152743`,
+    and the retired navies, `#050c19` and `#0d1b33`, appear nowhere in the CSS the page serves."""
+    dark = _CSS.partition("@media (prefers-color-scheme: dark)")[2].partition(":root {")[2].partition("}")[0]
+
+    def token(name):
+        found = re.search(r"(?:^|[\s;])" + re.escape(name) + r":\s*([^;]+);", dark)
+        return found.group(1).strip() if found else None
+
+    assert {name: token(name) for name in ("--bg", "--surface", "--card", "--raised", "--selected",
+                                            "--rule", "--edge")} == {
+        "--bg": "#030711", "--surface": "#030711", "--card": "#030711", "--raised": "#0b111d",
+        "--selected": "#0f1725", "--rule": "#131f32", "--edge": "#131f32"}
+    assert token("--surface-2") == "#0b111d"
+    served = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True) + _CSS
+    for retired in ("#112037", "#152743", "#050c19", "#0d1b33", "5 12 25", "13 27 51"):
+        assert retired not in served.lower(), retired
 
 
 def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_answer():
@@ -1954,10 +1985,15 @@ def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_an
     page lost is *unknown*, never *not delivered*, with the fluid total to check first."""
     assert "if (!button || button.disabled || rewarding) { return; }" in _SCRIPT
     assert "rewarding = true;" in _SCRIPT
-    assert 'post({ kind: "reward" }, null, function () {' in _SCRIPT
+    # The size a button of the list beside it names, none for *give reward* (the reward
+    # structure's §11): every hand-reward button held together, and released together.
+    assert ('post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, '
+            'function () {') in _SCRIPT
     assert 'if (id === "controls") { holdReward(); }' in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"]').forEach""" in _SCRIPT
     assert "if (rewarding && button && !button.disabled) {" in _SCRIPT
-    assert """el("controls").querySelector('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert 'if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }' in _SCRIPT
     # `done` runs on the answer and on the failure alike, outside the answer's handler (the
     # console interface rework's whole-build review, M4).
     assert "} finally { done(); }" in _SCRIPT
@@ -2157,6 +2193,159 @@ def test_the_task_chooser_offers_what_wlx_taskd_offers_and_says_when_there_is_no
     assert fragments(None, view())["task-sel"] == '<option value="">no task offered</option>'
 
 
+# --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
+
+#: The offered tasks as the rig reads them (`offered_titles`, each `(file, name, title)`): one with a
+#: title and a name, one with a name alone, one with a title and no name the rule allows, one with
+#: neither, and one whose words must be escaped.
+_TITLED = (("popout_search.py", "popout_search", "Pop-out search"),
+           ("saccade.py", "saccade", ""), ("odd.py", "", "Odd <one>"), ("bare.py", "", ""))
+_CONFIGS = (
+    link.ConfigRow("standard", "Standard", "the usual day", "sha256:1",
+                   {"fix_hold": 0.5, "target_x": 10.0, "look": "Ring", "set_size": 8}),
+    link.ConfigRow("easy_start", "", "", "sha256:2", {"fix_hold": 0.25}),
+)
+
+
+def _configured(**over):
+    return replace(PREFLIGHT, **{"configs": _CONFIGS, **over})
+
+
+def test_the_task_picker_names_each_task_by_its_title_and_declared_name_and_sends_its_file():
+    """The paradigms design §5.8: each offered task's title with its declared name beside it, a
+    file declaring none by its file name alone; the value sent stays the file name, in a session's
+    frame and in the idle one alike, escaped."""
+    offered = tuple(row[0] for row in _TITLED)
+    shown = fragments(_between(offered_tasks=offered, offered_titles=_TITLED), view())["task-sel"]
+    idle_shown = fragments(idle(offered_tasks=offered, offered_titles=_TITLED), view())["task-sel"]
+
+    assert shown == (
+        '<option value="popout_search.py">Pop-out search · popout_search</option>'
+        '<option value="saccade.py">saccade</option>'
+        '<option value="odd.py">Odd &lt;one&gt; · odd.py</option>'
+        '<option value="bare.py">bare.py</option>')
+    assert idle_shown == shown
+    # A frame from a rig that reads no titles names each by its file, as before.
+    assert fragments(_between(offered_tasks=offered), view())["task-sel"] == "".join(
+        f'<option value="{name}">{name}</option>' for name in offered)
+
+
+def test_the_config_select_offers_none_first_then_each_config_by_its_title():
+    """§5.8: first *None: the task's own starting values*, then each config the pre-flight offers,
+    by its title (its name where it declares none), its value its name, each naming its task; the
+    one the continued run recorded marked to be preselected; None alone with no pre-flight."""
+    none_alone = f'<option value="">{NO_CONFIG}</option>'.replace("'", "&#x27;")
+
+    assert NO_CONFIG == "None: the task's own starting values"
+    assert fragments(_between(), view())["config-sel"] == none_alone
+    assert fragments(idle(), view())["config-sel"] == none_alone
+    assert fragments(None, view())["config-sel"] == none_alone
+    assert fragments(_between(preflight=_configured()), view())["config-sel"] == (
+        '<option value="" data-for="fixation_detection.py">None: the task&#x27;s own starting '
+        'values</option><option value="standard" data-for="fixation_detection.py">Standard'
+        '</option><option value="easy_start" data-for="fixation_detection.py">easy_start</option>')
+    continued = fragments(_between(preflight=_configured(continues_config="easy_start")),
+                          view())["config-sel"]
+    assert '<option value="easy_start" data-for="fixation_detection.py" data-continues>' in continued
+    assert continued.count("data-continues") == 1
+    # A config the continued run recorded and no longer offered is marked nowhere.
+    gone = fragments(_between(preflight=_configured(continues_config="retired")), view())
+    assert "data-continues" not in gone["config-sel"]
+
+
+def test_the_configs_left_out_are_said_in_one_quiet_line_and_nothing_when_none_is():
+    unread = ("tasks/popout_search/fast.py: it names fix_holdd, which the task does not declare",
+              "tasks/popout_search/<x>.py: it does not load")
+
+    said = fragments(_between(preflight=_configured(configs_unread=unread)), view())["config-unread"]
+
+    assert said == (f'<span class="k">{CONFIGS_UNREAD}</span> ' + "; ".join(
+        html.escape(line, quote=True) for line in unread))
+    assert fragments(_between(preflight=_configured()), view())["config-unread"] == ""
+    assert fragments(idle(), view())["config-unread"] == ""
+    document = page(fragments(_between(), view()), stale_after_s=30.0, nonce="n0nce")
+    assert '<div class="cfgnote" id="config-unread" role="status"></div>' in document
+
+
+def test_each_configs_values_are_a_hidden_block_of_editable_starting_values():
+    """§5.8: a config's settings, each the next run's starting value in a field a person may edit,
+    as the config gives it (a whole number with no point, any other number in full, a word as it
+    is), its *changed from <title>* mark hidden until the field differs; one block per config,
+    hidden until the page's script shows the one picked; nothing with no config offered."""
+    # Before a session's first run the frame carries none of the task's settings (`params`).
+    shown = fragments(_between(preflight=_configured(), params=()), view())["start-values"]
+
+    blocks = re.findall(r'<div class="cfg" data-config="([a-z_]+)" data-for="fixation_detection\.py" '
+                        r"hidden>", shown)
+    fields = re.findall(r'data-start-value="([a-z_]+)" data-kind="([a-z]+)" '
+                        r'data-config-value="([^"]*)" value="([^"]*)"', shown)
+    assert blocks == ["standard", "easy_start"]
+    assert fields == [("fix_hold", "number", "0.5", "0.5"), ("target_x", "number", "10", "10"),
+                      ("look", "word", "Ring", "Ring"), ("set_size", "number", "8", "8"),
+                      ("fix_hold", "number", "0.25", "0.25")]
+    assert shown.count(f'<span class="chg" hidden>{CHANGED_FROM} Standard</span>') == 4
+    assert shown.count(f'<span class="chg" hidden>{CHANGED_FROM} easy_start</span>') == 1
+    assert '<b>Standard</b> <span class="cfgp">· the usual day</span>' in shown
+    assert fragments(_between(preflight=PREFLIGHT), view())["start-values"] == ""
+    assert fragments(_between(), view())["start-values"] == ""
+    assert fragments(idle(), view())["start-values"] == ""
+    # Away from the box, each field is greyed, as every form is.
+    away = fragments(_between(preflight=_configured(), params=()),
+                     view(can_write=False))["start-values"]
+    assert away.count("data-start-value=") == away.count(" disabled") == 5
+
+
+def test_a_starting_value_is_shown_by_its_label_unit_and_the_editors_field_before_any_run():
+    """The coordinator's ruling on Task 9: from what the offer carries for each setting
+    (`ConfigRow.params`, the loaded task's label, unit, limits, step), before a session's first run
+    -- the frame carrying no task's settings -- a starting value's row names the setting by its
+    label, its code name in the title as a summary line's (`_named`), with the editor's own field
+    (`_field`: −, +, step, limits, unit), its limits in short (`_limits`) and the warning the script
+    shows past them; a setting the offer describes none of, by its code name in the console's
+    text."""
+    standard = replace(_CONFIGS[0], params=(
+        link.ConfigSetting("fix_hold", "Target hold", "s", 0.1, 1.0, 0.05),
+        link.ConfigSetting("look", "Fixation look")))
+    shown = fragments(_between(preflight=_configured(configs=(standard,)), params=()),
+                      view())["start-values"]
+
+    assert ('<span class="cfgn" title="Target hold (fix_hold)">Target hold</span>' in shown)
+    assert ('<span class="cfgn" title="Fixation look (look)">Fixation look</span>' in shown)
+    assert re.search(r'<input class="field mono" data-param="fix_hold" data-step="0.05" '
+                     r'data-min="0.1" data-max="1.0" data-start-value="fix_hold" data-kind="number" '
+                     r'data-config-value="0.50" inputmode="decimal" value="0.50"', shown)
+    assert 'data-kind="word" value="Ring" data-start-value="look" data-config-value="Ring"' in shown
+    assert '<span class="unit">s</span>' in shown and 'data-dir="1"' in shown
+    assert '<span class="lim">0.10 to 1.00</span>' in shown
+    assert f'<span class="beyond" hidden>{web.START_BEYOND}</span>' in shown
+    # Settings the offer describes none of: code names, in the console's text.
+    assert '<span class="cfgn" title="target_x">target_x</span>' in shown
+    assert web._named("Target hold", "fix_hold") == "Target hold (fix_hold)"
+    assert web._named("fix_hold", "fix_hold") == "fix_hold"
+
+
+def test_the_config_select_sits_beside_plan_and_the_values_on_the_task_parameters_tab():
+    document = page(fragments(_between(preflight=_configured()), view()), stale_after_s=30.0,
+                    nonce="n0nce")
+    lan = page(fragments(_between(preflight=_configured()), view(can_write=False)),
+               stale_after_s=30.0, nonce="n0nce")
+    box = page(fragments(_between(preflight=_configured()), view()), stale_after_s=30.0,
+               nonce="n0nce", can_write=True)
+
+    assert re.search(r'id="config-sel" aria-label="config">', box)
+    assert ('<label class="tsel" for="config-sel"><span class="k">Config</span><select '
+            'id="config-sel" aria-label="config"') in document
+    assert (document.index('id="plan-sel"') < document.index('id="config-sel"')
+            < document.index('id="run-trials"'))
+    assert re.search(r'<section class="panel glass" id="start-pane" [^>]*hidden>', document)
+    assert document.index('id="tp-task"') < document.index('id="start-pane"') < document.index(
+        'id="params"')
+    assert html.escape(START_VALUES_SAID, quote=True) in document
+    assert re.search(r'id="config-sel"[^>]* disabled', lan)
+    assert FRAGMENT_IDS.index("plan-sel") < FRAGMENT_IDS.index("config-sel") < FRAGMENT_IDS.index(
+        "config-unread") < FRAGMENT_IDS.index("pf-pill")
+
+
 @pytest.mark.parametrize(
     ("preflight", "tone", "said"),
     [
@@ -2312,15 +2501,16 @@ def test_the_idle_control_bar_shows_a_refused_open_or_stranded_return():
 def test_the_phases_the_page_lights_the_reward_in_are_the_ones_the_rig_gives_it_in():
     """The b3a-2 final review, m3: `taskd.OUTSIDE_A_RUN` decides in which phases outside a
     run the rig gives a hand reward, and `web._hand_reward_now` repeats it. The page must
-    light the button in exactly those phases -- and during a run only while paused."""
+    light the button in exactly those phases -- and during a run, paused or not (R-A)."""
     from wl_xcon.taskd import OUTSIDE_A_RUN
     from wl_xcon.web import _hand_reward_now
 
     phases = ("", "running", "between_runs", "awaiting_return", "closed")
     lit = {phase for phase in phases if _hand_reward_now(frame(service=True, phase=phase))}
 
-    assert lit == set(OUTSIDE_A_RUN)
-    assert not any(_hand_reward_now(frame(service=False, phase=phase)) for phase in phases)
+    assert lit == {*OUTSIDE_A_RUN, "running"}
+    assert {phase for phase in phases
+            if _hand_reward_now(frame(service=False, phase=phase))} == {"running"}
     assert _hand_reward_now(frame(service=True, phase="running", paused_at=1_700_000_030.0))
 
 
@@ -2365,13 +2555,13 @@ def test_the_control_bar_offers_the_task_the_trials_and_the_preflight_as_the_moc
     assert document.index('id="pf-panel"') < document.index('id="setup"')
 
 
-def test_a_run_going_in_a_wlx_taskd_session_gives_no_hand_reward_until_xc_157():
-    """XC-157: during a trial the rig refuses a manual reward, so the page greys the
-    button with the reason -- a `wlx taskd` session's being a service is not enough."""
+def test_a_run_going_in_a_wlx_taskd_session_lights_the_hand_reward():
+    """The PI's ruling R-A (2026-12-21): during a run the rig gives a hand reward at the boundary
+    its press is drained at, paused or not, so the page lights the button while trials run; giving
+    it *in* the frame it reaches the rig stays XC-157's."""
     controls = fragments(frame(service=True, phase="running", paused_at=None), view())["controls"]
 
-    assert re.search(r'data-cmd="reward" disabled title="[^"]+"', controls)
-    assert html.escape(REWARD_ONLY_PAUSED) in controls
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 HOSTILE = 'x"><b>'
@@ -2744,7 +2934,7 @@ def test_the_dialogs_script_sends_no_number_but_a_demos_and_none_with_no_box():
             'el("dn-number").textContent; return; }') in sent
     assert sent.index("noBox()") < sent.index("post(")
     assert "showNumber();" in _function("restoreDemoBox") and "showNumber();" in _function("openNew")
-    assert 'if (id === "dn-number") { showNumber(); }' in _function("swap")
+    assert 'if (id === "dn-number" || id === "dn-systems") { showNumber(); }' in _function("swap")
 
 
 def test_a_new_sessions_departure_question_names_no_session_but_the_new_one():
@@ -2842,7 +3032,7 @@ def test_a_frame_keeps_the_option_chosen_in_a_select():
     assert swap.index("var chosen") < swap.index("node.innerHTML = html;") < swap.index(
         "choose(node, chosen);"
     )
-    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); }' in swap
+    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }' in swap
     assert "if (option.value === value) { select.value = value; }" in _function("choose")
     # The dialog's animals, radios since the rig readings review's I1: the one chosen kept, and its
     # focus, once the sign-in has made the served radios usable again.
@@ -2878,16 +3068,20 @@ def test_start_sends_the_task_whose_preflight_is_shown_and_only_while_it_is_chos
     assert 'var plan = button ? (button.getAttribute("data-plan") || null) : null;' in start
     assert "if (!task || task !== chosenTask() || plan !== chosenPlan()) {" in start
     assert "if (!Number.isInteger(trials) || trials < 1) {" in start
+    # Since the paradigms build's Task 9 the run's values are the config's picked, as edited, under
+    # the start's own picks, and the config is named only when one is (the browser tests run it).
     assert (
-        'post({ kind: "start", task: task, values: start.values, trials: trials,\n'
-        '           acknowledged: acknowledged, plan: plan, start_block: start.block });'
+        'var request = { kind: "start", task: task, values: Object.assign({}, configured.values, '
+        'start.values),\n                    trials: trials, acknowledged: acknowledged, plan: plan, '
+        'start_block: start.block };'
     ) in start
+    assert "if (config) { request.config = config; }" in start
     assert start.index("var start = runStart();") < start.index("post(")
     # The check sends the stage picked too (the pop-out search build's Task 7), its task checks
     # judging a start there; a pre-flight for another task or plan forgets it.
     take = _function("takePreflight")
-    assert ('post({ kind: "check", task: task, values: {}, plan: chosenPlan(), '
-            "start_block: stage || null });") in take
+    assert ('post({ kind: "check", task: task, values: configured.values, plan: chosenPlan(),\n'
+            "           start_block: stage || null });") in take
     assert "var stage = pickedStage();" in take and "if (stage === undefined) { picked = {}; }" in take
     picked = _function("pickedStage")
     assert ("if (!button || button.getAttribute(\"data-task\") !== chosenTask() ||\n"
@@ -3198,11 +3392,12 @@ def test_gate_leaves_the_boxs_own_reason_alone_and_greys_the_rest_by_mode():
 
 
 def test_on_the_https_page_a_control_greyed_for_its_own_reason_never_carries_data_signin():
-    controls = fragments(frame(), _https_view())["controls"]
+    controls = fragments(frame(phase=""), _https_view())["controls"]
     reward = re.search(r"<button[^>]*data-cmd=\"reward\"[^>]*>", controls).group(0)
-    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", controls).group(0)
+    running = fragments(frame(), _https_view())["controls"]
+    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", running).group(0)
 
-    assert REWARD_ONLY_PAUSED in reward and "data-signin" not in reward
+    assert REWARD_UNAVAILABLE in reward and "data-signin" not in reward
     assert "data-signin" in pause and " disabled" in pause
     # Nothing on the https page says controls work only at the rig PC.
     assert CONTROLS_AT_THE_BOX not in controls
@@ -3322,7 +3517,7 @@ def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
     # The held button is released through `applySignIn`, which disables it if signed out.
-    released = _script_between("  function reward() {", "  // P4d-2b b3a-2 (spec §6.2): a run")
+    released = _script_between("  function reward(size) {", "  // P4d-2b b3a-2 (spec §6.2): a run")
     assert released.index("held.disabled = false;") < released.index("applySignIn();")
     # A press's end makes every box current through `settle`, which ends with the sign-in's gray.
     assert "settle();" in _script_between("  function release() {", "  // The boxes as the page")
@@ -6672,6 +6867,15 @@ def test_the_kiosk_pages_dark_surfaces_are_the_labs_exactly():
     for hex_ in ("#030711", "#0B111D", "#0F1725", "#131F32", "#12A5A1"):
         assert hex_ in web.LAB_DARK_CSS, hex_
     assert "--bg: #030711; --surface: #030711; --surface-2: #0B111D" in web.LAB_DARK_CSS
+    assert "--raised: #0B111D; --selected: #0F1725; --card: #030711;" in web.LAB_DARK_CSS
+    # Every color token the console's light scheme sets is set again here: one left out keeps its
+    # paper value in the dark, as `--card` did when main added it (the settings boxes stood on
+    # #F2F0E9 under paper text).
+    light = web._CSS.partition(":root {")[2].partition("}")[0]
+    dark = web.LAB_DARK_CSS.partition('html[data-theme="dark"] {')[2].partition("}")[0]
+    colored = {name for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", light)
+               if re.search(r"#[0-9a-fA-F]{3,8}\b|rgb", value)}
+    assert colored - set(re.findall(r"(--[\w-]+):", dark)) == set()
     for gone in ("#112037", "#152743", "#050C19", "#0D1B33", "navy", "rgba(", "opacity: 0"):
         assert gone.lower() not in css.lower(), gone
     assert "prefers-color-scheme" not in web._CSS_LIGHT
@@ -6893,3 +7097,98 @@ def test_every_setting_of_the_block_is_on_the_page():
     for name, value in (("cal_hold", "0.8"), ("reward_calibration", "0.07")):
         box = re.search(rf'<input[^>]*data-task-set="{name}"[^>]*>', page).group(0)
         assert "disabled" not in box and f'value="{value}"' in box
+
+
+# --- what the kiosk sweep found unpinned (run 49119030463) ------------------------------------------
+
+
+def test_each_lanes_state_is_a_pill_in_its_row_in_the_aside_and_at_the_kiosk(tmp_path):
+    """**`web._pill`**: ab01, at the kiosk with its lane running, is a `running` pill in the ok tone
+    in its row of the animals' table, in the aside's lanes and beside who is at the kiosk; cd02,
+    enrolled and not yet seen, a neutral `no lane` pill."""
+    parts = web.kiosk_fragments(_kiosk_frame(tmp_path, busy=True), view())
+    running = '<span class="pill ok">running</span>'
+    no_lane = '<span class="pill neutral">no lane</span>'
+    for part in ("k-animals", "k-aside"):
+        assert running in parts[part] and no_lane in parts[part], part
+    assert running in parts["k-now"]
+
+
+def test_the_camera_image_is_shown_or_said_to_be_absent(tmp_path):
+    """**`web._image_box`**: with no frame from the camera yet, the camera's panel and the aside each
+    say so and show no image; given one, each shows it as a PNG of its own, labelled with who is at
+    the kiosk."""
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    sent = _kiosk_frame(tmp_path, busy=True)
+    k = sent.kiosk_frame
+    assert k.at_kiosk.animal == "ab01" and k.at_kiosk.image is None
+    parts = web.kiosk_fragments(sent, view())
+    for part in ("k-now", "k-aside"):
+        assert 'role="img" aria-label="no camera image"' in parts[part], part
+        assert "data-camera" not in parts[part], part
+    shown = replace(sent, kiosk_frame=replace(k, at_kiosk=replace(k.at_kiosk, image=SYNTHETIC_FRAME)))
+    parts = web.kiosk_fragments(shown, view())
+    source = web.image_source(SYNTHETIC_FRAME)
+    assert (f'<div class="cam"><img src="{source}" alt="ab01 confirmed · camera image" '
+            f'data-camera=""></div>') in parts["k-now"]
+    assert (f'<div class="cam small"><img src="{source}" alt="ab01 · camera image" '
+            f'data-camera=""></div>') in parts["k-aside"]
+    assert "no camera image" not in parts["k-now"] + parts["k-aside"]
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("its record could not be read", "Its record could not be read."),
+    ("its record could not be read.", "Its record could not be read."),
+    ("was its record read?", "Was its record read?"),
+])
+def test_a_kiosk_banners_sentence_ends_with_one_mark(tmp_path, said, shown):
+    """**`web._sentence`**: a sentence from the service is ended with a full stop where it has no
+    mark of its own, and never given a second."""
+    sent = _kiosk_frame(tmp_path)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held=said))
+    banners = web.kiosk_fragments(held, view())["k-banners"]
+    assert f'<span class="prose">{shown}</span>' in banners
+
+
+def _open_page(shown) -> str:
+    return web.kiosk_page(web.kiosk_fragments(shown, view()), shown, view(), nonce="n",
+                          stale_after_s=5.0)
+
+
+def test_the_kiosk_open_form_has_a_box_for_each_setting_at_its_start():
+    """**`web._open_form` and `web._setting_box`**: with no kiosk open on a kiosk host, the page is the
+    open form, its animals enrolled but the test monkey, one box for each kiosk setting in
+    `SETTING_FORMS`' order, each holding the setting's start in the unit its box shows (a box in MiB
+    holds bytes; a placeholder left blank)."""
+    from wl_xcon.kiosk import SETTING_FORMS, Settings
+
+    page = _open_page(replace(idle(), kiosk_host=True,
+                              animals=("ab01", service.TEST_MONKEY, "cd02")))
+    assert '<section class="panel glass openform" id="k-open"' in page
+    assert re.findall(r'class="box kbox" data-setting="(\w+)"', page) == list(SETTING_FORMS)
+    shown = {name: re.search(rf'data-open="{name}"[^>]*\svalue="([^"]*)"', page).group(1)
+             for name in SETTING_FORMS}
+    start = Settings()
+    assert shown == {"threshold": f"{start.threshold:g}", "grace_s": f"{start.grace_s:g}",
+                     "manual_doses": f"{start.manual_doses:g}", "finger_mm": "",
+                     "pump_retry_s": f"{start.pump_retry_s:g}", "frames": f"{start.frames:g}",
+                     "frame_bytes": f"{start.frame_bytes / 2**20:g}"}
+    assert 'id="ko-enrolled"' in page and 'value="ab01 cd02"' in page
+    assert f'<span class="lbl">{SETTING_FORMS["pump_retry_s"].label}</span>' in page
+
+
+def test_the_kiosk_open_asks_every_warning_but_the_chaired_sessions_head_free_one():
+    """**`web._open_warnings`**: the open form asks each warning the idle frame lists, by its code,
+    but the head-free one, which a cage-side session is never asked; with that one alone, it says
+    there is nothing to accept."""
+    head_free = WarningRow(HEAD_FREE, "the head is free", SESSION_KINDS, None, None)
+    other = WarningRow("default calibration", "the sRGB standard's", SESSION_KINDS, None, None)
+    both = replace(idle(), kiosk_host=True, warnings=(head_free, other))
+    asked = web.kiosk_fragments(both, view())["k-openwarn"]
+    assert asked.startswith('<div class="pf kopen">') and "default calibration" in asked
+    assert HEAD_FREE not in asked
+    assert f'<div id="k-openwarn" class="frag">{asked}</div>' in _open_page(both)
+    alone = replace(idle(), kiosk_host=True, warnings=(head_free,))
+    assert (web.kiosk_fragments(alone, view())["k-openwarn"]
+            == '<span class="nm">no warnings to accept</span>')

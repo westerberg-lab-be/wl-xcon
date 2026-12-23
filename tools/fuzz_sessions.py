@@ -90,6 +90,11 @@ set or a weighted set draws (`_sessions.polar_task`, C2b's I22), and about a fif
 eccentricity and a direction setting, the direction drawn in the task's own terms and written from
 0 to 360 (the C3 plan's call 11).
 
+**Rewards** (the reward structure plan's Task 9; its design's §13): about half the tasks declare a
+jackpot beside `reward_correct` (`JACKPOT`), and I23 holds every line to the label and the rewards
+it paid, from the sizes its task declares, its `fluid_ml` their sum, and wl-preproc's own reader
+(`read_rig_trials`) to read every line with no problem; `tests/test_reward_record.py` reads them too.
+
 **Lab time** (lab-time spec §10): each session's run opens it (`Session.run` calls `open`), and
 each that ran is ended (`Session.end`) once its checks are done, so its `xcon/words.jsonl` and
 `xcon/clock.jsonl` are whole, `close` row included; its card's codes are left beside its task
@@ -129,6 +134,7 @@ from wl_preproc.contracts.events import decode_stream  # noqa: E402
 from wl_preproc.events.assemble import assemble  # noqa: E402
 from wl_preproc.events.rigrecords import CHANGES_NAME, read_rig_records  # noqa: E402
 from wl_preproc.events.rigruns import read_rig_runs  # noqa: E402
+from wl_preproc.events.rigtrials import read_rig_trials  # noqa: E402
 from wl_preproc.events.rigtiming import (  # noqa: E402
     RIG_CLOCK_LIMIT_S, code_times, run_instants, time_records,
 )
@@ -173,6 +179,16 @@ ENDED = ("rule", "time", "fall_back", "next", "back", "run_time", "run")
 PARAM_CHANGED = 4130
 #: The reward size a session starts with (`bounds` below).
 REWARD = 0.15
+#: **What about half the tasks declare of their rewards** (the reward structure plan's Task 9; its
+#: design's §6, §7, §13): the animal's `reward_correct` and a jackpot twice it, picked 1 in 4, so the
+#: lines carry two sizes and the jackpot is capped at its 0.50 mL maximum whenever a person sets
+#: `reward_correct` past 0.25 mL. Whether a seed's task declares it is drawn from its own generator
+#: (`declares`), so no other draw of the seed moves.
+JACKPOT = ("\nimport dataclasses as _rewards_dataclasses\n"
+           "from wl_xcon.task import ByChance as _ByChance, Rewards as _Rewards, Size as _Size\n"
+           "TASK = _rewards_dataclasses.replace(TASK, rewards=_Rewards('animal', ("
+           "_Size('reward_correct'), _Size('jackpot', base='reward_correct', multiple=2.0)), "
+           "'reward_correct', (_ByChance('jackpot', 'jackpot', 4),)))\n")
 APPEARANCES = ('(Disc(size=1.0, color=Gray(P("target_luminance"))), '
                'Square(size=1.0, color=Gray(P("target_luminance"))))')
 #: What a task may draw, by setting, each distribution's source without its `repeat`.
@@ -1128,9 +1144,16 @@ def build(seed, rng, spare=None):
     return family, draws, kind, plans
 
 
+def declares(seed):
+    """Whether `seed`'s task declares the jackpot (`JACKPOT`), from a generator of its own."""
+    return random.Random(f"rewards:{seed}").random() < 0.5
+
+
 def session_for(seed, rng, path, family, ceiling, world=None, live=True):
     bounds = Bounds(subject="A", ceilings={
         "reward_correct": Ceiling(value=REWARD, maximum=0.40, unit="mL"),
+        # A linked size's own maximum (the reward structure's §7); its value is never paid.
+        "jackpot": Ceiling(value=0.0, maximum=0.50, unit="mL"),
         "out_of_cage": Ceiling(value=ceiling, maximum=100_000.0, unit="s")},
         minima={"daily_fluid": Floor(value=250.0, unit="mL")})
     spec = SessionSpec(task=str(path), allocation="tasks/allocation.py", root=path.parent,
@@ -1168,6 +1191,8 @@ def one(seed, control=None):
     ceiling = rng.choice([150.0, 300.0, 600.0])
     tmp = Path(tempfile.mkdtemp(prefix="c3fuzz", dir=FUZZDIR))
     path = task_file(tmp / "task", rng, family, draws, plans)
+    if declares(seed):
+        path.write_text(path.read_text() + JACKPOT)
     findings = []
     from wl_xcon.cli import _load_task
     task = _load_task(path)
@@ -1270,6 +1295,26 @@ def one(seed, control=None):
             if k not in r:
                 findings.append(f"I10 trial line lacks {k}")
                 break
+    # I23 (the reward structure's §13): every line carries the label and each reward it paid, the
+    # sizes its task declares only, and its fluid is their sum, as wl-preproc reads both.
+    sizes = {"reward_correct", "jackpot"} if declares(seed) else {"reward_correct"}
+    for r in trials:
+        paid = r.get("rewards")
+        if r.get("reward_sizes") != "animal" or not isinstance(paid, list) or "pour_wait_s" not in r:
+            findings.append(f"I23 trial {r.get('trial_number')} label {r.get('reward_sizes')!r} "
+                            f"rewards {paid!r}")
+            break
+        if {entry["size"] for entry in paid} - sizes:
+            findings.append(f"I23 trial {r['trial_number']} paid {paid!r}, declared {sizes}")
+            break
+        if abs(r["fluid_ml"] - sum(entry["ml"] for entry in paid)) > 1e-9:
+            findings.append(f"I23 trial {r['trial_number']} fluid {r['fluid_ml']} is not its "
+                            f"rewards summed, {paid!r}")
+            break
+        EXERCISED["I23 rewards recorded"] += len(paid)
+    read = read_rig_trials(d.parent, "A")
+    if read is None or read.problems or len(read.trials) != len(trials):
+        findings.append(f"I23 wl-preproc read {read and read.problems!r}")
     # I7: stream framing, as wl-preproc assembles it.
     words = [(float(i), w) for i, w in enumerate(card.codes)]
     asm = assemble(decode_stream(words))

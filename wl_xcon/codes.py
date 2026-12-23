@@ -29,17 +29,19 @@ TASK_SPECIFIC = range(4096, 32768)
 #: (`Allocation.code_for`, `taskd.Session._code`; XC-382), and the one list of them:
 #: head-fixation and its release, a setting applied live, a pause and its resume, an
 #: operator's mark, a manual reward, a run's start and end, a stranded session resumed, and
-#: a kiosk's touch that a guard decided on (`RESPONSE_TOUCH`, `touch.response_touch`).
+#: a kiosk's touch that a guard decided on (`RESPONSE_TOUCH`, `touch.response_touch`), and a token
+#: task's four (`TOKEN_EVENTS`, below).
 #: **Names, not numbers**: the allocation numbers them (`tasks/allocation.py` today, 4128 to
-#: 4137, provisionally; wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number
-#: anywhere yet** (`UNNUMBERED`, below). wl-preproc's frozen codec
+#: 4137 provisionally, and the four token events 4146 to 4149, numbered by wl-xtasks (XC-873);
+#: wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number anywhere yet**
+#: (`UNNUMBERED`, below). wl-preproc's frozen codec
 #: (`wl_preproc/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
 #: It declares three values beside them: `Escape.RUN_START` (0x8006) and `Marker.RUN_END` (4),
 #: which the framework strobes beside the allocation's `RUN_START` and `RUN_END`
 #: (`encode.RUN_ESCAPE`, `RUN_END_MARKER` below), and `Escape.PARAM_CHANGE` (0x8005), which it
 #: does not strobe yet, sending the allocation's `PARAM_CHANGED` instead (XC-008). Its other
 #: values are `Marker` 1-255 and the escapes, which no allocation here gives a task. A task's
-#: `Mark` of one of these ten is warned at load (`check._framework_codes`): no controls or
+#: `Mark` of one of these is warned at load (`check._framework_codes`): no controls or
 #: change row explains it.
 #: `service.FRAMEWORK_CODES` names those of them every `wlx taskd` session strobes, which its
 #: allocation must give; `tests/test_task_checks.py` reads the package's source to hold this
@@ -47,7 +49,18 @@ TASK_SPECIFIC = range(4096, 32768)
 FRAMEWORK_EVENTS = (
     "HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "PAUSE", "RESUME", "OPERATOR_MARK",
     "MANUAL_REWARD", "RUN_START", "RUN_END", "SESSION_RESUMED", "RESPONSE_TOUCH",
+    "TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN",
 )
+
+#: **The four token events the framework strobes for a task declaring tokens** (the token economy
+#: design's §10; the reward structure plan's Task 18), among `FRAMEWORK_EVENTS`: a gain and a loss on
+#: the frame the bank takes it (`run._emit`; an outcome's at the trial's end, `taskd`), an exchange as
+#: its row is written, and a person's hand tokens at the boundary they apply. **Numbered by wl-xtasks**
+#: (XC-873, 2026-12-21): 4146 to 4149, written by name in `tasks/allocation.py` until it publishes its
+#: own (`tests/test_allocation_codes.py` holds them). A task declaring tokens is still refused at load
+#: while the allocation it runs against lacks any of them, naming wl-xtasks (`check`'s
+#: `unallocated-token-code`); a task with none never needs them.
+TOKEN_EVENTS = ("TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN")
 
 #: **Framework events named here whose number is asked for and not given**, each with where the
 #: ask is. `RESPONSE_TOUCH` is a `TaskEvent` in S2 §5.1's vocabulary (its Response row: "Touch

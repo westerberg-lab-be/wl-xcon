@@ -7,7 +7,8 @@ console's strip shows at four of them (session-levels spec §3 and §5).
   numbered as it occurs, since types recur;
 - a block holds trials.
 
-A task is named by its file, so two runs of one file are runs of one task.
+A task is named by its declared name (the paradigms design §5.9), its file's stem for a task
+declaring none, so two runs of one task are runs of one task, its file renamed between them or not.
 
 **Pure bookkeeping.** No strobe, no record, no clock. `taskd.Session` holds one
 `Levels` for the whole session, beside the counters a run's reset leaves alone (the
@@ -56,8 +57,11 @@ class Position:
 
 
 def task_name(task: str) -> str:
-    """A task's name: its file's stem. `tasks/fixation_detection.py` and the same file
-    by an absolute path are one task (spec §2; plan ruling 2)."""
+    """A task's name as the session counts it: **a declared name is itself** (the paradigms design
+    §5.9; `Session.run` gives it, or the file's stem for a task declaring none), and a path, as a
+    start row written before the paradigms build holds it, its file's stem, so
+    `tasks/fixation_detection.py` and the same file by an absolute path are one task (spec §2; plan
+    ruling 2), and one with the task declaring that stem as its name."""
     return Path(task).stem
 
 

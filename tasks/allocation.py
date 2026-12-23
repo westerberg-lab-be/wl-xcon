@@ -120,5 +120,19 @@ ALLOCATION: Allocation = replace(
         4143: "SPECIAL_ODD_PLACE_EMPTY",
         4144: "SPECIAL_DISTRACTOR_ALONE",
         4145: "SPECIAL_ODD_ONE_ALONE",
+        # The four token codes (the token economy design's §10; XC-873), numbered by wl-xtasks on
+        # its branch `reward-structure-design` (its HANDOVER-wl-xcon.md, XC-289's answer) and
+        # written here, by name, until it publishes its allocation (ADR-0007; XC-108). The framework
+        # strobes them for a task declaring tokens (`codes.TOKEN_EVENTS`); the count is not strobed,
+        # the trial line holds it. Named to wl-xpreproc in the reward structure's section of
+        # docs/pending-wl-preproc-amendments.md.
+        # A gain, on the frame the bank takes it (a `Token(+n)`, or an outcome's at the trial's end).
+        4146: "TOKEN_GAINED",
+        # A loss, likewise (a `Token(-n)`, or an outcome's).
+        4147: "TOKEN_LOST",
+        # An exchange of tokens for fluid, with its row.
+        4148: "TOKEN_EXCHANGED",
+        # Tokens a person gave or took from the console, at the trial boundary they apply.
+        4149: "HAND_TOKEN",
     },
 )

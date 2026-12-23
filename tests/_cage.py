@@ -400,7 +400,11 @@ class Pump(welfare.Simulated):
     """**The cage's pump**: `welfare.Simulated`, faulted in each of `stopped`'s spells, where its
     `fault()` reads why (`PUMP_STALLED`) and a dose asked of it raises `PumpFault`, delivering
     nothing; `None` and delivering otherwise. The kiosk reads `fault()` (the kiosk plan's Task 16),
-    as it does the bridge's, its witness line (`bridge.Pump`)."""
+    as it does the bridge's, its witness line (`bridge.Pump`). **Each dose is recorded and given in
+    the call that asks for it** (`threaded`; `dosing.Recorded`), since the cage's clock is moved by
+    hand."""
+
+    threaded = False
 
     def __init__(self, clock, stopped=()) -> None:
         super().__init__()

@@ -151,7 +151,11 @@ class Kept:
             try:
                 rows = [json.loads(text)]
             except ValueError:
-                rows = [json.loads(line) for line in text.splitlines()]
+                try:
+                    rows = [json.loads(line) for line in text.splitlines()]
+                except ValueError:  # the session manifest, YAML: its text as written
+                    said.append(text)
+                    continue
             for row in rows:
                 row = {key: value for key, value in row.items() if key not in left_out}
                 said.append(json.dumps(_plain(row)))
@@ -493,16 +497,18 @@ SESSIONS = {
     "kiosk": _kiosk_run,
 }
 
-#: **The trial loop's record of each of the six before the lift**: taken on 2026-12-12 from the loop
-#: as the kiosk and the eye-tracking branches left it (`Kept.digest`), with `_boundary` and `_play`
-#: still inside it.
+#: **The trial loop's record of each of the six before the lift**: taken on 2026-12-23 from the loop
+#: as the rewards and the paradigms branches left it (`paradigms` at `8064d7a9`; `Kept.digest`), with
+#: the boundary and a trial's playing still inside it, by running these six there; first taken on
+#: 2026-12-12 from the kiosk's and the eye-tracking branches' loop. Both builds changed what every
+#: run records (declared task names, reward sizes, the session manifest), and the lift nothing.
 BEFORE_THE_LIFT = {
-    "plain": "d3859cd1080fc15ac5056b2e1dd6fb116a89f195f87f3ad8e8a112b2bc09a3d8",
-    "planned": "37a80ac95cb5b76043a496cedccc6a421d325f0f439ffbf1b72e0681641a6a49",
-    "told": "43ef66adfc7d13e4773d529614c6bc8038e424394cffebffdd6832421d13c107",
-    "faulted": "a8269139127a2f0e033c80300e5df39062cf9bb44843316e952f0488869a72fa",
-    "resumed": "8dc4a856953dcbbb576814fd7e1d9088b8c5afae97f642fd2035b641299ca010",
-    "kiosk": "098a1555dd20c65ab6a60f10c315b8e58a0293ac21e8db39df06247e91237034",
+    "plain": "7c8deb094b3f1cdfda4f6454e72ffa30280b53d20e16e42db765892022147010",
+    "planned": "792c7d3f60877579852b52e6b53317a561d1baa25ddd0dda9917646f4d791833",
+    "told": "a36ce77920ca976ae41cdef794158f14ae7c07e0d630c86fab68c87b3a2331c5",
+    "faulted": "c9acdff3afdb97e8fd8d7eff909b632d92f1ad92ca17a30becf2f078f916aa7c",
+    "resumed": "4e22855c8dc1d6d1f853dd6df3f3c6ed6c9b67fbf1c7e0e9f127632fd83be1f9",
+    "kiosk": "abaa91286ae994fd123d78052dbdc859ce27891448766d040e6f4b3437338230",
 }
 
 

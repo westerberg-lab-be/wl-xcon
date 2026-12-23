@@ -1,8 +1,8 @@
 """The session record.
 
 Written into `<root>/<YYYY-MM-DD_NN>/xcon/`, the directory `wl-preproc`'s
-frozen path contract already reserves for us -- deliberately outside `SYSTEMS`, so
-we write no DONE marker and never block session-complete detection.
+frozen path contract already reserves for us -- deliberately outside `SYSTEMS`. Its `DONE` is
+`handoff.py`'s, written after the session has closed (`tests/test_handoff.py`).
 """
 
 from __future__ import annotations
@@ -31,8 +31,7 @@ def test_the_record_lands_where_wl_preproc_expects_it(tmp_path):
     directory = tmp_path / "2027-01-14_01" / "xcon"
     assert directory.is_dir()
     assert not (directory / "DONE").exists(), (
-        "we are not a SYSTEMS member; a DONE marker here would make ingest wait "
-        "for a system that has no timebase extractor"
+        "the record alone says nothing is whole: `DONE` comes once the session has closed"
     )
 
 

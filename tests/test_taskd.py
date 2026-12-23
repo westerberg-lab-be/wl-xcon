@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from _sessions import fixture_text
 from wl_xcon.actor import Box
 from wl_xcon.bounds import Bounds, Ceiling, Exceeded, Floor
 from wl_xcon.check import beyond_range
@@ -346,11 +347,16 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
 
     start, end = _runs(session)
     assert (start["event"], start["run"], end["event"], end["run"]) == ("start", 0, "end", 0)
-    assert start["task"] == "tasks/fixation_detection.py"
+    # The task by its declared name, its file's stem for one declaring none, and the path it was
+    # given beside it (the paradigms design §5.9).
+    assert (start["task"], start["task_file"]) == (
+        "fixation_detection", "tasks/fixation_detection.py")
     assert start["versions"] == {
-        # The task by its content (XC-288 §4.4); the row's `task` keeps the path it was given.
+        # The task by its content (XC-288 §4.4); the row's `task_file` keeps the path it was given.
         "task": content_hash(_load_task(Path("tasks/fixation_detection.py"))),
         "allocation": "tasks/allocation.py",
+        # No config, no paradigm, no part (the paradigms design §5.9).
+        "config": None, "paradigms": {}, "parts": {},
     }
     assert start["resolved"]["fix_hold"] == 0.3, "what it started with, before the staged 0.5"
     assert start["layers"] == {"task": FIXATION_STARTS, "run": {
@@ -699,7 +705,7 @@ def test_a_session_refuses_a_task_whose_setting_says_nothing_of_what_it_means(tm
     """XC-288 §4.1, required: `Session.run` holds the task object to `check_task`, so a setting with
     no meaning refuses the run before anything is strobed: the card carries only the head's
     fixation, which the fixture strobed (`_session`)."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     was = '        Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10),\n'
     assert text.count(was) == 1
     task = tmp_path / "unexplained.py"
@@ -737,7 +743,7 @@ def test_each_run_names_its_task_by_its_content_never_its_path(tmp_path):
     """Review Focus 4; XC-288 §4.4: each start row's `versions.task` is the task's content hash. A
     copy of the task under another name is the same task; one with a start value moved is another
     (the research note's §3.1 found the path there)."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     was = 'Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10)'
     assert text.count(was) == 1
     same, moved = tmp_path / "same_task.py", tmp_path / "moved_task.py"
@@ -750,7 +756,9 @@ def test_each_run_names_its_task_by_its_content_never_its_path(tmp_path):
         session.run(RunSpec(task=path, trials=1, seed=2, values=dict(VALUES)))
 
     starts = [row for row in _runs(session) if row["event"] == "start"]
-    assert [row["task"] for row in starts] == ["tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task_file"] for row in starts] == [
+        "tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task"] for row in starts] == ["fixation_detection", "same_task", "moved_task"]
     hashes = [row["versions"]["task"] for row in starts]
     assert hashes[0] == hashes[1] == content_hash(_load_task(Path("tasks/fixation_detection.py")))
     assert hashes[2] != hashes[0] and hashes[2].startswith("sha256:")
@@ -825,6 +833,17 @@ def test_a_session_records_when_it_last_paid_on_its_own_wall_clock(tmp_path):
     assert WALL_NOW <= session.welfare.last_delivery_wall_at <= session.wall_now()
 
 
+def _table(session: Session):
+    """The size table a trial of a task declaring nothing pays from (`task.ANIMAL_DEFAULT`; the
+    reward structure's Task 6), built against `session`'s limits: what `Rig.reward` pays from."""
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    return build(ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+                 ml_per_dose=None)
+
+
 def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     tmp_path, monkeypatch
 ):
@@ -844,7 +863,7 @@ def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     session = Session(_spec(tmp_path), card=Card(), pump=Pump())
     host[0], steady[0] = WALL_NOW - 3_600.0 + 7.0, 107.0
 
-    session.rig.reward("reward_correct")
+    session.rig.reward("reward_correct", _table(session))
 
     assert session.welfare.last_delivery_wall_at == WALL_NOW + 7.0
     assert session.welfare.last_delivery_wall_at == session.wall_now()
@@ -2245,7 +2264,7 @@ def test_a_live_wait_longer_than_any_the_task_declares_is_staged_with_its_warnin
     task that declares its 10 s as the highest, 60 s is refused. (The reference task declares none
     since the console settings plan's Task 5, so it is the open one here.)"""
     path = tmp_path / "open_wait.py"
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = '        Param("fix_acquisition", unit="s", low=0.0, start=4.0),'
     assert text.count(old) == 1
     path.write_text(text)
@@ -3825,7 +3844,7 @@ def test_a_session_holds_its_task_to_the_setup_it_runs_in(tmp_path):
     # Its starting 10° fits the mask now that no ±16° is declared (the PI, 2026-11-16, "Hard
     # limits only where impossible"), so the task that starts at 16°, what the range reached, is
     # the one refused: an open side is held at its start at load.
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = 'Param("target_x", unit="deg", start=10.0)'
     assert text.count(old) == 1
     far = tmp_path / "far.py"
@@ -4166,7 +4185,7 @@ def test_a_live_value_that_would_put_the_target_off_screen_is_refused_saying_so(
     link = Simulated()
     link.queue(SetParameter(name="target_x", value=40.0, by=Box("jake")))
     path = tmp_path / "ranged_target.py"
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = 'Param("target_x", unit="deg", start=10.0)'
     assert text.count(old) == 1
     path.write_text(text.replace(old, 'Param("target_x", unit="deg", low=-16.0, high=16.0, '
@@ -5536,7 +5555,7 @@ def test_a_mark_in_a_trial_that_faults_is_still_recorded(tmp_path, monkeypatch):
     from wl_xcon import taskd
 
     def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False):
+               fixation_codes=False, tokens=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -5566,11 +5585,11 @@ def test_a_mark_in_a_later_trial_that_faults_is_recorded_with_that_trial_index(
     calls = []
 
     def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False):
+               fixation_codes=False, tokens=None):
         calls.append(1)
         if len(calls) == 1:
             return real(trial, world, frame_period, values=values, effects=effects,
-                        each_frame=each_frame, fixation_codes=fixation_codes)
+                        each_frame=each_frame, fixation_codes=fixation_codes, tokens=tokens)
         link.marks.append(8)  # mark 8 arrives in frame 1 of the second trial
         each_frame(1)
         raise RuntimeError("the display went away")
@@ -5598,7 +5617,7 @@ def test_a_stamp_that_cannot_be_written_as_the_session_closes_still_closes_the_r
     from wl_xcon import record, taskd
 
     def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False):
+               fixation_codes=False, tokens=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -6070,35 +6089,35 @@ def test_a_manual_reward_while_paused_is_one_correct_trial_reward_through_the_ta
 
 
 @pytest.mark.parametrize(
-    ("first", "script", "said"),
+    ("first", "script", "where"),
     [
-        ([ManualReward(by=Box("jake"))], {}, "the session is not paused"),
+        ([ManualReward(by=Box("jake"))], {}, "given between trials, before trial 0"),
         (
             [Pause(by=Box("jake")), ManualReward(by=Box("jake"))],
             {1: [Resume(by=Box("sam"))]},
-            "the session's pause has not begun holding yet",
+            "given while paused before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Stop(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is stopping (stopped by sam (box, unverified))",
+            "given as the run stops, before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Resume(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is not paused",
+            "given between trials, before trial 0",
         ),
     ],
     ids=["while-running", "pause-not-yet-held", "after-a-stop", "after-a-resume"],
 )
-def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
-    tmp_path, first, script, said
+def test_a_manual_reward_during_a_run_is_given_paused_or_not_and_after_a_stop(
+    tmp_path, first, script, where
 ):
-    """Only while paused, meaning held at the boundary (Plan decision 16). Pressed while
-    trials run; in the same drain as the pause, before the boundary holds it; or after
-    a stop or a resume ahead of it in the paused loop's drain -- refused with a
-    sentence, nothing strobed, nothing given, and the session goes on. Every delivery
-    left is a trial's, each with its `REWARD_COMMANDED`."""
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". Pressed while
+    trials run (drained at the boundary), in the same drain as a pause before the boundary holds
+    it, after a stop ahead of it in the paused loop's drain, or after a resume there: each is one
+    reward of `reward_correct`, `MANUAL_REWARD` strobed, its row saying where it was given, and
+    nothing refused. A press is never given in a frame: it waits for its boundary."""
     link = _Scripted(script=script)
     for command in first:
         link.queue(command)
@@ -6107,12 +6126,38 @@ def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
 
     session.run()
 
+    assert [r for r in session.refusals if r[0] == "reward"] == []
+    (row,) = _manual_rows(session)
+    assert (row["entry"], row["ml"], row["where"]) == ("reward_correct", 0.15, where)
+    assert session.card.codes.count(REWARD_CODE) == 1
+    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE) + 1
+
+
+def test_a_hand_reward_whose_size_cannot_be_built_now_is_refused_and_the_session_goes_on(
+    tmp_path, monkeypatch
+):
+    """The final review's M-1: `sizes.now` refusing the size a press names (a setting or a limit
+    changed since the list was shown) refuses the press with its sentence, nothing strobed or
+    given, and the session runs on -- never a fault of the trial loop."""
+    from wl_xcon import taskd as _taskd
+
+    def unbuilt(*args, **kwargs):
+        raise _taskd.Exceeded("a limit moved under it")
+
+    monkeypatch.setattr(_taskd._sizes, "now", unbuilt)
+    link = _Scripted()
+    link.queue(ManualReward(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, trials=2)
+    link.wall = wall
+
+    session.run()
+
     ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
     assert (name, by) == ("reward", Box("jake"))
-    assert said in why and "no reward was given" in why
+    assert why == "'reward_correct' cannot be paid now (a limit moved under it); no reward was given"
     assert REWARD_CODE not in session.card.codes
     assert _manual_rows(session) == []
-    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE)
+    assert session.stop_kind != "fault" and _trials_run(session) == 2
 
 
 def test_after_the_loop_a_manual_reward_is_refused_and_nothing_is_given(tmp_path):
@@ -6139,6 +6184,40 @@ def test_after_the_loop_a_manual_reward_is_refused_and_nothing_is_given(tmp_path
 
 
 def test_a_manual_reward_with_no_reward_correct_in_the_bounded_config_is_refused(
+    tmp_path,
+):
+    """One press is "Same as a correct trial": the bounded config's `reward_correct`. A
+    config without that entry gives a press no size, so it is refused naming the entry
+    -- and **never** paid from another entry, even one that is there."""
+    bounds = Bounds(
+        subject="A",
+        ceilings={
+            "reward_large": Ceiling(value=0.3, maximum=0.4, unit="mL"),
+            "out_of_cage": Ceiling(value=800.0, maximum=100_000.0, unit="s"),
+        },
+        minima={"daily_fluid": Floor(value=250.0, unit="mL")},
+    )
+    link = _Scripted(script={1: [ManualReward(by=Box("jake"))], 2: [Stop(by=Box("jake"))]})
+    link.queue(Pause(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, bounds=bounds)
+    link.wall = wall
+
+    # A run of a task paying `reward_correct` does not start without it (the reward structure's
+    # Task 6: its table has no maximum to cap it by), so the press is asked between runs.
+    with pytest.raises(SystemExit, match="'reward_correct' has no maximum"):
+        session.run()
+    session.service, session.phase = True, "between_runs"
+    session._manual_reward(Box("jake"), 1, held=False)
+
+    ((name, by, why),) = session.refusals
+    assert (name, by) == ("reward", Box("jake"))
+    assert "has no 'reward_correct' entry" in why
+    assert "never taken from another entry" in why
+    assert session.welfare.deliveries == 0 and session.pump.delivered == []
+    assert REWARD_CODE not in session.card.codes
+
+
+def test_a_press_in_a_calibration_with_no_reward_correct_is_refused(
     tmp_path,
 ):
     """One press is "Same as a correct trial": the bounded config's `reward_correct`. A
@@ -6275,17 +6354,14 @@ def test_a_pump_that_fails_a_manual_reward_faults_the_session_as_a_tasks_would(t
     assert session.card.codes[-1] == REWARD_CODE
 
 
-def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_refused(
+def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_given(
     tmp_path,
 ):
-    """Welfare-critical review round 1 of Task 13 (2026-09-28). The reviewer's probe:
-    target 0.15 mL, two presses drained in the same pass, 0.30 mL delivered before
-    this fix. There is one REQ socket and `REWARD_HOLD_MS` on the page, so it cannot
-    send two in one drain -- but another loopback peer can, and the check must not
-    depend on the page being the only sender. The first reward reaches the fluid
-    stop; the second, drained in the same pass, finds it already due and is refused
-    before any strobe or delivery -- exactly one delivery, and the session ends by
-    the schedule, as one press alone does."""
+    """Welfare-critical review round 1 of Task 13 (2026-09-28) refused a second press drained in
+    the same pass as one reaching a "stop after X mL"; the PI's ruling R-A (2026-12-21) gives a
+    hand reward after a stop is decided, so both presses are given, each charged and capped, and
+    the session still ends by the schedule in that pass: two deliveries, two rows, the session's
+    fluid the two together."""
     link = _Scripted(script={1: [ManualReward(by=Box("jake")), ManualReward(by=Box("jake"))]})
     link.queue(ScheduleStop(kind="fluid", value=0.15, by=Box("sam")))
     link.queue(Pause(by=Box("jake")))
@@ -6296,23 +6372,16 @@ def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_st
 
     assert session.stop_kind == "operator"
     assert session.stopped_because == "scheduled stop (after 0.15 mL this session) set by sam (box, unverified)"
-    assert session.welfare.session_total() == pytest.approx(0.15), "exactly one delivery"
-    assert session.welfare.deliveries == 1
-    assert session.card.codes.count(REWARD_CODE) == 1, "nothing strobed for the refused press"
-    (reward_row,) = _manual_rows(session)
-    assert reward_row["by"] == {"kind": "box", "name": "jake"}
-    ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
-    assert (name, by) == ("reward", Box("jake"))
-    assert why == (
-        "the session has reached its scheduled stop after 0.15 mL this session, so no "
-        "reward is given; it ends at this pass"
-    )
+    assert session.welfare.session_total() == pytest.approx(0.30), "both given"
+    assert session.welfare.deliveries == 2
+    assert session.card.codes.count(REWARD_CODE) == 2
+    assert [row["by"] for row in _manual_rows(session)] == [{"kind": "box", "name": "jake"}] * 2
+    assert [r for r in session.refusals if r[0] == "reward"] == []
 
 
 # --- a session between runs (b3a-1 Task 3) ------------------------------------
 
 MARK_CODE_B3A = 4133  # OPERATOR_MARK
-
 
 def _service_session(tmp_path, link=None, **spec) -> Session:
     """A `wlx taskd` session, opened: its spec names no run, and it waits between runs.
@@ -7344,7 +7413,8 @@ def test_each_trial_start_is_written_before_the_trial_runs(tmp_path, monkeypatch
     starts = [json.loads(line) for line in path.read_text().splitlines()]
     assert [row["trial_number"] for row in starts] == [1, 2]
     assert [line["trial_number"] for line in _trial_rows(session)] == [1]
-    assert (starts[0]["run"], starts[0]["task"]) == (0, run.task)
+    # The task by its name, its file's stem for one declaring none (the paradigms design §5.9).
+    assert (starts[0]["run"], starts[0]["task"]) == (0, Path(run.task).stem)
 
 
 def test_config_records_the_days_earlier_fluid_known_and_unknown(tmp_path):

@@ -35,7 +35,8 @@ Six things that changed the design, all found by reading neighbouring repositori
 1. **The event codec already exists and is frozen** in `wl-preproc`. This project came within one
    spec of building a second one.
 2. **`wl-preproc` already reserved `expcontroller/`** for us by name, deliberately outside
-   `SYSTEMS`, so we write no `DONE` marker and never block ingest.
+   `SYSTEMS`, so we write no `DONE` marker and never block ingest. *(Amended 2026-12-13: we write
+   `xcon/DONE` since XC-356, still outside `SYSTEMS`.)*
 3. **The calibration model is not ours** — raw vector `CR1 − CR4`, affine or second-order on
    OpenIrisDPI's own basis. Only the procedure is ours.
 4. **A ring of calibration targets is degenerate** on the second-order basis. The intuitive

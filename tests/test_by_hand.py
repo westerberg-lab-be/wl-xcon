@@ -439,8 +439,8 @@ def test_a_run_whose_bounds_cannot_pay_it_is_refused_on_every_path(tmp_path, clo
         said = f"raised {broken!r}"
     else:
         said = "the run started and ended"
-    assert said.startswith("task refused, run not started: the task rewards through "
-                           "'reward_calibration', which the session's bounds file does not hold")
+    assert said.startswith("task refused, run not started: 'reward_calibration' has no maximum in ")
+    assert "half the correct-trial reward, with the same maximum: " in said
     assert '"reward_calibration": Ceiling(value=0.075, maximum=0.4, unit="mL"),' in said
     # The session's opening words (its `HEAD_FIXED`) and nothing of a run's.
     assert TRIAL_START not in session.card.inner.codes and session.pump.delivered == []

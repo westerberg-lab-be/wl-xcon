@@ -1,4 +1,7 @@
-# Amendments to wl-touchtrain
+# Amendments to wl-xarcade, wl-touchtrain until 2026-12-23
+
+> wl-touchtrain was renamed wl-xarcade on 2026-12-23 (its `41cc115`). This file keeps its name, and the text below keeps the
+> old one where it was written before that day.
 
 Asks of wl-touchtrain, written here, in the requesting repository, for the other side to accept, amend or refuse, as
 the other `pending-*-amendments.md` files are. wl-touchtrain owns the cage-side kiosk's hardware: the camera and its
@@ -30,6 +33,32 @@ changes to the note**, and says so before it builds.
 - **wl-xcon refuses a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host. Its side of the
   bridge is built (`wl_xcon/bridge.py`, 2026-12-12, on `kiosk-design`), tested against a stand-in held to your vectors,
   which are vendored whole in `tests/fixtures/wl-touchtrain/`. It has run on no board, and is not merged.
+- **Revision 6 received (2026-12-20):** `docs/wl-xcon-interface-note.md` at your `f2bbd35` on main, sha256
+  `69c56ec03fab768bb04c9a8867379c2f4d429f4a6266a76490db6029b7a98066`. Its §9 gives the kiosk's juicer status port: J14's own
+  MCP2221A, USB CDC-ACM at 115200 8N1, on its own USB-C (our XC-750). `bridge.py` is still built against revision 4;
+  moving it to the newer note is part of protocol 2 (XC-749), whose revision 7 states the unwitnessed-dose count, its
+  accounting identity, and the candidate set since the last `owed == 0`.
+- **Protocol 2 pinned for XC-749 (2026-12-21):** your `00c4ca5` on main. Note revision 8, sha256
+  `ccf9390cde78dfece5f592478d4d5c122361462366726488013fc5e56ef7f2b6`; `docs/bridge-vectors/policy-v2.json`, sha256
+  `9939ce2bcb32bc3ec6104896739e796d314994e4ab909021da964f78a88036af` (85 scenarios); `protocol-v2.json`, sha256
+  `771b2b31b14d26f493e9ecb5ade006363ef2714d77e9223208a0b16dcbc0a050`. Reviewed by wl-xcon with no objection. R106: one
+  reward at a time (`juicer_ready` also needs `owed == 0` and an empty bridge queue). R110: a `State` dropped at the
+  bridge's transmit ring is invisible; wl-xcon's host rule (your `docs/rulings.md`, R110) is that a resolution it did
+  not see across an open makes the whole candidate set uncertain: counted given for each animal's maximum, possibly not
+  given for its minimum. `bridge.py` moves from revision 4 to this in XC-749's build, which the PI's welfare review covers.
+- **The identity feed pinned (2026-12-23), `proto` 1:** your `cd6fa34` on main. `docs/identity-feed-note.md`, revision 1,
+  sha256 `a7a14ce66153ac432ebb8f3696facc7e5d714457f6b88a2b0cc4cdf4f00f50e2`; `docs/identity-vectors/identity-v1.json`,
+  sha256 `415253562d69354a122700eca604693b0e849aec83984626b4af6a1fafee4114` (23 scenarios). Reviewed by wl-xcon with no
+  objection. It answers by the reward's number and its `dose`'s time together (XC-645), and replaces the asks under "The
+  identity stream" below. wl-xcon's side is XC-895 to XC-901. Your 500 ms for a `dose` to arrive can go up to about 1.7 s
+  if our measurement needs it. Still open from XC-681: the panel's axis ranges, mapping and contact size, once it is bought.
+- **After the rename (2026-12-23), at `41cc115` on main:** the same revisions with only the name changed, checked by putting
+  the old name back. `docs/wl-xcon-interface-note.md`, sha256
+  `efb586aaa16a69b7bd82df7106897d467630ae63a8dbc751a37617bacd559262`; `docs/identity-feed-note.md`,
+  `169c1367d10835d0e1039e1fcbdc73366c43a2742c5aefe5f1f281f31dc44f1d`; `docs/bridge-vectors/policy-v2.json`,
+  `d3102de9bf6fc261ced1f3bec9630aad0e95d7bc27be85a2c24d29ba9a6c0d53`; `protocol-v2.json`,
+  `8eadab4ead4aea4f69d85cb84e753905392c85a3eb19ad97aee52faf746524ea`. The version 1 vectors and `identity-v1.json` are
+  unchanged. The device file is `/dev/wl-xarcade-bridge`, and the USB product string "wl-xarcade bridge".
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 

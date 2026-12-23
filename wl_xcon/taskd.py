@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import json
 import math
 import statistics
 import threading
@@ -48,6 +49,7 @@ from collections.abc import Callable, Generator
 from enum import Enum
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import ClassVar
 
 from wl_xcon import calblock
@@ -57,29 +59,39 @@ from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import drift as _drift
 from wl_xcon import drawings as _drawings
+from wl_xcon import exchange as _exchange
+from wl_xcon import handoff
 from wl_xcon import link as _link
+from wl_xcon import pour as _pour
+from wl_xcon import resume as _resume
+from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
+from wl_xcon import sizes as _sizes
+from wl_xcon import tokens as _tokens
 from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
-from wl_xcon.animals import is_id
+from wl_xcon.animals import animal_id, is_id
 from wl_xcon.assignment import CONFIG_KEY as ASSIGNMENT_KEY
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
-    IMPOSSIBLE, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
+    IMPOSSIBLE, LONG_REWARD_DELAY, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
     beyond_range, check_task, impossible, in_reach, laid_out, margin_reaches, pool_swaps,
     start_at, undrawable, unplaced, special_share, unpooled, unshowable, unstarted,
 )
-from wl_xcon.cli import _clock, _load_allocation, _load_task, _printable, _shown
+from wl_xcon.cli import (
+    _clock, _load_allocation, _load_task, _load_task_parts, _printable, _shown,
+)
 from wl_xcon.codes import (
     BLOCK_END, CALIBRATION_END, CALIBRATION_START, RUN_END_MARKER, TRIAL_END, TRIAL_START,
     Allocation,
 )
-from wl_xcon.declarations import canonical, color_set_lights, color_sets, content_hash, resolved
+from wl_xcon.declarations import (
+    canonical, color_set_lights, color_sets, content_hash, is_reward_setting, resolved,
+)
 from wl_xcon.dio import Absent as NoCard
 from wl_xcon.encode import (
     TRIAL_NUMBER,
-    UNALLOCATED_TASK_CODE,
     words_for,
     words_for_block,
     words_for_run,
@@ -91,11 +103,14 @@ from wl_xcon.eyes import EyeRule, Eyes
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import DISPARITY_CONVENTION, Geometry, separation_deg, shown_direction
 from wl_xcon.levels import Levels, Position
+from wl_xcon.library import paradigm_versions, rig_findings
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
 from wl_xcon.record import (
     INTERLUDE,
+    CONFIG,
+    CONTROLS,
     WELFARE_NOTES,
     XCON_DIRNAME,
     SessionRecord,
@@ -103,6 +118,7 @@ from wl_xcon.record import (
     append_note,
     welfare_note,
     welfare_note_line,
+    write_whole,
 )
 from wl_xcon.record import unwritable as record_unwritable
 from wl_xcon.scheduler import (
@@ -125,10 +141,10 @@ from wl_xcon.scheduler import (
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import Census, Subject, Tally, agent
-from wl_xcon.run import LONGEST_TRIAL_S, Result, longest_trial_frames, run_trial
+from wl_xcon.run import LONGEST_TRIAL_S, Result, TokenShow, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
-    COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
+    COUNTED, OWED, RIGHT, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
     Task, Trial, actions_of, at_hardest, chosen_places, color_choices, limit_reason, place_targets,
     position_of, set_light,
@@ -140,11 +156,21 @@ from wl_xcon.task import ByHand, Hold
 from wl_xcon.gaze import Tracked
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
-    SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
+    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, ByChance, ByCondition, BySchedule, ByStreak,
+    Distribution, EndOfBlock, Factorial, Listed, Rewards, rewards_of,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import (
-    PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_eye_calibration, of_findings, sentence,
+    PAUSE_UNMARKED,
+    POUR_UNFINISHED,
+    REFRESH_WITHIN,
+    REWARD_CAPPED,
+    TOKEN_DEBT,
+    Entry,
+    of_eye_calibration,
+    of_findings,
+    of_sizes,
+    sentence,
 )
 from wl_xcon.welfare import (
     OUT_OF_CAGE,
@@ -212,6 +238,11 @@ SYSTEM_DISPLAY = System("display")
 #: **Automatic drift correction, as the one who shifted the map** (the eye-calibration block's
 #: design §8: "who or 'automatic'"): a part of the rig, so the wire never carries it from a person.
 SYSTEM_AUTOMATIC = System("automatic")
+
+#: **The rig itself, as its pump** (the reward structure's §12; the PI's item 11, 2026-12-19): who
+#: pauses a session whose pump has not finished the last reward within the wait's bound
+#: (`Session._await_pour`, `pour.hold`). Never resumed by the rig: a person resumes it.
+SYSTEM_PUMP = System("pump")
 
 #: **What a person's resume is told while the display is down and the pause is the rig's** (build E's
 #: Call 7; Review Focus 2): refused, since the next trial would only fault, and the session goes on
@@ -405,6 +436,43 @@ def _color_sets(task: Task, calibration: Calibration, values: dict) -> dict | No
     return defined
 
 
+#: **Each rule's kind, as a run's start row names it** (the reward structure's §6, §13).
+_RULE_KINDS = ((ByCondition, "condition"), (ByChance, "chance"), (ByStreak, "streak"),
+               (BySchedule, "schedule"))
+
+
+def _rewards_declared(rewards: Rewards, table: "_sizes.Table", settings: dict,
+                      bounds: Bounds) -> dict:
+    """**The reward declaration, as a run's start row records it** (the reward structure's §13;
+    its plan's Task 9): its `kind` and `default` size; each size in its order, with what it pays as
+    the run starts (`table`, the run-start build: its mL paid, asked and after the cap before
+    rounding, whether capped, its doses), its `maximum` and `unit` from the animal's limits, its
+    `base` and `multiple` (null where it is not linked), its form, groups, gap and delay; and each
+    rule in its order, by name, with its kind, what it picks (`size`, or a condition rule's
+    `pays`) and its `settings` in force by field (the plan's Call 1 names after the rule's prefix),
+    a person's over the task's. Between runs, never in a frame."""
+    sizes = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        ceiling = bounds.ceilings[size.name]
+        record = entry.as_record(0.0)
+        for key in ("kind", "why", "at"):
+            del record[key]
+        sizes.append({**record, "maximum": ceiling.maximum, "unit": ceiling.unit,
+                      "base": entry.base, "multiple": entry.multiple})
+    held = {**_sizes.defaults(rewards), **settings}
+    rules = []
+    for rule in rewards.rules:
+        prefix = f"{_rules.RULE_PREFIX}{rule.name}:"
+        kind = next(said for cls, said in _RULE_KINDS if isinstance(rule, cls))
+        picks = ({"pays": dict(rule.pays)} if isinstance(rule, ByCondition)
+                 else {"size": rule.size})
+        rules.append({"rule": rule.name, "kind": kind, **picks,
+                      "settings": {name[len(prefix):]: value for name, value in held.items()
+                                   if name.startswith(prefix)}})
+    return {"kind": rewards.kind, "default": rewards.default, "sizes": sizes, "rules": rules}
+
+
 def _generated(blocks, declared: dict[str, Param], turned: frozenset) -> list[dict]:
     """**What each block's factorial made**, as a run's start row lists it (engine build C3's spec
     §4: "each run's start row lists them too, so the record needs no task file"; pitfall P20):
@@ -573,12 +641,33 @@ def _appeared(trial: Trial, result) -> bool:
     return table is None or table.appears is None or table.appears in result.visited
 
 
+def _timed(pick) -> bool:
+    """Whether `pick` (a `rewardrules.Pick`, or `None`) is a timed schedule's: `why` is
+    `schedule every <T> s` (the reward structure's §6)."""
+    return (pick is not None and pick.why.startswith("schedule every ")
+            and pick.why.endswith(" s"))
+
+
 def _counts(tally) -> _link.Counts:
     """A tally as the strip's counts, by outcome's wire string as `Telemetry.outcomes`."""
     return _link.Counts(
         outcomes={k.value: v for k, v in tally.outcomes.items()}, hangs=tally.hangs,
         drummed=tally.drummed, right_drummed=tally.right_drummed,
     )
+
+
+def record_added_sizes(directory: Path, ceilings: dict) -> None:
+    """**A session's `config.json` gains sizes a person added** (the reward structure's §8, item
+    10; the controller's ruling F10): each of `ceilings`, a name and its `Ceiling`, written into its
+    `bounds` as `bounds_record` writes one, the file replaced whole (`record.write_whole`), so a
+    resume, which compares the animal's limits with these, takes the session. By
+    `Session._add_size` as a size is added, and by `service.Service._resume` for one whose row was
+    written and whose `config.json` was not (a process killed between the two)."""
+    config = directory / CONFIG
+    fixed = json.loads(config.read_text(encoding="utf-8"))
+    for name, ceiling in ceilings.items():
+        fixed["bounds"]["ceilings"][name] = dataclasses.asdict(ceiling)
+    write_whole(directory, CONFIG, json.dumps(fixed, indent=2, sort_keys=True))
 
 
 def bounds_record(bounds) -> dict:
@@ -728,6 +817,17 @@ class SessionSpec:
     #: map; the design's §5.7), written into `config.json` under `assignment.CONFIG_KEY`; `None`
     #: writes no such key, as every session but a kiosk's lane.
     assignment: dict | None = None
+    #: **The systems recording this session**, as ticked at its open (`link.OpenSession.systems`), or
+    #: a kiosk lane's, its kiosk's (`Service._kiosk_systems`), and its rig's name: what `config.json`
+    #: declares for the data pipeline (`handoff.manifest`; XC-356, XC-678). `None` declares nothing,
+    #: so the session is handed to nobody: `wlx run`'s sessions, all simulated.
+    expected_systems: tuple[str, ...] | None = None
+    rig_name: str = ""
+    #: **A kiosk lane's: the instant its kiosk session opened** (the `opened` row's `at`;
+    #: `kiosk.Kiosk.opened_at`), which its manifest gives as `started_at` in place of the lane's own
+    #: open (XC-678): the sync box's session starts there, and wl-xpreproc's day for each animal
+    #: (its `contracts.kiosk.day_start`). `None` for every other session.
+    kiosk_opened_at: float | None = None
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.
@@ -764,6 +864,19 @@ class SessionSpec:
     iti: float = 0.5
 
 
+@dataclass(frozen=True)
+class RunConfig:
+    """**The config a run was started from** (the paradigms design §5.8; its plan's Task 7 and
+    Ruling 2): its name within its task, its version (`library.config_version`) and its settings
+    as read at the start, a copy. Put on the run's `RunSpec` by `service.Service._route` after the
+    welfare-listed `Service._start` returns, never seen by it: a label of the run, whose values are
+    the ones the start sent and the pre-flight judged."""
+
+    name: str
+    version: str
+    settings: dict
+
+
 @dataclass
 class RunSpec:
     """One run of a session: a task and what it starts with (P4d-2b spec §6.1). A
@@ -781,6 +894,9 @@ class RunSpec:
     #: **The block of its plan it starts at, by its name** (the pop-out search build's Task 6), or
     #: `None` for the first.
     start_block: str | None = None
+    #: **The config the run was started from** (the paradigms build's Task 7), or `None` for the
+    #: task's own starting values: a label, attached after `Service._start` built this spec.
+    config: RunConfig | None = None
 
     @classmethod
     def of(cls, spec: SessionSpec) -> RunSpec:
@@ -955,6 +1071,18 @@ IN_FORCE_KEPT = 256
 #: "A reward size ... keeps its own Apply only"), the sentence `Session._apply_many` refuses with.
 REWARD_SENT_ALONE = ("is a reward size, a welfare ceiling, which is sent alone with its own Apply "
                      "and never applied with other settings (XC-527)")
+
+#: **What a reward setting is, as a refusal says it** (`declarations.is_reward_setting`; the reward
+#: structure's §6, REW-11 extended): changed by a person between trials, through `Session.set`
+#: alone, and never drawn, factored, staircased, carried by a run's starting values, reverted or
+#: handed back.
+REWARD_SETTING_SAID = "a reward setting, which a person sets between trials"
+#: **A reward setting in an apply of several** (`_apply_many`), refused as a reward size is.
+REWARD_SETTING_ALONE = (f"is {REWARD_SETTING_SAID}, sent alone with its own Apply and never "
+                        f"applied with other settings (REW-11)")
+#: **The reward settings that are counts** (`sizes.check_setting`: whole numbers from 1), applied
+#: as the whole numbers they are (`Session._reward_applied`).
+_REWARD_COUNTS = frozenset({"groups", "one_in", "after", "every"})
 
 
 #: **The longest a draft's check may take at a boundary for a running rig to answer it** (the setting
@@ -1166,6 +1294,73 @@ class _Climb:
         self.right = self.wrong = 0
 
 
+#: **A hand token's reason** on the bank's row (`tokens.Bank.change`), beside who gave it.
+_HAND = "hand"
+
+
+def _tokens_said(count: int, zero: bool = False) -> str:
+    """How many tokens a hand token gave or took, in words: "3 tokens given", "1 token taken";
+    with `zero`, none of `count` was taken ("0 tokens taken")."""
+    many = 0 if zero else abs(count)
+    return (f"{many} {'token' if many == 1 else 'tokens'} "
+            f"{'given' if count > 0 else 'taken'}")
+
+
+def _held_exchange(table, balance: int) -> list:
+    """**The exchange entries a pay-out of tokens held could pay** (XC-823; the plan's Task 18): for
+    each balance from 1 to `balance`, `table`'s exchange entry (every field of it), as the run's end
+    row keeps them for `resume.held_after`; none where no trial's table is in force or it holds no
+    entry for a balance."""
+    if table is None:
+        return []
+    return [{"balance": held, **dataclasses.asdict(table.exchange[held])}
+            for held in range(1, balance + 1) if held in table.exchange]
+
+
+def _held_table(held) -> "_sizes.Table":
+    """**The table a restored hold pays out from** (XC-823; `resume.held_after`): the exchange
+    entries the held run's end row recorded, by balance, and no named size, so a pay-out pays what
+    the run's last trial's table would have -- checked again against the animal's limits now
+    (`exchange.pay_out`, `Welfare.deliver`) -- and a balance it recorded none for is refused."""
+    entries = {}
+    for recorded in held.exchange:
+        fields_of = {key: value for key, value in recorded.items() if key != "balance"}
+        fields_of["groups"] = tuple(fields_of.get("groups") or ())
+        entries[int(recorded["balance"])] = _sizes.Entry(**fields_of)
+    return _sizes.Table(named={}, exchange=entries)
+
+
+def _held_said(held) -> str:
+    """What a resume's `session resumed` row says of tokens held again (`resume.held_after`)."""
+    if held is None:
+        return ""
+    many = "token" if held.balance == 1 else "tokens"
+    return (f"; the {held.balance} {many} run {held.run + 1} held for a pay-out are held again, to "
+            f"be paid out or lost when the next run starts or the session closes")
+
+
+def _tokens_resumed(restoration) -> str:
+    """**What a resume says of its last run's token bank** (the token design's §10, item T6; the
+    reward structure plan's Task 16), for its `session resumed` row: the balance held, which a run
+    that goes on from it starts at (`resume.bank_carried`) and any other run loses, and how many trials' token changes may be missing --
+    those of each trial its process was stopped in, which wrote no line (`Restoration.in_flight`).
+    Nothing for a last run of a task declaring no tokens."""
+    last = getattr(restoration, "last_run", None)
+    if last is None or _resume.TOKENS_KEY not in last.start:
+        return ""
+    balance = _resume.bank_carried(last).balance
+    flying = getattr(restoration, "in_flight", 0)
+    # **Held, never "starts at"** (the final review's I-1): only a run that goes on from it carries
+    # the balance; any other run's start loses it, recorded (`resume.held_killed`, `_lose_held`).
+    said = (f"; its last run's token balance of {balance} is held: a run going on from it starts "
+            f"there, and any other run's start loses it, recorded")
+    if not flying:
+        return said + ", and no trial's token changes are missing"
+    return (said + f", and up to {flying} {'trial' if flying == 1 else 'trials'}' token changes may "
+            f"be missing ({flying} {'trial' if flying == 1 else 'trials'} in flight, whose line was "
+            f"never written)")
+
+
 def _at_hardest(climb: "_Climb | None", held: "dict | None") -> bool:
     """**Whether a trial is at its stage's hardest step** (the PI, 2026-11-07, "Hardest step
     reached, 80% there"), between trials: always in a block with no staircase (`climb` `None`);
@@ -1253,6 +1448,19 @@ def _with_its_process(last) -> bool:
                                  or last.end.get("stopped_because") == INTERRUPTED)
 
 
+def _same_run_again(last, task: Task, plan: str | None, start_block: str | None) -> bool:
+    """**Whether a run is the run its process stopped in, going on** (the reward structure's §17:
+    reward rules hold across a resume; the final review's I-9, closing XC-809): `last` stopped with
+    its process (`_with_its_process`), the run names no block to start at, and it plays the same plan
+    -- none for a plain run -- of the same task by its content (`versions.task`). A plain run and a
+    kiosk lane are included, as a plan's run is; what else a plan's run carries (its stage, its
+    staircase) is `Session._going_on`'s."""
+    if not _with_its_process(last) or start_block is not None:
+        return False
+    return (last.start.get("plan") == plan
+            and (last.start.get("versions") or {}).get("task") == content_hash(task))
+
+
 def carry_dropped(last, task: Task, plan: str | None, task_name: str, *, starts: str,
                   at: str | None, down: str, stop: str) -> str | None:
     """**Why a run that would go on from one its process stopped in starts its plan afresh**, as a
@@ -1286,6 +1494,13 @@ _AFTER_THE_DOTS = (_link.ClearOwed, _link.Drum, _link.Training, _link.NextBlock,
                    _link.Decline, _link.Shaping)
 
 
+def _named(task: Task, path: str) -> str:
+    """**A task by its declared name** (the paradigms design §5.9), its file's stem, `path`'s, for a
+    task declaring none: what the session's levels, each trial's start row and the trial stream
+    name it by, so a task file renamed under one name is one task."""
+    return task.name or Path(path).stem
+
+
 def _played(line: dict) -> bool:
     """**Whether a row of `trials.jsonl` is a trial its run played**: a trial's line (no `kind`; a
     kiosk lane's gap row is none) that no interlude stepped aside into (`record.INTERLUDE`; the
@@ -1307,6 +1522,34 @@ def _stage_lines(lines, stage: str) -> list[dict]:
             break
         kept.append(line)
     return kept[::-1]
+
+
+def _counted_by(task: Task, plan) -> "Callable[[dict], object]":
+    """**The counting table a line's trial counted by, as the run loop took it** (`Scheduler._table`,
+    for `rewardrules.carry`; the reward structure plan's Task 13): the own table of the block of
+    `plan` the line names, else the table of the structure its condition names, else the task's
+    default's; `None` where the line names no block or condition `plan` has, which keeps the one
+    before, as the loop keeps it."""
+    blocks: dict = {}
+    for block in plan.blocks:
+        blocks.setdefault(block.name, variation.expanded(block))
+    countings = {name: structure.counting for name, structure in task.structures.items()}
+
+    def table_of(line: dict):
+        block = blocks.get(line.get("block"))
+        if block is None:
+            return None
+        if block.counting is not None:
+            return block.counting
+        named = [condition for condition in getattr(block, "conditions", ()) or ()
+                 if getattr(condition, "name", None) == line.get("condition")]
+        if not named:
+            return None
+        structure = named[0].structure
+        return task.trial.counting if structure is None else countings.get(
+            structure, task.trial.counting)
+
+    return table_of
 
 
 def _stage_carry(last, stage: str) -> list[dict]:
@@ -1707,6 +1950,27 @@ def _went_said(task: Task, went: _WentOn, *, counted: bool = True, standing=()) 
     return "; ".join(said)
 
 
+def config_changed(params, settings: dict, values: dict) -> list[dict]:
+    """**Each setting whose value differs from its config's** (the paradigms design §5.9), for a
+    run's start and end rows: over the task's settings (`params`, `Task.params`), each whose value
+    in `values` -- the run's, as the row's `resolved` writes them, at its start or its end --
+    differs from the config's own (`settings`), else from the task's start, as `{"name", "config",
+    "run"}`, sorted by name; a value either side does not hold is `None`. **Compared in the
+    record's form** (`canonical(..., every_field=True)`), so a config's `1` and a run's `1.0` are
+    one value, as two polar places or appearances written alike are. A condition's or a block's
+    own per-trial values are no setting's change and are not here; every move in between is the
+    change log's (`record.change`). **Nor is a person's reward setting or size**, no setting of the
+    task's: an empty list says the task's settings ran as the config has them, never that it paid as
+    declared, which the row's `rewards` says. At a run's start or end, never in a trial."""
+    changed = []
+    for param in sorted(params, key=lambda param: param.name):
+        config = settings[param.name] if param.name in settings else param.start
+        run = values.get(param.name)
+        if canonical(config, every_field=True) != canonical(run, every_field=True):
+            changed.append({"name": param.name, "config": config, "run": run})
+    return changed
+
+
 def ended_said(task: Task, last) -> str | None:
     """**A previous session's end, in words, for a run's start** (the pop-out search build's Task
     6; its design §3.5, "with yesterday's end shown"): the stage its last run of the plan was in,
@@ -1756,9 +2020,14 @@ class Turn(Enum):
     """**What a session's trial loop is told as it is resumed** (`Session.trials`; the kiosk plan's
     Call 2), at the top of each pass: `RUN`, run this pass -- drain, apply what is staged, ask
     whether the run ends, and run the next trial. `Session.run` sends it at every pass; a kiosk sends
-    it to the one lane whose animal is at the screen, the others left parked where they yielded."""
+    it to the one lane whose animal is at the screen, the others left parked where they yielded.
+    `END`, end the run at this boundary, its open block and the run closed on the card as a run that
+    ends by design closes them (`BLOCK_END`, `RUN_END`), with the reason its closer set first: a
+    kiosk's End and its process stopping (`Session.close_run`), so no lane's run is left open on the
+    shared wire (the kiosk wire answers' Q1a, 2026-12-13)."""
 
     RUN = "run"
+    END = "end"
 
 
 def _finite_or_none(value: object) -> "float | None":
@@ -1889,14 +2158,30 @@ class _Rerun:
 
 @dataclass(frozen=True, slots=True)
 class Played:
-    """**One trial as `Session._play` played it**: how it ended, the world it ran in, the fluid it
-    commanded in mL, and when the last of it was delivered on the anchored clock, `None` for a
-    trial that commanded none."""
+    """**One trial as `Session._play` played it**: how it ended, the world it ran in, the mL the
+    session had commanded before it (`commanded_before`), the rig's own list of what it pays
+    (`paid`: each reward's size entry and when it was earned, emptied as the trial started and the
+    boundary's token exchange added to it after; `None` for a rig that keeps none), and how long its
+    start waited for the pour before it (`pour_wait_s`). Its line's fluid and rewards are read from
+    these as the line is written (`Session._paid_line`)."""
 
     result: Result
     world: object
-    fluid_ml: float
-    last_reward_at: float | None
+    commanded_before: float
+    paid: "list | None"
+    pour_wait_s: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Banked:
+    """**A token task's trial, for `Session._play`** (the token design's §5 to §8): the run's bank,
+    the task whose tokens it holds, the trial's values its numbers in force are read from, and the
+    condition whose gains and losses it takes as it ends."""
+
+    bank: "_tokens.Bank"
+    task: Task
+    values: dict
+    condition: str
 
 
 @dataclass(frozen=True)
@@ -1971,6 +2256,11 @@ class Session:
     #: its frames, as `tests/test_taskd.py` does, rather than one that waits on this
     #: host.
     wall_clock: object = None
+    #: **The pour wait's clock and its idle** (`_await_pour`; the reward structure's §12): seconds
+    #: on a steady clock, the pump's own (`welfare.Simulated`'s `clock`, `bridge.Port`'s), and how
+    #: the wait passes time between asks. Injectable, so no test waits on this host.
+    pour_clock: Callable[[], float] = time.monotonic
+    pour_idle: Callable[[float], None] = time.sleep
     #: Optional. `(trial, values, index) -> World`, called once per trial. Default:
     #: the behaviour agent. **This is the seam hardware plugs into** (S6 §6) -- until
     #: it existed, a session could only ever run against a simulated animal, and the
@@ -2066,6 +2356,14 @@ class Session:
     #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
     #: escapes carry its own numbers. Its record keeps its own either way.
     wire_number: object = None
+    #: **A kiosk lane's: told of each end word just after it goes out on the card** (the kiosk wire
+    #: answers' Q1b, 2026-12-13): `(level, own, word)`, `level` `"run"` or `"block"`, `own` the lane's
+    #: own number of the run or block it ends, `word` `RUN_END_MARKER` or `BLOCK_END`; set by the kiosk
+    #: as it builds the lane (`kiosk.Kiosk._wire_ended`), which writes an `ended` row naming the
+    #: word's place in its word log, since an end word carries no number and two lanes' ends
+    #: interleave on the shared wire. `None` for a session that is no lane. Never in a trial's frames:
+    #: every end word goes out at a boundary.
+    wire_ended: object = None
     #: **A kiosk lane's: the keeper of its record's files** (`record.SessionRecord.keeper`,
     #: `kiosk._LaneFiles`; the kiosk plan's Task 15b, the PI, 2026-12-09: "Keep going, rebuild
     #: later"), set by the kiosk as it builds the lane, before the lane opens or resumes: every row
@@ -2080,8 +2378,92 @@ class Session:
     #: `mapping_version`. `None` reads the worlds' own (`simulate.agent`'s `facts`), and with none
     #: the session has no gaze to map: a demo's mouse, a hazard animal, an eye without optics.
     eye_facts: "SourceFacts | None" = None
+    #: **A kiosk lane's: the calibrated volume of one dose**, `() -> float | None`, set by the
+    #: kiosk as it builds the lane (`kiosk.Kiosk._ml_per_dose`), so each trial's size table is in
+    #: whole doses (`ml_per_dose`; the reward structure's Call 3). `None` for a session that is no
+    #: lane: a chair rig's tables are in mL until the Rust engine.
+    dose_volume: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
+    #: **The trial's size table** (`sizes.Table`; the reward structure's items 3-6), built at each
+    #: trial's boundary after what was staged applies and before the trial starts, and given to
+    #: the rig (`Rig.table`); a kiosk's charge reads its lane's here. `None` before a run's first.
+    table: object = field(init=False, default=None, repr=False)
+    #: **The rule's pick for that trial** (`rewardrules.Pick`), the entry under the task's default
+    #: size; `None` before a run's first.
+    pick: object = field(init=False, default=None, repr=False)
+    #: **The run's token bank** (`tokens.Bank`; the token design's §5; the reward structure plan's
+    #: Task 15): one per run of a task declaring tokens, at zero as it starts, ended with it, and
+    #: given to the rig (`Rig.bank`), whose `Token`s change it on their frames. `None` before a run
+    #: of such a task; the last run's between runs: ended, or **held** for a person's pay-out
+    #: (`tokens.Bank.hold`, `_pay_out`; the PI, 2026-12-20) until the next run starts or the session
+    #: ends (`_lose_held`).
+    bank: object = field(init=False, default=None, repr=False)
+    #: **Hand tokens a person gave between runs, waiting for the next run** (the token design's §9;
+    #: the plan's Task 17; `_hand_tokens`): each `(by, count)`, in the order given, applied as the
+    #: next run of a task declaring tokens starts (`_tokens_from_waiting`), else dropped, said.
+    _tokens_waiting: list = field(init=False, default_factory=list, repr=False)
+    #: **The run's completed trials an every-N exchange counts** (`_exchange_after`; the plan's
+    #: Task 16), carried on by a run that goes on (`resume.bank_carried`).
+    _tokens_completed: int = field(init=False, default=0, repr=False)
+    #: **A kiosk lane's boundary exchange that waits** (the final review's I-7 and M-10): its reason
+    #: (`exchange.due`'s), where a boundary that was due could not pour it -- its trial ended
+    #: `animal_changed` or `left`, or the pump's queue had no room for it -- so nothing was spent;
+    #: paid at the lane's next boundary that can pour it, the tokens its animal's until then, and lost
+    #: with the rest at the run's end (`lost_at_end`) if none comes. `None`: none waits.
+    _exchange_owed: "str | None" = field(init=False, default=None, repr=False)
+    #: **The row of tokens' stimuli, kept while its look and most stand** (`_token_show`; the plan's
+    #: Task 18): `((look, most), rows)`, or `None` before the first.
+    _token_rows: object = field(init=False, default=None, repr=False)
+    #: **Whether the Rust trial engine runs this session's trials** (the reward structure's §10;
+    #: the controller's ruling F5): false on every session of the Python loop, where a reward's
+    #: pulses or a delay above 0 set by a person are refused naming the engine's pacer
+    #: (`sizes.check_setting`), as the load refuses them (`check.check_task`). Stage E's engine
+    #: session sets it; a test sets it to reach the 10-second warning.
+    engine: bool = field(init=False, default=False)
+    #: **The reward settings a person set for the run's task** (`declarations.is_reward_setting`;
+    #: the reward structure's item 7), by name, each at the value last applied (`_apply_staged`):
+    #: over the declaration's own, what each trial's size table and its rule's pick read
+    #: (`reward_settings`). **Its task's, across the session's runs of it** (the PI's ruling R-D,
+    #: 2026-12-21, revising REW-11's "the session's"): `_rewarded_by`'s entry for the task's content
+    #: hash, so a later run of the same task starts from them and a different task from its own;
+    #: never a run's starting value (`trials` refuses one there); restored by a resume (`resume`).
+    _rewarded: dict = field(init=False, default_factory=dict, repr=False)
+    #: **Each task's reward settings, by its content hash** (`content_hash`, as `versions.task` names
+    #: it on a run's start row; the PI's ruling R-D): `_rewarded` is the run's task's entry.
+    _rewarded_by: dict = field(init=False, default_factory=dict, repr=False)
+    #: **The first trial a person's change to a task's own amount applied to** (`reward:<size>:ml`;
+    #: the design's §9), by its number as its line numbers it, or `None` while none has: from it
+    #: on the session no longer runs the task's exact amounts. **Never cleared in the session**,
+    #: the amount set back included (§9's call); restored by a resume.
+    task_amounts_changed_from: int | None = field(init=False, default=None)
+    #: **The sizes the session's runs have used, and the last run's** (the reward structure's §11,
+    #: item 8; `sizes_used`), each name to the reward declaration of the latest run that used it,
+    #: in the order that run declared them: every size its first table holds (`sizes.Table.sizes`),
+    #: kept as the run starts. What a hand reward may name.
+    _sizes_runs: dict = field(init=False, default_factory=dict, repr=False)
+    _sizes_last: dict = field(init=False, default_factory=dict, repr=False)
+    #: The run's streak and schedule counts (`rewardrules.Tally`), counted as each trial ends,
+    #: and the run time of the last paid trial a timed schedule picked (`Moment`).
+    _paid_count: object = field(init=False, default=None, repr=False)
+    _last_timed_pick_s: float | None = field(init=False, default=None, repr=False)
+    #: **Whose chances the rules draw, and where their clock starts** (`rewardrules.Carried`; the
+    #: plan's Task 13): the run's own seed and number with its clock at 0, or, for a run that goes
+    #: on from one its process stopped in, that run's seed and number (the first of the chain's)
+    #: and the run clock its last line left; the clock a timed schedule reads is this plus the
+    #: seconds of trials this run has run (`_rules_clock`).
+    _rules_seed: int = field(init=False, default=0, repr=False)
+    _rules_run: int = field(init=False, default=0, repr=False)
+    _rules_from_s: float = field(init=False, default=0.0, repr=False)
+    #: **The pour wait's own** (`_await_pour`): `welfare.deliveries` as the pump was last found to
+    #: have finished, so a boundary after nothing was commanded asks the pump nothing; and how long
+    #: the next trial's start has waited for the pour so far, its line's `pour_wait_s`.
+    _poured_deliveries: int = field(init=False, default=0, repr=False)
+    _pour_waited: float = field(init=False, default=0.0, repr=False)
+    #: **The pause the pump made** (`_pump_unfinished`): its `paused_at`, so a hand reward knows the
+    #: session is paused because the pump has not finished pouring (`_pump_pouring`; the PI's ruling
+    #: R-A, 2026-12-21); `None` before any. A later pause has another `paused_at`.
+    _pump_paused_at: float | None = field(init=False, default=None, repr=False)
     allocation: Allocation = field(init=False)
     #: Why the session ended. Empty until it has.
     stopped_because: str = field(init=False, default="")
@@ -2120,6 +2502,9 @@ class Session:
     question: object = field(init=False, default=None)
     #: The task files `wlx taskd` offers this session's runs, for a console's form.
     offered_tasks: tuple = field(init=False, default=())
+    #: **Their declared names and titles** (the paradigms build's Task 7, its plan's Ruling 3):
+    #: `(file, name, title)` for each, read by `wlx taskd` once per housekeeping pass.
+    offered_titles: tuple = field(init=False, default=())
     _elapsed: float = field(init=False, default=0.0, repr=False)
     #: **The trial clock as the run and its open block began** (engine build C2b): their time limits
     #: are read against `_elapsed`, the time trials ran -- frames at the frame period and each
@@ -2288,6 +2673,8 @@ class Session:
     #: `OPERATOR_MARK`'s code, looked up once when `run()` starts so the frame never
     #: searches the allocation; `None` when the allocation has none (P4d-2b b2a).
     _mark_code: int | None = field(init=False, default=None, repr=False)
+    #: The four token codes by name (`_token_code`), set as the allocation loads.
+    _token_codes: dict = field(init=False, default_factory=dict, repr=False)
     #: Marks stamped in a frame and not yet written: `(mark, frame, at, paused)`. The
     #: frame only appends; `_settle_stamps` writes them at the boundary after.
     _stamps: list = field(init=False, default_factory=list, repr=False)
@@ -2457,6 +2844,10 @@ class Session:
         # Looked up once, here, since the allocation never changes: a mark stamped
         # before the first run -- a service session between runs -- is strobed too.
         self._mark_code = self._code("OPERATOR_MARK")
+        # **The four token codes** (`codes.TOKEN_EVENTS`; the plan's Task 18), looked up by name
+        # once, each `None` where the allocation gives none (`_token_code`).
+        self._token_codes = {name: self._code(name) for name in (
+            "TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN")}
         self.welfare = Welfare(
             bounds=self.spec.bounds,
             pump=self.pump,
@@ -2747,6 +3138,16 @@ class Session:
         self.welfare.restore_fluid(restoration.commanded, restoration.last_reward_at)
         for name, value in restoration.bounded.items():
             self.spec.bounds.set(name, value, by=by)
+        # **The reward settings a person set, and the mark of a task amount changed** (the reward
+        # structure's item 13: restored here, off the list), as the change log left them
+        # (`resume.read`); each is checked again as the next trial's size table is built.
+        self._rewarded_by = {key: dict(held)
+                             for key, held in getattr(restoration, "rewarded_by", {}).items()}
+        last_start = getattr(getattr(restoration, "last_run", None), "start", None) or {}
+        last_task = (last_start.get("versions") or {}).get("task")
+        self._rewarded = self._rewarded_by.setdefault(
+            last_task, dict(getattr(restoration, "rewarded", {})))
+        self.task_amounts_changed_from = getattr(restoration, "task_amounts_changed_from", None)
         self._levels = restoration.levels
         # What it had accepted (engine spec §19.3), so nothing accepted is asked again. Named
         # apart from `by`, who resumed it, which the `session resumed` row below records.
@@ -2758,6 +3159,29 @@ class Session:
         # Its last run as its record left it (the pop-out search build's Task 6), which the next
         # run goes on from where that run stopped with its process (`_going_on`).
         self._last_run = getattr(restoration, "last_run", None)
+        # **The sizes its last run used, for the hand reward between runs** (`sizes_used`; the final
+        # review's M-6, closing XC-803): its task loaded again from the path its start row names,
+        # taken only where its content is the one that row recorded; otherwise none, as before,
+        # and the button's own size is still given.
+        self._sizes_last = self._sizes_of(self._last_run)
+        self._sizes_runs = dict(self._sizes_last)
+        # **Tokens its last run held for a pay-out, held again** (XC-823; the plan's Task 18): what
+        # its end row held, less any pay-out since, with the exchange entries the row recorded, so a
+        # person can still pay them out, or they are lost, recorded, as the next run starts or the
+        # session closes (`_lose_held`) -- never dropped unrecorded by the restart.
+        held = None if self.spec.lane is not None else _resume.held_after(self._last_run)
+        if held is not None:
+            self.bank = _tokens.HeldAfterRestart(held.balance)
+            self.table = self.rig.table = _held_table(held)
+        else:
+            # **A run killed with tokens in its bank** (the final review's I-1): no end row holds
+            # them, so they are held again from its record (`resume.held_killed`), on a lane too --
+            # carried by a run that goes on from it, else lost, recorded, as the next run starts or
+            # the session closes (`_lose_held`); never dropped unrecorded. Its record holds no
+            # exchange entries for them, so a pay-out of them is refused, said (XC-870).
+            killed = _resume.held_killed(self._last_run)
+            if killed is not None:
+                self.bank = _tokens.HeldAfterRestart(killed.balance, killed=True)
         # And the change log's ids (engine build C3's spec §8), so its next act takes a new one.
         self._change = restoration.change
         # How its last run ended (the final review's M1), so `end_runs` never says "before
@@ -2777,7 +3201,8 @@ class Session:
             "session resumed", now, by, how,
             reason=f"after its process stopped; its record was last written at "
                    f"{_local(restoration.last_written_at)}; it runs on calibration {on}"
-                   + "".join(f"; {why}" for why in restoration.damaged),
+                   + "".join(f"; {why}" for why in restoration.damaged)
+                   + _tokens_resumed(restoration) + _held_said(held),
         )
         for why in restoration.damaged:
             self._feed("warning", by, now, why)
@@ -2848,7 +3273,26 @@ class Session:
             # session's: the key `assignment.carried` reads a lane's last record by.
             **({} if self.spec.assignment is None
                else {ASSIGNMENT_KEY: self.spec.assignment}),
+            # **What the session folder's `session_manifest.yaml` says** (XC-356), kept here so the
+            # file can be made again from the record alone (`handoff.write_manifest`).
+            **({} if self.spec.expected_systems is None
+               else {handoff.DECLARED: self._manifest()}),
         }
+
+    def _manifest(self) -> dict:
+        """The session as the data pipeline is told of it, at its open. The calibration is the
+        measured one's id, or none on the sRGB standard, which nobody measured. **A kiosk lane's**
+        names its folder, `animal_folder`, and starts when its kiosk opened (XC-678; wl-xpreproc's
+        kiosk intake §5.1)."""
+        calibration = self.spec.calibration
+        measured = calibration is not None and not calibration.standard and calibration.id
+        started = self.spec.kiosk_opened_at
+        return handoff.manifest(
+            session_id=self.spec.session_id, subject=animal_id(self.spec.subject),
+            rig=self.spec.rig_name,
+            started_at=self.opened_wall_at if started is None else started,
+            expected_systems=self.spec.expected_systems,
+            stimulus_calibration_id=measured or None, animal_folder=self.spec.lane)
 
     def end(self, how: str = "terminal") -> None:
         """Stop the session's own clock. See `open()` for what it is and why.
@@ -3093,7 +3537,34 @@ class Session:
         final review): its two type guards are M8 at the session (PI item 4), and
         sending a ceiling's name to `bounds.validate` is what keeps a reward size set
         from the page under its approved ceiling (PI item 3).
+
+        **A reward setting is the third vocabulary** (the reward structure's item 7, approved by
+        the PI 2026-12-19; `declarations.is_reward_setting`): a size's multiple, amount, form,
+        groups, gap or delay, or a rule's N, K, T or list. Its type guard takes a number or a
+        word, and `sizes.check_setting` its own rule -- a task's own amount past the animal's
+        maximum refused while the person is looking, and, until the Rust engine (`engine`),
+        pulses and a delay above 0 -- then it is staged as a bounded change is, and applied at
+        the next boundary (`_apply_staged`, off the list by item 13). A warning it is taken with
+        (a multiple that caps its size, a delay past 10 s) is said (`_reward_warned`). **A token
+        setting** (`reward:tokens:*`; the reward structure plan's Task 16, the controller's ruling
+        F38) is checked against the task's tokens and its `Token`s (`_tokens_declared`): a gain,
+        a loss or the every-N count whole from 1, a `Token`'s count whole and of its own sign.
         """
+        if is_reward_setting(name):
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                raise Exceeded(
+                    f"{name!r} is a reward setting and takes a number or a word; {value!r} is "
+                    f"not one, so it is refused and the previous value stands"
+                )
+            warned = _sizes.check_setting(
+                self._rewards(), self.spec.bounds, name, value,
+                settings=self.reward_settings(), ml_per_dose=self.ml_per_dose(),
+                engine=self.engine, **self._tokens_declared(),
+            )
+            self._staged.append((name, self._reward_value(name), value, by, False))
+            self._reward_warned(name, warned, by)
+            return
+
         if name in self.spec.bounds.ceilings:
             # M8 (P4d-2b b2a): a ceiling takes a number. A word reached
             # `bounds._finite` and raised `TypeError` out of this method, which
@@ -3784,7 +4255,8 @@ class Session:
         for act in self._offered():
             if not isinstance(act, Pending):
                 name, _, now, _, bounded = act
-                if not bounded:
+                # A reward setting, like a ceiling, is no task setting a person holds (REW-11).
+                if not bounded and not is_reward_setting(name):
                     values[name] = now
                     held.add(name)
                     forms.pop(name, None)
@@ -4087,7 +4559,40 @@ class Session:
             for name, ceiling in self.spec.bounds.ceilings.items()
             if name != OUT_OF_CAGE
         )
-        return tuple(declared) + ceilings
+        return tuple(declared) + self._reward_rows(running) + ceilings
+
+    def _reward_rows(self, running: bool) -> tuple:
+        """**The run's task's reward settings, as `parameters` rows** (`link.REWARD_SETTINGS`; the
+        reward structure's item 7, and the PI's 2026-11-07 rule that every number a task gives
+        is a console setting): one for each setting its own reward declaration gives
+        (`sizes.defaults`), in the declaration's order, at the value in force (`reward_settings`),
+        not bounded, `changed` where a person set it, its start the declaration's. A form offers
+        its two words; a count is whole. None for a task declaring no rewards, whose sizes are
+        the animal's ceilings, below, and before any run. Read between trials, never in a frame."""
+        task = self._task
+        if task is None or task.rewards is None:
+            return ()
+        held = self.reward_settings()
+        rows = []
+        for name, start in _sizes.defaults(task.rewards, **self._tokens_declared()).items():
+            field_ = name.split(":")[-1] if name.count(":") in (2, 3) else "trials"
+            unit = {"multiple": "×", "ml": "mL", "gap_s": "s", "delay_s": "s",
+                    "every_s": "s"}.get(field_, "")
+            whole = field_ in _REWARD_COUNTS
+            if name.startswith(_sizes.TOKENS_PREFIX):
+                # **A token setting** (the plan's Task 16): a whole count of tokens, or of trials
+                # for the every-N exchange.
+                unit, whole = "trials" if name == _sizes.EVERY else "tokens", True
+            value = held.get(name, start)
+            person = name in self._rewarded
+            rows.append((
+                name, unit, None, None, value, False,
+                _sizes.FORMS if field_ == "form" else (),
+                ("person" if person else "task") if running else None, (), None, None, None,
+                None, None, None, None, None, _link.REWARD_SETTINGS, person, whole,
+                1.0 if whole else UNIT_STEPS.get(unit, OTHER_STEP), start, "", "", None, False,
+                None, *self._in_force(name, running)))
+        return tuple(rows)
 
     def _in_force(self, name: str, running: bool) -> tuple:
         """**The change in force on `name`, for its row** (`link.ParamRow.applied` and `warned`;
@@ -4578,7 +5083,7 @@ class Session:
         except KeyError:
             return None
 
-    def _pause(self, by: Actor, index: int) -> None:
+    def _pause(self, by: Actor, index: int, why: str | None = None) -> None:
         """Hold the session at this boundary (P4d-2b spec §5.1): `run()` enters
         `_hold` before the next trial. Strobed now, so the recording shows where the
         gap begins.
@@ -4597,7 +5102,12 @@ class Session:
         person's pause during the rig's makes the pause the person's** (Review Focus 2; the
         controller's ruling, wl-preproc's answer of 2026-11-24, point 4): a `pause` row by the
         person, `event_code` null and nothing strobed, since the rig's `PAUSE` already marks where
-        the gap began; the session no longer resumes by itself."""
+        the gap began; the session no longer resumes by itself.
+
+        **The rig pauses as `SYSTEM_PUMP`** when its pump has not finished the last reward within
+        the pour wait's bound (`_await_pour`; the reward structure's §12, item 11), `why` its
+        sentence on the changes feed: as a person's pause, never resumed by the rig, so only the
+        display's pause sets `system_paused`."""
         if self.stopped_because:
             self._refuse(
                 "pause",
@@ -4626,14 +5136,14 @@ class Session:
         missing = [name for name, code in codes.items() if code is None]
         if codes["PAUSE"] is not None:
             self.card.emit(codes["PAUSE"])
-        rig = isinstance(by, System)
+        rig = by == SYSTEM_DISPLAY
         self.system_paused = rig
         self._other_mode_said = None
         self.paused_at = self._control(
             "pause", by,
             f"paused at trial {index}" + (": the display process died, and the session resumes "
                                           "by itself when it is back in the session's mode"
-                                          if rig else ""),
+                                          if rig else "" if why is None else f": {why}"),
             index, event_code=codes["PAUSE"]
         )
         if missing:
@@ -5270,7 +5780,7 @@ class Session:
             opened = f"; the run plays its full task, block {scheduler.block.name}"
         if opened is not None:
             if self._levels.end_block():
-                self.card.emit(BLOCK_END)
+                self._end_word(BLOCK_END)
             self.blocks_run.append(scheduler.block.name)
             self._block_from = self._elapsed - (self._stage_spent if was == "full" else 0.0)
         scheduler.freeze(now == "frozen")
@@ -5430,7 +5940,7 @@ class Session:
             self._suggested = None
         self._lapse()
         if self._levels.end_block():
-            self.card.emit(BLOCK_END)
+            self._end_word(BLOCK_END)
         self.blocks_run.append(scheduler.block.name)
         self._block_from = self._elapsed
         what = "next block" if step == NEXT else "back one"
@@ -5829,6 +6339,9 @@ class Session:
         try:
             if name in self.spec.bounds.ceilings:
                 raise Exceeded("it is a welfare ceiling, never a task setting a person holds")
+            if is_reward_setting(name):
+                # REW-11 extended (the reward structure's §6): it applies as a person sets it.
+                raise Exceeded(f"it is {REWARD_SETTING_SAID} and never hands back (REW-11)")
             if name not in self._declared:
                 raise Exceeded("it is not a setting this task declares")
             values, held, _, formed = self._ahead()
@@ -5941,6 +6454,9 @@ class Session:
         name = command.name
         if name in self.spec.bounds.ceilings:
             raise Exceeded("it is a welfare ceiling, which is never drawn")
+        if is_reward_setting(name):
+            # REW-11 extended (the reward structure's §6): neither a range nor a person's draw.
+            raise Exceeded(f"it is {REWARD_SETTING_SAID}, which is never drawn (REW-11)")
         declared = self._declared.get(name)
         if declared is None:
             raise Exceeded("it is not a setting this task declares")
@@ -6081,6 +6597,9 @@ class Session:
         name = command.name
         if name in self.spec.bounds.ceilings:
             raise Exceeded("it is a welfare ceiling, which is never drawn")
+        if is_reward_setting(name):
+            # REW-11 extended (the reward structure's §6): neither a range nor a person's draw.
+            raise Exceeded(f"it is {REWARD_SETTING_SAID}, which is never drawn (REW-11)")
         declared = self._declared.get(name)
         if declared is None:
             raise Exceeded("it is not a setting this task declares")
@@ -6626,7 +7145,49 @@ class Session:
                 publish()
                 return
 
-    def _manual_reward(self, by: Actor, index: int, held: bool) -> None:
+    def _await_pour(self, index: int) -> None:
+        """**No trial starts until the pump has finished pouring** (the reward structure's §12; the
+        PI's item 11, 2026-12-19): the last trial's rewards and any given since -- a hand reward at
+        this boundary among them, from the rig's `paid`, which holds both until the next trial
+        starts (the controller's ruling F12). Asked last before the trial: after the drain, the
+        commands and `_ends`, before the pause check, so a pause it makes is held by `_hold`.
+
+        **A thin call site, off the welfare list** (the plan's Call 6): the hold, its bound and the
+        pause past it are `pour.hold`'s and `pour.owed_bound_s`'s, listed whole at the build's merge
+        (the controller's ruling F11). Past the bound the session is paused by the rig
+        (`SYSTEM_PUMP`) with item 11's sentence, on the changes feed and the warnings list, and a
+        person resumes it; the wait is asked again then. The seconds waited are the next line's
+        `pour_wait_s`.
+
+        **Asked of nobody when nothing was commanded** since the pump was last found finished
+        (`welfare.deliveries`), so a session with no pump (`welfare.Absent`, which refuses to say)
+        runs its unrewarded trials as before; **nor while paused**, whose hold comes first and whose
+        resume comes back here; **nor in a kiosk's lane**, whose kiosk holds the trial at its own
+        boundary for its one pump (`kiosk.Kiosk._room`). Between trials, never in a frame."""
+        if (self.spec.lane is not None or self.paused_at is not None
+                or self.welfare.deliveries == self._poured_deliveries):
+            return
+        waited = _pour.hold(
+            self.welfare.pump, self.pour_clock,
+            _pour.owed_bound_s((entry for entry, _ in getattr(self.rig, "paid", ())),
+                               self.welfare.pump),
+            self.pour_idle, lambda said: self._pump_unfinished(said, index))
+        if waited is not None:
+            self._poured_deliveries = self.welfare.deliveries
+            self._pour_waited += waited
+
+    def _pump_unfinished(self, said: str, index: int) -> None:
+        """**The pause past the pour wait's bound** (`pour.hold`'s `pause`): the session paused by
+        the rig's pump, `PAUSE` strobed, and item 11's sentence said and accepted on the warnings
+        list by it, in every kind (`warnlist.POUR_UNFINISHED`)."""
+        self._pause(SYSTEM_PUMP, index, why=said)
+        self._pump_paused_at = self.paused_at
+        at = self.wall_now()
+        self._feed("warning", SYSTEM_PUMP, at, said)
+        self.accept([Entry(POUR_UNFINISHED, said, SESSION_KINDS)], by=SYSTEM_PUMP, how="pump",
+                    run=self.run_index)
+
+    def _manual_reward(self, by: Actor, index: int, held: bool, size: str | None = None) -> None:
         """**A manual reward** (PI, 2026-09-28: "I want to be able to give manual rewards
         during pause"; 2026-09-29: "whenever the console is up, the manual reward should
         work", P4d-2b spec §6.0). Asked how much one press gives: "Same as a correct
@@ -6639,25 +7200,33 @@ class Session:
         the record, with the mL given and where it was given (`where`), at the instant the
         reward was commanded, and a feed row saying the same.
 
-        **When, by phase** (the b3a-2 plan, decision 4):
+        **When: any time the session is open, except while the pump is still pouring** (the PI's
+        ruling R-A, 2026-12-21, "Any time, except pump still pouring"; it replaces the b3a-2 plan's
+        decision 4, which gave one during a run only while held paused, and closes XC-808):
 
-        - **During a run, only while held** (`held`: drained by `_hold`), as since b2a.
-          Refused, with a sentence and nothing given, when the session is stopping -- a
-          `Stop` ahead of it in the drain -- or not paused -- trials running, or a
-          `Resume` ahead of it -- or paused in this same drain and not yet held; and when
-          a fluid scheduled stop is already due (welfare review round 1, 2026-09-28: two
-          presses drained in the same pass, the first reaching it, must not both be
-          given, since nothing stops a loopback peer other than the page from sending
-          two), checked the same way `_ends` checks it, with nothing strobed or
-          delivered on this refusal either. A press during a trial, given the moment it
-          is pressed, is XC-157's.
+        - **During a run, at the boundary its press is drained at**, paused or not, held or not,
+          and after a stop is decided -- a `Stop` ahead of it in the drain, or a scheduled stop
+          reached -- as before the run ends. A press made while a trial runs is drained at that
+          trial's end, as every command is, and given there, before the next trial and before the
+          wait for the pour (`_await_pour`), which then waits for it too. **Never in a frame**: the
+          trial loop's frames drain nothing (the hand reward *in* the frame it reaches the rig is
+          XC-157's). Each press is one reward; two in one drain are two, each charged and capped.
+        - **Refused while the session is paused because the pump has not finished pouring** (the
+          pause the pour wait makes past its bound, `_pump_unfinished`, `SYSTEM_PUMP`) **and the pump
+          still says it owes a pour** (`pour.finished`), with a sentence and nothing given: another
+          dose is never queued to a pump that has not drained. Once the pump has caught up a press
+          is given, the session still paused until a person resumes it.
         - **Outside a run, in a `wlx taskd` session between runs or awaiting its animal's
           return** (`OUTSIDE_A_RUN`, b3a-2): given, with no pause to hold, since no trial
-          runs and no task rewards. No scheduled stop is asked: one belongs to the run it
-          was set on (spec §6.1), and outside a run there is none to end.
+          runs and no task rewards.
         - **Anywhere else, refused**: a `wlx run` session after its run, whose return is
           taken at its terminal on another thread (XC-184), and a session that has
           closed. With no session open, `service.Service._route` refuses it (XC-158).
+
+        **The daily limits cap it as always**: its amount is held to its size's maximum
+        (`sizes.now`, `Bounds.cap`) and checked again by `Welfare.deliver` before the pump. A
+        scheduled "stop after X mL" no longer refuses it: that stop ends the run, and a person's
+        reward after the decision to stop is given (R-A), its mL in the session's total.
 
         Refused everywhere when the bounded config has no `MANUAL_REWARD_ENTRY`, which
         **no other entry replaces**, and when the allocation has no `MANUAL_REWARD` code,
@@ -6667,6 +7236,18 @@ class Session:
         during a run the session ends on it as a fault, with the reward charged; outside
         one it goes on to `wlx taskd`, which ends on it, records the return as not
         recorded, and leaves the animal stranded for its next start.
+
+        **`held`** (`_command`'s pass-through, from `_hold`) is no longer read: since R-A a press is
+        given paused or not.
+
+        **Which size** (the reward structure's §11, item 8; the PI, 2026-12-19: "the usual size by
+        default, any named size the session uses one tap away"): `size` `None`, the button, gives
+        `MANUAL_REWARD_ENTRY` from the animal's limits, as above; a name gives that size, which must
+        be one the session uses (`sizes_used`) -- else it is refused, nothing given -- at its amount
+        now as its run's declaration pays it (`sizes.now`, why `hand`): an animal's size its value, a
+        task's its own amount, a linked size its base times its multiple, each held to its
+        maximum. Its row names it, with its kind (`size_kind`), the amount asked and whether it was
+        capped. Every other refusal is unchanged.
 
         **A kiosk lane gives none** (the kiosk plan's Task 9; the PI's welfare review of
         2026-12-06, item 6, as he changed it): a kiosk's manual reward names no animal --
@@ -6686,44 +7267,18 @@ class Session:
             )
             return
         if self.phase == "running":
-            if self.stopped_because:
+            if (self.paused_at is not None and self.paused_at == self._pump_paused_at
+                    and not _pour.finished(self.welfare.pump)):
                 self._refuse(
                     "reward",
                     by,
-                    f"the session is stopping ({self.stopped_because}); no reward was given",
+                    "the pump is still pouring the last reward, and the session is paused until "
+                    "it finishes; no reward was given -- press again when it finishes",
                 )
                 return
-            if self.paused_at is None:
-                self._refuse(
-                    "reward",
-                    by,
-                    "the session is not paused, and a manual reward is given only while it "
-                    "is; no reward was given",
-                )
-                return
-            if not held:
-                self._refuse(
-                    "reward",
-                    by,
-                    "the session's pause has not begun holding yet, and a manual reward is "
-                    "given only while it is; no reward was given -- press again once the "
-                    "page shows the session paused",
-                )
-                return
-            if (
-                self.scheduled_stop is not None
-                and self.scheduled_stop[0] == "fluid"
-                and self.welfare.session_total()
-                >= self.scheduled_stop[1] - FLUID_TOLERANCE_ML
-            ):
-                self._refuse(
-                    "reward",
-                    by,
-                    f"the session has reached its scheduled stop {self.scheduled_stop[3]}, "
-                    f"so no reward is given; it ends at this pass",
-                )
-                return
-            where = f"given while paused before trial {index}"
+            where = (f"given as the run stops, before trial {index}" if self.stopped_because
+                     else f"given while paused before trial {index}" if self.paused_at is not None
+                     else f"given between trials, before trial {index}")
         elif self.service and self.phase in OUTSIDE_A_RUN:
             where = (
                 "given between runs"
@@ -6757,20 +7312,346 @@ class Session:
                 "recording could not show the reward; no reward was given",
             )
             return
-        ml = self.spec.bounds.value(MANUAL_REWARD_ENTRY)
+        if size is None:
+            name, declared, settings = MANUAL_REWARD_ENTRY, ANIMAL_DEFAULT, {}
+        elif size in self.sizes_used:
+            name, declared, settings = size, self.sizes_used[size], self.reward_settings()
+        else:
+            self._refuse(
+                "reward",
+                by,
+                f"{size!r} is no size this session uses (it uses "
+                f"{', '.join(sorted(self.sizes_used)) or 'none yet'}), and a hand reward gives "
+                f"only one of those; no reward was given",
+            )
+            return
+        # **Paid from a table of its one size** (the reward structure's §11 and item 4; the
+        # controller's ruling F1): the size at its amount now, capped (`sizes.now`), never the
+        # trial's table, whose default size may hold a rule's pick.
+        # **A size whose amount cannot be built now is refused, nothing given** (the final review's
+        # M-1): a setting or a limit changed since the list was shown, which `sizes.now` refuses
+        # (`Exceeded`, `ValueError`), said to the person who pressed, never a fault of the session.
+        try:
+            entry = _sizes.now(name, declared, settings, self.spec.bounds,
+                               ml_per_dose=self.ml_per_dose(), why="hand")
+        except (Exceeded, ValueError) as unbuilt:
+            self._refuse("reward", by, f"{name!r} cannot be paid now ({unbuilt}); no reward was "
+                                       f"given")
+            return
+        ml = entry.ml
         self.card.emit(code)
-        self.rig.reward(MANUAL_REWARD_ENTRY)
+        self.rig.reward(name, _sizes.Table(named={name: entry}))
         self._control(
             "reward",
             by,
-            f"{ml:g} mL of {MANUAL_REWARD_ENTRY}, {where}",
+            f"{ml:g} mL of {name}, {where}",
             index,
             at=self.welfare.last_delivery_wall_at,
             event_code=code,
             ml=ml,
-            entry=MANUAL_REWARD_ENTRY,
+            entry=name,
             where=where,
+            size_kind=entry.kind,
+            uncapped_ml=entry.uncapped_ml,
+            capped=entry.capped,
         )
+
+    def _hand_tokens(self, command: _link.HandTokens, index: int) -> None:
+        """**A person gives or takes tokens** (the token economy design's §9, item T4; the reward
+        structure plan's Task 17; the PI, 2026-12-19: "give or take from the console, recorded with
+        who, shown on screen"). Off the welfare list: a token moves no fluid.
+
+        - **During a run, at this boundary** (the design's call: "applied at the next trial
+          boundary, as a setting is"): the drain that hands it here is the boundary's -- or, paused,
+          the held loop's, at a boundary too -- and the bank's change is made before the next trial
+          begins (`tokens.Bank.begin_trial`), so it is no line's (`_apply_hand`). Refused, nothing
+          changed, when the run is stopping, or its task declares no tokens.
+        - **Between runs of a `wlx taskd` session, it waits for the next run** (the design's §9),
+          said on the feed, applied as that run starts (`_tokens_from_waiting`).
+        - **Anywhere else, refused**: awaiting the animal's return there is no next run, nor in a
+          kiosk's lane, whose animal's run takes none by hand."""
+        by, count = command.by, command.count
+        if self.spec.lane is not None:
+            self._refuse(command.KIND, by, "a kiosk lane's tokens are its animal's own run's, and a "
+                         "hand token is never given to a lane; no token was given or taken")
+            return
+        if self.phase == "running":
+            bank = self.bank
+            if self.stopped_because:
+                self._refuse(command.KIND, by, f"the run is stopping ({self.stopped_because}); no "
+                             f"token was given or taken")
+            elif bank is None or bank.held:
+                self._refuse(command.KIND, by, f"run {self.run_index + 1}'s task declares no "
+                             f"tokens, so no token was given or taken")
+            else:
+                self._apply_hand(by, count, index)
+            return
+        if self.service and self.phase == "between_runs":
+            self._tokens_waiting.append((by, count))
+            waiting = sum(given for _, given in self._tokens_waiting)
+            self._feed(command.KIND, by, self.wall_now(),
+                       f"{_tokens_said(count)} by {by} waits for the next run, which takes it as "
+                       f"it starts ({waiting:+d} waiting)")
+            return
+        self._refuse(command.KIND, by, "the session's runs have ended, so there is no next run "
+                     "for a hand token to wait for; no token was given or taken")
+
+    def _apply_hand(self, by: Actor, count: int, index: int) -> None:
+        """**A hand token into the open run's bank, at a boundary** (`_hand_tokens`,
+        `_tokens_from_waiting`): the bank's change with who (`hand_give` or `hand_take`; a take below
+        zero follows the task's debt rule, a give past the maximum balance stops there, the rest a
+        `refused` row), then a `controls.jsonl` row of kind `tokens` -- who, when, the count taken
+        and the count asked, the balance after, and the trial it applies before (`trial_number`, which
+        a resume reads, `resume.bank_carried`; the controller's ruling F25) -- and the feed's row.
+        **`HAND_TOKEN` is strobed with it** (the plan's Task 18), at the boundary it applies, the row
+        carrying its code, so the recording times the row by its strobe."""
+        bank = self.bank
+        taken = bank.change(count, None, _HAND, by=by)
+        code = self._token_code("HAND_TOKEN")
+        self.card.emit(code)
+        number = self._levels.trials + 1
+        said = (f"{_tokens_said(taken if taken else count, zero=not taken)} by {by} before trial "
+                f"{number}; balance {bank.balance}")
+        if taken != count:
+            why = (f"the maximum balance is {bank.max_balance}" if count > 0
+                   else "the task allows no debt")
+            said += f" ({abs(count - taken)} refused: {why})"
+        self._control(_link.HandTokens.KIND, by, said, index, event_code=code, trial_number=number,
+                      count=taken, asked=count, balance=bank.balance)
+
+    def _tokens_from_waiting(self) -> None:
+        """**The hand tokens given between runs, as the run that takes them starts** (the token
+        design's §9: "Given between runs, it waits for the next run"): each by who gave it, in the
+        order given, before the run's first trial (`_apply_hand`), or, for a run of a task declaring
+        no tokens, dropped and said."""
+        waiting, self._tokens_waiting = self._tokens_waiting, []
+        for by, count in waiting:
+            if self.bank is None:
+                self._feed(_link.HandTokens.KIND, by, self.wall_now(),
+                           f"{_tokens_said(count)} by {by} between runs was not applied: run "
+                           f"{self.run_index + 1}'s task declares no tokens")
+            else:
+                self._apply_hand(by, count, self._index)
+
+    def _waiting_dropped(self, why: str) -> None:
+        """Hand tokens still waiting when no run will take them (`end_runs`), dropped and said."""
+        waiting, self._tokens_waiting = self._tokens_waiting, []
+        for by, count in waiting:
+            self._feed(_link.HandTokens.KIND, by, self.wall_now(),
+                       f"{_tokens_said(count)} by {by} between runs was not applied: {why}")
+
+    def _pay_out(self, command: _link.PayOut, index: int, held: bool = False) -> None:
+        """**A person pays out the tokens held** (the PI, 2026-12-20: a block ended early, by a
+        person's stop or a welfare limit, never pays its end-of-block exchange automatically;
+        "paying early should be explicitly clicked by the experimenter, not done auto"): the bank's
+        balance exchanged as one exchange through the last trial's table (`exchange.pay_out`, which
+        checks it before anything is spent and charges it through `welfare.Rig.exchange` as any
+        exchange), its `payout` row written and synced before the reward is commanded
+        (`_payout_row`).
+
+        - **During a run, only while the session is paused and its pause holds** (`held`, which only
+          `_hold` sets), **and never once a stop is decided** (the PI's ruling R-B, 2026-12-21: the
+          phase rules the hand reward had before R-A): the `payout` row names the trial it applies
+          before, so a resume starts from what it kept. The end of a run still holds the tokens for
+          a pay-out after it, as below.
+        - **After a run whose tokens are held** (`tokens.Bank.hold`), between runs or while the
+          animal's return is awaited, in a `wlx taskd` session: the row names no trial.
+        - **Refused, recorded and said, nothing spent, charged or given** (`_payout_refused`): no
+          tokens held or a balance of 0 or below, no exchange entry for the balance, an amount past
+          the size's maximum (the animal's limit); during a run, a session not paused, a pause not yet
+          holding, a stop decided, or a fluid scheduled stop already reached; a kiosk's lane, or a
+          session whose runs have closed.
+
+        **A pump fault is not caught**, as for any reward (`_manual_reward`): the row and the charge
+        are written first."""
+        by, bank = command.by, self.bank
+        if self.spec.lane is not None:
+            self._payout_refused(by, "a kiosk lane's exchanges are its own run's; nothing was paid "
+                                 "out", index)
+            return
+        if self.phase == "running":
+            if bank is None or bank.held:
+                self._payout_refused(by, f"run {self.run_index + 1}'s task declares no tokens; "
+                                     f"nothing was paid out", index)
+                return
+            if self.stopped_because:
+                self._payout_refused(by, f"the session is stopping ({self.stopped_because}); "
+                                     f"nothing was paid out", index)
+                return
+            if self.paused_at is None:
+                self._payout_refused(by, "the session is not paused, and during a run held tokens "
+                                     "are paid out only while it is; nothing was paid out", index)
+                return
+            if not held:
+                self._payout_refused(by, "the session's pause has not begun holding yet, and during "
+                                     "a run held tokens are paid out only while it holds; nothing "
+                                     "was paid out -- press again once the page shows the session "
+                                     "paused", index)
+                return
+            if (self.scheduled_stop is not None and self.scheduled_stop[0] == "fluid"
+                    and self.welfare.session_total()
+                    >= self.scheduled_stop[1] - FLUID_TOLERANCE_ML):
+                self._payout_refused(by, f"the session has reached its scheduled stop "
+                                     f"{self.scheduled_stop[3]}; nothing was paid out", index)
+                return
+            number = self._levels.trials + 1
+        elif self.service and self.phase in OUTSIDE_A_RUN:
+            if bank is None:
+                self._payout_refused(by, "no run of a task declaring tokens has run in this "
+                                     "session, so no tokens are held; nothing was paid out", index)
+                return
+            if getattr(bank, "killed", False) and bank.held:
+                self._payout_refused(
+                    by, f"the {bank.balance} {'token' if bank.balance == 1 else 'tokens'} held "
+                        f"were the bank of a run whose process was killed, and its record holds no "
+                        f"exchange entries for them, so they cannot be paid out (XC-870); a run "
+                        f"that goes on from it carries them, and any other run's start loses them, "
+                        f"recorded; nothing was paid out", index)
+                return
+            number = None
+        else:
+            self._payout_refused(by, "the session has closed, so no tokens are held; nothing was "
+                                 "paid out", index)
+            return
+        try:
+            _exchange.pay_out(bank, self.rig, self.welfare.bounds, by,
+                              written=lambda row, entry: self._payout_row(row, entry, by, number,
+                                                                          index))
+        except Exceeded as refused:
+            self._payout_refused(by, str(refused), index)
+
+    def _payout_row(self, row: _tokens.Row, entry: _sizes.Entry, by: Actor, number: int | None,
+                    index: int) -> None:
+        """**A pay-out's record, durable before its reward is commanded** (`exchange.pay_out`'s
+        `written`; as `_exchange_row`'s, the controller's ruling F8): a `controls.jsonl` row of kind
+        `payout` -- who, the trial it applies before (`None` after the run), the tokens spent and kept,
+        the mL and doses its entry pays, its size and why -- synced, so a resume charges its mL once
+        (`resume.read`, which counts every pay-out: none is on a line) and starts a run that goes on
+        from what it kept (`resume.bank_carried`); and the feed's row."""
+        said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} paid out by {by} for "
+                f"{entry.ml:.2f} mL of {entry.size}; {row.kept} kept")
+        code = self._token_code("TOKEN_EXCHANGED")
+        self.card.emit(code)
+        self._control(_resume.PAYOUT_ROW, by, said, index, event_code=code, trial_number=number,
+                      spent=row.spent,
+                      kept=row.kept, ml=entry.ml, doses=entry.doses, size=entry.size,
+                      completed=self._tokens_completed, reason=row.reason)
+        if self._record is not None:
+            self._record.sync(CONTROLS)
+
+    def _payout_refused(self, by: Actor, why: str, index: int) -> None:
+        """**A pay-out refused** (the PI's ruling of 2026-12-20: "if the limits refuse it, show the
+        refusal and record it"): on the page's refusals (`_refuse`, which the bar shows), and a
+        `controls.jsonl` row of kind `payout_refused` with who and why, on the feed too. Nothing was
+        spent, charged or given."""
+        self._refuse(_link.PayOut.KIND, by, why)
+        bank = self.bank
+        self._control("payout_refused", by, f"pay out refused: {why}", index, reason=why,
+                      balance=None if bank is None else bank.balance)
+
+    def _lose_held(self, why: str) -> None:
+        """**Tokens held and never paid out are lost** (item T5, as the PI's ruling of 2026-12-20
+        defers it): when the next run starts or the session closes, the held bank ends
+        (`tokens.Bank.end_run`), its `lost_at_end` row with `why`, and a `controls.jsonl` row of
+        kind `tokens_lost` -- the run that held them, the count (below 0) and why -- with the feed's
+        row. No fluid is paid for them. Nothing where none are held."""
+        bank = self.bank
+        if bank is None or not bank.held:
+            return
+        lost = bank.end_run(why)
+        if lost is not None:
+            self._control(_resume.TOKENS_LOST_ROW, None,
+                          f"{-lost.count} {'token' if lost.count == -1 else 'tokens'} held after run "
+                          f"{self.run_index + 1} were not paid out and are lost: {why}",
+                          self._index, count=lost.count, reason=why)
+
+    def token_state(self) -> "_link.TokenState | None":
+        """**The run's tokens for the console** (`link.Telemetry.tokens`; the plan's Task 17): during
+        a run of a task declaring tokens its balance; outside a run in a `wlx taskd` session, after a
+        run of one (or with tokens held or waiting), the tokens held and the hand tokens waiting;
+        `None` otherwise, where no token control is offered."""
+        bank = self.bank
+        if self.phase == "running":
+            if bank is None or bank.held:
+                return None
+            # **And the trials since its last exchange and its debt warning** (the plan's Task
+            # 18), the bank's own numbers, as the console shows them beside the balance.
+            return _link.TokenState(balance=bank.balance, held=0, waiting=0,
+                                    since_exchange=bank.since_exchange,
+                                    debt_trials=bank.debt_trials)
+        if not self.service or self.spec.lane is not None or self.phase not in OUTSIDE_A_RUN:
+            return None
+        held = bank.balance if bank is not None and bank.held else 0
+        declares = self._task is not None and self._task.tokens is not None
+        if not (declares or held or self._tokens_waiting):
+            return None
+        return _link.TokenState(balance=None, held=max(held, 0),
+                                waiting=sum(count for _, count in self._tokens_waiting))
+
+    def _add_size(self, command: _link.AddSize) -> None:
+        """**A size the run's task pays and the animal's limits lack, entered by a person** (the
+        reward structure's §8, item 10; the PI, 2026-12-19, "Any signed-in person, warn high"):
+        between the runs of a `wlx taskd` session, before the run that pays it starts, its row
+        saved beside the animal's `bounds.py` (`sizes.ADDED`) and the size added to this session's
+        limits, by `sizes.ask`, which holds every check of the item (the controller's ruling F9) and
+        refuses with nothing saved; a refusal goes to the feed, naming the person. The unit is the
+        one this session pays in: mL on a chair rig, doses on a kiosk lane (which has no form yet,
+        the plan's Call 7). **Then the session's `config.json` holds it too** (the controller's
+        ruling F10): a resume refuses a session whose limits differ from the ones `config.json`
+        records, and the animal's limits now hold the size. A process killed between the row and
+        `config.json` is resumed all the same, `config.json` then repaired from the row
+        (`service.Service._resume`, `sizes.unrecorded`). Said on the changes feed, **and a
+        `controls.jsonl` row** of kind `size` (the final review's M-7), so the session's record shows
+        it. **A size added so is changed the same way** (the PI's ruling R-E, 2026-12-21): its new
+        row, the bounds amended, `config.json` rewritten, its `size` row saying `changed` and what
+        it was."""
+        name = command.name
+        if not self.service or self.phase != "between_runs" or self.spec.lane is not None:
+            self._refuse(command.KIND, command.by,
+                         f"a size is added between the runs of a wlx taskd session, before the run "
+                         f"that pays it starts, and this session is not between runs; the size "
+                         f"{name!r} is not saved")
+            return
+        path = Path(self.spec.bounds_config).parent / _sizes.ADDED
+        per_dose = self.ml_per_dose()
+        was = self.spec.bounds.ceilings.get(name)
+        try:
+            added = _sizes.ask(
+                path, self.spec.bounds, name, command.value, command.maximum,
+                unit=_sizes.ML if per_dose is None else _sizes.DOSES, by=command.by,
+                at=self.wall_now(), run=0 if self.run_index is None else self.run_index + 1,
+                accept_high=command.accept_high, ml_per_dose=per_dose)
+        except Exceeded as refused:
+            self._refuse(command.KIND, command.by, str(refused))
+            return
+        except _sizes.Unreadable as unread:
+            self._refuse(command.KIND, command.by,
+                         f"the size {name!r} is not saved: {unread}; nothing was added")
+            return
+        except OSError as unwritten:
+            self._refuse(command.KIND, command.by,
+                         f"the size {name!r} is not saved: {path} could not be written "
+                         f"({unwritten}); nothing was added")
+            return
+        unit = added.unit
+        if was is None:
+            said = (f"{name} added to {self.spec.bounds.subject}'s limits for run "
+                    f"{added.run + 1}: starts at {added.value:g} {unit}, maximum "
+                    f"{added.maximum:g} {unit}")
+        else:
+            said = (f"{name} changed in {self.spec.bounds.subject}'s limits for run "
+                    f"{added.run + 1}: starts at {added.value:g} {unit}, maximum "
+                    f"{added.maximum:g} {unit} (was {was.value:g}, maximum {was.maximum:g})")
+        said += ", above 10 mL, its warning accepted" if added.warned_high else ""
+        try:
+            record_added_sizes(self.directory, {name: self.spec.bounds.ceilings[name]})
+        except (OSError, ValueError, KeyError, TypeError) as unwritten:
+            said += (f"; but this session's config.json could not be rewritten ({unwritten}); a "
+                     f"resume of it still takes the size, from its row")
+        self._control("size", command.by, said, self._index, at=added.at, name=name,
+                      change="added" if was is None else "changed", value=added.value,
+                      maximum=added.maximum, unit=unit, warned_high=added.warned_high,
+                      **({} if was is None else {"was": was.value, "was_maximum": was.maximum}))
 
     def _refuse(self, name: str, by: Actor | None, why: str) -> None:
         """One refusal onto the capped list -- see `refusals` -- with what it answers beside it
@@ -6950,6 +7831,8 @@ class Session:
                                    f"stands cannot be said")
                 if name in self.spec.bounds.ceilings:
                     raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
+                if is_reward_setting(name):
+                    raise Exceeded(f"{name!r} {REWARD_SETTING_ALONE}")
                 if isinstance(change, _link.SetParameter):
                     self._value_faults(name, change.value)
                     values[name] = change.value
@@ -7030,6 +7913,10 @@ class Session:
                         if change.name in self.spec.bounds.ceilings), None)
         if ceiling is not None:
             return [], [], f"{ceiling!r} {REWARD_SENT_ALONE}"
+        rewarding = next((change.name for change in changes if is_reward_setting(change.name)),
+                         None)
+        if rewarding is not None:
+            return [], [], f"{rewarding!r} {REWARD_SETTING_ALONE}"
         try:
             composed = self._composed(changes)
         except ComposeRefused as refused:
@@ -7345,9 +8232,9 @@ class Session:
         animal's return is awaited.
 
         **`held` is true only for a command `_hold` drained** (P4d-2b b2a, amended
-        2026-09-28): the session held paused at this boundary. Only a manual reward
-        reads it (`_manual_reward`): during a run the PI's manual reward is given while
-        paused, and never while a pause drained in this same pass has yet to hold.
+        2026-09-28): the session held paused at this boundary. It is passed on to a manual
+        reward, which no longer reads it: since the PI's ruling R-A (2026-12-21) a hand
+        reward is given at any boundary, paused or not (`_manual_reward`).
         """
         if isinstance(command, _link.ManualReward):
             # **Welfare-critical, this pass-through** (`docs/design/architecture.md`):
@@ -7355,8 +8242,9 @@ class Session:
             # it is given -- held paused in a run, or a `wlx taskd` session between runs
             # or awaiting its return -- with `held`, which only `_hold` sets. Ahead of
             # the post-loop refusal below since P4d-2b b3a-2 (spec §6.0), which it
-            # followed until then.
-            self._manual_reward(command.by, index, held)
+            # followed until then. With the size the press names, `None` for the button
+            # (the reward structure's item 8).
+            self._manual_reward(command.by, index, held, command.size)
             return
         if isinstance(command, _link.Judge):
             # **Not a command** (the setting drawings design's §5.5; its plan's Call 3): a draft,
@@ -7364,6 +8252,25 @@ class Session:
             # none and recorded, staged or fed nowhere. Beside the listed pass-through above, which
             # is unchanged and still first.
             self._asked(command)
+            return
+        if isinstance(command, _link.AddSize):
+            # **A person's answer to the ask for a missing size** (the reward structure's §8, item
+            # 10; the controller's ruling F9): checked and saved by `sizes.ask`, the one copy of the
+            # item's checks, off the welfare list here, beside the listed pass-through above, which
+            # is unchanged and still first.
+            self._add_size(command)
+            return
+        if isinstance(command, _link.HandTokens):
+            # **A person's hand tokens** (the token design's §9, item T4; the plan's Task 17), off
+            # the welfare list -- a token moves no fluid -- beside the listed pass-through above,
+            # which is unchanged and still first: applied at this boundary, or waiting for the next
+            # run between runs, or refused for its phase (`_hand_tokens`).
+            self._hand_tokens(command, index)
+            return
+        if isinstance(command, _link.PayOut):
+            # **A person's pay-out of the tokens held** (the PI, 2026-12-20): one exchange through
+            # `exchange.pay_out`, which checks and pays it (`_pay_out`).
+            self._pay_out(command, index, held)
             return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp
@@ -7574,6 +8481,353 @@ class Session:
         self._declared = {param.name: param for param in task.params
                           if self.spec.lane is None or param.name != FIXATION_SETTLE}
 
+    def ml_per_dose(self) -> float | None:
+        """**The calibrated volume of one dose each trial's size table is built at** (the reward
+        structure's Call 3): a kiosk lane's calibration's (`dose_volume`), whose tables are in
+        whole doses; `None` on a chair rig, whose tables are in mL until the Rust engine."""
+        return None if self.dose_volume is None else self.dose_volume()
+
+    def reward_settings(self, values: dict | None = None, task: "Task | None" = None) -> dict:
+        """**The reward settings in force** (`declarations.is_reward_setting`, the plan's Call 1),
+        by name, from `values` or the session's: what a trial's size table and its rule's pick
+        read, over the declaration's numbers; a person's over them, **those set for `task`**, or
+        for the run's task where none is given (the PI's ruling R-D, 2026-12-21: a setting carries
+        to later runs of the same task only)."""
+        held = self.spec.values if values is None else values
+        person = (self._rewarded if task is None
+                  else self._rewarded_by.get(content_hash(task), {}))
+        return {**{name: value for name, value in held.items() if is_reward_setting(name)},
+                **person}
+
+    @staticmethod
+    def _sizes_of(last) -> dict:
+        """**The sizes a run used, from its record** (the final review's M-6): each size `last`'s
+        task declares, to its declaration, as the run's start kept them (`sizes.Table.sizes`, every
+        declared size under its own name); none where there is no last run, its task file cannot
+        be loaded, or its content is not the one its start row names."""
+        start = getattr(last, "start", None) or {}
+        # The file it ran, `task` being its declared name since the paradigms build (§5.9); a row
+        # written before it has no `task_file`, and its `task` is the path.
+        path = start.get("task_file") or start.get("task")
+        if not path:
+            return {}
+        try:
+            task = _load_task(Path(path))
+        except (Exception, SystemExit):  # noqa: BLE001 -- a task file is code; none is said
+            return {}
+        if (start.get("versions") or {}).get("task") != content_hash(task):
+            return {}
+        declared = rewards_of(task)
+        return {size.name: declared for size in declared.sizes}
+
+    @property
+    def sizes_used(self) -> "MappingProxyType":
+        """**The sizes a hand reward may name** (the reward structure's §11, item 8, its call): the
+        sizes in the tables of the session's runs so far while a run is going, and between runs, or
+        awaiting the return, those of the last run; each to the reward declaration it is paid by
+        (`_manual_reward`, through `sizes.now`). Empty before any run, when only the button's
+        `MANUAL_REWARD_ENTRY` is given. Read-only."""
+        return MappingProxyType(self._sizes_runs if self.phase == "running" else self._sizes_last)
+
+    def hand_sizes(self) -> tuple:
+        """**The list beside *give reward*** (`link.Telemetry.hand_sizes`; the reward structure's
+        §11): each size the session uses (`sizes_used`) that the button does not already give --
+        every one but `MANUAL_REWARD_ENTRY` as the animal's own -- as `(name, mL now, capped)`, at
+        the amount a press of it pays now (`sizes.now`, at the settings in force), while a press is
+        taken: during a run, paused or not (the PI's ruling R-A, 2026-12-21), or a `wlx taskd`
+        session outside a run; `()` otherwise. Built at the boundary
+        a frame is published at, never in a trial. A size whose amount cannot be built now (a setting
+        or a limit its build refuses) is left out, since a press of it could not be paid. Not
+        welfare-critical: what a press pays is
+        `_manual_reward`'s. **A kiosk lane lists none**: its hand reward is the kiosk's, unchanged."""
+        if self.spec.lane is not None or not (
+                self.phase == "running" or (self.service and self.phase in OUTSIDE_A_RUN)):
+            return ()
+        listed = []
+        settings = self.reward_settings()
+        for name, rewards in self.sizes_used.items():
+            if name == MANUAL_REWARD_ENTRY and rewards.kind != "task":
+                continue
+            try:
+                entry = _sizes.now(name, rewards, settings, self.welfare.bounds,
+                                   ml_per_dose=self.ml_per_dose(), why="hand")
+            except (Exceeded, ValueError):
+                continue
+            listed.append((name, entry.ml, entry.capped))
+        return tuple(listed)
+
+    def _rewards(self) -> Rewards:
+        """**The reward declaration a person's reward setting is judged against** (`set`): the
+        run's task's (`task.rewards_of`), the last run's between runs, and the animal's
+        `reward_correct` alone before any run (`task.ANIMAL_DEFAULT`)."""
+        return ANIMAL_DEFAULT if self._task is None else rewards_of(self._task)
+
+    def _reward_value(self, name: str) -> object:
+        """**A reward setting's value in force** (`set`'s `was`, a change row's): a person's, else
+        the declaration's default (`sizes.defaults`), else `None` for one it declares none of."""
+        held = self.reward_settings()
+        if name in held:
+            return held[name]
+        return _sizes.defaults(self._rewards(), **self._tokens_declared()).get(name)
+
+    def _tokens_declared(self) -> dict:
+        """**The task's tokens and its `Token`s' counts by name** (`sizes.token_actions`), for a
+        token setting's check and default (`sizes.check_setting`, `sizes.defaults`; the plan's Task
+        16): the run's task's, the last run's between runs; none before any run."""
+        task = self._task
+        if task is None or task.tokens is None:
+            return {}
+        return {"tokens": task.tokens, "actions": _sizes.token_actions(task.structures)}
+
+    def _reward_warned(self, name: str, warned: str | None, by: Actor | None) -> None:
+        """**The warning a reward setting is taken with** (`set`; `sizes.check_setting`'s: a
+        multiple that caps its size, a delay past 10 s), said on the changes feed and carried on
+        the change a box command staged (`_warned_now`, `Staged.warnings`). Never refuses
+        (warnings over refusals, the PI, 2026-10-11). Between trials, never in a frame. Not
+        welfare-critical: what to refuse is `set`'s and `check_setting`'s."""
+        if warned is None:
+            return
+        if self._warned_now is not None and warned not in self._warned_now:
+            self._warned_now.append(warned)
+        # **And on the warnings list, accepted by who set it** (the plan's Task 13), as a live
+        # value outside its range is (`_beyond_range`): a delay's under its load-time code, a cap's
+        # as the trial's table says it (`warnlist.of_sizes`), so the boundary that builds the table
+        # does not ask it again. A write that fails is said, and the value still taken.
+        code = LONG_REWARD_DELAY if name.endswith(":delay_s") else REWARD_CAPPED
+        try:
+            if self._record is not None:
+                self.accept([Entry(code, warned, SESSION_KINDS)], by=by, how="set",
+                            run=self.run_index)
+        except (OSError, ValueError, RuntimeError) as unwritten:
+            self._feed("warning", by, self.wall_now(),
+                       f"the warning could not be recorded ({unwritten}); it is asked again when "
+                       f"its table is next built")
+        self._feed("warning", by, self.wall_now(), warned)
+
+    def _departs(self, name: str) -> bool:
+        """**Whether `name` is a task's own amount** (`reward:<size>:ml`; the design's §9), whose
+        change departs from the task's exact amounts: its row says so (`departs_from_task`) and it
+        marks the session (`task_amounts_changed_from`)."""
+        return is_reward_setting(name) and name.split(":")[-1] == "ml" and name.count(":") == 2
+
+    def _reward_applied(self, name: str, now: object, trial_number: int) -> object:
+        """**A reward setting applied at the boundary** (`_apply_staged`, off the list by item 13;
+        checked as it was offered, `set`): held for the session (`_rewarded`), a count a whole
+        number (the wire carries 5 as 5.0, `link._setting`), and a task's own amount marking the
+        session from `trial_number` on, once (`task_amounts_changed_from`). `sizes.build` checks
+        each again as the trial's table is built. Returns the value applied."""
+        if ((name.split(":")[-1] in _REWARD_COUNTS or name.startswith(_sizes.TOKENS_PREFIX))
+                and isinstance(now, float) and now.is_integer()):
+            now = int(now)
+        self._rewarded[name] = now
+        if self._departs(name) and self.task_amounts_changed_from is None:
+            self.task_amounts_changed_from = trial_number
+        return now
+
+    def _size_table(self, task: Task, at: _rules.Moment) -> None:
+        """**The trial's size table, at its boundary** (the reward structure's §6 and §10): the
+        rule's pick for the trial at `at` (`rewardrules.pick`), then every size the trial can pay
+        (`sizes.build`), capped and, on a kiosk lane, in whole doses, the pick's entry under the
+        task's default size; given to the rig, whose `Reward`s pay from it (`Rig.table`), and kept
+        for a kiosk's charge (`table`). Between trials, never in a frame; a refusal of the build
+        raises before the trial opens in the stream. **And, for a run with a token bank, an exchange
+        entry for every balance from 1 to the most it can hold this trial** (the token design's §6,
+        item T2; the plan's Task 16): its maximum balance in force (settled by the loop just before,
+        on the trial's values) or the balance now, if more."""
+        rewards = rewards_of(task)
+        settings = self.reward_settings()
+        self.pick = _rules.pick(rewards, settings, at)
+        bank, balances = self.bank, range(0)
+        if bank is not None and task.tokens is not None:
+            balances = range(1, max(bank.max_balance, bank.balance) + 1)
+        self.table = _sizes.build(rewards, settings, self.welfare.bounds, self.pick,
+                                  ml_per_dose=self.ml_per_dose(),
+                                  exchange=None if task.tokens is None else task.tokens.exchange,
+                                  balances=balances)
+        if isinstance(self.rig, Rig):
+            self.rig.table = self.table
+        self._sizes_warned(rewards)
+
+    def _sizes_warned(self, rewards: Rewards) -> None:
+        """**A warning of the trial's size table not yet accepted, accepted as it appears** (the
+        reward structure's §7 and §9; its plan's Task 13): a cap a person's change brought about
+        between trials -- a base raised past what its linked size's maximum allows -- on the
+        warnings list (`warnings.jsonl`, `warnlist.of_sizes`) and the changes feed at the boundary
+        its table is built at, by nobody, as `pour unfinished` is accepted by the pump: the change
+        was a ceiling's, and what it brought about is the table's. One a run's start accepted, or
+        the person who set a multiple accepted as they set it (`_reward_warned`), is not asked
+        again. Never refused (warnings over refusals, the PI, 2026-10-11). Between trials, never in
+        a frame; nothing is written where every one is accepted."""
+        if self._record is None:
+            return
+        entries = [entry for entry in of_sizes(self.table, rewards, self.welfare.bounds)
+                   if entry.key not in self._warnings]
+        if not entries:
+            return
+        self.accept(entries, by=None, how="boundary", run=self.run_index)
+        at = self.wall_now()
+        for entry in entries:
+            self._feed("warning", None, at, f"{entry.code}: {entry.detail}")
+
+    def _exchange_after(self, task: Task, counted: str, scheduler: Scheduler, plan: Plan,
+                        index: int, outcome: "Outcome | None" = None) -> None:
+        """**The boundary's token exchange, after a trial and before its line** (the token design's
+        §6, item T3; the reward structure plan's Task 16): the trial counted toward its condition
+        (`counted`, by its counting table) counts toward the every-N exchange; then, where
+        `exchange.due` says the boundary exchanges -- every N completed trials, or the open block
+        ending here (`_block_ending`) -- `exchange.at_boundary` pays it from the trial's table, its
+        row first. A thin call site, off the welfare list: what is paid and in what order is
+        `exchange`'s. Between trials, never in a frame.
+
+        **On a kiosk lane it never spends what cannot be poured** (the final review's I-7 and M-10):
+        after a trial that ended `animal_changed` or `left` -- whose animal is not at the spout --
+        or with the pump's queue short of room for the entry (`kiosk._Charged.exchange_waits`, the
+        trial's own reward still in it), nothing is spent, the wait is recorded (an `exchange_owed`
+        row and the feed), and the exchange is paid at the lane's next boundary that can pour it.
+        **And an exchange the table pays nothing for is refused, nothing spent** (the final review's
+        M-8; `exchange.exchange`): said on the feed and recorded (`exchange_refused`), the run
+        going on."""
+        tokens = task.tokens
+        if tokens is None or tokens.exchange is None:
+            return
+        self._index = index
+        if counted == COUNTED:
+            self._tokens_completed += 1
+        ends_block = any(isinstance(trigger, EndOfBlock) for trigger in tokens.triggers)
+        trigger = _exchange.due(tokens.triggers, self.reward_settings(), self._tokens_completed,
+                                counted == COUNTED,
+                                ends_block and self._block_ending(scheduler, plan))
+        owed = self._exchange_owed
+        reason = owed if owed is not None else trigger
+        if reason is None:
+            return
+        if self.spec.lane is not None:
+            waits = self._lane_exchange_waits(outcome)
+            if waits is not None:
+                if owed is None:
+                    self._exchange_owed = reason
+                    many = "token" if self.bank.balance == 1 else "tokens"
+                    self._control(
+                        "exchange_owed", None,
+                        f"the token exchange ({reason}) waits: {waits}; the {self.bank.balance} "
+                        f"{many} stay {self.spec.subject}'s, nothing spent", index,
+                        reason=reason, why=waits, balance=self.bank.balance)
+                return
+        self._exchange_owed = None
+        try:
+            _exchange.at_boundary(self, reason)
+        except Exceeded as refused:
+            self._control("exchange_refused", None, f"the token exchange ({reason}) is refused: "
+                          f"{refused}", index, reason=reason, why=str(refused),
+                          balance=self.bank.balance)
+
+    def _lane_exchange_waits(self, outcome: "Outcome | None") -> "str | None":
+        """**Why a kiosk lane's exchange cannot be poured at this boundary**, or `None` (the final
+        review's I-7 and M-10): its trial ended `animal_changed` or `left`, so the animal whose
+        tokens they are is not at the spout; or the pump's queue lacks room for the entry
+        (`kiosk._Charged.exchange_waits`)."""
+        if outcome in (Outcome.ANIMAL_CHANGED, Outcome.LEFT):
+            return f"its trial ended {outcome.value}, so {self.spec.subject} is not at the spout"
+        balance = self.bank.balance
+        entry = None if balance <= 0 or self.table is None else self.table.exchange.get(balance)
+        waits = getattr(self.rig, "exchange_waits", None)
+        return None if entry is None or waits is None else waits(entry)
+
+    def _block_ending(self, scheduler: Scheduler, plan: Plan) -> bool:
+        """**Whether the open block ends at the boundary after the trial just played**, asked before
+        its line for an end-of-block exchange (the plan's Task 16): its own rule, its plan's
+        fall-back or its time (`Scheduler.ends_if_expired`, nothing set), or the plan's time limit,
+        as the boundary will judge them. A person's stop or move, and a welfare limit, are read at
+        the boundary from what arrives there, so they pay no end-of-block exchange: a person pays the
+        tokens out by a click (`_pay_out`; the PI's ruling of 2026-12-20, REW-34)."""
+        held = scheduler.block.time_limit_s
+        timed = held is not None and self._elapsed - self._block_from >= held
+        if scheduler.ends_if_expired(timed) is not None:
+            return True
+        limit = plan.time_limit_s
+        return (limit is not None and self._elapsed - self._run_from >= limit
+                and scheduler.drum_waiting is None)
+
+    def _exchange_row(self, row: _tokens.Row, entry: _sizes.Entry) -> None:
+        """**An exchange's record, durable before its reward is commanded** (the token design's
+        §10, item T1; the controller's ruling F8; `exchange.exchange`'s `written`): a `controls.jsonl`
+        row of kind `exchange` -- the triggering trial's number, the tokens spent and kept, the mL
+        and doses its entry pays, the run's completed trials, and why -- synced to the disk
+        (`record.SessionRecord.sync`), so a process stopped before the reward finds the tokens
+        spent and the mL charged once (`resume.bank_carried`, `resume.read`), and said on the
+        changes feed."""
+        said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} exchanged for "
+                f"{entry.ml:.2f} mL of {entry.size} ({row.reason}); {row.kept} kept")
+        code = self._token_code("TOKEN_EXCHANGED")
+        self.card.emit(code)
+        self._control(_resume.EXCHANGE_ROW, None, said, self._index, event_code=code,
+                      trial_number=self._levels.trials, spent=row.spent, kept=row.kept,
+                      ml=entry.ml, doses=entry.doses, size=entry.size,
+                      completed=self._tokens_completed, reason=row.reason)
+        if self._record is not None:
+            self._record.sync(CONTROLS)
+
+    def _token_code(self, name: str) -> int:
+        """**The code this session's allocation gives a token event** (`codes.TOKEN_EVENTS`; the plan's
+        Task 18), which a task declaring tokens is never loaded without (`check`'s
+        `unallocated-token-code`). One missing here is a defect, refused loudly before anything of
+        the change is strobed or written, never a token change the recording cannot time."""
+        code = self._token_codes[name]
+        if code is None:
+            raise RuntimeError(f"the allocation gives no code for {name}, which a task declaring "
+                               f"tokens is refused without at load; nothing of it was strobed")
+        return code
+
+    def _token_show(self, task: Task, values: dict, bank: "_tokens.Bank") -> TokenShow:
+        """**The row of tokens a trial draws, and its two codes** (the token design's §8 and §10; the
+        plan's Task 18): one stimulus for each count from 0 to the most the bank can hold this trial
+        -- its maximum in force, or its balance, if more -- at the look in force (`tokens.look_in_force`,
+        its console settings), built once for each look and count and kept while they stand; and the
+        codes of `TOKEN_GAINED` and `TOKEN_LOST`. Between trials."""
+        look = _tokens.look_in_force(task.tokens, values)
+        most = max(bank.max_balance, bank.balance)
+        kept = self._token_rows
+        if kept is None or kept[0] != (look, most):
+            kept = self._token_rows = ((look, most), _tokens.row(look, most))
+        return TokenShow(kept[1], bank, self._token_code("TOKEN_GAINED"),
+                         self._token_code("TOKEN_LOST"))
+
+    def _strobe_changes(self, bank: "_tokens.Bank", since: int, shown: "TokenShow | None") -> None:
+        """**The codes of the bank's changes since row `since`** (the plan's Task 18): `TOKEN_GAINED`
+        for each `gain` row, `TOKEN_LOST` for each `loss`, in order, none for a change refused whole
+        -- as a `Token`'s on its frame (`run._emit`). At the trial's end, on its last frame."""
+        if shown is None:
+            return
+        for row in bank.rows[since:]:
+            if row.kind == _tokens.GAIN:
+                self.card.emit(shown.gained)
+            elif row.kind == _tokens.LOSS:
+                self.card.emit(shown.lost)
+
+    def _tokens_warned(self, bank: _tokens.Bank) -> None:
+        """**The debt warning** (the token design's §7, item T7): the run's balance has ended the set
+        number of trials in a row at or below zero (`tokens:debt_warn_trials`, `Bank.end_trial`), so
+        an animal may be working unpaid in fluid. On the warnings list (`warnings.jsonl`, `token
+        debt`, accepted at the boundary by nobody, as `pour unfinished` is by the pump) and the
+        changes feed, every spell; **never a refusal** -- the run goes on. A write that fails is said,
+        and the run still goes on. Between trials, never in a frame."""
+        said = bank.debt_warning(self.spec.subject)
+        try:
+            if self._record is not None:
+                self.accept([Entry(TOKEN_DEBT, said, SESSION_KINDS)], by=None, how="boundary",
+                            run=self.run_index)
+        except (OSError, ValueError, RuntimeError) as unwritten:
+            self._feed("warning", None, self.wall_now(),
+                       f"the token debt warning could not be recorded ({unwritten})")
+        self._feed("warning", None, self.wall_now(), said)
+
+    def _rules_clock(self) -> float:
+        """**The run clock a timed reward schedule reads** (`rewardrules.Moment.run_seconds`, each
+        line's `run_s`): the seconds of trials this run has run, frames at the frame period and
+        each interval between trials, on from where the run it went on from left it
+        (`_rules_from_s`; the plan's Task 13)."""
+        return self._elapsed - self._run_from + self._rules_from_s
+
     def _apply_staged(self, index: int) -> None:
         """Applied atomically in the inter-trial interval, and all of them at once.
 
@@ -7637,6 +8891,13 @@ class Session:
         back to (`moment`). A revert's row says what the setting held just before it applied.
         **After each act that moves a task setting or a range a moment is kept** (`_keep_moment`),
         which a revert can go back to; a reward size's act moves neither, and keeps none.
+
+        **A reward setting is applied here too** (the reward structure's item 7; item 13 leaves
+        this function off the list): held for the session (`_reward_applied`), its row a bounded
+        row's shape -- no meaning, `was` the value in force when it was offered -- with
+        `departs_from_task: true` for a task's own amount, which marks the session from this
+        trial (`task_amounts_changed_from`). It keeps no moment, so no revert reaches it, and
+        the trial's size table is built from it after this pass (`_size_table`), never in a trial.
         """
         if not self._staged and not self._pending:
             return
@@ -7652,7 +8913,9 @@ class Session:
         # none; a revert row reads its `was` at its own place, so it is judged live (`_apply_staged`).
         playing = self._playing()
         # A reward size is no task setting a draw or a condition gives (Call 2): it keeps its `was`.
-        before = {offer[0]: None if offer[4] else self._given_by(offer[0], playing)
+        # Nor is a reward setting (REW-11 extended).
+        before = {offer[0]: None if offer[4] or is_reward_setting(offer[0])
+                  else self._given_by(offer[0], playing)
                   for offer, _ in offered if not isinstance(offer, Pending)}
         # **The row that applies the pool's value at this boundary** (XC-491): the last of this
         # pass to move it -- a value set or reverted, or a hand-back, a revert's among them; a
@@ -7710,6 +8973,9 @@ class Session:
                                       else f"reverted to {_back_to(moment)}")
                 continue
             name, was, now, by, bounded = offer
+            # **A reward setting** (the reward structure's item 7): no task setting, so no meaning,
+            # no moment and no condition it overrides, as a ceiling's row.
+            rewarding = is_reward_setting(name)
             # In force from this trial, by whom, with the warnings it carried (schema 23).
             answered = self._answers.get(staged_at, (None, ()))
             self._applied[name] = (index, by, answered[1])
@@ -7729,6 +8995,8 @@ class Session:
             written = None if given else was
             if bounded:
                 self.spec.bounds.set(name, now, by=by)
+            elif rewarding:
+                now = self._reward_applied(name, now, trial_number)
             else:
                 now = self._whole(name, now)
                 self.spec.values[name] = now
@@ -7746,9 +9014,11 @@ class Session:
                 self._record.change(
                     change=self._change, kind=kind, name=name, was=written, now=now, by=by,
                     at=at, trial_number=trial_number, run=self.run_index,
-                    meaning=None if bounded else self._meaning(name, written, now),
+                    meaning=None if bounded or rewarding else self._meaning(name, written, now),
                     event_code=code, sequence=self._sequence,
                     **({} if moment is None else {"moment": moment}),
+                    # A task's own amount changed departs from its exact amounts (the design's §9).
+                    **({"departs_from_task": True} if self._departs(name) else {}),
                     # The widening this row's value of the pool confirms (XC-491; `_confirms`).
                     **(self._confirms() if place == repooling else {}),
                 )
@@ -7765,11 +9035,11 @@ class Session:
                 by,
                 at,
                 f"{said}{back}, from trial {index}"
-                + ("" if bounded else _overrides_said(self._overrides(name))),
+                + ("" if bounded or rewarding else _overrides_said(self._overrides(name))),
             )
             # A reward size's act moves no task setting and no range: it keeps no moment, and no
-            # revert reaches it.
-            if closes and not bounded:
+            # revert reaches it. Nor does a reward setting's (REW-11 extended).
+            if closes and not bounded and not rewarding:
                 self._keep_moment(said if moment is None else f"reverted to {_back_to(moment)}")
         self._staged.clear()
         self._pending.clear()
@@ -8157,18 +9427,44 @@ class Session:
     #: and for every session that is no lane.
     carried_on: _WentOn | None = field(init=False, default=None, repr=False)
 
-    def close_run(self, trials: Generator, why: str, kind: str) -> None:
+    def close_run(self, trials: Generator, why: str, kind: str, *, ends: bool = False) -> None:
         """**A run parked at a boundary, ended from outside its loop, saying why** (the kiosk plan's
         Task 12 re-review 2, I4): `why` and `kind` (`stop_kind`) set, then its generator, `trials`,
-        closed, so its `finally` writes the end row with them -- never left to the collector,
+        ended, so its `finally` writes the end row with them -- never left to the collector,
         which would close it with no reason (and is refused an end row). A kiosk's lanes, at a
         Ctrl-C (`INTERRUPTED`, as a rig's run stopped with its process says) and at the kiosk
         session's end (`kiosk.Kiosk.stopped`, `Kiosk.end`). A run not parked -- ended, or never
-        started -- is left as it is."""
+        started -- is left as it is.
+
+        **`ends`: its open block and the run closed on the card first** (the kiosk wire answers'
+        Q1a, 2026-12-13), as a person's stop closes them: the loop is resumed with `Turn.END`, does
+        nothing of the pass, and sends `BLOCK_END` if a block is open, `RUN_END` and the allocation's
+        own `RUN_END`, then returns; its end row says `strobed`. A card that raises meanwhile ends the
+        run as a fault, its exception going on. Without `ends` the generator is closed and nothing is
+        strobed."""
         if inspect.getgeneratorstate(trials) != inspect.GEN_SUSPENDED:
             return
         self.stopped_because, self.stop_kind = why, kind
+        if not ends:
+            trials.close()
+            return
+        try:
+            trials.send(Turn.END)
+        except StopIteration:
+            return
         trials.close()
+        raise RuntimeError(f"run {self.run_index} was told to end and did not end")
+
+    def _end_word(self, word: int) -> None:
+        """**An end word on the card** (`BLOCK_END` or `RUN_END_MARKER`), at a boundary; then, on a
+        kiosk lane, the kiosk told which run or block of the lane's own it ended (`wire_ended`)."""
+        self.card.emit(word)
+        if self.wire_ended is not None:
+            levels = self._levels
+            if word == BLOCK_END:
+                self.wire_ended("block", levels.blocks, word)
+            else:
+                self.wire_ended("run", levels.runs, word)
 
     def _going_on(self, task: Task, plan: str | None, start_block: str | None) -> _WentOn | None:
         """**Where this run goes on from the run a resumed session's process stopped in**, or
@@ -8224,6 +9520,19 @@ class Session:
         standing = [offered for offered in _carried(task, went, scheduler) if offered is not None]
         return (_went_from(self._last_run, self.spec.subject)
                 + _went_said(task, went, standing=standing))
+
+    def continues_config(self, task: Task, plan: str | None, start_block: str | None) -> str | None:
+        """**The config the run a run started now would go on from recorded** (`_going_on`; the
+        paradigms design §5.8's call), by its name, for its pre-flight, so the page preselects it:
+        `None` where the run would go on from nothing, or from a run whose start row names no config
+        -- started on its task's own values, or written before the paradigms build, with no
+        `task_file` -- **and for a kiosk's lane going on from its animal's last kiosk session**
+        (`carried_on`), whose run is another session's and started from no config: an assignment
+        names none. Shown, never applied: the run starts from the config its start names."""
+        if self.carried_on is not None or self._going_on(task, plan, start_block) is None:
+            return None
+        recorded = self._last_run.start.get("config")
+        return recorded if isinstance(recorded, str) else None
 
     def _climbing(self) -> _Climb | None:
         """**The open block's staircase, started as the block opens** (`task.Staircase`), between
@@ -8952,6 +10261,8 @@ class Session:
         if released:
             self.head_released(self.wall_now())
         self.phase = "awaiting_return"
+        # Hand tokens waiting for a next run that will not come (the plan's Task 17), dropped, said.
+        self._waiting_dropped("the session ended before another run")
         self._control(
             "end", by, f"session ended by {by}: waiting for the animal's return", self._index,
             event_code=self._code("HEAD_RELEASED") if released else None,
@@ -9030,6 +10341,8 @@ class Session:
             raise RuntimeError(
                 "close() before the return is recorded: the animal is not home"
             )
+        # **Tokens held, never paid out, are lost as the session closes** (`_lose_held`).
+        self._lose_held("the session ended")
         self.phase = "closed"
         self.end(how=how)
         self.publish()
@@ -9186,7 +10499,15 @@ class Session:
                     self._laid = None
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
-                               judged=tuple(self._judgments.values()), drawings=self.drawings)
+                               judged=tuple(self._judgments.values()), drawings=self.drawings,
+                               hand_sizes=self.hand_sizes(),
+                               # The label the header shows (the plan's Task 13): the run's
+                               # task's kind, the last run's between runs, and the trial a task's
+                               # own amount was first changed from.
+                               reward_sizes=self._rewards().kind,
+                               task_amounts_changed_from=self.task_amounts_changed_from,
+                               # The run's tokens for give, take and pay-out (the plan's Task 17).
+                               tokens=self.token_state())
         )
 
     def _describe(self) -> dict | None:
@@ -9399,7 +10720,19 @@ class Session:
                 "rig's calibration record would not load -- so no run draws on this display "
                 "(engine spec §7.1)"
             )
-        task = _load_task(Path(run.task))
+        # **With the parts its load read, each by its version** (the paradigms design §5.4, §5.9),
+        # for the run's start row.
+        loaded = _load_task_parts(Path(run.task))
+        task = loaded.task
+        # **A duplicate name** (the paradigms design §5.7): the backstop for `wlx run` and any
+        # caller that took no pre-flight, which fails its task checks item on the same sentence.
+        duplicates, _ = rig_findings(Path(run.task), loaded)
+        if duplicates:
+            raise SystemExit("task refused, session not started: "
+                             + "; ".join(_printable(said) for said in duplicates))
+        # **Each paradigm it declares, by its version now** (§5.9), for its start row: read once,
+        # as the run starts, a paradigm the rig cannot read named with `None`.
+        paradigms = paradigm_versions(Path(run.task), task)
         findings = check_task(task, self.allocation, geometry=self.spec.geometry,
                               calibration=self.spec.calibration,
                               deployment=self.spec.deployment,
@@ -9412,6 +10745,16 @@ class Session:
                 "task refused, session not started:\n"
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}" for f in blocking)
             )
+        # **A run's starting values never carry a reward setting** (REW-11 extended; the reward
+        # structure's §6): a console's start, a kiosk assignment's values or `wlx run --set` -- a
+        # preset or a value carried over -- giving one is refused before anything of the run is
+        # numbered, strobed or written. A person sets it between trials (`set`); the pre-flight's
+        # starting values item fails it first, as no setting the task declares.
+        carried = [name for name in run.values if is_reward_setting(name)]
+        if carried:
+            raise SystemExit("task refused, run not started: " + "; ".join(
+                f"{_printable(repr(name))} is {REWARD_SETTING_SAID}; a run's starting values never "
+                f"carry one (REW-11)" for name in carried))
         if run.plan is not None and run.plan not in task.plans:
             # The backstop for a caller that took no pre-flight (engine build C2b), as above.
             raise SystemExit(
@@ -9429,13 +10772,14 @@ class Session:
                    else f"its blocks {found}" if isinstance(found, str) else None)
             if why is not None:
                 raise SystemExit(f"task refused, session not started: {_printable(why)}")
-        # **A reward entry the session's bounds file lacks refuses the run before it starts** (the
-        # eye-calibration block's design §11; the Task 7 review's I2): `wlx taskd`'s pre-flight
-        # fails its `reward entries` item first (`preflight.rewards`), and `wlx run` before its
-        # session opens (`cli.main`); this is the backstop for any other caller, with the same
-        # sentence, naming the file and the line to add, so no hold pays into a `KeyError`.
+        # **A size the task pays that the animal's limits lack refuses the run before it starts**
+        # (the reward structure's §8, item 10; the eye-calibration block's design §11): `wlx taskd`'s
+        # pre-flight fails its `reward sizes` item first, asking a person for it, and `wlx run`
+        # before its session opens; this is the backstop for any other caller, with the same
+        # sentence (`preflight.reward_sizes`), before anything of the run is numbered or strobed.
         from wl_xcon import preflight as _preflight
-        paid = _preflight.rewards(task, self.spec.bounds, self.spec.bounds_config)
+        paid = _preflight.reward_sizes(task, self.welfare.bounds,
+                                       self.spec.bounds_config or None)
         if paid.result == _preflight.FAIL:
             raise SystemExit(f"task refused, run not started: {_printable(paid.said)}")
         # **A resumed session's first run goes on from the run its process stopped in** (the
@@ -9510,6 +10854,22 @@ class Session:
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}"
                             for f in impossible_now)
             )
+        # **Its sizes, built once as its first trial's table would be** (the reward structure's
+        # §8 and §10; its plan's Task 6): a size with no maximum, or one past the pump's 15 doses
+        # at a kiosk's calibration, refuses the run here, as the pre-flight's task checks item does
+        # (`preflight.task`), the backstop for a caller that took none. Every declared size is
+        # built whatever the pick, so the default's stands for it.
+        declared = rewards_of(task)
+        # **The settings a person set for this task, in earlier runs of it** (the PI's ruling R-D,
+        # 2026-12-21): a different task starts from its own.
+        opening = self.reward_settings({**starts, **given}, task=task)
+        try:
+            opened_with = _sizes.build(declared, opening, self.welfare.bounds,
+                                       _rules.Pick(declared.default, _rules.DEFAULT),
+                                       ml_per_dose=self.ml_per_dose())
+        except ValueError as refused:
+            raise SystemExit(
+                f"task refused, session not started: {_printable(str(refused))}") from None
         # **The display the run's frames are paced on** (build E's Task 6): its mode read and, for
         # one that draws, the run's setup given it (`display.Client.begin`), after every refusal
         # above and before anything of the run is numbered, strobed or written, so a display that is
@@ -9557,6 +10917,9 @@ class Session:
         # config go on. A change staged before `run()` is not dropped here: it applies
         # at this run's first boundary, as a live write always has.
         self._take(task)
+        # **The run reads and sets its task's reward settings** (the PI's ruling R-D, 2026-12-21),
+        # taken as the run is, so a start refused before here leaves the last run's in force.
+        self._rewarded = self._rewarded_by.setdefault(content_hash(task), {})
         self._run = run
         # **The run's description for the setting drawings is made at its first frame** (the
         # setting drawings plan's Task 6; `_publish`, `_describe`), between trials, never in one.
@@ -9570,17 +10933,30 @@ class Session:
             self.spec.values.update(reached)
         else:
             self.spec.values = {**starts, **given}
+        # **Tokens the run before held, never paid out, are lost as this one starts** (item T5; the
+        # PI's ruling of 2026-12-20, `_lose_held`), under that run's number -- **unless this run is
+        # that run going on after its process stopped** (`_same_run_again`; the final review's I-1):
+        # then they are its bank's, carried below (`tokens_from`), and no row says them lost.
+        held_over = None
+        if (isinstance(self.bank, _tokens.HeldAfterRestart) and self.bank.held
+                and _same_run_again(self._last_run, task, run.plan, run.start_block)):
+            held_over, self.bank = self.bank.balance, None
+        self._lose_held(f"run {1 if self.run_index is None else self.run_index + 2} started")
         self.run_index = 0 if self.run_index is None else self.run_index + 1
         levels = self._levels
-        levels.start_run(run.task)
+        # **The task by its declared name** (the paradigms design §5.9), its file's stem for a task
+        # declaring none: the session's levels, each trial's start line and the start row name it,
+        # so a task file renamed under one name is one task.
+        named = _named(task, run.task)
+        levels.start_run(named)
         # **The run's escape, computed before anything of the run is strobed or
         # written** (XC-205; session-levels spec §4), as a block's and a trial's are:
-        # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's code,
-        # 0 until wl-xtasks allocates codes. A number it cannot frame raises here,
-        # ahead of the stream and of the run's start row.
+        # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's own code
+        # (`Task.code`; the paradigms design §5.10), 0 for a task declaring none. A number it
+        # cannot frame raises here, ahead of the stream and of the run's start row.
         run_words = words_for_run(
             levels.runs if self.wire_number is None else self.wire_number("run", levels.runs),
-            UNALLOCATED_TASK_CODE)
+            task.code)
         self.stopped_because, self.stop_kind = "", None
         self.paused_at = None
         self.system_paused = False
@@ -9670,6 +11046,42 @@ class Session:
                 # stage since it entered it, counted toward the stage again (`Scheduler.carry`).
                 # Through every restart before it, too (`_stage_carry`; the re-review, I3).
                 scheduler.carry(_stage_carry(restarted, going.stage))
+        # **The rules go on with it** (`rewardrules.carry`; the reward structure plan's Task 13, its
+        # Review Focus 3): a run that goes on from the run its process stopped in draws its chances
+        # by that run's seed and number, counts its streak and paid trials on from that run's
+        # lines, and runs its clock on from that run's last line, the last paid timed pick with it,
+        # so it pays what the stopped run would have paid. A record it cannot read back starts its
+        # rules afresh, said on the changes feed; every other run starts them afresh.
+        rules_carried = None
+        # **Any run that goes on from the run its process stopped in** (the final review's I-9,
+        # closing XC-809): a plain run's and a kiosk lane's as a plan's (`_same_run_again`).
+        same = restarted is not None and _same_run_again(restarted, task, run.plan,
+                                                         run.start_block)
+        if same:
+            try:
+                rules_carried = _rules.carry(restarted.start, restarted.lines,
+                                             task.trial.counting, _counted_by(task, plan))
+            except (KeyError, TypeError, ValueError) as unread:
+                self._feed("warning", None, self.wall_now(),
+                           f"the stopped run's reward rules could not be read back ({unread}); "
+                           f"this run's streak, schedule and chances start afresh")
+        # **And its token bank** (the token design's §10, item T6; the reward structure plan's Task
+        # 16): a run that goes on from the run its process stopped in starts its balance, and its
+        # count of completed trials for the every-N exchange, where that run's record left them
+        # (`resume.bank_carried`), never at zero; every other run of a token task at zero. Written
+        # on its start row (`resume.TOKENS_KEY`), so a second restart carries on.
+        tokens_from = None
+        if task.tokens is not None:
+            tokens_from = (_resume.bank_carried(restarted) if same else _resume.BankCarried(0, 0))
+            if same and held_over is not None:
+                # The tokens held for it since the restart, less any paid out since (the final
+                # review's I-1): what the run goes on with.
+                tokens_from = _resume.BankCarried(held_over, tokens_from.completed)
+        if rules_carried is None:
+            self._rules_seed, self._rules_run, self._rules_from_s = run.seed, self.run_index, 0.0
+        else:
+            self._rules_seed, self._rules_run = rules_carried.seed, rules_carried.run
+            self._rules_from_s = rules_carried.run_s
         self._run_from = self._block_from = self._elapsed
         make_world = (self.world if self.world is not None
                       else self.run_world(run) if self.run_world is not None
@@ -9730,15 +11142,39 @@ class Session:
             "start",
             self.run_index,
             self.wall_now(),
-            task=run.task,
+            # **The task by its declared name, and the path it was given beside it** (the
+            # paradigms design §3.5, §5.9; told to wl-preproc, which reads `task` as the declared
+            # name where `task_file` is present): `task` held the path until then, so every new
+            # start row writes `task_file`, and its presence marks the new form.
+            task=named,
+            task_file=run.task,
+            # The code its escapes strobe (§5.10), 0 for a task declaring none, so the record says
+            # it without the neural stream.
+            task_code=task.code,
+            # **Its paradigms as the version that ran declared them** (§5.9: a home may move in a
+            # later version, and wl.works shows a run under the home it recorded).
+            paradigm_home=task.home or None,
+            paradigm_also_in=list(task.also_in),
+            # **The config it started from** (§5.8), attached by `Service._start_from_config` after
+            # `_start`, its settings as read then, and each setting the run starts away from them; all
+            # three null for a run started on the task's own values -- "no config", never
+            # "unknown" (§5.9).
+            config=None if run.config is None else run.config.name,
+            config_settings=None if run.config is None else dict(run.config.settings),
+            config_changed=(None if run.config is None else
+                            config_changed(task.params, run.config.settings, self.spec.values)),
             # The calibration it ran against (the engine B plan, call 26): `config.json`
             # keeps the one the session opened with, and a resume after the rig's changed
             # is not refused.
             calibration=self.spec.calibration.id,
             allocation=self.spec.allocation,
-            # The task by its content, never its path (XC-288 §4.4; `task` above keeps the path
-            # it was given); the allocation is still named by its path (XC-178).
-            versions={"task": content_hash(task), "allocation": self.spec.allocation},
+            # The task by its content, never its path (XC-288 §4.4); the allocation is still
+            # named by its path (XC-178). **And the config's, each paradigm's and each part's**
+            # (§5.3, §5.9): a paradigm the rig cannot read is named with `None`, and a part only
+            # another part imported is among the parts.
+            versions={"task": content_hash(task), "allocation": self.spec.allocation,
+                      "config": None if run.config is None else run.config.version,
+                      "paradigms": paradigms, "parts": dict(loaded.parts)},
             # **The plan it plays, by its name in the task** (engine build C2b), whose content hash
             # is above; a planned run's lengths are its plan's, so it records no trial count.
             plan=run.plan,
@@ -9806,8 +11242,57 @@ class Session:
             run_in_session=levels.runs,
             run_in_task=levels.task_runs[levels.task],
             task_in_session=levels.order[levels.task],
+            # **Its reward declaration, every size and rule as it starts** (the reward structure's
+            # §13; its plan's Task 9), from the build above, so the record needs no task file.
+            rewards=_rewards_declared(declared, opened_with, opening, self.welfare.bounds),
+            # **What its rules carried from the run it went on from** (`rewardrules.Carried`; the
+            # plan's Task 13), on that run's start row alone, so a second restart carries on.
+            **({} if rules_carried is None
+               else {_rules.CARRIED_KEY: rules_carried.as_record()}),
+            **({} if tokens_from is None else {_resume.TOKENS_KEY: tokens_from.as_record()}),
+            # **Its token declaration** (the token design's §10; the plan's Task 18): the rules,
+            # triggers, exchange, look, maximum balance, debt and warning as the task declares
+            # them, every field written, so the record needs no task file; the numbers in force
+            # are each trial's (`resolved`, a line's `params` and the reward settings).
+            **({} if task.tokens is None
+               else {"tokens": canonical(task.tokens, every_field=True)}),
         )
         self._tally = tally
+        # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
+        # structure's §6), each trial counted by its own counting table as it ends.
+        paid_count = self._paid_count = _rules.Tally(task.trial.counting)
+        self._last_timed_pick_s = None
+        if rules_carried is not None:
+            paid_count.paid_in_row = rules_carried.paid_in_row
+            paid_count.paid_trials = rules_carried.paid_trials
+            self._last_timed_pick_s = rules_carried.last_timed_pick_s
+        # The pour wait's seconds start afresh with the run (`_await_pour`): a wait before the run
+        # began is no trial's.
+        self._pour_waited = 0.0
+        self.table = self.pick = None
+        if isinstance(self.rig, Rig):
+            self.rig.table = None
+        # **The run's token bank** (`tokens.Bank`; the token design's §5): a run of a task declaring
+        # tokens starts at zero, whatever the run before it left (lost as that run ended) -- but a
+        # run going on from one its process stopped in, at that run's (`tokens_from`) -- and its
+        # rig keeps it for the `Token`s its trials take (`Rig.token`, a kiosk lane's own). A run of
+        # one declaring none has none, and a `Token` reaching its rig is refused.
+        self.bank = (None if task.tokens is None
+                     else _tokens.Bank(task.tokens, {**self.spec.values, **self.reward_settings()}))
+        if hasattr(self.rig, "bank"):
+            self.rig.bank = self.bank
+        self._tokens_completed = 0
+        self._exchange_owed = None
+        if self.bank is not None and tokens_from is not None:
+            self.bank.restore(tokens_from.balance)
+            self._tokens_completed = tokens_from.completed
+        # **The hand tokens given between runs** (the token design's §9; the plan's Task 17): this
+        # run takes them as it starts, before its first trial, or drops them, said.
+        self._tokens_from_waiting()
+        # **The sizes this run uses** (`sizes_used`; the reward structure's §11): every size its
+        # first table holds, by the declaration that pays it, the last run's from now on.
+        self._sizes_last = {name: declared for name in opened_with.sizes}
+        self._sizes_runs.update(self._sizes_last)
         self._scheduler = scheduler
         self._index = 0
         self.phase = "running"
@@ -9980,21 +11465,45 @@ class Session:
                     words_for_block(
                         position.block_in_session if self.wire_number is None
                         else self.wire_number("block", position.block_in_session),
-                        UNALLOCATED_TASK_CODE)
+                        # Its task's own code (`Task.code`; the paradigms design §5.10), 0 for a
+                        # task declaring none; a calibration block's among them.
+                        task.code)
                     if opened
                     else ()
                 )
                 return position, words
 
+            def sized(position: Position) -> None:
+                """**The drawn trial's size table** (`_play`'s `sized`; the reward structure's §6 and
+                §10; its plan's Task 6): the rule's pick for this trial, and every size it can pay,
+                capped, which its `Reward`s pay from (`_size_table`), read from what this pass drew
+                for it. A trial that eases pays what its rule picks, never more or less for the
+                ease."""
+                if self.bank is not None:
+                    # The bank's numbers in force for this trial, as it will begin it, so its table
+                    # holds an exchange entry for every balance it can reach (`_size_table`).
+                    self.bank.settle({**values, **self.reward_settings()})
+                self._size_table(task, _rules.Moment(
+                    seed=self._rules_seed, run=self._rules_run, trial=position.trial_number,
+                    condition=condition.name, block=scheduler.block.name,
+                    place_in_block=position.trial_in_block, paid_in_row=paid_count.paid_in_row,
+                    paid_trials=paid_count.paid_trials, run_seconds=run_seconds,
+                    last_timed_pick_s=self._last_timed_pick_s))
+
             if calibrating:
                 index, end_reason = yield from self._calibrate(
                     index, publish_at, make_world, each_frame=each_frame, begin=begin,
-                    levels=levels, tally=tally, scheduler=scheduler, task=task, name=run.task)
+                    levels=levels, tally=tally, scheduler=scheduler, task=task, path=run.task)
             while not calibrating:
                 # **The boundary, given back to whoever drives the loop** (`Turn`; the kiosk
                 # plan's Call 2): `run`, which resumes it at once, or a kiosk, which resumes it
                 # when this lane's animal is at the screen. Nothing of the pass is done before it.
                 turn = yield index
+                if turn is Turn.END and self.stopped_because:
+                    # **Ended from outside, its ends strobed** (`close_run`): nothing of the pass is
+                    # done -- no drain, no apply, no trial -- and the run closes below as a run that
+                    # ends by design does.
+                    break
                 if turn is not Turn.RUN:
                     raise TypeError(
                         f"a session's trial loop is resumed with a Turn, and was sent {turn!r}")
@@ -10062,7 +11571,7 @@ class Session:
                     # The block its type finished closes in the stream after its last
                     # `TRIAL_END`; the next trial opens the next (session-levels spec §4).
                     if levels.end_block():
-                        self.card.emit(BLOCK_END)
+                        self._end_word(BLOCK_END)
                     said_end(ending, scheduler.following.name)
                     # A suggestion standing lapses as its stage ends of itself (its time).
                     self._lapse()
@@ -10260,14 +11769,32 @@ class Session:
                 # A chosen position past its ring is shown at the index it fell to (`_place`).
                 shown_values = {**values, **fell} if fell else values
                 # **Played** (`_play`), from its world to its `TRIAL_END`, the map it is scored
-                # through taken as it starts (the eye-calibration block's design §12).
+                # through taken as it starts (the eye-calibration block's design §12), its size
+                # table built as it is numbered (`sized`), its bank's changes and its row of tokens
+                # its own (`_Banked`).
                 mapping_version = self._mapping_version()
-                played = self._play(trial, shown_values, index, make_world=make_world,
-                                    each_frame=each_frame, begin=begin, task=run.task)
-                result = played.result
+                run_seconds = self._rules_clock()
+                bank = self.bank
+                played = self._play(
+                    trial, shown_values, index, make_world=make_world, each_frame=each_frame,
+                    begin=begin, sized=sized, task=named,
+                    banked=None if bank is None else _Banked(bank, task, values, condition.name))
+                result, paid = played.result, played.paid
                 tally.add(result, drummed=drawn.drummed)
                 levels.end_trial(result, drummed=drawn.drummed)
                 shown = _appeared(trial, result)
+                # **The rules' counts, by the trial's own counting table** (`rewardrules.Tally`;
+                # the controller's ruling F15): its block's, else its condition's structure's, as
+                # the rig's bar counts it, so what breaks a streak is what the bar counts wrong;
+                # paid, where any reward of it was charged. A timed schedule's pick that paid is
+                # where the next one counts from.
+                counting = scheduler._table(condition.name)
+                if counting is not None:
+                    paid_count.counting = counting
+                    paid_count.after(result.outcome, bool(paid), shown=shown)
+                if paid and _timed(self.pick) and any(
+                        entry.why == self.pick.why for entry, _ in paid):
+                    self._last_timed_pick_s = run_seconds
                 written = len(scheduler.shortfalls)
                 counted = scheduler.record(condition.name, result.outcome, shown=shown,
                                            eased=bool(eased), hardest=hardest, aside=aside)
@@ -10335,6 +11862,11 @@ class Session:
                 # the two cannot disagree (P4d-2b spec §4.1).
                 recorded = result.outcome.value if result.outcome else "hang"
                 self._recent.append(recorded)
+                if bank is not None:
+                    # **The boundary's exchange** (the token design's §6, item T3; the plan's Task
+                    # 16): every N completed trials and at a block's end, before this trial's line,
+                    # so the line holds it (`_exchange_after`).
+                    self._exchange_after(task, counted, scheduler, plan, index, result.outcome)
                 stimuli = record.trial(
                     index=index,
                     outcome=recorded,
@@ -10382,9 +11914,16 @@ class Session:
                     aids=drawn.aids,
                     run=self.run_index,
                     position=position,
-                    # What it commanded, and when its last reward was (`Played`).
-                    fluid_ml=played.fluid_ml,
-                    last_reward_at=played.last_reward_at,
+                    # What it commanded and what it paid, from which sizes (`_paid_line`), read now,
+                    # after the boundary's exchange, which is its line's.
+                    **self._paid_line(task, played),
+                    # The run clock a timed schedule reads, at the trial's end (the plan's Task 13),
+                    # which a resume's run goes on from (`rewardrules.carry`).
+                    run_s=self._rules_clock(),
+                    # **Its tokens** (the token design's §10; the plan's Task 15): the balance at its
+                    # start and end and its changes in order, each with its frame; null for a task
+                    # declaring none.
+                    tokens=None if bank is None else bank.as_line(),
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
@@ -10398,8 +11937,10 @@ class Session:
                     # The eye map it was scored through, null without gaze (the design's §12).
                     mapping_version=mapping_version,
                 )
+                # The task as this trial's start row names it (`trialstream`'s envelope): its
+                # declared name since the paradigms build, its file's stem for a task declaring none.
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
-                                        task=run.task, run=self.run_index,
+                                        task=named, run=self.run_index,
                                         demo=self.spec.demo is not None)
                 # Which eyes gave its gaze, as they changed (the design's §6), as it ends.
                 if self._eyes is not None and self._eyes.settled:
@@ -10407,6 +11948,10 @@ class Session:
                 # Its central fixation, if it gave one, for drift, and the automatic shift it may
                 # make due (the design's §8), at this boundary.
                 self._drift_after(trial, shown_values, result, position.trial_number)
+                if bank is not None and bank.end_trial():
+                    # **A balance at or below zero for the set trials** (item T7), once a spell:
+                    # warned at this boundary, never refused (`_tokens_warned`).
+                    self._tokens_warned(bank)
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]
                 if new:
@@ -10422,11 +11967,13 @@ class Session:
             # **A run that ends by design closes its open block first** (spec §4):
             # `BLOCK_END`, then wl-preproc's `RUN_END` marker (4; XC-205), then the
             # allocation's `RUN_END` code. This is the one place all three go out, and
-            # a fault or an interrupt never reaches it, so such a run sends none of
-            # them: wl-preproc ends its run and its block at their last event.
+            # a fault or an interrupt in a trial never reaches it, so such a run sends none
+            # of them: wl-preproc ends its run and its block at their last event. A kiosk
+            # lane parked at a boundary when its kiosk ends or its process stops does
+            # reach it (`Turn.END`; `close_run`).
             if levels.end_block():
-                self.card.emit(BLOCK_END)
-            self.card.emit(RUN_END_MARKER)
+                self._end_word(BLOCK_END)
+            self._end_word(RUN_END_MARKER)
             # **Only the kind that was fixed is released** (PI, 2026-09-20).
             # `welfare.head_released` would accept the call for any deployment, and
             # `self.card.emit` would then put a `HEAD_RELEASED` in the stream of a
@@ -10517,6 +12064,35 @@ class Session:
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing
                     # above recorded how it ended.
                     scheduler.close(RUN)
+                    # **Its tokens are lost as it ends** (item T5; the token design's §5 and §10):
+                    # the bank's `lost_at_end` row, written beside the end row, which says the
+                    # balance it ended at and how many were lost; no fluid is paid for them. Here,
+                    # in the run's own end, never in `Service._end`; a run whose process stopped
+                    # writes neither, and the run that goes on from it keeps its bank.
+                    bank = self.bank
+                    ending = None
+                    if bank is not None:
+                        balance = bank.balance
+                        if self.service and self.spec.lane is None and balance > 0:
+                            # **Held for a person's pay-out** (the PI, 2026-12-20: "paying early
+                            # should be explicitly clicked by the experimenter, not done auto"):
+                            # lost only when the next run starts or the session closes, unpaid
+                            # (`_lose_held`), so no end of a run pays them by itself.
+                            bank.hold()
+                            ending = {"token_balance": balance, "tokens_held": balance,
+                                      "lost_at_end": 0,
+                                      # **And what a pay-out of them would pay** (XC-823; the
+                                      # plan's Task 18): the last trial's exchange entry for each
+                                      # balance up to the one held, so a session resumed after
+                                      # its process stopped between runs holds them again and can
+                                      # still pay them out (`resume.held_after`).
+                                      _resume.HELD_EXCHANGE: _held_exchange(self.table, balance)}
+                        else:
+                            lost = bank.end_run(self.stopped_because)
+                            ending = {"token_balance": balance, "tokens_held": 0,
+                                      "lost_at_end": 0 if lost is None else -lost.count}
+                        if hasattr(self.rig, "bank"):
+                            self.rig.bank = None
                     record.run_row(
                         "end",
                         self.run_index,
@@ -10559,6 +12135,13 @@ class Session:
                         ],
                         # Why a completed run ended, for a reader (`END_REASONS`).
                         end_reason=end_reason,
+                        # **What still differed from its config as it ended** (the paradigms design
+                        # §5.9): the start row's comparison at the run's end values, null for a run
+                        # started from no config. A value changed and changed back is in the change
+                        # log alone.
+                        config_changed=(None if run.config is None else config_changed(
+                            task.params, run.config.settings, self.spec.values)),
+                        **({} if ending is None else ending),
                         strobed=ended_strobed,
                         # **Each condition's debt forgiven** (engine spec §16.6): by its repeat
                         # limit, flagged as possible avoidance when the animal's own failures
@@ -10743,7 +12326,7 @@ class Session:
 
     @property
     def eye_frame(self) -> "_link.EyeFrame | None":
-        """**The eye maps and the calibration block, for the console** (`link.EyeFrame`; schema 30),
+        """**The eye maps and the calibration block, for the console** (`link.EyeFrame`; schema 33),
         `None` in a session without gaze. Read at a boundary."""
         maps = self.eyemaps
         if maps is None:
@@ -10989,9 +12572,10 @@ class Session:
         played with, so a person's changes in it hold in its rerun; a luminance the panel cannot
         show brought within reach as a run's start brings it (`check.in_reach`). Raises `ValueError` with the
         refusal's whole sentence where it cannot be played: no such file, no calibration block in
-        it, a luminance out of reach, or a bounds file without its reward entry
-        (`preflight.rewards`; the design's §11, the block's one refusal, its sentence the
-        pre-flight's). Between trials."""
+        it, a luminance out of reach, or its reward's size with no maximum in the animal's limits
+        (`preflight.reward_sizes`; the design's §11, the block's one refusal, its sentence the
+        pre-flight's) or one no table can be built from (`sizes.build`), said here and never raised
+        at a dot. Between trials."""
         from wl_xcon import preflight as _preflight
 
         path = self._calibration_task or str(
@@ -11005,10 +12589,17 @@ class Session:
         if not calblock.is_block(task):
             raise ValueError(f"{_printable(path)} is no calibration block, its trial waiting on no "
                              f"calibration key, so the rerun is refused")
-        paid = _preflight.rewards(task, self.spec.bounds, self.spec.bounds_config)
+        paid = _preflight.reward_sizes(task, self.welfare.bounds, self.spec.bounds_config or None)
         if paid.result == _preflight.FAIL:
-            raise ValueError(paid.said.replace("so the run does not start",
-                                               "so the rerun is refused"))
+            raise ValueError(paid.said.replace("before the run starts", "before the dots are run "
+                                               "again") + "; so the rerun is refused")
+        declared = rewards_of(task)
+        try:
+            _sizes.build(declared, self.reward_settings(), self.welfare.bounds,
+                         _rules.Pick(declared.default, _rules.DEFAULT),
+                         ml_per_dose=self.ml_per_dose())
+        except ValueError as refused:
+            raise ValueError(f"{refused}; so the rerun is refused") from None
         starts = {param.name: param.start for param in task.params if param.start is not None}
         declared = {param.name for param in task.params}
         values = {**calblock.places(task), **starts,
@@ -11270,7 +12861,7 @@ class Session:
 
     def _calibrate(self, index: int, publish: Callable[[int], None], make_world, *, each_frame,
                    begin, levels: Levels, tally: Tally, scheduler: Scheduler, task: Task,
-                   name: str) -> Generator[int, Turn, tuple[int, "str | None"]]:
+                   path: str) -> Generator[int, Turn, tuple[int, "str | None"]]:
         """**The pass that takes the ordinary one's place for a calibration run** (the plan's Call
         6; the design's §2, §3 and §7): one trial a dot the block's chooser asks for
         (`calblock.Chooser`), played by the shared play-one-trial code (`_play`), each eye's hold
@@ -11289,7 +12880,8 @@ class Session:
         mode = "rerun" if self._calibrated and mapped else "usual" if mapped else "first"
         # The block a rerun in the middle of a task plays (`_step_aside`); and a rerun's new map
         # still awaiting a choice is let go, since this block puts its own in force.
-        self._calibration_task = name
+        self._calibration_task = path
+        name = _named(task, path)
         if self._rerun is not None:
             self._rerun = None
             self._feed("eye", None, self.wall_now(),
@@ -11362,8 +12954,8 @@ class Session:
                 _ = record.trial(
                     index=index, outcome=recorded, params=dot.values, block=scheduler.block.name,
                     condition="", structure=task.default, run=self.run_index,
-                    position=dot.position, fluid_ml=played.fluid_ml,
-                    last_reward_at=played.last_reward_at, placed=result.placed,
+                    position=dot.position, **self._paid_line(task, played),
+                    run_s=self._rules_clock(), placed=result.placed,
                     calibration=self.spec.calibration, mapping_version=dot.version)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
@@ -11502,6 +13094,7 @@ class Session:
         until then (`_AFTER_THE_DOTS`)."""
         by, path, task, given = self._aside_due
         self._aside_due = None
+        name = _named(task, path)
         self._rerun = None
         maps = self.eyemaps
         start = maps.current
@@ -11523,7 +13116,7 @@ class Session:
 
         def numbered() -> tuple[Position, object]:
             # The session's next number; no block opens, so no block's words but 258.
-            position = levels.start_aside(path)
+            position = levels.start_aside(name)
             return position, (() if opened else opening())
 
         self._feed("eye", by, self.wall_now(),
@@ -11549,7 +13142,7 @@ class Session:
                 if ask is None:
                     break
                 dot = self._hold_dot(block, ask, task, given, index, make_world=make_world,
-                                     each_frame=each_frame, begin=numbered, name=path)
+                                     each_frame=each_frame, begin=numbered, name=name)
                 played, result, number = dot.played, dot.played.result, dot.number
                 levels.end_aside(result)
                 if chooser.new_map:
@@ -11560,11 +13153,12 @@ class Session:
                 _ = record.trial(
                     index=-1, outcome=recorded, params=dot.values, block=None, condition=None,
                     structure=task.default, run=self.run_index, position=dot.position,
-                    fluid_ml=played.fluid_ml, last_reward_at=played.last_reward_at,
+                    # Its rewards are its own; the run's rule clock and tokens are none of its.
+                    **self._paid_line(task, played),
                     placed=result.placed, calibration=self.spec.calibration,
                     mapping_version=dot.version, interlude=INTERLUDE)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
-                                        task=path, run=self.run_index,
+                                        task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
                 self._eyes_written(number, result.frames)
         finally:
@@ -11639,8 +13233,24 @@ class Session:
             taken.append(position)
             return position, words
 
+        def sized(position: Position) -> None:
+            # The dot's size table (`_size_table`), the calibration's own reward, whatever the run
+            # it may have stepped aside from pays: no rule picks another, so its moment is the
+            # dot's place alone.
+            self._size_table(task, _rules.Moment(
+                seed=self._rules_seed, run=self._rules_run, trial=position.trial_number,
+                condition="", block="", place_in_block=position.trial_in_block, paid_in_row=0,
+                paid_trials=0, run_seconds=self._rules_clock(), last_timed_pick_s=None))
+
+        standing = self.table, self.pick
         played = self._play(task.structures[task.default], values, index, make_world=made,
-                            each_frame=each_frame, begin=numbered, task=name)
+                            each_frame=each_frame, begin=numbered, sized=sized, task=name)
+        if block.aside:
+            # **The run's own table back in force as its dot ends** (the rig's with it), so a
+            # person's pay-out of the run's tokens at the next boundary finds its exchange entry.
+            self.table, self.pick = standing
+            if isinstance(self.rig, Rig):
+                self.rig.table = self.table
         (position,) = taken
         number = position.trial_number
         by_hand = self._taken_by_hand
@@ -11649,9 +13259,10 @@ class Session:
         judged = tuple(calblock.judge(samples, which, maps.current, maps.facts, settings)
                        for which in calblock.EYES)
         block.by_key += by_hand
-        if played.fluid_ml > 0.0:
+        ml = self.welfare.commanded - played.commanded_before
+        if ml > 0.0:
             block.rewards += 1
-            block.ml += played.fluid_ml
+            block.ml += ml
         if by_hand:
             self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
         chooser.tried(*judged, completed, by_hand, number)
@@ -11742,6 +13353,12 @@ class Session:
         if self._ends(index):
             publish()
             return "stop"
+        # **The next trial waits for the pour** (the reward structure's §12, item 11; the
+        # controller's ruling F12): last before the trial, after every command and `_ends`,
+        # so a hand reward given at this boundary pours first; past its bound the pump
+        # pauses the session here, and the check below holds it. A calibration's dots, and a
+        # rerun's, wait here as any trial does.
+        self._await_pour(index)
         # **A display that died pauses the session, as the rig** (build E's Task 9; its
         # design §5.7): the last trial ended `FAULT` on it (`display.Paced.failed`), or it is
         # dead at this boundary -- between trials, or at the run's start -- and the session
@@ -11760,7 +13377,8 @@ class Session:
         return "go"
 
     def _play(self, trial: Trial, shown_values: dict, index: int, *, make_world, each_frame,
-              begin: Callable[[], tuple[Position, tuple]], task: str) -> Played:
+              begin: Callable[[], tuple[Position, tuple]], sized: Callable[[Position], None],
+              task: str, banked: "_Banked | None" = None) -> Played:
         """**One trial played, from its world's making to its `TRIAL_END`**: its world made
         (`make_world(trial, shown_values, index)`) and paced on the display, its start row written
         as a trial of `task`, its block's words, its `TRIAL_START` and its number strobed, its
@@ -11769,7 +13387,12 @@ class Session:
         `begin` takes the trial's number and says the words that open its block, `()` where it opens
         none. **It is called once the world is made, and before anything is written or strobed**: a
         world that raises takes no number, and a number or a word that cannot be framed raises with
-        the stream as it was.
+        the stream as it was. **`sized` builds the trial's size table** at the position it took
+        (`_size_table`; the reward structure's §6 and §10), there and for the same reason, so no
+        trial is played with another's table and a table that cannot be built raises before the
+        trial opens. **`banked` is a token task's** (`_Banked`), `None` for every other trial: its
+        bank's boundary, its row of tokens, and its outcome's and condition's tokens, strobed before
+        its `TRIAL_END`.
 
         **What the trial is to its run is the caller's**: which trial it is, its counts, its
         staircase and its line. A trial that raises leaves its start row and no `TRIAL_END`, and
@@ -11811,6 +13434,10 @@ class Session:
         # `TRIAL_START` is out, a card that fails between the emits, a Ctrl-C, a
         # SIGTERM or a crash can still cut the escape short (XC-199).
         position, block_words = begin()
+        # **Its size table, here between trials** (the reward structure's §6 and §10; its
+        # plan's Task 6): after what was staged applied and its condition was drawn, before
+        # anything of it is strobed.
+        sized(position)
         escape = words_for(TRIAL_NUMBER, position.trial_number)
         if by_hand:
             # **The presses from before this dot, read off** (Review Focus 1), between trials and
@@ -11840,6 +13467,28 @@ class Session:
             started=None if self.trial_identity is None else (
                 self.trial_identity["at"], self.trial_identity["lab_day"]))
         commanded_before = self.welfare.commanded
+        # **How long this trial's start waited for the pour** (`_await_pour`), its line's.
+        pour_wait, self._pour_waited = self._pour_waited, 0.0
+        # **What this trial pays, from here** (the controller's ruling F2): the rig's list
+        # emptied as the trial's fluid is read, so a hand reward given before it is never
+        # this trial's.
+        paid = getattr(self.rig, "paid", None)
+        if paid is not None:
+            paid.clear()
+        # **The bank's boundary** (`tokens.Bank.begin_trial`; the token design's §10): the
+        # balance this trial starts at, and its changes from here, so a hand token given
+        # before it is no line's. The numbers in force read now, the trial's values and the
+        # reward settings, never in a frame. **And the reward settings in the loop's values**
+        # (`run._token_counts`), so a `Token`'s count is its setting's in force.
+        settings_now = self.reward_settings()
+        token_show = None
+        if banked is not None:
+            banked.bank.begin_trial({**banked.values, **settings_now})
+            # **The row of tokens this trial draws** (the token design's §8; the plan's
+            # Task 18): a stimulus for each count it can show, at the look in force, built
+            # here, and its two codes, so a frame picks one by the balance and builds
+            # nothing (`_token_show`).
+            token_show = self._token_show(banked.task, banked.values, banked.bank)
         # **A block opens with its first trial** (session-levels spec §4; plan
         # ruling 1): `BLOCK_START` with its number in the session and its task's
         # code, unbroken, just before that trial's `TRIAL_START`. An abort between
@@ -11869,10 +13518,11 @@ class Session:
                 trial,
                 world,
                 self.spec.frame_period,
-                values=shown_values,
+                values={**shown_values, **settings_now},
                 effects=self.rig,
                 each_frame=each_frame,
                 fixation_codes=self.spec.lane is None,
+                tokens=token_show,
                 # Named only to a trial that waits on the key, so every other is called as before.
                 **({"by_hand": self._by_hand} if by_hand else {}),
             )
@@ -11917,23 +13567,64 @@ class Session:
             # which the framework ends a trial with (`run.Interrupted`), strobe no
             # reason: the record alone says which (the kiosk plan's Call 4).
             self.card.emit(self.allocation.outcomes[result.outcome])
+        if banked is not None:
+            # **The task's rules at the trial's end** (the token design's §7), on its last
+            # frame: its outcome's and its condition's gains and losses, each strobed as
+            # the bank takes it (`_strobe_changes`), after the outcome marker -- whose
+            # reason the task strobed just before it, the pair read together -- and before
+            # `TRIAL_END`, so the trial's stream holds them (the plan's Task 18).
+            taken_from = len(banked.bank.rows)
+            # **A condition's tokens by the trial's own counting table** (the PI's ruling
+            # R-C, 2026-12-21): its gain on a trial counted right, its loss on one counted
+            # wrong, as the rules' counts read them (`rewardrules.Tally.wrong`).
+            judged = self._scheduler._table(banked.condition)
+            banked.bank.outcome(None if result.outcome is None else result.outcome.value,
+                                banked.condition, result.frames,
+                                right=result.outcome in RIGHT,
+                                wrong=(result.outcome is not None
+                                       and result.outcome not in RIGHT
+                                       and (judged is None
+                                            or judged.of(result.outcome,
+                                                         _appeared(trial, result)) != OWED)))
+            self._strobe_changes(banked.bank, taken_from, token_show)
         # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
         # every trial `run_trial` returned from -- one that reached no outcome (a
         # hang) ended too. A trial that raised never gets here and strobes none:
         # the card may be what failed, and wl-preproc infers its end
         # (`schema/events.py::_trial_stop_time`).
         self.card.emit(TRIAL_END)
-        return Played(
-            result, world,
-            # **The trial's whole commanded difference**, and `resume.read` adds it
-            # to every hand reward's `ml` in `controls.jsonl` (XC-026 spec §4).
-            # Disjoint today: a hand reward is given only outside a trial. One
-            # given during a trial (XC-157, unbuilt) would land in both, and a
-            # resume would overcount the fluid and shrink the supplement: XC-157
-            # counts it here or in its row, never both (the final review's I5).
-            fluid_ml=self.welfare.commanded - commanded_before,
+        return Played(result, world, commanded_before, paid, pour_wait)
+
+    def _paid_line(self, task: Task, played: Played) -> dict:
+        """**What a trial of `task` commanded and paid, as its line says it**, read as the line is
+        written, so a token exchange the boundary paid after it is its line's: one place for a
+        run's trials, a calibration's dots and a rerun's.
+
+        - `fluid_ml`, **the trial's whole commanded difference**, and `resume.read` adds it to every
+          hand reward's `ml` in `controls.jsonl` (XC-026 spec §4). Disjoint today: a hand reward is
+          given only outside a trial. One given during a trial (XC-157, unbuilt) would land in both,
+          and a resume would overcount the fluid and shrink the supplement: XC-157 counts it here
+          or in its row, never both (the final review's I5); and `last_reward_at`, when the last of
+          it was delivered, null for none.
+        - **What it paid, and from which sizes** (the reward structure's §13; its plan's Task 9):
+          the label, and each reward its charge returned from, in order, from the rig's list
+          emptied as it started (ruling F2), so a hand reward is never a trial's; `fluid_ml` is
+          their sum. The mark from the first trial a person's change to a task's own amount applied
+          to (§9), the last trial numbered being this one.
+        - How long its start waited for the pour before it (§12; the plan's Task 12), null on a
+          kiosk lane's line, whose kiosk waits for its pump at its own boundary (XC-807)."""
+        commanded = self.welfare.commanded
+        return dict(
+            fluid_ml=commanded - played.commanded_before,
             last_reward_at=(self.welfare.last_delivery_wall_at
-                            if self.welfare.commanded > commanded_before else None))
+                            if commanded > played.commanded_before else None),
+            reward_sizes=rewards_of(task).kind,
+            rewards=() if played.paid is None else tuple(
+                entry.as_record(at) for entry, at in played.paid),
+            task_amounts_changed=(
+                self.task_amounts_changed_from is not None
+                and self._levels.trials >= self.task_amounts_changed_from),
+            pour_wait_s=None if self.spec.lane is not None else played.pour_wait_s)
 
     def await_return(self, give_up: threading.Event, heartbeat: float = 1.0) -> None:
         """Keep a rig session's out-of-cage clock visible until the animal is home.

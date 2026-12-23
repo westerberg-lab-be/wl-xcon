@@ -28,6 +28,7 @@ import pytest
 import _cage
 import _sync
 from _frames import ENDPOINT, frame, idle
+from wl_xcon.levels import task_name
 from wl_xcon.link import Stranded
 from wl_xcon.health import (
     HEALTH_SCHEMA,
@@ -342,7 +343,9 @@ def test_the_readings_say_what_a_person_needs_to_know(zone):
     assert values["session"] == "2027-01-14_01"
     assert values["subject"] == "a"
     assert values["session_kind"] == "training"
-    assert values["task"] == "tasks/fixation_detection.py"
+    # The run's task by its declared name, its file's stem for a task declaring none, as this
+    # frame's offered titles say (the paradigms design §5.9).
+    assert values["task"] == "fixation_detection"
     assert values["state"] == "running · trial 40 · block session"
     assert values["out_of_cage"] == "1:23:45 of 8:00:00"
     # `_frames`' departure, 1_699_995_016.5, the half second rounded down.
@@ -589,7 +592,7 @@ def test_markup_in_a_value_is_spelled_out_as_wl_preproc_does():
     values = {key: r["value"] for key, r in _readings("markup").items()}
 
     assert (values["session"], values["subject"], values["task"]) == (
-        "(lt)b(gt)(amp)", "a(lt)b(gt)", "t(amp)t.py"
+        "(lt)b(gt)(amp)", "a(lt)b(gt)", "t(amp)t"
     )
     assert values["state"] == "ended (operator): stopped by (lt)script(gt)"
     assert not any(c in "".join(values.values()) for c in "<>&")
@@ -888,8 +891,15 @@ def test_session_is_the_bare_id_and_subject_kind_and_task_are_readings_of_their_
     values = _keys(body)
 
     assert (values["session"], values["subject"], values["session_kind"], values["task"]) == (
-        "2027-01-14_01", "ziggy", "piloting", "tasks/popout_search.py"
+        "2027-01-14_01", "ziggy", "piloting", "popout_search"
     )
+    # **The task by its declared name** (the paradigms design §5.9), as the frame's offered titles
+    # name its file, a renamed file's included; its stem where the file declares none.
+    titled = (("popout.py", "popout_search", "Pop-out search"), ("other.py", "other", "Other"))
+    assert _keys(_body(frame(task="tasks/popout.py", offered_titles=titled)))["task"] == (
+        "popout_search")
+    assert _keys(_body(frame(task="tasks/other_file.py", offered_titles=titled)))["task"] == (
+        "other_file")
     assert _keys(_body(frame(task=None)))["task"] == "no run yet"
     assert [_labels(body)[key] for key in ("session", "subject", "session_kind", "task")] == [
         "Session", "ID", "Kind", "Task"
@@ -1810,7 +1820,10 @@ def _log_rows(service, kind: str) -> list[dict]:
 
 def test_a_rig_health_reading_is_unchanged(zone):
     """**A rig's `/health` is unchanged, byte for byte** (the field draft §1.5): every `CASES` entry,
-    read and refused, with and without streams, sends the bytes `main`'s own code sends, at `a5f1b819`, before the kiosk reaches it."""
+    read and refused, with and without streams, sends the bytes `main`'s own code sends, at `a5f1b819`, before the kiosk reaches it.
+    **But for one value, the paradigms build's** (its design §5.9; told to wl.works): the task
+    reading names the run's task by its declared name, its file's stem for one declaring none as
+    here, where it named the file's path. Put back, every byte is `a5f1b819`'s."""
     zone("Europe/Brussels")
     expected = json.loads(RIG_HEALTH_AT_BASE.read_text())
     found = {}
@@ -1818,9 +1831,13 @@ def test_a_rig_health_reading_is_unchanged(zone):
         held, age = CASES[case]
         for rejected in (None, "a frame of schema 4, which this console cannot read"):
             for streams in (None, (2, 8)):
-                body = json.dumps(response(held, frame_age_s=age, stale_after_s=30.0,
-                                           rejected=rejected, endpoint=ENDPOINT,
-                                           streams=streams)).encode()
+                said = response(held, frame_age_s=age, stale_after_s=30.0, rejected=rejected,
+                                endpoint=ENDPOINT, streams=streams)
+                for reading in said["readings"]:
+                    if reading["key"] == "task" and held.task is not None:
+                        assert reading["value"] == plain_text(task_name(held.task))
+                        reading["value"] = plain_text(held.task)
+                body = json.dumps(said).encode()
                 key = (f"{case} | {'refused' if rejected else 'read'} | "
                        f"{'streams' if streams else 'no streams'}")
                 found[key] = hashlib.sha256(body).hexdigest()
@@ -1836,13 +1853,14 @@ def _received_of(entry: dict) -> dict:
             for s in entry["subjects"] for mark, figure in s["received"].items()}
 
 
-def test_a_received_total_never_falls_and_a_charge_lost_in_a_crash_was_never_listed(tmp_path,
-                                                                                     zone):
+def test_a_received_total_never_falls_and_a_charge_a_crash_cut_short_is_listed_uncertain(tmp_path,
+                                                                                          zone):
     """ab01 earns dose 1, written and seen drunk. Then the session log refuses every row: staff press
     a manual reward, dose 2, charged and given, its rows kept in memory for the next boundary, and
-    the process dies before it writes them. The listing never showed dose 2 -- nothing in memory is
-    counted -- so after the restart every total is at least what wl.works was shown (the ledger,
-    line 57), and ab01's water is dose 1's alone."""
+    the process dies before it writes them. The listing does not show dose 2 until the restart
+    files it, uncertain (the kiosk design §5.5a): in the day's commanded water and its uncertain
+    part, in no animal's. Every received total is at least what wl.works was shown (the ledger, line
+    57), and ab01's water is dose 1's alone."""
     from test_kiosk_doses import _boundary, _earn, _lanes
     from test_kiosk_restart import _restarted
     from test_service import BY
@@ -1881,7 +1899,13 @@ def test_a_received_total_never_falls_and_a_charge_lost_in_a_crash_was_never_lis
             "ml": ML, "doses": 1, "staff_asserted_ml": 0.0,
             "as_of": ab01["received"]["seen_drinking"]["as_of"]}
         assert ab01["earned"] == {"ml": ML, "doses": 1}
+        assert ab01["uncertain"] == ab01["pump_raised"] == {"ml": 0.0, "doses": 0}
+    for entry in shown[1:3]:
         assert entry["days"][0]["commanded_doses"] == 1
+    day = shown[3]["days"][0]
+    assert (day["commanded_doses"], day["pump_raised_ml"], day["uncertain_ml"]) == (
+        4, round(3 * ML, 3), round(3 * ML, 3))
+    assert day["unattributed"] == {"rewards": 1, "doses": 3, "ml": round(3 * ML, 3)}
 
 
 def test_a_day_closes_only_once_a_reward_charged_before_midnight_is_answered(tmp_path, zone):

@@ -1,6 +1,6 @@
-"""**A stand-in for the kiosk's USB bridge**, built from `wl-touchtrain`'s interface note alone
+"""**A stand-in for the kiosk's USB bridge**, built from `wl-xarcade`'s interface note alone
 (`docs/wl-xcon-interface-note.md` at `7c3e530`): the carrier board does not exist yet, and nothing
-here imports `wl-touchtrain`. `Board` is the note's policy, a tick at a time, and `test_bridge.py`
+here imports `wl-xarcade`. `Board` is the note's policy, a tick at a time, and `test_bridge.py`
 holds it to every scenario of the note's own policy vectors, output for output; `Cable` puts it
 behind `bridge.Port`'s system calls, on a clock the test moves, or a simulated cage's (`on_cage`);
 `Live` puts it behind a pseudo-terminal, in real time, for the port's own thread and system calls."""
@@ -15,14 +15,31 @@ import time
 from collections import deque
 from pathlib import Path
 
+import pytest
+
 from wl_xcon import bridge
 
-PATH = Path("/dev/wl-touchtrain-bridge")
+PATH = Path("/dev/wl-xarcade-bridge")
 
 TICK_US = 100
 HEARTBEAT_US, RECORDER_US, WITNESS_US, STATE_US = 1_000_000, 2_500_000, 1_450_000, 1_000_000
 HIGH_US, LOW_US = 10_000, 50_000
 OUTPUTS = ("adc_run", "code_word", "dose_mcu", "dose_oe", "light", "scale_index", "strobe")
+#: **How many waits in a row may find nothing to read and move no time** (`Cable.wait`) before the
+#: port is taken to be in a loop that never ends. The board's time moves only in the port's waits,
+#: so a port that only ever waits for nothing -- its heartbeat never sent, say, so every wait is
+#: cut to zero -- would spin there for ever, and a sweep's mutant hung the suite that way (run
+#: 49119030463, `bridge.Port.heartbeat`). A port at work waits for nothing a few dozen times in a
+#: row at most (`_poll`'s 64 reads); this is far past that, and still a fraction of a second.
+STILL_WAITS = 100_000
+#: The clock reads in a row at one simulated instant that fail a test (a `_poll` that never waits
+#: reads it for ever: run 49177901493 ran 4429 s). A real port reads it a few times per turn.
+STILL_READS = 100_000
+#: Seconds a test built on the fake may run. The clock and wait guards above catch a port that
+#: calls the fake; a port that spins without calling it (`Port._poll` neutered, so `_awaited` loops
+#: on a slot nothing answers: run 49177901493, 4429 s) calls nothing, so this alarm ends it. The
+#: slowest test here takes 20 s alone.
+STALL_S = float(os.environ.get('WLX_BRIDGE_STALL_S', 240))
 
 
 class Board:
@@ -180,8 +197,21 @@ class Cable:
         self.pulses: list[float] = []
         self.words: list[int] = []
         self.opens = 0
+        #: The waits in a row that found nothing to read and moved no time (`STILL_WAITS`).
+        self._still = 0
+        #: The clock's last instant, and the reads of it in a row at that instant (`STILL_READS`).
+        self._seen, self._same = None, 0
 
     def clock(self) -> float:
+        """The port's clock. Time moves only in `wait` and `run`, so a port that reads the clock
+        this many times with none passing (a `_poll` that never waits) is a loop that never ends:
+        fail it, as `wait` does, rather than let it run for hours."""
+        if self.now != self._seen:
+            self._seen, self._same = self.now, 0
+        self._same += 1
+        if self._same >= STILL_READS:
+            pytest.fail(f"simulated time stood still: the port read its clock {STILL_READS} times "
+                        f"with none passing, at {self.now:.4f} s: a loop that never waits")
         return self.now
 
     # --- bridge.System ---
@@ -222,12 +252,19 @@ class Cable:
         return len(data)
 
     def wait(self, fd: int, seconds: float) -> bool:
-        end = self.now + seconds
+        was = self.now
+        end = was + seconds
         while not self._ready() and self.now < end and not self.out:
             self._tick()
         if self.cage_clock is not None and self.now > self.cage_clock():
             self.cage_clock.advance(self.now - self.cage_clock())
-        return self.out or self._ready()
+        ready = self.out or self._ready()
+        self._still = 0 if ready or self.now > was else self._still + 1
+        if self._still >= STILL_WAITS:
+            # A test's failure, not an exception the port could take for its own fault and go on.
+            pytest.fail(f"the port waited {STILL_WAITS} times in a row with nothing to read and its "
+                        f"clock stopped at {self.now:.4f} s: a loop that never ends")
+        return ready
 
     def read(self, fd: int) -> bytes:
         if self.out:
@@ -405,3 +442,26 @@ class Live:
                             os.write(self._master, out)
                         except OSError:
                             pass
+
+
+@pytest.fixture(autouse=True)
+def stalls_fail_fast():
+    """**A test that runs past `STALL_S` fails there**, naming the cause, instead of hanging a
+    shard: an alarm in the test's own thread (the port's thread, if any, is a daemon)."""
+    import signal
+
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def stalled(signum, frame):
+        pytest.fail(f"the bridge test ran past {STALL_S} s: a port loop that never waits or answers "
+                    f"(simulated time stood still)")
+
+    before = signal.signal(signal.SIGALRM, stalled)
+    signal.setitimer(signal.ITIMER_REAL, STALL_S)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
