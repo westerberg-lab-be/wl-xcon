@@ -140,7 +140,7 @@ from wl_xcon.scheduler import (
     Scheduler,
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
-from wl_xcon.simulate import Census, Subject, Tally, agent
+from wl_xcon.simulate import _GAZE, Census, Subject, Tally, agent
 from wl_xcon.run import LONGEST_TRIAL_S, Result, TokenShow, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
@@ -168,6 +168,7 @@ from wl_xcon.warnlist import (
     TOKEN_DEBT,
     Entry,
     of_eye_calibration,
+    of_no_eye,
     of_findings,
     of_sizes,
     sentence,
@@ -2059,6 +2060,14 @@ def _reach(task: Task, values: dict) -> "float | None":
     return reach
 
 
+def _reads_gaze(task: Task) -> bool:
+    """Whether a trial of `task` can ask about gaze: a guard of any of its structures, or what one
+    is timed from, is a gaze guard. Between runs."""
+    return any(isinstance(guard, _GAZE)
+               for trial in task.structures.values() for state in trial.states
+               for edge in state.go for guard in (edge.guard, getattr(edge.guard, "since", None)))
+
+
 def _center_offset(mapping, which: str, raws: list) -> "tuple[float, float] | None":
     """**Where the center dot was less where `mapping` put eye `which`'s gaze on it**, from the
     median of its readings there, or `None` with none or no map for the eye."""
@@ -2125,8 +2134,13 @@ class _Block:
     choice: "tuple[str, Actor] | None" = None
     shifted: bool = False
     #: The map in force before the block first put one of its own in force, put back if the run
-    #: stops while a poor result awaits a choice (`EyeMaps.put_back`; the design's §7).
+    #: stops while a poor result awaits a choice, or with no eye the tasks could use
+    #: (`Session._stopped_on`, `EyeMaps.put_back`; the design's §7).
     standing: "_eyemaps.Standing | None" = None
+    #: The kinds of map a person had chosen as the block's map was last put in force, and who chose
+    #: last, so one chosen after the last dot is put in force too (`Session._calibrate`).
+    kinds: tuple = (None, None)
+    kind_by: "Actor | None" = None
     #: **A rerun stepped aside into in the middle of a task** (`Session._step_aside`; the design's
     #: §9), not a run of the block: and its old map and new side by side as its last pass judged
     #: them (`_Rerun`), `None` before its first pass ends.
@@ -2742,6 +2756,9 @@ class Session:
     _set_aside: dict = field(init=False, default_factory=dict, repr=False)
     #: Why no earlier map could start this session, where one was passed over (`eyemaps.past`).
     _eye_unlike: str = field(init=False, default="", repr=False)
+    #: Whether the run in progress reads gaze and was last warned that no eye is in use
+    #: (`_no_eye_warned`), so it is said once each time it comes about.
+    _no_eye: bool = field(init=False, default=False, repr=False)
     #: **A rerun of the dots asked for in the middle of a task** (`link.EyeCommand` `rerun`; the
     #: design's §9), to be stepped aside into at the next boundary inside the task's open block: who
     #: asked, and the calibration task's file and the task loaded from it; `None` with none asked.
@@ -11144,9 +11161,12 @@ class Session:
                 task.structures[task.default], self.spec.values, self.drift.settings))
             if not calibrating:
                 worlds = make_world
+                gaze_read = _reads_gaze(task)
 
                 def make_world(trial, values, index, _worlds=worlds):
                     mapping, rule = self.eyemaps.current, self._eye_rule()
+                    if gaze_read:
+                        self._no_eye_warned(run.task, rule)
                     world = _worlds(trial, values, index, mapping=mapping,
                                     eyes=self._eyes_for(rule))
                     self._drift_watch(trial, values, world, mapping, rule)
@@ -12253,16 +12273,18 @@ class Session:
                                 and not maps.carried)
             return
         maps = self.eyemaps = _eyemaps.EyeMaps(facts, view, self._eye_row, targets)
-        before, why = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id, view,
-                                    facts)
+        before, why, origin = _eyemaps.past(self.spec.root, self.spec.subject,
+                                            self.spec.session_id, view, facts)
         if before is None:
-            # A map passed over for what it was made on is a warning; an animal with none is not.
-            self._eye_unlike = why if " is from " in why else ""
+            # A map passed over for what it was made on, or since no eye of it was usable, is a
+            # warning; an animal with none is not.
+            self._eye_unlike = (why if " is from " in why or _eyemaps.REFUSED_EYES in why else "")
             return
-        # Used by the tasks from the first, unshifted and not judged today, and warned of until a
-        # block has run (the PI, 2026-12-13, "Use yesterday's map, warn").
+        # Used by the tasks from the first, unshifted and not judged today, without an eye refused
+        # when its map was judged, and warned of until a block has run (the PI, 2026-12-13, "Use
+        # yesterday's map, warn").
         maps.install(_eyemaps.scored(before, ((), ()), self._eye_settings), before.why, None,
-                     self.wall_now(), None, ((), ()), carried=True)
+                     self.wall_now(), None, ((), ()), carried=origin)
         self._eye_file()
 
     def _eye_row(self, row: dict) -> None:
@@ -12330,22 +12352,52 @@ class Session:
     def _eye_warnings(self, name: str, task: Task, values: dict) -> list[Entry]:
         """**The eye calibration's warnings for a run of `task`** (`warnlist.of_eye_calibration`;
         the design's §3 and §8): no block this session, a map put in force though poor, an earlier
-        map passed over for its tracker, a block's map left out when its run stopped, and windows
-        past the outermost dot at the run's starting
-        `values`. None for a block."""
+        map passed over, a block's map left out when its run stopped, windows past the outermost dot
+        at the run's starting `values`, and no eye the task could use (`warnlist.of_no_eye`; §7).
+        None for a block."""
         maps = self.eyemaps
         if maps is None or calblock.is_block(task):
             return []
+        self._no_eye = False
         current = maps.current
         rule = self._eye_rule()
         poor = tuple(which for which, used in (("left", rule.left), ("right", rule.right))
                      if used and maps.quality(which) == "poor")
         dots = [dot for dot in current.targets]
         outermost = max((separation_deg(0.0, 0.0, *dot) for dot in dots), default=None)
-        return of_eye_calibration(
+        warned = of_eye_calibration(
             name, calibrated=self._calibrated, version=self._mapping_version() or 0, poor=poor,
-            unlike=self._eye_unlike, left_out=maps.left_out, reach_deg=_reach(task, values),
-            outermost_deg=outermost)
+            unlike=self._eye_unlike, left_out=maps.left_out, origin=maps.origin,
+            reach_deg=_reach(task, values), outermost_deg=outermost)
+        if not (rule.left or rule.right) and _reads_gaze(task):
+            self._no_eye = True
+            warned.append(of_no_eye(name, starting=True, quality=self._eye_words()))
+        return warned
+
+    def _eye_words(self) -> tuple[str, str]:
+        """What each eye's map in force is called."""
+        return self.eyemaps.quality("left"), self.eyemaps.quality("right")
+
+    def _no_eye_warned(self, name: str, rule: EyeRule) -> None:
+        """**A run that reads gaze goes on with no eye in use** (`warnlist.of_no_eye`; the design's
+        §7): a limit changed or a rerun's map chosen in its middle left none, so every trial from
+        here is a lost tracker. On the warnings list and the feed as it comes about, once until an
+        eye is in use again; never a refusal, and a write that fails is said. Asked as each trial's
+        world is made (`rule`, the eyes it will use), between trials, never in a frame."""
+        if rule.left or rule.right:
+            self._no_eye = False
+            return
+        if self._no_eye:
+            return
+        self._no_eye = True
+        entry = of_no_eye(name, starting=False, quality=self._eye_words())
+        try:
+            if self._record is not None:
+                self.accept([entry], by=None, how="boundary", run=self.run_index)
+        except (OSError, ValueError, RuntimeError) as unwritten:
+            self._feed("warning", None, self.wall_now(),
+                       f"the warning that no eye is in use could not be recorded ({unwritten})")
+        self._feed("warning", None, self.wall_now(), f"{entry.code}: {entry.detail}")
 
     @property
     def eye_frame(self) -> "_link.EyeFrame | None":
@@ -12456,12 +12508,10 @@ class Session:
         simpler_miss = [None if fit.affine is None else _finite_or_none(fit.affine.miss_deg)
                         for fit in fits]
         maps = self.eyemaps
-        before, why = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id,
-                                    maps.view, maps.facts)
+        before, why, scored, _, _ = self._last_map(chooser)
         if before is None:
             last = ("last", "none", f"{why} So there is none to use.")
         else:
-            scored = _eyemaps.scored(before, holds, settings)
             last = ("last", eyes_of([fit.quality for fit in scored]),
                     "Shifted to today's center and scored on today's dots. " + said(
                         [fit.quality for fit in scored],
@@ -12482,6 +12532,26 @@ class Session:
                                                      "dots. " + said(simpler_words, simpler_miss)),
                 last,
                 ("anyway", anyway, anyway_said))
+
+    def _last_map(self, chooser: calblock.Chooser) -> tuple:
+        """**Last session's map as a poor result's choice 3 would put it in force** (the design's
+        §7: "shifted to today's center and scored on today's dots", in that order), for the screen
+        that offers it (`_choices`) and the choice made (`_eye_chosen`) alike: the map, where it is
+        from, its fits scored with the shift, each eye's shift (`None` with no good hold on the
+        center today) and the readings it was measured on. `None` for the map where there is none,
+        with why. Between trials."""
+        maps = self.eyemaps
+        before, why, _ = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id,
+                                       maps.view, maps.facts)
+        if before is None:
+            return None, why, (), (), ()
+        holds = chooser.holds()
+        held = tuple([hold.raw for hold in eye if hold.good and hold.dot == (0.0, 0.0)]
+                     for eye in holds)
+        shifts = tuple(_center_offset(before, which, raws)
+                       for which, raws in zip(calblock.EYES, held))
+        moved = dataclasses.replace(before, offsets=tuple(shift or (0.0, 0.0) for shift in shifts))
+        return before, why, _eyemaps.scored(moved, holds, self._eye_settings), shifts, held
 
     def _rerun_fields(self) -> dict:
         """**A rerun's fields of the console's frame** (`link.EyeFrame`; the design's §9): `rerun`,
@@ -12538,6 +12608,7 @@ class Session:
                 chooser.end()
             elif command.act == "kind":
                 chooser.take(command.eye, command.kind)
+                block.kind_by = by
             elif not block.awaiting:
                 self._refuse(command.KIND, by, "no poor result waits for a choice, so the choice "
                                                "is refused")
@@ -12701,6 +12772,8 @@ class Session:
         self._eye_settings = now
         if self._block is not None:
             self._block.chooser.settings = now
+            # A poor result's choices, judged again by the limits as they stand now.
+            self._block.choices = None
         self.eyemaps.note({"row": "setting", "at": self.wall_now(), "by": by,
                            "trial_number": None, "name": name, "was": was,
                            "now": getattr(now, name),
@@ -12872,8 +12945,11 @@ class Session:
 
     def _eye_install(self, chooser: calblock.Chooser, why: str, by, trial: "int | None") -> None:
         """**The block's maps put in force**, as one version, its file rewritten and the eyes for it
-        readied (the design's §3: "between trials")."""
+        readied (the design's §3: "between trials"), and the chooser told, so no map is put in
+        force twice."""
         fits = chooser.fits()
+        chooser.new_map = False
+        self._block.kinds = chooser.kinds
         if all(fit.map is None for fit in fits):
             return
         self._eye_standing()
@@ -12892,12 +12968,15 @@ class Session:
         """**The pass that takes the ordinary one's place for a calibration run** (the plan's Call
         6; the design's §2, §3 and §7): one trial a dot the block's chooser asks for
         (`calblock.Chooser`), played by the shared play-one-trial code (`_play`), each eye's hold
-        judged on its last samples (`calblock.judge`), the map put in force at the end of each pass
-        between trials, and on a usual day the earlier map shifted on the first good hold on the
+        judged on its last samples (`calblock.judge`), the map put in force between trials whenever
+        the chooser has a new one -- at the end of each pass, however it ended: its last dot played
+        or skipped, or the block ended by a person's *End now and use this map* -- and on a usual day the earlier map shifted on the first good hold on the
         center. Its boundary is the ordinary one (`_boundary`), so a stop, a pause, a mark and the
         welfare limits (`_ends`) are asked every pass; and **while a poor result waits for a
-        person's choice it stays at that boundary**, asking them every pass, until the choice. A
-        stop then leaves the new map out of use, and says so.
+        person's choice it stays at that boundary**, asking them every pass, until the choice; a
+        kind of map picked meanwhile is put in force and judged, and ends the wait where the result
+        is poor no more. A stop then, or one that would leave the tasks no eye to use, leaves the
+        new map out of use, and says so (`_stopped_on`).
 
         `publish(index)` publishes the boundary for trial `index`. Gives the index after its last
         trial and why it ended (`END_REASONS`), `None` where it did not end by itself."""
@@ -12921,9 +13000,16 @@ class Session:
         block = self._block = _Block(chooser, calblock.HoldSamples(1), self._elapsed)
         before = current
         number = 0
+        fault = False
 
         def published() -> None:
             publish(index)
+
+        def finished(why: str) -> "tuple[int, str]":
+            self.stopped_because = why
+            self.stop_kind = "completed"
+            published()
+            return index, "plan_done"
 
         try:
             while True:
@@ -12937,6 +13023,13 @@ class Session:
                 if after == "again":
                     continue
                 if block.awaiting:
+                    if chooser.kinds != block.kinds:
+                        self._eye_install(chooser, "a kind of map picked of a poor result",
+                                          block.kind_by, number or None)
+                        block.choices = None
+                        if block.choice is None and not self._poor():
+                            block.awaiting = ""
+                            return finished(self._calibrated_said(chooser))
                     if block.choice is None:
                         mark = self.link.idle(PAUSE_HOUSEKEEPING_S)
                         if mark:
@@ -12945,13 +13038,11 @@ class Session:
                         continue
                     ended = self._eye_chosen(block, number)
                     if ended:
-                        self.stopped_because = ended
-                        self.stop_kind = "completed"
-                        published()
-                        return index, "plan_done"
-                    chooser = block.chooser
+                        return finished(ended)
                     continue
                 block.ask = ask = chooser.next()
+                if chooser.new_map or (ask is None and chooser.kinds != block.kinds):
+                    self._eye_install(chooser, _installed_why(chooser), None, number or None)
                 if ask is None:
                     poor = self._poor()
                     if poor:
@@ -12959,17 +13050,14 @@ class Session:
                         self._feed("eye", None, self.wall_now(), poor)
                         published()
                         continue
-                    self.stopped_because = self._calibrated_said(chooser)
-                    self.stop_kind = "completed"
-                    published()
-                    return index, "plan_done"
+                    return finished(self._calibrated_said(chooser))
                 dot = self._hold_dot(block, ask, task, self.spec.values, index,
                                      make_world=make_world, each_frame=each_frame, begin=begin,
                                      name=name)
                 played, result, number = dot.played, dot.played.result, dot.number
                 tally.add(result, drummed=False)
                 levels.end_trial(result, drummed=False)
-                if (mode == "usual" and ask.dot == (0.0, 0.0) and not block.shifted
+                if (maps.carried and ask.dot == (0.0, 0.0) and not block.shifted
                         and (dot.completed or dot.by_hand) and any(one.good for one in dot.judged)):
                     self._center_shift(dot.judged, number, dot.by_hand)
                     block.shifted = True
@@ -12989,30 +13077,49 @@ class Session:
                                         demo=self.spec.demo is not None)
                 self._eyes_written(number, result.frames)
                 index += 1
+        except (Exception, KeyboardInterrupt):
+            fault = True
+            raise
         finally:
-            if block.awaiting and self.stopped_because and block.standing is not None:
-                # **Stopped while a poor result waited** (the design's §7): the new map is left out
-                # and the one in force before it put back, recorded, and said.
-                left_out = maps.current.version
-                put = block.standing.mapping
-                said = (f"the eye map this block made, version {left_out}, waited for a choice of "
-                        f"its poor result when the run stopped, so it is left out and "
-                        + (f"map {put.version}, in force before it, is put back"
-                           if put.left is not None or put.right is not None
-                           else "no map is in force, as before it")
-                        + "; the tasks use no eye of it")
-                maps.put_back(block.standing, said, None, self.wall_now(), number or None)
-                self._eye_file()
-                self._feed("eye", None, self.wall_now(), said)
-                self.stopped_because += f"; {said}"
-            if maps.current is not before and maps.left_out is None:
-                self._calibrated = True
-                self._calibrated_at = self.wall_now()
-                self._eye_logged("calibrated", None, before.version, number or None)
-            self._calibration_values = dict(self.spec.values)
-            self._set_out_of_reach(chooser)
-            self._block = None
+            try:
+                if fault or (self.stopped_because and self.stop_kind != "completed"):
+                    self._stopped_on(block, number or None, fault)
+            finally:
+                if maps.current is not before and maps.left_out is None:
+                    self._calibrated = True
+                    self._calibrated_at = self.wall_now()
+                    self._eye_logged("calibrated", None, before.version, number or None)
+                self._calibration_values = dict(self.spec.values)
+                self._set_out_of_reach(chooser)
+                self._block = None
         return index, None
+
+    def _stopped_on(self, block: _Block, trial: "int | None", fault: bool) -> None:
+        """**A calibration run stopped before its result was settled** (the design's §7), by the
+        button, a limit or an error (`fault`): a map a person ended the block for is put in force
+        first; then, where a poor result waited for a choice, or where the block's map gives the
+        tasks no eye to use, that map is left out and the one in force before the block put back,
+        recorded and said. Nothing where the block put no map in force."""
+        maps = self.eyemaps
+        if block.chooser.new_map and not fault:
+            self._eye_install(block.chooser, _installed_why(block.chooser), None, trial)
+        rule = self._eye_rule()
+        if block.standing is None or not (block.awaiting or not (rule.left or rule.right)):
+            return
+        put = block.standing.mapping
+        said = (f"the eye map this block made, version {maps.current.version}, "
+                + ("waited for a choice of its poor result" if block.awaiting
+                   else "had no eye good enough for the tasks to use")
+                + " when the run stopped, so it is left out and "
+                + (f"map {put.version}, in force before it, is put back"
+                   if put.left is not None or put.right is not None
+                   else "no map is in force, as before it")
+                + "; the tasks use no eye of it")
+        maps.put_back(block.standing, said, None, self.wall_now(), trial)
+        self._eye_file()
+        self._feed("eye", None, self.wall_now(), said)
+        if self.stopped_because:
+            self.stopped_because += f"; {said}"
 
     def _poor(self) -> str:
         """**Why the block's result waits for a choice** (the design's §7), or `""`: no eye is
@@ -13044,8 +13151,7 @@ class Session:
                           "miss_deg": _finite_or_none(fit.miss_deg)}
                   for which, fit in zip(calblock.EYES, chooser.fits())}
         if choice == "last":
-            before, why = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id,
-                                        maps.view, maps.facts)
+            before, why, fits, shifts, held = self._last_map(chooser)
             if before is None:
                 self._refuse("eye", by, f"{why} So 'use last session's map' cannot be done; "
                                         f"choose again")
@@ -13054,27 +13160,19 @@ class Session:
         block.awaiting = ""
         block.choices = None
         if choice == "repeat":
-            block.chooser = calblock.Chooser(
-                constellation(self.spec.geometry), self._eye_settings,
-                (self.spec.seed or 0) * 1009 + (self.run_index or 0) + maps.current.version,
-                "rerun", maps.current, dict(self._set_aside))
+            chooser.again()
             return ""
         if choice == "simpler":
             for which in calblock.EYES:
                 chooser.take(which, Model.AFFINE)
             self._eye_install(chooser, "the simpler map, chosen of a poor result", by, number)
         elif choice == "last":
-            fits = _eyemaps.scored(before, chooser.holds(), self._eye_settings)
             self._eye_standing()
             maps.install(fits, f"{before.why}, chosen of a poor result", by, at, number,
                          chooser.holds())
-            held = [[hold.raw for hold in holds if hold.good and hold.dot == (0.0, 0.0)]
-                    for holds in chooser.holds()]
-            shifts = [_center_offset(maps.current, which, raws)
-                      for which, raws in zip(calblock.EYES, held)]
             if any(shift is not None for shift in shifts):
                 maps.shift(*shifts, "last session's map, shifted to today's center", by, at,
-                           number, (held[0], held[1]))
+                           number, held)
         self._eye_file()
         return f"{self._calibrated_said(chooser)}; {choice!r} chosen of a poor result by {by}"
 
@@ -13169,15 +13267,17 @@ class Session:
                         continue
                 first = False
                 block.ask = ask = chooser.next()
+                if chooser.new_map:
+                    # A rerun's pass judged, its last dot played or skipped: the new map beside the
+                    # old, for the console.
+                    block.compared = self._compared(chooser, number)
+                    chooser.new_map = False
                 if ask is None:
                     break
                 dot = self._hold_dot(block, ask, task, given, index, make_world=make_world,
                                      each_frame=each_frame, begin=numbered, name=name)
                 played, result, number = dot.played, dot.played.result, dot.number
                 levels.end_aside(result)
-                if chooser.new_map:
-                    # A rerun's pass judged: the new map beside the old, for the console.
-                    block.compared = self._compared(chooser, number)
                 recorded = result.outcome.value if result.outcome else "hang"
                 record = self._record
                 _ = record.trial(

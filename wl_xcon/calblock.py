@@ -263,8 +263,9 @@ class Chooser:
         self.mode = mode
         #: Why the block is over, or `""`.
         self.ended = ""
-        #: **There is a map to put in force**: from the end of a pass, or from a first session's
-        #: first rough map, until the next try. A rerun's is for a person to decide on.
+        #: **There is a map to put in force**: from the end of a pass, a block ended, or a first
+        #: session's first rough map, until the session has put it in force and says so by clearing
+        #: this, or the next try. A rerun's is for a person to decide on.
         self.new_map = False
         #: The ordinary passes finished.
         self.passes = 0
@@ -276,6 +277,10 @@ class Chooser:
         self._skipped: set[Dot] = set()
         #: Holds asked of a dot beyond the settings' number: a person's repeats, a rerun's worst.
         self._more = dict.fromkeys(self._dots, 0)
+        #: **The dots a person's *Repeat* of a poor result works** (`again`): those lacking holds,
+        #: and the worst, each of these with the good holds each eye had as it began. `None` before.
+        self._lacking: tuple[Dot, ...] | None = None
+        self._worse: dict[Dot, tuple[int, int]] = {}
         #: Per dot, each eye's: good holds; failed tries; tries in a row with no signal; and why it
         #: is done trying, or `""`.
         self._good = {dot: [0, 0] for dot in self._dots}
@@ -369,19 +374,40 @@ class Chooser:
         self._failed[dot] = [0, 0]
         self._lost[dot] = [0, 0]
         self._shut[dot] = ["", ""]
-        for eye in (0, 1):
-            if self._out[eye]:
-                self._out[eye] = self._tried_near[eye] = False
-                # What it failed while it saw nothing anywhere says nothing of the dots.
-                for tries in (self._failed, self._lost):
-                    for one in tries.values():
-                        one[eye] = 0
+        self._back_in_service()
         if self._closed(dot):
             self._ask_one_more(dot)
         if self.ended:
             self.ended = ""
             self._queue = self._shuffled(d for d in self._dots if not self._closed(d))
         self._queue = [dot, *(d for d in self._queue if d != dot)]
+
+    def again(self) -> None:
+        """***Repeat the missing or worst dots* of a poor result** (the design's section 7, choice
+        1): the block goes on, every hold made kept, on two kinds of dot alone. Those lacking good
+        holds, until they have the number the block asks: never one skipped, nor one out of the
+        tracker's reach, which is set aside for the day; one never held is tried afresh. And of the
+        rest the `rerun_worst` its maps miss by most, once more a pass, each at most
+        `holds_per_dot` good holds more. The maps are judged at the end of each pass, and it is
+        over once they are good or those dots are done."""
+        if not self._working():
+            self._back_in_service()
+        for dot, shut in self._shut.items():
+            for eye in (0, 1):
+                if shut[eye] == NEVER_HELD:
+                    shut[eye] = ""
+                    self._failed[dot][eye] = 0
+        self.ended = ""
+        self._rough = False
+        self._last = self.fits()
+        self._lacking = tuple(dot for dot in self._dots if not self._closed(dot))
+        miss = self._misses()
+        rest = [dot for dot in self._shuffled(self._dots) if dot in miss
+                and dot not in self._lacking and dot not in self._skipped and dot not in self._aside]
+        rest.sort(key=lambda dot: -miss[dot])
+        self._worse = {dot: (self._good[dot][0], self._good[dot][1])
+                       for dot in rest[:self.settings.rerun_worst]}
+        self._queue = self._repeated()
 
     def end(self) -> None:
         """A person's *End now and use this map*."""
@@ -396,6 +422,11 @@ class Chooser:
         if which not in EYES:
             raise ValueError(f"{which!r} is not an eye; expected 'left' or 'right'")
         self._kinds[EYES.index(which)] = None if kind is None else Model(kind)
+
+    @property
+    def kinds(self) -> "tuple[Model | None, Model | None]":
+        """The kinds a person chose, each eye's, `None` for the better one (`take`)."""
+        return self._kinds[0], self._kinds[1]
 
     # --- How it stands -------------------------------------------------------------------------
 
@@ -458,6 +489,16 @@ class Chooser:
             return DONE
         return OUT_OF_REACH if OUT_OF_REACH in self._shut[dot] else NEVER_HELD
 
+    def _back_in_service(self) -> None:
+        """An eye out of service is tried again, and judged at the end of the pass."""
+        for eye in (0, 1):
+            if self._out[eye]:
+                self._out[eye] = self._tried_near[eye] = False
+                # What it failed while it saw nothing anywhere says nothing of the dots.
+                for tries in (self._failed, self._lost):
+                    for one in tries.values():
+                        one[eye] = 0
+
     def _ask_one_more(self, dot: Dot) -> None:
         """One good hold more than the eye with the fewest has, of those still trying there."""
         fewest = min((self._good[dot][eye] for eye in self._working()
@@ -516,6 +557,13 @@ class Chooser:
         before, self._last = self._last, self.fits()
         if self._has_map():
             self._put_out()
+        if self._lacking is not None:
+            # A repeat: over once every eye is good, or its own dots are done.
+            enough = all(self._last[eye].quality == _GOOD for eye in self._working())
+            self._queue = [] if enough else self._repeated()
+            if not self._queue:
+                self.ended = EARLY if enough else ALL_DONE
+            return
         if self.mode == "rerun":
             # Every dot has been asked for its holds before the map is judged on them.
             asked = self.passes >= self.settings.rerun_holds
@@ -554,9 +602,21 @@ class Chooser:
         apart = [_apart(before.degrees(raw), now.map.degrees(raw)) for raw in raws]
         return sum(apart) / len(apart)
 
-    def _worst(self) -> list[Dot]:
-        """**A rerun's further pass**: the dots the maps miss by most, whichever eye's, of those
-        with room under the settings' holds; then, where those are too few, dots with no hold."""
+    def _repeated(self) -> list[Dot]:
+        """**A repeat's next pass** (`again`): its dots still lacking holds, and one hold more of
+        each of its worst with room, for an eye still trying there."""
+        settings = self.settings
+        for dot, had in self._worse.items():
+            if self._closed(dot) == DONE and any(
+                    not self._shut[dot][eye]
+                    and self._good[dot][eye] - had[eye] < settings.holds_per_dot
+                    for eye in self._working()):
+                self._ask_one_more(dot)
+        return self._shuffled(dot for dot in (*self._lacking, *self._worse)
+                              if not self._closed(dot))
+
+    def _misses(self) -> dict[Dot, float]:
+        """How far the last maps judged miss each dot held, whichever eye's is more."""
         miss: dict[Dot, float] = {}
         for eye in self._working():
             fit = self._last[eye]
@@ -565,6 +625,12 @@ class Chooser:
             score = fit.second if fit.map.model is Model.SECOND_ORDER else fit.affine
             for dot, deg in score.per_dot if score is not None else ():
                 miss[dot] = max(deg, miss.get(dot, 0.0))
+        return miss
+
+    def _worst(self) -> list[Dot]:
+        """**A rerun's further pass**: the dots the maps miss by most, whichever eye's, of those
+        with room under the settings' holds; then, where those are too few, dots with no hold."""
+        miss = self._misses()
         room = [dot for dot in self._shuffled(self._dots)
                 if dot not in self._skipped and dot not in self._aside
                 and any(not self._shut[dot][eye]

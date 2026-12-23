@@ -25,20 +25,21 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
 
 ## Where this branch is
 **`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
-**Tasks 1 to 13, the plan's last, are built; unmerged**, and it reaches `main` only after `paradigms`. Left: the
-whole-build review, one push, the hand sweep, the PI's yes by name.
+**Tasks 1 to 13, the plan's last, are built; unmerged**, and it reaches `main` only after `paradigms`. The whole-build
+review's findings are fixed (2026-12-23). Left: one push, the hand sweep, the PI's yes by name.
 - **`paradigms` was merged in on 2026-12-23.** What the merge joined: a calibration dot pays from a size table of its own,
   `reward_calibration` alone, no rule and no token; a rerun's dots move no token, streak or schedule of the run they
   interrupt, live or on a resume; the calibration's missing entry is the one `reward sizes` refusal, with the line it
   starts from; and the lifted boundary and trial leave byte for byte what `paradigms`' loop leaves
   (`tests/test_play_one_trial.py`). **`link.SCHEMA` is 33.** This branch's XC-743 is XC-906.
 - **The block's task is wl-xtasks' `gaze_calibration`, code 101** (that repository's branch `calibration-block`, which
-  merges with this one; its `calibration` paradigm's title and one line are a draft for the PI). `tasks/calibration.py`
+  merges with this one; the PI approved its `calibration` paradigm's title and one line). `tasks/calibration.py`
   is the same block with no code, the engine's fixture. wl-xpreproc is to mirror 101 (XC-618), and
   `tools/calibration_session.py` makes the demo session it asked for.
-- **45 shards no longer sweep in four hours**: the two builds together predict 4.34 h for the heaviest (50 predict 3.89;
-  the sweep weights' README), so `test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner`
-  **fails on this branch until the PI picks a count**. Every other test passes.
+- **The sweep is 50 shards here** (the PI, 2026-12-23): 45 predicted 4.34 h for the heaviest, 50 predict 3.90 (the sweep
+  weights' README). A sweep takes 50 of the organization's 60 jobs.
+- **What the review changed**: a map is in force however its pass ends; a task with no eye in use is warned of; an eye
+  refused when last judged is not carried to another day; *Repeat* keeps the holds. Before a live tracker: XC-918.
 
 ## Where the paradigms branch is
 **`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
@@ -117,7 +118,7 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 ## What is next
 1. **`paradigms`**, with its paired wl-xtasks branch: one push, the hand sweep on the final commit, and its merge on the PI's
    yes once CI is clean; then **Stage E** (XC-872) once `rust-engine-build` is on `main`.
-2. **This branch**, with wl-xtasks' `calibration-block`, the same way: the whole-build review, one push, the hand sweep,
+2. **This branch**, with wl-xtasks' `calibration-block`, the same way: one push, the hand sweep,
    the merge ask.
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
@@ -127,11 +128,12 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9729 passed on this
-  branch** at `172aec36`, 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **10324 passed on this
+  branch** with the review's fixes (2026-12-23), 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is
+  wl-xtasks' `calibration-block`. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
 - **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 42 before), skipping a
+  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 50 on `calibration-block`), skipping a
   tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
   (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and

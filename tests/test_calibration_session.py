@@ -532,8 +532,8 @@ def test_a_resumed_session_keeps_a_map_left_out_when_its_run_stopped(tmp_path, m
     warned = [row for row in _rows(tmp_path, "warnings.jsonl")]
     assert [row["code"] for row in warned] == ["eyes not calibrated", "eye map left out"]
     assert warned[1]["detail"].startswith(
-        f"{DETECTION} starts with eye map {unused['left_out']} left out: its run stopped while "
-        f"its poor result awaited a choice, so map {unused['version']}, the one before it, is in "
+        f"{DETECTION} starts with eye map {unused['left_out']} left out: its run stopped before "
+        f"it had a result settled for the tasks, so map {unused['version']}, the one before it, is in "
         f"force")
     assert f"mapping_version: {unused['version']}\n" in (
         _xcon(tmp_path) / EYE_CALIBRATION).read_text(), "the file holds the map put back"
@@ -560,14 +560,15 @@ def test_a_task_before_the_block_on_a_usual_day_reads_yesterdays_map_and_warns(
     (carried,) = _rows(tmp_path, EYE_MAPS)
     assert (carried["row"], carried["version"], carried["was"], carried["carried"]) == (
         "map", 1, 0, True)
+    assert carried["carried_from"] == {"session": YESTERDAY, "left": "good", "right": "good"}
     assert {line["mapping_version"] for line in _rows(tmp_path, "trials.jsonl")} == {1}
     assert session.eye_frame.used == "both"
     assert "both" in {row["eyes"] for row in _rows(tmp_path, EYES_USED)}
     (warned,) = _rows(tmp_path, "warnings.jsonl")
     assert (warned["code"], warned["detail"]) == ("eyes not calibrated", (
         f"{DETECTION} starts with no eye calibration this session, so its gaze is read through "
-        f"map 1, last session's, not yet shifted to today's center; run the calibration block "
-        f"first to put today's in force"))
+        f"map 1, judged in session {YESTERDAY}, not yet shifted to today's center; run the "
+        f"calibration block first to put today's in force"))
 
     first = tmp_path / "first"
     alone = _session_of(first, monkeypatch, _eye(p4_limit_deg=90.0), _Desk(), task=DETECTION,
@@ -781,8 +782,14 @@ def test_a_task_without_a_calibration_warns_by_name_and_runs(tmp_path, monkeypat
 
     assert session.stop_kind == "completed", session.stopped_because
     warned = _rows(tmp_path, "warnings.jsonl")
-    assert [row["code"] for row in warned] == ["eyes not calibrated"]
+    assert [row["code"] for row in warned] == ["eyes not calibrated", "no eye in use"]
     assert warned[0]["detail"].startswith(f"{DETECTION} starts with no eye calibration")
+    assert warned[1]["detail"] == (
+        f"{DETECTION} starts with no eye in use: no eye has a map. The rig cannot tell where the "
+        f"animal looks, so every trial will end as a lost tracker, unpaid. Run the calibration "
+        f"block; if its result is poor, repeat its dots, or choose 'Start anyway' to use the "
+        f"better eye")
+    assert {line["outcome"] for line in _rows(tmp_path, "trials.jsonl")} == {"tracker_lost"}
     assert {line["mapping_version"] for line in _rows(tmp_path, "trials.jsonl")} == {0}
 
 
@@ -795,7 +802,7 @@ def test_a_map_from_another_speed_is_warned_of(tmp_path, monkeypatch):
     session.run()
 
     codes = [row["code"] for row in _rows(tmp_path, "warnings.jsonl")]
-    assert codes == ["eyes not calibrated", "eye map setup"]
+    assert codes == ["eyes not calibrated", "eye map setup", "no eye in use"]
     detail = _rows(tmp_path, "warnings.jsonl")[1]["detail"]
     assert "the tracker speed (images a second) 500.0, where this one has 240.0" in detail
     assert session.eyemaps.current.version == 0
@@ -1343,6 +1350,13 @@ def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(
             if row["outcome"] == "correct"} == set(DOTS) and len(DOTS) == 19
 
     samples = rows(out / "samples.jsonl")
+    seen = [sample[side] for sample in samples for side in ("left", "right")]
+    lost = [one for one in seen if not one["valid"]]
+    assert 20 < len(lost) < 0.01 * len(seen) and {one["why"] for one in lost} == {"no P1",
+                                                                                 "P4 lost"}
+    assert all(one["p1"] is None and one["p4"] is None for one in lost), "lost is null, never zero"
+    held_at = [one["p4"] for one in seen if one["valid"]]
+    assert min(min(p4) for p4 in held_at) > 200.0 and held_at[0] != held_at[-2]
     at = [sample["at"] for sample in samples]
     assert at == sorted(at) and min(b - a for a, b in zip(at, at[1:])) > 0.004
     optics = json.loads((out / "optics.json").read_text())
@@ -1366,6 +1380,8 @@ def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(
                 assert separation_deg(*sample["looked"], *place) < 1.5
                 for side, eye in eyes.items():
                     seen = sample[side]
+                    if not seen["valid"]:
+                        continue
                     raw = [a - b for a, b in zip(seen["p1"], seen["p4"])]
                     assert raw == pytest.approx(eye.raw(*sample["looked"]), abs=0.002)
             holds, since = holds + 1, None

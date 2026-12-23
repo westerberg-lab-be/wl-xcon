@@ -1979,13 +1979,17 @@ map; a later one starts from the animal's last map under the same tracker, speed
 and view (`eyemaps.past`), which the tasks use unshifted from the session's first task, warned of
 until a block runs (the PI, 2026-12-13), and which the block shifts on its first good center hold. A poor result waits at the
 boundary for a person's choice (`link.EyeCommand`, one of repeat, simpler, last, anyway), asking
-`_ends` on every pass, so a welfare limit still ends the run; a stop while it waits leaves the map
-out of use, puts the map before it back in force as a new version (`EyeMaps.put_back`, which a
-resumed session reads back), and says so. A person may skip or repeat a dot, end the block, pick a map's kind, or
+`_ends` on every pass, so a welfare limit still ends the run; a stop while it waits, or any
+stop that would leave the tasks no usable eye, leaves the map out of use, puts the map from before the
+block back in force as a new version (`EyeMaps.put_back`, which a resumed session reads back), and
+says so. *Repeat* shows the dots short of their holds and the worst six, every hold kept
+(`Chooser.again`). A carried map leaves out an eye refused when it was last judged, and one with no
+usable eye is passed over (`Origin`, a row's `carried_from`). A person may skip or repeat a dot, end the block, pick a map's kind, or
 change one of the block's settings (`calblock.Settings`) from the next dot. A task started with no
 block run, a map put in force though poor, an earlier map passed over for its tracker, and windows
-past the outermost dot, and a block's map left out when its run stopped, are each warned of
-(`warnlist.of_eye_calibration`), never refused. **Three
+past the outermost dot, a block's map left out when its run stopped, and a task that reads gaze with no
+eye in use, at its start or from a boundary on, are each warned of (`warnlist.of_eye_calibration`,
+`of_no_eye`), never refused. **Three
 files**, none in a session with no gaze: `eye_maps.jsonl`, a row per map, shift, choice, setting and
 unused map; `eyes_used.jsonl`, each trial's changes of the eyes used by frame, then `none` as it
 ends; and `eye_calibration.yaml`, the map in force by wl-xpreproc's reader's keys only, rewritten

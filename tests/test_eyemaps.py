@@ -18,7 +18,7 @@ from wl_xcon.actor import Box
 from wl_xcon.calblock import Hold, Settings
 from wl_xcon.calibration import EyeFit, EyeMap, Mapping, Model, Score
 from wl_xcon.eye import SourceFacts
-from wl_xcon.eyemaps import EYE_MAPS, EyeMaps, last, past, scored
+from wl_xcon.eyemaps import EYE_MAPS, REFUSED_EYES, EyeMaps, Origin, last, past, scored
 
 SETTINGS = Settings()
 FACTS = SourceFacts("wl-xeyes", speed_hz=500.0, optical_setup="a")
@@ -278,7 +278,7 @@ def test_an_old_map_is_scored_on_todays_holds():
 
 
 def _past(root: Path, facts: SourceFacts = FACTS, view: str = "direct", now: str = "2026-12-12_01"):
-    return past(root, "m1", now, view, facts)
+    return past(root, "m1", now, view, facts)[:2]
 
 
 def test_a_past_map_is_the_newest_from_the_same_tracker_and_setup(tmp_path):
@@ -424,6 +424,110 @@ def test_an_earlier_session_with_no_map_is_passed_by(tmp_path):
     (_File(tmp_path, "2026-12-06_01").directory / "config.json").write_text("{")
     (_File(tmp_path, "2026-12-07_01").directory / "config.json").write_text("[]")
     assert _past(tmp_path)[1] == "2026-12-01_01"
+
+
+POOR = _fit(1.5)
+
+
+def test_an_eye_refused_when_last_judged_is_left_out_of_the_map_carried(tmp_path):
+    """The coordinator's [call] of 2026-12-23 (the design's section 3): each eye's quality is
+    carried with its map, an eye refused is left out and named, and *start anyway* covers its own
+    session alone."""
+    file = _File(tmp_path, "2026-12-03_01")
+    maps = file.maps()
+    _install(maps, _fit(0.8, _map(3.0)), POOR)
+    maps.choose("anyway", WHO, 300.0, 20, {})
+    mapping, session, origin = past(tmp_path, "m1", "2026-12-12_01", "direct", FACTS)
+    assert (mapping.left, mapping.right, session) == (_map(3.0), None, "2026-12-03_01")
+    assert origin == Origin("2026-12-03_01", ("fair", "poor"))
+    assert mapping.why == ("the last map of session 2026-12-03_01; the right eye is left out, its "
+                           "map poor when last judged")
+
+    # Carried, its row says where from; and a day on it is still that session's judgment.
+    today = _File(tmp_path, "2026-12-04_01")
+    held = today.maps()
+    held.install(scored(mapping, ((), ()), SETTINGS), mapping.why, None, 1.0, None, ((), ()),
+                 carried=origin)
+    row = today.rows()[0]
+    assert row["carried"] is True and row["carried_from"] == {
+        "session": "2026-12-03_01", "left": "fair", "right": "poor"}
+    assert (held.rule(SETTINGS).left, held.rule(SETTINGS).right) == (True, False)
+    _shift(held, (0.5, 0.0))
+    again = EyeMaps.resumed(today.directory, FACTS, "direct", today.write, DOTS)
+    assert again.carried and again.origin == origin and again.rule(SETTINGS).left
+    mapping, session, later = past(tmp_path, "m1", "2026-12-12_01", "direct", FACTS)
+    assert (session, later) == ("2026-12-04_01", origin)
+    assert mapping.left.x[0] == 3.5 and mapping.right is None
+    assert "carried there from session 2026-12-03_01; the right eye is left out" in mapping.why
+    # One of today's own says it comes from nowhere.
+    _install(held)
+    assert today.rows()[-1]["carried_from"] is None and held.origin is None
+
+
+def test_the_newest_map_with_a_usable_eye_is_taken_past_a_refused_one(tmp_path):
+    """In the same session first, then in an older one, and what was passed over is said."""
+    _session(tmp_path, "2026-12-01_01", 1.0)
+    file = _File(tmp_path, "2026-12-03_01")
+    maps = file.maps()
+    _install(maps, _fit(eye_map=_map(3.0)), NO_FIT)
+    _shift(maps, (0.5, 0.0))
+    _install(maps, POOR, _fit(None))
+    mapping, session = _past(tmp_path)
+    assert session == "2026-12-03_01" and mapping.left.x[0] == 3.5 and mapping.right is None
+    assert ("with an eye good or fair, version 2, its last, version 3, having neither"
+            in mapping.why)
+
+    # Not one from before a row that does not read, nor one a stop left out.
+    whole = file.path.read_text().splitlines(keepends=True)
+    file.path.write_text("".join([*whole[:2], "{\n", whole[2]]))
+    assert _past(tmp_path)[1] == "2026-12-01_01"
+    file.path.write_text("".join(whole[:1]))
+    maps = EyeMaps.resumed(file.directory, FACTS, "direct", file.write, DOTS)
+    maps.put_back(file.maps().standing(), "stopped", None, 5.0, None)
+    mapping, session = _past(tmp_path)
+    assert session == "2026-12-01_01" and "ended with no map in force" in mapping.why
+
+    # A session whose eyes were all refused, and one never judged: named, with each eye's word.
+    file.path.unlink()
+    _install(file.maps(), POOR, _fit(None))
+    mapping, session = _past(tmp_path)
+    assert session == "2026-12-01_01"
+    assert (f"session 2026-12-03_01's map has {REFUSED_EYES}: the left poor, the right not judged"
+            in mapping.why)
+
+
+def test_a_map_from_another_tracker_is_no_map_with_a_usable_eye(tmp_path):
+    """The usable one is asked for its own tracker, not the last map's."""
+    _session(tmp_path, "2026-12-01_01", 1.0)
+    file = _File(tmp_path, "2026-12-03_01")
+    _install(file.maps(SourceFacts("another")), _fit(eye_map=_map(3.0)))
+    last_map = EyeMaps.resumed(file.directory, FACTS, "direct", file.write, DOTS)
+    _install(last_map, POOR, POOR)
+    mapping, session = _past(tmp_path)
+    assert session == "2026-12-01_01" and "the tracker 'another'" in mapping.why
+
+
+def test_a_carried_row_that_does_not_say_where_from_is_carried_no_further(tmp_path):
+    file = _session(tmp_path, "2026-12-03_01", 3.0)
+    row = file.rows()[0]
+    for said in (None, 3, {"session": 4, "left": "superb"}):
+        file.path.write_text(json.dumps({**row, "carried": True, "carried_from": said}) + "\n")
+        again = EyeMaps.resumed(file.directory, FACTS, "direct", file.write, DOTS)
+        assert again.origin == Origin("not stated", ("not judged", "not judged"))
+        assert _past(tmp_path)[0] is None
+
+
+def test_a_map_put_back_keeps_where_it_was_carried_from(tmp_path):
+    file = _File(tmp_path, "s")
+    maps = file.maps()
+    origin = Origin("2026-12-03_01", ("good", "poor"))
+    maps.install((_fit(None), NO_FIT), "carried", None, 1.0, None, ((), ()), carried=origin)
+    standing = maps.standing()
+    _install(maps, POOR, POOR)
+    maps.put_back(standing, "stopped", None, 5.0, None)
+    assert file.rows()[-1]["carried_from"]["session"] == "2026-12-03_01"
+    for one in (maps, EyeMaps.resumed(file.directory, FACTS, "direct", file.write, DOTS)):
+        assert one.origin == origin and one.rule(SETTINGS).left
 
 
 def test_with_no_earlier_map_it_says_so(tmp_path):

@@ -199,6 +199,8 @@ EYE_MAP_POOR = "eye map poor"
 EYE_MAP_SETUP = "eye map setup"
 WINDOWS_PAST_DOTS = "windows past the dots"
 EYE_MAP_LEFT_OUT = "eye map left out"
+#: No eye the tasks may use (`of_no_eye`): every trial of a task that reads gaze is a lost tracker.
+NO_EYE_IN_USE = "no eye in use"
 
 #: Past this many days a calibration is listed; it never expires (spec §7.10; the PI, N§4
 #: batch 3: "never expires, but there is an age ... A warning pops after 30 days").
@@ -262,32 +264,39 @@ def of_findings(findings: Iterable) -> list[Entry]:
 
 
 def of_eye_calibration(task: str, *, calibrated: bool, version: int, poor: tuple = (),
-                       unlike: str = "", left_out: "int | None" = None,
+                       unlike: str = "", left_out: "int | None" = None, origin=None,
                        reach_deg: "float | None" = None,
                        outermost_deg: "float | None" = None) -> list[Entry]:
     """**The eye calibration's warnings for a run of `task`** (the eye-calibration block's design
     §3, §8 and §11), each in every kind, since the PI's rule is to warn and let the run go on
     (2026-10-11): no block has put a map in force this session (`calibrated`), so the task scores
-    gaze through map `version`, an earlier session's, or none at 0; the eyes named in `poor` were
+    gaze through map `version`, an earlier session's, or none at 0 -- `origin` (`eyemaps.Origin`)
+    the session it was judged in and what each eye's map was called then, so the sentence names the
+    day and any eye left out; the eyes named in `poor` were
     called poor as their map was put in force; `unlike` says how the tracker now differs from the
-    one the last map was made on; `left_out` is the version a run stopped while its poor result
-    awaited a choice left out, the map before it put back; and the task's windows reach
+    one the last map was made on, or that no earlier map had an eye good or fair; `left_out` is the
+    version a run stopped before its result was settled left out, the map before it put back; and the task's windows reach
     `reach_deg` from straight ahead,
     past the outermost dot the map was made on, `outermost_deg`, where a map is extrapolated.
     Between runs."""
     warned = []
     if not calibrated:
         # A carried map is used unshifted until the block runs (the PI, 2026-12-13, "Use
-        # yesterday's map, warn").
+        # yesterday's map, warn"), without an eye refused when its map was judged.
+        day = "last session's" if origin is None else f"judged in session {origin.session}"
+        left = "" if origin is None else "".join(
+            f"; the {which} eye is left out, its map {word} when last judged"
+            for which, word in zip(("left", "right"), origin.quality)
+            if word not in ("good", "fair"))
         warned.append(Entry(EYES_NOT_CALIBRATED, (
             f"{task} starts with no eye calibration this session, so its gaze is read through "
-            + (f"map {version}, last session's, not yet shifted to today's center" if version
+            + (f"map {version}, {day}, not yet shifted to today's center{left}" if version
                else "no map at all")
             + "; run the calibration block first to put today's in force"), SESSION_KINDS))
     if left_out is not None:
         warned.append(Entry(EYE_MAP_LEFT_OUT, (
-            f"{task} starts with eye map {left_out} left out: its run stopped while its poor "
-            f"result awaited a choice, so "
+            f"{task} starts with eye map {left_out} left out: its run stopped before it "
+            f"had a result settled for the tasks, so "
             + (f"map {version}, the one before it, is in force" if version
                else "no map is in force")
             + "; run the calibration block again to put a better one in force"), SESSION_KINDS))
@@ -307,6 +316,20 @@ def of_eye_calibration(task: str, *, calibrated: bool, version: int, poor: tuple
             f"dot the eye map was made on, {outermost_deg:.1f}°, so gaze there is read from a map "
             f"carried past its dots"), SESSION_KINDS))
     return warned
+
+
+def of_no_eye(task: str, *, starting: bool, quality: "tuple[str, str]") -> Entry:
+    """**A task that reads gaze starts, or goes on, with no eye in use** (the eye-calibration
+    block's design §7), in every kind, warned and never refused: what will happen, why -- each eye's
+    map as it is called now, `quality` -- and what to do. Between trials."""
+    why = ("no eye has a map" if set(quality) == {"no map"} else " and ".join(
+        f"the {which} eye has no map" if word == "no map" else f"the {which} eye's map is {word}"
+        for which, word in zip(("left", "right"), quality)))
+    return Entry(NO_EYE_IN_USE, (
+        f"{task} {'starts' if starting else 'goes on'} with no eye in use: {why}. The rig cannot "
+        f"tell where the animal looks, so every trial will end as a lost tracker, unpaid. Run the "
+        f"calibration block; if its result is poor, repeat its dots, or choose 'Start anyway' to "
+        f"use the better eye"), SESSION_KINDS)
 
 
 def of_sizes(table, rewards, bounds) -> list[Entry]:

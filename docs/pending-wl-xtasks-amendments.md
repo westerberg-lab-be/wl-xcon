@@ -20,8 +20,8 @@ merges with wl-xcon's branch of that name.
 
 **A fifth, opened and answered 2026-12-23: the gaze calibration's task code** (the eye-calibration block's design, §12):
 101, the next free, declared by `tasks/gaze_calibration.py` on wl-xtasks' branch `calibration-block`, which merges with
-wl-xcon's branch of that name. Its home paradigm, `calibration`, is new; its title and one line are a draft until the
-PI approves them.
+wl-xcon's branch of that name. Its home paradigm, `calibration`, is new; the PI approved its title and
+one line as written (2026-12-23).
 
 **Read against** wl-xtasks `main` at `ffeb62f` (its `wl.yaml`: `lifecycle: scaffolded`, "The repository holds no
 code yet"; `task-event-vocabulary` published with stability `planned`). That is wl-xtasks' own state as its

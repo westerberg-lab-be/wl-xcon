@@ -2114,7 +2114,8 @@ poor result, a shift.
   after it), `was`, `at` (the anchored clock), `at_local`, `trial_number`, `by`, `why`, `source`, `speed_hz` and
   `optical_setup` (`"not stated"` where the tracker does not say), and `view`. By `row`:
   - `map`: `carried` (true for the map an earlier session left, put in force as this one starts and used unshifted
-    until the block runs), and per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
+    until the block runs), `carried_from` (null, or for a carried map the `session` it was judged in and each eye's word
+    then, `left` and `right`; an eye refused then has no map here), and per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
     `x` and `y` coefficients, `offset`, `quality`, `miss_deg` for both kinds (held-out error, true degrees),
     `conditioning`, `rms_residual_deg`, `n_points`, and every hold with its `dot`, `raw`, `good`, `why`, `by_hand` and
     `trial_number`;
@@ -2127,8 +2128,8 @@ poor result, a shift.
     made on;
   - `setting`: one of the block's settings, or drift's, changed, `name`, `was` and `now`;
   - `switch`: automatic drift correction turned on or off, `name` `"automatic"`, `was` and `now` (`"on"` or `"off"`);
-  - `unused`: the run stopped while a poor map awaited a choice, so that map, `left_out`, is not used, and the map in
-    force before it is put back as this row's `version`, whole as a `map` row holds it (with `anyway` and `carried`;
+  - `unused`: the run stopped while a poor map awaited a choice, or with no eye the tasks could use, so that map, `left_out`, is not used, and the map in
+    force before it is put back as this row's `version`, whole as a `map` row holds it (with `anyway`, `carried` and `carried_from`;
     no eye's `kind` where no map was in force). Gaze after it is read through the map put back.
 - **`xcon/eyes_used.jsonl` (new)**, between trials only: for each trial of a session with gaze, each change of the eyes
   used (`eyes` `both`, `left`, `right` or `none`, and `why`), at its `frame` of the trial (1 at its `TRIAL_START`) and
@@ -2187,7 +2188,10 @@ is nineteen dots, not nine): `python3 tools/calibration_session.py OUT`, run fro
 session folder with its manifest and `DONE` (animal `testmonk`, `config.json`'s `demo` with `gaze` `"simulated
 optics"`), holding a whole block, code 101, and a task run on its map; and beside it `optics.json`, each eye's true
 optics, and `samples.jsonl`, every raw sample (both reflections of each eye, 240 a second) on the clock of
-`words.jsonl`'s `at`, with where the eyes truly looked. It is all simulated, and names no person or computer.
+`words.jsonl`'s `at`, with where the eyes truly looked. Since 2026-12-23 `p4` lies at a plausible place in each eye's
+image, never at zero, both reflections swaying with the head, so read P1 less P4; and a few 25 ms stretches are lost, in
+one eye or both: `valid` false, `why` `"no P1"` or `"P4 lost"`, both reflections null. It is all simulated, and names no
+person or computer.
 
 ---
 

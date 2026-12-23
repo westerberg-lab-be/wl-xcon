@@ -14,8 +14,10 @@ writes, whole or refused if there is something at OUT:
     OUT/optics.json       the truth: each eye's optics, the noise, and P4's limit
     OUT/samples.jsonl     every raw sample the tracker gave, one a frame: `at`, on the clock
                           `words.jsonl`'s `at` is on; its number `n`; `left` and `right`, each eye's
-                          first and fourth reflections `p1` and `p4`, with `valid` and `why`; and
-                          `looked`, where the eyes truly looked, in degrees, before the noise
+                          first and fourth reflections `p1` and `p4` with `valid` and `why`, a lost
+                          eye's reflections null, never zero; and `looked`, where the eyes truly
+                          looked, in degrees, before the noise. A few short stretches are lost, in
+                          one eye or both (`LOSSES`)
 
 **A simulation, start to end**: no animal, no water, no tracker. `config.json` carries `demo`, its
 gaze `simulated optics`, so nothing reads it as a real session. **Its clocks are the simulated
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 from dataclasses import asdict, replace
@@ -61,6 +64,17 @@ RIGHT = simeye.Optics(5.0, 2.0, 0.01)
 #: How far each fixation lands from what it aims at, and where P4 is lost, in degrees.
 SCATTER_DEG = 0.2
 P4_LIMIT_DEG = 20.0
+#: The short stretches lost, in the eye's own seconds (the trials' alone): a blink, then one eye's P4,
+#: and so on, the last in the task. Each is shorter than the trial loop carries, so no hold is lost.
+LOSSES = tuple(
+    simeye.EyeLoss(which, at, at + 0.025, why=why) for which, at, why in (
+        ("both", 6.0, "no P1"), ("left", 13.0, "P4 lost"), ("right", 20.0, "P4 lost"),
+        ("both", 27.0, "no P1"), ("left", 34.0, "no P1"), ("right", 41.0, "no P1")))
+#: **Where P4 lies in each eye's image, and how far the head carries both reflections about it**, in
+#: the raw signal's units, once in `SWAY_S`: assumptions, so that P1 less P4, which a fit reads, is
+#: the optics' own and neither reflection sits at zero, which some readers take as a lost one.
+P4_AT = {"left": (318.0, 236.0), "right": (331.0, 244.0)}
+SWAY, SWAY_S = 1.5, 40.0
 #: The key pressed this many frames apart while a dot needs it.
 PRESS_EVERY = 150
 
@@ -150,7 +164,8 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
         deployment=Deployment.RIG_FIXED, geometry=rig.direct(), session_kind="training",
         calibration=SRGB, demo=Demo(stand_in_housings=True, gaze=GAZE), expected_systems=())
     eye = Kept(accuracy=0.95, rt_median_s=0.2, early_rate=0.0, seed=seed, realism=simeye.Realism(
-        LEFT, RIGHT, scatter_deg=SCATTER_DEG, p4_limit_deg=P4_LIMIT_DEG))
+        LEFT, RIGHT, scatter_deg=SCATTER_DEG, p4_limit_deg=P4_LIMIT_DEG,
+        losses=LOSSES))
     wall, desk = Wall(start), Desk()
     eye.wall = wall
     out.mkdir(parents=True)
@@ -180,19 +195,26 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
         "left": asdict(LEFT), "right": asdict(RIGHT), "raw": "P1 less P4, arbitrary units",
         "model": "wl_xcon.simeye.Optics.raw", "sample_noise_deg": simeye.NOISE_DEG,
         "fixation_scatter_deg": SCATTER_DEG, "p4_limit_deg": P4_LIMIT_DEG,
+        "p4_at": P4_AT, "head_sway": SWAY, "lost": [asdict(loss) for loss in LOSSES],
         "samples_hz": round(1 / FRAME_S, 6)}, indent=2) + "\n", encoding="utf-8")
     with open(out / "samples.jsonl", "w", encoding="utf-8") as kept:
         for n, (at, sample, (_seen, x, y)) in enumerate(eye.samples):
-            kept.write(json.dumps({"n": n, "at": at, "left": _eye(sample.left),
-                                   "right": _eye(sample.right), "looked": [x, y]}) + "\n")
+            kept.write(json.dumps({"n": n, "at": at, "left": _eye(sample.left, "left", at - start),
+                                   "right": _eye(sample.right, "right", at - start),
+                                   "looked": [x, y]}) + "\n")
     return made.directory.parent
 
 
-def _eye(reading) -> dict:
-    """One eye of a sample: its two reflections, or `None`s with why it is lost."""
-    return {"valid": reading.valid, "why": reading.why,
-            "p1": list(reading.p1) if reading.valid else None,
-            "p4": list(reading.p4) if reading.valid else None}
+def _eye(reading, which: str, at_s: float) -> dict:
+    """One eye of a sample `at_s` seconds in: its two reflections where its image has them (`P4_AT`,
+    both carried alike by the head), or `None`s with why it is lost. The simulated eye gives the
+    vector between them alone."""
+    if not reading.valid:
+        return {"valid": False, "why": reading.why, "p1": None, "p4": None}
+    turn = 2.0 * math.pi * at_s / SWAY_S
+    p4 = [at + SWAY * sway for at, sway in zip(P4_AT[which], (math.sin(turn), math.cos(turn)))]
+    return {"valid": True, "why": reading.why,
+            "p1": [at + one for at, one in zip(p4, reading.dpi())], "p4": p4}
 
 
 def main(argv=None) -> int:

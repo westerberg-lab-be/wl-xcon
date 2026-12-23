@@ -743,6 +743,84 @@ def test_end_by_hand_keeps_the_fit_so_far():
     assert chooser.ended == "stopped early"
 
 
+def _wrongly(wrong: dict):
+    return lambda dot: (_good(dot, wrong[dot]), _good(dot, wrong[dot]))
+
+
+def test_a_repeat_works_the_dots_short_of_their_holds_and_the_six_worst():
+    """The design's section 7, choice 1: every hold kept; no other dot shown; each worst dot at
+    most five holds more; over when those are done, the maps never good here."""
+    wrong = _wrong_by(1.2)
+    wrong[NEAR] *= 2.0
+    chooser = _chooser(early=False)
+    out, short = sorted(OUTER)[0], CENTER
+    _play(chooser, lambda dot: (NO_SIGNAL,) * 2 if dot == out else _wrongly(wrong)(dot))
+    assert chooser.ended == "every dot is done"
+    assert chooser.fits()[0].quality in ("fair", "poor")
+    # One hold short, as where a person ended the block, or raised the number meanwhile.
+    for eye in (0, 1):
+        chooser._good[short][eye] = 2
+    before, misses = chooser.holds(), chooser._misses()
+    chooser.again()
+    rest = sorted((dot for dot in misses if dot != short), key=lambda dot: -misses[dot])
+    asked = [ask.dot for ask in _play(chooser, _wrongly(wrong))]
+    assert set(asked) == {short, *rest[:6]} and NEAR in asked
+    assert asked.count(short) == 3 and {asked.count(dot) for dot in rest[:6]} == {5}
+    assert _state(chooser, out).closed == "out of the tracker's reach"
+    assert chooser.ended == "every dot is done" and chooser.new_map
+    for had, has in zip(before, chooser.holds()):
+        assert has[:len(had)] == had
+
+
+def test_a_repeat_ends_at_the_first_pass_whose_maps_are_good():
+    wrong = _wrong_by(1.2)
+    chooser = _chooser(early=False, holds_per_dot=2)
+    _play(chooser, _wrongly(wrong))
+    chooser.settings = replace(chooser.settings, good_deg=5.0, fair_deg=6.0)
+    chooser.again()
+    assert len(_play(chooser, _wrongly(wrong))) == 6
+    assert chooser.ended == "stopped early" and chooser.new_map
+
+
+def test_a_repeat_goes_on_where_a_block_was_ended_by_hand():
+    chooser = _chooser()
+    _play(chooser, most=8)
+    chooser.end()
+    assert chooser.next() is None
+    done = {hold.dot for hold in chooser.holds()[0]}
+    chooser.again()
+    first = [ask.dot for ask in _play(chooser, most=19)]
+    assert sorted(first) == sorted(DOTS), "every dot is short of its five holds"
+    assert {_state(chooser, dot).left for dot in done} == {2}
+    # And with no map at all, by key.
+    chooser = _chooser("first")
+    chooser.next()
+    chooser.end()
+    chooser.again()
+    assert chooser.next().by_key and chooser.ended == ""
+    assert len(_play(chooser)) == 19 and chooser.passes == 1 and chooser.ended == "stopped early"
+
+
+def test_a_repeat_tries_a_dot_never_held_afresh_and_no_dot_skipped():
+    chooser = _chooser(early=False, holds_per_dot=1)
+    chooser.skip(FAR)
+    _play(chooser, lambda dot: (REFUSED, REFUSED) if dot == NEAR else (_good(dot),) * 2)
+    assert _state(chooser, NEAR).closed == "never held"
+    chooser.settings = replace(chooser.settings, good_deg=1e-12, fair_deg=1e-12)
+    chooser.again()
+    asked = {ask.dot for ask in _play(chooser)}
+    assert NEAR in asked and FAR not in asked and len(asked) == 7
+    assert _state(chooser, NEAR).closed == "done"
+
+
+def test_a_repeat_with_no_eye_in_service_tries_both_again():
+    chooser = _chooser()
+    _play(chooser, lambda dot: (NO_SIGNAL, NO_SIGNAL))
+    assert chooser._out == [True, True]
+    chooser.again()
+    assert chooser.next() is not None and chooser._out == [False, False]
+
+
 def test_a_setting_changed_holds_from_the_next_dot():
     chooser = _chooser(early=False)
     _play(chooser, most=25)
