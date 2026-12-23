@@ -91,7 +91,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
   test now and then times out on a busy machine and passes alone.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 36, skipping a
+  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 42 (the PI, 2026-12-21; 36 before), skipping a
   tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
   (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and

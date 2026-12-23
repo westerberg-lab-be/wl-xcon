@@ -1,0 +1,40 @@
+{
+ "unit": "restored-suite runs, as weights.json",
+ "what": "ESTIMATES, NOT MEASUREMENTS: 29 of the 30 functions run 50622833657's shard 18 never judged (cancelled at six hours); the 30th, kiosk._never, is gone since 2026-12-23. README.md gives the rule.",
+ "rule": {
+  "kiosk": "median of its 167 functions timed in this sweep (0.0232)",
+  "levels": "none timed in this sweep: median of its 7 functions in the 2026-12-06 weights (0.0071 map-runs) over that sweep's median restored suite in map-runs (0.4763, 35 jobs of run 47513514864) = 0.0149",
+  "link": "median of its 99 functions timed in this sweep (0.0184)"
+ },
+ "estimates": {
+  "kiosk._behind_at_end": 0.0232,
+  "kiosk._cause": 0.0232,
+  "kiosk._clock": 0.0232,
+  "kiosk._config_assignment": 0.0232,
+  "kiosk._doses": 0.0232,
+  "kiosk._ends_unsent": 0.0232,
+  "kiosk._lane_faulted": 0.0232,
+  "kiosk._lane_file_sentence": 0.0232,
+  "kiosk._lower": 0.0232,
+  "kiosk._most_paid": 0.0232,
+  "kiosk._paused_sentence": 0.0232,
+  "kiosk._resumed_sentence": 0.0232,
+  "kiosk._rows": 0.0232,
+  "kiosk._stamp": 0.0232,
+  "kiosk._still_owed": 0.0232,
+  "kiosk._uncertain_sentence": 0.0232,
+  "kiosk._wait": 0.0232,
+  "kiosk._whole_doses": 0.0232,
+  "kiosk.paid": 0.0232,
+  "levels.as_record": 0.0149,
+  "levels.end_block": 0.0149,
+  "levels.end_trial": 0.0149,
+  "levels.lone": 0.0149,
+  "levels.start_run": 0.0149,
+  "levels.start_trial": 0.0149,
+  "levels.task_name": 0.0149,
+  "link.choice_label": 0.0184,
+  "link.choice_words": 0.0184,
+  "link.of": 0.0184
+ }
+}

@@ -1833,9 +1833,8 @@ def test_a_stop_says_which_animals_run_the_card_refused_to_end(tmp_path):
 
 def test_a_stopped_lanes_run_is_a_generator_already_ended():
     """**`kiosk._no_run`**: a generator, closed before it starts, so a lane rebuilt stopped has no
-    run to park and nothing to end (`_never`, the generator it closes, is one too)."""
+    run to park and nothing to end."""
     import inspect
 
-    assert inspect.isgeneratorfunction(kiosk._never)
     run = kiosk._no_run()
     assert inspect.isgenerator(run) and inspect.getgeneratorstate(run) == inspect.GEN_CLOSED

@@ -5387,14 +5387,9 @@ def _midnight_after(day: str) -> float:
 
 def _no_run() -> Generator:
     """**A stopped lane's run**: none, ended before it starts (`Kiosk._lane`)."""
-    run = _never()
+    run = (_ for _ in ())
     run.close()
     return run
-
-
-def _never() -> Generator:
-    return
-    yield
 
 
 def _cause(fault: BaseException) -> str:
