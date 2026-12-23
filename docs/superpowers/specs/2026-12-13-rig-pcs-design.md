@@ -117,6 +117,29 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 
 The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xcamacq design draft (`.superpowers/xcamacq/`).
 
+### 5.4 Acquisition PC and its chassis (`rig/ephys`): Windows 11, SpikeGLX
+
+Chosen with the PI on 2026-12-23. Prices, sources and the routes compared are in `docs/research/2026-12-23-recording-pc.md`. **It is Intel, unlike the other three:** SpikeGLX's page says the PXI drivers for imec hardware do not
+work on AMD computers (read 2026-12-23).
+
+| Part | Choice |
+|---|---|
+| Chassis, recording rigs | **NI PXIe-1088** (PI), 8 module slots: the signal card and four Neuropixels cards leave 3 free. 4U tall; NI asks for 44.45 mm clear above, below and behind |
+| Link, recording rigs | **NI's PCIe cable link, bundle 784177-01** (PXIe-8398, PCIe-8398, two cables) (PI). Not Thunderbolt: SpikeGLX's author reports unstable connections with it |
+| Chassis, training rig | **A chassis the lab already owns** (PI); model not known yet. Read its label before anything is bought for it |
+| CPU, board | **Intel Core Ultra 7 270K Plus, ASUS ProArt Z890-Creator WiFi** (PI) |
+| RAM | 2 × 16 GB DDR5 |
+| Drives | 1 TB for Windows; **2 × 8 TB (Samsung 9100 PRO)** in a recording rig, for 9 to 16 probes (PI); 1 × 2 TB in the training rig, which records only the signal card at first |
+| Slot 1 (x16) | The chassis link card. NI asks for an x16 slot, so the second CPU slot stays empty |
+| Bottom slot (chipset x4) | ConnectX-6 Lx: one port to the rig's switch, 25G fiber |
+| Graphics | The processor's own |
+| Case, cooler, PSU | As in §4. The cooler's fit on this socket and its rating at the processor's full power are UNVERIFIED |
+
+- **Data rate (calculated):** 16 probes and the signal card write about 402 MB/s, so a 4-hour session is 5.8 TB and the two drives hold two of them.
+- **SpikeGLX records from the NI card alone** by its documents and source, untested on this card. The training rig depends on it.
+- **Neuropixels and Intan are recorded together (PI, 2026-12-23),** so a recording rig gets a second PC for Intan's program unless V8 (XC-075) shows that one is enough (XC-928).
+- **Buy one set first**, for rig 1: no report was found of this board with this link card. Its first tests: the link, a 4-hour run with the NI card alone, the leakage between inputs (XC-929), and the power at the wall.
+
 ## 6. Links between them
 
 ```
@@ -136,7 +159,8 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 
 **Calls (mine; correct any):**
 - **The lab network (PI, 2026-12-23, to wl-works): each rig has its own switch, "100g from server room main switch to each rig switch ... 25g between systems in rig".** So the tracker, camera and
-  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by copper **[call]**: its slots are full, and its fiber ports keep the direct links. The switch's model is open. As first written: the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
+  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by copper **[call]**: its slots are full, and its fiber ports keep the direct links. The switches are a MikroTik CRS510 (25G fiber) and a CRS312 (copper) in each rig (PI, 2026-12-23, to wl-stack). The racks stand outside the booth's room, with 3.5 m of cable or less to the monitor (PI), so
+  the real route is measured before a rack or its cables are bought. As first written: the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
 - **Screens:** the tracker and camera PCs run headless, administered over the network. One keyboard, screen and mouse on a cart serves BIOS work.
 - **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
 - **Memory:** a kit on ASUS's support list, at JEDEC speed.
