@@ -43,6 +43,12 @@ changes to the note**, and says so before it builds.
   bridge's transmit ring is invisible; wl-xcon's host rule (your `docs/rulings.md`, R110) is that a resolution it did
   not see across an open makes the whole candidate set uncertain: counted given for each animal's maximum, possibly not
   given for its minimum. `bridge.py` moves from revision 4 to this in XC-749's build, which the PI's welfare review covers.
+- **The identity feed pinned (2026-12-23), `proto` 1:** your `cd6fa34` on main. `docs/identity-feed-note.md`, revision 1,
+  sha256 `a7a14ce66153ac432ebb8f3696facc7e5d714457f6b88a2b0cc4cdf4f00f50e2`; `docs/identity-vectors/identity-v1.json`,
+  sha256 `415253562d69354a122700eca604693b0e849aec83984626b4af6a1fafee4114` (23 scenarios). Reviewed by wl-xcon with no
+  objection. It answers by the reward's number and its `dose`'s time together (XC-645), and replaces the asks under "The
+  identity stream" below. wl-xcon's side is XC-895 to XC-901. Your 500 ms for a `dose` to arrive can go up to about 1.7 s
+  if our measurement needs it. Still open from XC-681: the panel's axis ranges, mapping and contact size, once it is bought.
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 
