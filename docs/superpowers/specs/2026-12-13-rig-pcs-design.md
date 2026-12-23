@@ -140,6 +140,9 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 - **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
 - **Memory:** a kit on ASUS's support list, at JEDEC speed.
 
+- **Order in the rack:** the sync box sits on top of the rack (PI, to wl-sync, 2026-12-23), so the task PC and the signal card's chassis go at the top of it, within reach of the 2 m NI
+  cables. The tracker, camera and acquisition PCs go below. Measure the longest route, plug and bend included, before buying the cables for a rig.
+
 **Left to later:**
 - the eye-camera route, and with it each PC's camera card;
 - the exact memory kit and BIOS setting names;
