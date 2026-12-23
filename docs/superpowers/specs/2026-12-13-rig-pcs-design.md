@@ -38,7 +38,7 @@ Success is six PCs that:
    - direct fiber from the task PC to the camera PC;
    - 25G fiber to the lab network.
 5. **Ordinary (non-ECC) memory.**
-6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8.
+6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8. **The task PC is bought first**, early, so the lab's clock can be tested against it (PI, 2026-12-23).
 7. **Real sessions record condensed eye video.** Full video is for short bursts in testing. So 4 TB per eye.
 8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xcamacq.
 
@@ -97,6 +97,7 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 | M.2_1 | 2 TB NVMe: session records and preloaded images |
 | M.2_3 / M.2_4 | Linux / Windows |
 | Onboard AQC113 10GbE | Lab network |
+| Onboard I226-V 2.5GbE | Lab time by PTP, on a cable of its own to the rig's switch, since both fiber ports are direct links. Not needed if the AQC113 passes wl-time's clock test |
 
 - **Display:** PG32UCDM3, 4K 240 Hz 10-bit, over DisplayPort UHBR20.
 - **Until a UHBR20 fiber cable exists:** an active DP80 copper cable, about 3 m, through the waveguide beside the Intan and Neuropixels cables (PI, 2026-12-16).
