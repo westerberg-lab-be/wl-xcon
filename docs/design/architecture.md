@@ -1944,8 +1944,8 @@ schema (`handoff`, above; a kiosk session's, one manifest per animal, since 2026
 no route in **for the application layer**, and `wl-preproc` enforces "never initiates a
 connection" with an AST guardrail. **One narrow exception exists since ADR-0009
 (2026-09-20): a lab host has a route to wl-works on UDP 123 only, to synchronize its
-wall clock over NTP against `time.wl.works`** — the hostname was the PI's, named
-2026-09-20 as `ntp.wl.works` and changed on 2026-11-04 to wl.works' own `time.wl.works` (ADR-0009) — because welfare marks are now clock times and the daily fluid figure
+wall clock against the lab's own clock box, by PTP with NTP as the fallback** (the PI,
+2026-12-23; never `time.wl.works`, which is on the internet: ADR-0009's amendment) — because welfare marks are now clock times and the daily fluid figure
 spans deployments that must agree what time it is, and nothing did. **That route does
 not exist yet**: naming the server settled which system serves the time and not how a
 lab host reaches it, and the ask is open in `docs/pending-wl-works-amendments.md`. Be precise about
@@ -1990,7 +1990,7 @@ pre-flight
 lists it among its own, and `wlx demo` accepts it with the rest the idle frame lists. A
 resumed process is numbered one past the largest on file, and a torn line in either file
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
-(the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
+(the PI, 2026-11-20), synchronizing to the lab's clock box once it runs (ADR-0009)
 (XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
 minutes, synchronized throughout; a second run recorded the kernel's `maxerror`, highest 0.493 s, so the
 1.0 s bound's peak before a chronyd update is derived at about 0.53 s, a margin of about 0.47 s on

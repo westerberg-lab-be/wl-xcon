@@ -66,6 +66,13 @@ that they do: each host keeps whatever clock it booted with.
 
 ## Decision
 
+> **Amended 2026-12-23 (the PI, in wl-works' and wl-time's sessions): the lab's own clock box serves the time, not
+> `time.wl.works`.** That name is a page and an NTP server on a rented machine on the internet, right to milliseconds by
+> its own clock; a rig that used it would follow another clock than its neighbors and lose it with the internet. Every
+> lab host follows the clock box on the lab's isolated network instead: by PTP, with NTP from the same box as the
+> fallback. wl-time gives its address and the settings (its lab-time build-out design, §4.7). **Read every
+> `time.wl.works` below as history.** What the time is for does not change: bookkeeping, never the timing record.
+
 **wl-works runs an NTP server at `time.wl.works`. Lab hosts synchronize their wall
 clocks to it.** The hostname was the PI's, named 2026-09-20, which is what turns this
 from a decision about *which system* serves the time into a configuration a host can

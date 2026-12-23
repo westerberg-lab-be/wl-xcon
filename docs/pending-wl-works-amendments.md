@@ -438,6 +438,9 @@ still runs, and its own PC keeps every control; only remote, attributed control 
 
 ## wl-works runs an NTP server, and lab hosts synchronize to it (new, 2026-09-20)
 
+> **Withdrawn 2026-12-23 (the PI): no lab host uses `time.wl.works`.** The lab's own clock box serves PTP and NTP on the
+> lab network (wl-time; ADR-0009's amendment of that day). wl-works runs no server for the lab. The text below is history.
+
 **The ask: run an NTP server on wl-works at `time.wl.works`, reachable from the lab
 network on UDP 123, and let a lab host initiate that one connection.** The hostname was
 the PI's, named `ntp.wl.works` on 2026-09-20 and changed to wl.works' own `time.wl.works` on 2026-11-04 (the note below); **the route is the part still open**, and it is the whole of
