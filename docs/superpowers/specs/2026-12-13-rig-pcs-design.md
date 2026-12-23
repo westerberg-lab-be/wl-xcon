@@ -77,14 +77,15 @@ These parts are the same in all six PCs. One spare of each part marked * (§8).
 
 | Where | Device |
 |---|---|
-| Position 2 (CPU x8) | Camera card 1 (XIMEA host adapter, or one CoaXPress or KAYA card for both cameras) |
-| Position 5 (CPU x8) | Camera card 2 if the route needs two; else free |
+| Position 2 (CPU x8) | USB 3 card, a controller for each eye camera (below) |
+| Position 5 (CPU x8) | Free |
 | Position 7 (chipset Gen4 x4) | ConnectX-6 Lx. Port 1 goes direct to the task PC; port 2 goes to the lab network and NAS (Gen4 x4 is about 7.9 GB/s, above both ports' line rate) |
 | M.2_1 (CPU), M.2_3 (chipset) | Eye video, one per eye, 4 TB each (e.g. WD SN8100 4 TB) (PI) |
 | M.2_4 (chipset) | Linux |
 | SATA | Windows, on a 2.5" SSD **[call]** |
 
-No GPU. The eye cameras' maker is still open; order by 29 January 2027, else Blackflys by 12 February. The camera card and video drives are bought with the cameras.
+No GPU. **The eye cameras are chosen (PI, 2026-12-19): a Teledyne Blackfly S pair at 500/s, over USB 3,** each through a Newnex FireNEX-5000H+ fiber extender. So position 2 takes one USB 3 card with a
+controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays free, and no maker's camera card is bought. The card and the video drives are bought with the cameras, by 12 February 2027.
 
 ### 5.2 Task PC (`rig/task`): Ubuntu 24.04, with Windows dual-boot (S0 §2)
 
