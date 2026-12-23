@@ -29,7 +29,7 @@ Contracts here are proposals until frozen at milestone M0.
 ```
    OpenIris PC (Windows)          Task PC (Linux)              Acquisition PC (Windows)
    OpenIris + OpenIrisDPI         taskd + console              SpikeGLX <- Neuropixels
-   500 Hz binocular dDPI          NI PCIe-6343                 NI PXIe-6353 (nidq)
+   500 Hz binocular dDPI          NI PCIe-6353                 NI PXIe-6353 (nidq)
         |         \                    |                             ^
         | UDP:9003 \ ACCES DAC         | MDR68 x2                    |
         | (control) \ (recorded copy)  |                             |
@@ -2027,7 +2027,7 @@ Behavioral visualization lives here; **neural visualization stays in `wl-expviz`
 **NI-DAQmx 2026 Q2 supports RHEL 9.6/10.0, openSUSE 15.6/16.0 and Ubuntu 22.04/24.04 LTS —
 not Fedora** (read 2026-08-31). `wl-stack` standardizes the lab on Fedora, so the task PC
 deviates deliberately: **Ubuntu 24.04 LTS**, recorded as a rig-class decision, dual-booting
-Windows to satisfy the MonkeyLogic swap. `PCIe-6343`-on-Linux is **UNVERIFIED** until a card
+Windows to satisfy the MonkeyLogic swap. `PCIe-6353`-on-Linux is **UNVERIFIED** until a card
 runs on a bench (P10). The task PC runs the lab's code on **Python 3.13** in its own environment
 beside Ubuntu's system 3.12 (2026-12-20); nidaqmx's support for 3.13 is **UNVERIFIED** and is checked when
 the task PC is installed. PsychoPy is not installed here: it is a V1-only comparison tool in its own 3.12

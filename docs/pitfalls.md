@@ -14,7 +14,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | P7 | Sync debt discovered at analysis time | High | Hardware-truth rule from day one; `wl-sync` owns the fabric; round-trip tests |
 | P8 | Codebase drift across AI sessions; bus factor | High | CLAUDE.md conventions; tests as contract; ADRs; human review list |
 | P9 | License incompatibility discovered late | Medium | ADR-0004 inventory now; DisplayAdapter seam keeps engine swappable |
-| P10 | Hardware bought before Linux drivers verified | **High** | Bench-verify `PCIe-6343` + DAQmx on the exact distro before commissioning |
+| P10 | Hardware bought before Linux drivers verified | **High** | Bench-verify `PCIe-6353` + DAQmx on the exact distro before commissioning |
 | P11 | Works in sim, fails on rig | High | Simulators are first-class; identical interfaces sim/hardware; soak tests |
 | P12 | Animal time wasted on immature software | **High** | **Bridge removed (D1) — see expanded note for the replacement mitigation** |
 | P13 | "Eventually public" hygiene debt | Low | Public-ready from day one: no data, no secrets, clean history, cited facts |
@@ -142,7 +142,7 @@ says — `wl-elab` read as the live ELN in its README while the registry said `d
 
 **P10 — Hardware before drivers.** **Raised to High.** NI-DAQmx's supported distributions do
 not include Fedora, the lab's standard; the task PC therefore deviates to Ubuntu 24.04 LTS,
-and `PCIe-6343`-on-Linux remains **UNVERIFIED** until a card runs on a bench; so does nidaqmx's support for Python 3.13 (wl-xcon is 3.13 only since 2026-12-20; no pin names a version), checked when the task PC is installed. Cards are
+and `PCIe-6353`-on-Linux remains **UNVERIFIED** until a card runs on a bench; so does nidaqmx's support for Python 3.13 (wl-xcon is 3.13 only since 2026-12-20; no pin names a version), checked when the task PC is installed. Cards are
 ordered on lead time regardless (the Windows side is unambiguously supported and D3 needs
 it), but commissioning does not proceed on an assumption.
 

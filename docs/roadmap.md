@@ -11,7 +11,7 @@ monocular (D2). Anything not on that path is deferred by default.
 Architecture reviewed; the S0–S12 spec map agreed; message schemas v0 written as
 code-ready structures; the division of labor with `wl-sync` signed off; **event-code
 vocabulary allocated with `wl-exptasks`**; display panel and refresh chosen; **task PC OS
-chosen and `PCIe-6343` + DAQmx bench-verified on it (P10)**; NI cards ordered (**not yet:** none had been on 2026-12-23, the PI).
+chosen and `PCIe-6353` + DAQmx bench-verified on it (P10)**; NI cards ordered (**not yet:** none had been on 2026-12-23, the PI).
 Gate: PI sign-off on `docs/design/` and the spec map.
 
 ## M1 — Simulated skeleton
