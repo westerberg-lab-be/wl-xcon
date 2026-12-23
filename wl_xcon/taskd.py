@@ -1876,7 +1876,9 @@ def config_changed(params, settings: dict, values: dict) -> list[dict]:
     record's form** (`canonical(..., every_field=True)`), so a config's `1` and a run's `1.0` are
     one value, as two polar places or appearances written alike are. A condition's or a block's
     own per-trial values are no setting's change and are not here; every move in between is the
-    change log's (`record.change`). At a run's start or end, never in a trial."""
+    change log's (`record.change`). **Nor is a person's reward setting or size**, no setting of the
+    task's: an empty list says the task's settings ran as the config has them, never that it paid as
+    declared, which the row's `rewards` says. At a run's start or end, never in a trial."""
     changed = []
     for param in sorted(params, key=lambda param: param.name):
         config = settings[param.name] if param.name in settings else param.start
