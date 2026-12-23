@@ -130,7 +130,8 @@ controller-agnostic, which is the point of ADR-0005.
 | RAM | Sized for preloaded natural-image sets | No disk I/O once an epoch starts |
 | Storage | NVMe, sized for a session's logs and behavioral tables | Raw neural data never lands here |
 
-Two rigs. `wl-sync` fabs five breakout boards, so there is headroom, but nothing here is
+**Since 2026-12-23, three rigs** (PI): these two and a training rig without neural recording at first. As first written:
+two rigs. `wl-sync` fabs five breakout boards, so there is headroom, but nothing here is
 specified for more than two.
 
 ---
@@ -426,6 +427,11 @@ operator picks the setup at session start (`2026-09-28-direct-view-design.md` §
 ---
 
 ## 6. Procurement
+
+> **2026-12-23 (PI): none of the NI cards have been ordered, and there are three rigs.** So three PCIe-6343, three
+> PXIe-6353 with a chassis and an acquisition PC each, and 12 cables. NI's pages gave 12–13 weeks for both cards that day
+> ([6343](https://www.ni.com/en/shop/model/pcie-6343.html), [6353](https://www.ni.com/en/shop/model/pxie-6353.html)).
+> The lab's shared order list has the current rows; the table below is as first written.
 
 | Item | Qty | Lead | Order |
 |---|---|---|---|

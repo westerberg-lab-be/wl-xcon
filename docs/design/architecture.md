@@ -44,8 +44,10 @@ Contracts here are proposals until frozen at milestone M0.
    identity, log
 ```
 
-**Two rigs in v1** (the breakout spec budgets cabling for two; five boards are fabbed, so
-headroom exists). One config file per rig.
+**Three rigs in v1** (PI, 2026-12-23): two recording rigs and a training rig, bought after rig 1 passes its
+checks and before the second recording rig. The training rig has no neural recording at first, but may gain it
+later. Otherwise it is the same: both NI cards, and an acquisition PC to save the signal card's data. The breakout
+spec budgets cabling for two rigs, and five boards are fabbed. One config file per rig.
 
 **The live-analysis PC** (`wl-xonline`, its design and plan of 2026-12-06, approved by the PI):
 one more lab host beside each rig, reading the task PC's **trial stream** over the lab network

@@ -2,7 +2,7 @@
 
 - **Status:** draft for PI review. Parts chosen with the PI part by part on 2026-12-13 to 2026-12-16 (`.superpowers/pc-specs/walkthrough-decisions.md`).
 - **Dates:** written 2026-12-13; rewritten 2026-12-16 for the 4U case, the ASUS ProArt GPU, the NH-D12L cooler and the Seasonic FOCUS PX-1000.
-- **Covers:** the three core PCs of each rig. Two rigs, so six PCs.
+- **Covers:** the three core PCs of each rig. Three rigs since 2026-12-23 (PI: two recording rigs and a training rig with the same three PCs), so nine PCs.
   - `rig/eye`, the wl-xeyes tracker PC;
   - `rig/task`, the wl-xcon task PC;
   - `rig/cam`, the wl-xcamacq behavior-camera PC.
@@ -159,8 +159,8 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 - **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
 - **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating himself: "they are both fine, i checked" (2026-12-19).
 
-**Order quantities** across both rigs (rig 1's PCs and the spares first):
-- 7 each of CPU, board and ConnectX-6 Lx (6 + 1 spare);
-- 6 each of case, cooler and power supply;
-- 4 GPUs (task and camera PC per rig);
+**Order quantities** across the three rigs (rig 1's PCs and the spares first, then the training rig, then rig 2):
+- 10 each of CPU, board and ConnectX-6 Lx (9 + 1 spare);
+- 9 each of case, cooler and power supply;
+- 6 GPUs (task and camera PC per rig);
 - 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.
