@@ -174,6 +174,28 @@ def test_a_start_naming_a_config_meets_the_routes_guards(tmp_path):
     assert "approved assignment" in said[0] and said[0] == said[1]
 
 
+def test_only_routed_hands_the_route_a_command():
+    """`Service._route`, welfare-listed, knows nothing of configs: handed a start naming one, it would
+    start the run with none, silently (the join review's m3). So nothing but `_routed`, and the
+    `_start_from_config` it sends such a start by, names it, and `_routed` alone names that; asked
+    of the parser, over the package."""
+    import ast
+    from pathlib import Path
+
+    import wl_xcon
+
+    named = {"_route": set(), "_start_from_config": set()}
+    for path in sorted(Path(wl_xcon.__file__).parent.glob("*.py")):
+        for within in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(within, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(within):
+                    if isinstance(node, ast.Attribute) and node.attr in named:
+                        named[node.attr].add(f"{path.stem}.{within.name}")
+
+    assert named == {"_route": {"service._routed", "service._start_from_config"},
+                     "_start_from_config": {"service._routed"}}
+
+
 def test_a_kiosks_approval_page_takes_its_pre_flight_again_when_a_size_is_added(tmp_path):
     """The page's kept pre-flight builds the lane's sizes in doses at the kiosk's calibration, as the
     lane will, so its task checks pass; and a size added beside the animal's limits takes it again,
