@@ -1,12 +1,12 @@
 """**The kiosk's USB bridge: `dio`'s first hardware form, and the kiosk's pump** (the kiosk plan's
 Task 21; its design §5.4a).
 
-A home-cage kiosk's computer has no DIO card. `wl-touchtrain`'s carrier board holds a
+A home-cage kiosk's computer has no DIO card. `wl-xarcade`'s carrier board holds a
 microcontroller on USB that strobes our event codes onto the recorder, drives wl-juicer's dose line,
 streams the scale's samples and lights the cage's status light. **wl-xcon owns the port.** This
-module speaks its protocol, version 1, from `wl-touchtrain`'s interface note alone
+module speaks its protocol, version 1, from `wl-xarcade`'s interface note alone
 (`docs/wl-xcon-interface-note.md` at `7c3e530`, revision 4, read 2026-12-12; "the note" below):
-nothing here imports `wl-touchtrain`. The note's two vector files are the conformance test, copied
+nothing here imports `wl-xarcade`. The note's two vector files are the conformance test, copied
 whole under `tests/fixtures/wl-touchtrain/` and replayed by `tests/test_bridge.py`. **The carrier
 board does not exist yet**, so every test runs against a stand-in built from the note
 (`tests/_bridge.py`), itself held to the note's policy vectors.
@@ -65,7 +65,7 @@ from wl_xcon.welfare import dose_ml
 #: refused, and sent nothing more.
 PROTOCOL = 1
 #: The device's node, by the note's udev rule (§1).
-DEVICE = Path("/dev/wl-touchtrain-bridge")
+DEVICE = Path("/dev/wl-xarcade-bridge")
 
 # --- the note's own numbers (its "Timing constants" and §4) ------------------------------------
 #: A session is disarmed at this long without a heartbeat, and only a close and an open re-arm it.

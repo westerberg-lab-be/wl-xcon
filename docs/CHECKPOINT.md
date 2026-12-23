@@ -44,9 +44,9 @@ branch's `link.SCHEMA` is 30. **`blake3` is a new dependency**: install it into 
 ## The kiosk (on `main` since 2026-12-19)
 One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
 design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`). Every dose is on the disk before the
-pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-touchtrain's protocol 2
+pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-xarcade's protocol 2
 is built in (XC-746). **XC-704 is needed before the first real night.** Open with other repositories: XC-677 (wl.works'
-Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
+Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -71,7 +71,7 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
   (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
   are not on the trial stream (XC-690). `wlx taskd --kiosk --bridge PATH` is refused today for its camera: identity's
-  hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
+  hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
 1. **This branch** (`session-manifest`): its review, then push once, the mutation sweep on the final commit, and the

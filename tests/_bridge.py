@@ -1,6 +1,6 @@
-"""**A stand-in for the kiosk's USB bridge**, built from `wl-touchtrain`'s interface note alone
+"""**A stand-in for the kiosk's USB bridge**, built from `wl-xarcade`'s interface note alone
 (`docs/wl-xcon-interface-note.md` at `7c3e530`): the carrier board does not exist yet, and nothing
-here imports `wl-touchtrain`. `Board` is the note's policy, a tick at a time, and `test_bridge.py`
+here imports `wl-xarcade`. `Board` is the note's policy, a tick at a time, and `test_bridge.py`
 holds it to every scenario of the note's own policy vectors, output for output; `Cable` puts it
 behind `bridge.Port`'s system calls, on a clock the test moves, or a simulated cage's (`on_cage`);
 `Live` puts it behind a pseudo-terminal, in real time, for the port's own thread and system calls."""
@@ -19,7 +19,7 @@ import pytest
 
 from wl_xcon import bridge
 
-PATH = Path("/dev/wl-touchtrain-bridge")
+PATH = Path("/dev/wl-xarcade-bridge")
 
 TICK_US = 100
 HEARTBEAT_US, RECORDER_US, WITNESS_US, STATE_US = 1_000_000, 2_500_000, 1_450_000, 1_000_000
