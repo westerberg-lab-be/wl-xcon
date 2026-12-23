@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-906.**
+**Next free ID: XC-927.**
 
 ## Brainstorms queued for the PI
 
@@ -495,6 +495,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-756** Pin the SpikeGLX version in the rig setup at or after the 2026-11-13 release, which fixed the NP1.0/NHP sync channel that the 2026-09-01 release dropped (PI 2026-12-19: "Stay with SpikeGLX"). — 2026-12-19, [S0 §1](superpowers/specs/2026-08-31-S0-hosts-and-hardware-design.md#1-host-classes-and-roles) — waits on: nothing
 - **XC-757** Size the PXIe chassis for up to 16 NHP 1.0 probes (4 per card, so 4 cards), plus the recording NI card. — 2026-12-19, [S0 §1](superpowers/specs/2026-08-31-S0-hosts-and-hardware-design.md#1-host-classes-and-roles) — waits on: nothing
 - **XC-758** The rig spec states that the recording NI (PXIe-6353) runs at 50 kS/s per input, 18 AI, NRSE, recorded by SpikeGLX nidq in every session (NI-only in Intan-only sessions), and the lever and button obligations from wl-sync ruling 178: task-PC AI at ±5 V, and J45 on an analog-rated shielded SHC68-68 cable. — 2026-12-19, [S0 §1](superpowers/specs/2026-08-31-S0-hosts-and-hardware-design.md#1-host-classes-and-roles) — waits on: nothing
+- **XC-926** When the booth hub's lever and button first reach the rig, take a press (`task.Pressed`) only from an input the hub calls measured, and hold any reward a press earns until it has stayed measured past the hub's fault time: a cable short reads as a press for 3 to 11 ms on the hub board of 2026-12-23, and the next board is to read not measured from the first frame. "Not measured" is neither a press nor a release, and the last value is never kept; wl-sync passes both on as they are and never pays on a press itself. — 2026-12-23, [the kernel, architecture.md](design/architecture.md) — waits on: the hub's board, and the lever's route to the rig (XC-758)
 
 ## Waiting on another repository
 
