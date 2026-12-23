@@ -22,7 +22,11 @@ functions) 10.0 map-runs of mutants and shard 18 (57 functions) 0.3, and its nex
 46622835141, cancelled shard 4 at six hours twice. Each function now weighs what its
 mutant took in full sweeps' logs (`SWEEP_WEIGHTS`, written by `tools/sweep_weights.py`),
 and the same contiguous order is cut where the weight, not the count, reaches each
-shard's share. Every by-time shard builds its map, whatever its count (`run`).
+shard's share. Every by-time shard builds its map, whatever its count, unless it is given
+the run's (`run`). Since 2026-12-20 a weight is in *restored-suite runs*: a mutant's
+seconds over its own shard's restored suite, since a shard given the run's map builds none
+to divide by (XC-629). Re-weighed then from sweep 50622833657, whose shard 18 hit six hours
+(XC-754), the nightly became 42 shards (the PI, 2026-12-21).
 
 **A new module cannot silently escape the gate.** Every file in `wl_xcon/`
 must appear in `RETURNS` or in `EXEMPT` with a reason, and this script fails if one
@@ -259,23 +263,17 @@ GLOBAL = (
 #: `mutation-map`. This is the fallback's threshold, for a job whose cache had no map.
 MAP_FROM = 15
 
-#: **What `--by-time` cuts by** (XC-500): each function's mutant measured in *map-runs*,
-#: its seconds in a full sweep's log over the seconds that shard's map took, so a function
-#: weighs the same whichever of GitHub's runners measured it. `tools/sweep_weights.py`
-#: writes it from full sweeps' logs; refreshing it means a new dated file and this line.
-#: An `estimates.json` beside it weighs what no log timed (`load_weights`). Since
-#: 2026-12-06: sweep 47513514864, whose shard 15 hit six hours on `drawings`, a module
-#: the 2026-12-02 weights had never timed and so weighed at the median of every weight,
-#: 0.0086 map-runs, where its functions measured 0.11-0.68. On `paradigms`, sweep
-#: 47539866157, whose shard 15 hit six hours on `drawings` the same way: this branch's
-#: own weights, the drawings sweep's measurements standing in for what it never timed.
+#: **What `--by-time` cuts by** (XC-500): each function's mutant measured in *restored-suite
+#: runs*, its seconds in a full sweep's log over the seconds that shard's own restored suite
+#: took, so a function weighs the same whichever of GitHub's runners measured it.
+#: `tools/sweep_weights.py` writes it from full sweeps' logs; refreshing it means a new dated
+#: file and this line. An `estimates.json` beside it weighs what no log timed
+#: (`load_weights`). Since 2026-12-20: sweep 50622833657, whose shard 18 hit six hours with
+#: 30 of its 257 functions unjudged, cut by the 2026-12-06 weights, which lacked 643 of the
+#: tree's 2847 functions and weighed them at their module's median (XC-754). The unit was
+#: the map-run until then; since 2026-12-07 a shard builds no map to divide by (XC-629).
 SWEEP_WEIGHTS = (
-    ROOT
-    / "docs"
-    / "measurements"
-    / "github-actions"
-    / "2026-12-06-paradigms-sweep-weights"
-    / "weights.json"
+    ROOT / "docs" / "measurements" / "github-actions" / "2026-12-20-sweep-weights" / "weights.json"
 )
 
 
@@ -450,8 +448,8 @@ def shard_plan(
 
 
 def load_weights(path: Path = SWEEP_WEIGHTS) -> dict[str, float]:
-    """`{"module.function": map-runs}` from `path` (`SWEEP_WEIGHTS`), refusing a weight that
-    is negative or not a finite number: either would bend every boundary after it.
+    """`{"module.function": restored-suite runs}` from `path` (`SWEEP_WEIGHTS`), refusing a
+    weight that is negative or not a finite number: either would bend every boundary after it.
 
     With the `estimates.json` beside `path`, if there is one: the weights a person set for
     functions no log timed (a job cancelled before them), each with the rule it came from
@@ -1125,14 +1123,14 @@ def main() -> int:
             f"module(s) -- contiguous by module name, then by function"
         )
         if weights is not None:
-            # What the cut expects, so a log can be held to it: each map-run is this job's
-            # own map's seconds (`SWEEP_WEIGHTS`).
+            # What the cut expects, so a log can be held to it: each restored-suite run is
+            # this job's own restored suite's seconds (`SWEEP_WEIGHTS`).
             each = dict(zip(targets, target_weights(targets, weights)))
             mine = sum(each[(module, name)] for module, names in chosen for name in names)
             unweighed = sum(f"{module}.{name}" not in weights for module, name in targets)
             print(
-                f"  cut by time: {mine:.2f} of {sum(each.values()):.2f} map-runs of mutants "
-                f"({SWEEP_WEIGHTS.relative_to(ROOT)}); {unweighed} function(s) not in it "
+                f"  cut by time: {mine:.2f} of {sum(each.values()):.2f} restored-suite runs of "
+                f"mutants ({SWEEP_WEIGHTS.relative_to(ROOT)}); {unweighed} function(s) not in it "
                 f"or its estimates weighed at their module's median"
             )
         for module, names in chosen:

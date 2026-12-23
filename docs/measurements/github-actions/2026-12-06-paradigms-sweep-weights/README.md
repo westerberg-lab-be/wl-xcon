@@ -1,5 +1,8 @@
 # Sweep weights, 2026-12-06, `paradigms`
 
+**Replaced 2026-12-23** by `../2026-12-20-sweep-weights/`, in another unit (the restored-suite
+run); kept as the record of what this branch was cut by until then.
+
 What `tools/mutation_gate.py --by-time` cuts the nightly by on `paradigms` (`SWEEP_WEIGHTS`),
 replacing `../2026-12-06-sweep-weights/`, the same day's weights from the `drawings` sweep,
 which this branch also carries.

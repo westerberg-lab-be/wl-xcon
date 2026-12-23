@@ -5233,8 +5233,9 @@ class Kiosk:
         written. **Kept while what it reads stands**: its version, its bounds file and the sizes added
         beside it (`sizes.ADDED`), its task file, the library beside its task -- its neighbors,
         whose names and codes the rig judges its own by, its configs, paradigms and parts
-        (`library.library_stamp`) -- and the calibration; dropped when a command changes a file the page reads (`page_changed`) and when
-        a lane's gate refuses (`_lane`). A lane's open takes its own again, which its gate judges."""
+        (`library.library_stamp`) -- and the calibration; dropped when a command changes a file the
+        page reads (`page_changed`) and when a lane's gate refuses (`_lane`). A lane's open takes
+        its own again, which its gate judges."""
         parts = self.parts
         key = (animal, held.version, held.task, held.plan, held.start_block,
                _stamp(self.subjects / animal / "bounds.py"),
@@ -5592,14 +5593,9 @@ def _midnight_after(day: str) -> float:
 
 def _no_run() -> Generator:
     """**A stopped lane's run**: none, ended before it starts (`Kiosk._lane`)."""
-    run = _never()
+    run = (_ for _ in ())
     run.close()
     return run
-
-
-def _never() -> Generator:
-    return
-    yield
 
 
 def _cause(fault: BaseException) -> str:

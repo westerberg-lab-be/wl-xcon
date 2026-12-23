@@ -740,7 +740,7 @@ class Touching(Guard):
 
 @dataclass(frozen=True, slots=True)
 class ChairStill(Guard):
-    """`wl-shook`'s motion gate: the chair is quiet enough to proceed."""
+    """`wl-xshook`'s motion gate: the chair is quiet enough to proceed."""
 
 
 @dataclass(frozen=True, slots=True)
