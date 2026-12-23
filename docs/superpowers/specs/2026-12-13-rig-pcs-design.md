@@ -135,7 +135,8 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 ## 7. Calls, and what is left
 
 **Calls (mine; correct any):**
-- **The lab network:** the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
+- **The lab network (PI, 2026-12-23, to wl-works): each rig has its own switch, "100g from server room main switch to each rig switch ... 25g between systems in rig".** So the tracker, camera and
+  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by copper **[call]**: its slots are full, and its fiber ports keep the direct links. The switch's model is open. As first written: the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
 - **Screens:** the tracker and camera PCs run headless, administered over the network. One keyboard, screen and mouse on a cart serves BIOS work.
 - **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
 - **Memory:** a kit on ASUS's support list, at JEDEC speed.
