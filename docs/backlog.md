@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-932.**
+**Next free ID: XC-933.**
 
 ## Brainstorms queued for the PI
 
@@ -498,6 +498,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-929** Measure the leakage between neighboring inputs of the PXIe-6353 at 18 inputs and 50 kS/s each. The inputs share one converter, about 1.1 µs apart (calculated); NI gives 1 µs to settle to 60 ppm of a full-scale step at ±5 and ±10 V, and SpikeGLX advises far slower rates for such cards. — 2026-12-23, [rig PCs §5.4](superpowers/specs/2026-12-13-rig-pcs-design.md#54-acquisition-pc-and-its-chassis-rigephys-windows-11-spikeglx) — waits on: the signal card and a sync box
 - **XC-758** The rig spec states that the recording NI (PXIe-6353) runs at 50 kS/s per input, 18 AI, NRSE, recorded by SpikeGLX nidq in every session (NI-only in Intan-only sessions), and the lever and button obligations from wl-sync ruling 178: task-PC AI at ±5 V, and J45 on an analog-rated shielded SHC68-68 cable. — 2026-12-19, [S0 §1](superpowers/specs/2026-08-31-S0-hosts-and-hardware-design.md#1-host-classes-and-roles) — waits on: nothing
 - **XC-926** When the booth hub's lever and button first reach the rig, take a press (`task.Pressed`) only from an input the hub calls measured, and hold any reward a press earns until it has stayed measured past the hub's fault time: a cable short reads as a press for 3 to 11 ms on the hub board of 2026-12-23, and the next board is to read not measured from the first frame. "Not measured" is neither a press nor a release, and the last value is never kept; wl-sync passes both on as they are and never pays on a press itself. — 2026-12-23, [the kernel, architecture.md](design/architecture.md) — waits on: the hub's board, and the lever's route to the rig (XC-758)
+- **XC-932** Word the booth hub's two lever reasons as its board now means them: 1, no lever seen (unplugged, or its presence or return wire broken; the hub cannot tell these apart), which with no lever fitted is normal and must not warn again and again; 2, a lever plugged in whose cable, supply or sensor is faulty. — 2026-12-23, [the kernel, architecture.md](design/architecture.md), its hardware review 7 — waits on: wl-xhub's `build-1` merged
 
 ## Waiting on another repository
 
