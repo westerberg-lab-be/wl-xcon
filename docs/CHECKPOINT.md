@@ -32,7 +32,8 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
   `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
   calibration (on `reward-structure-design` too since `5e15ba47`), kept while the library beside its task stands.
 - **Merged again the same day** (`8075cc54`): the sweep's 42 shards and their weights (`sweep-weights`), which never
-  timed this branch's `library.py` (XC-882: settle it before the hand sweep).
+  timed this branch's `library.py` (XC-882: settle it before the hand sweep). The join
+  review's minor findings m1 to m4 are fixed; m5 is the animal-settings design's (its §6 and §9).
 - **Numbers taken at the merge**: `link.SCHEMA` is 32 (the rewards' 31 over the session manifest's 30). This branch's
   XC-705 is XC-880 and its pitfall P46 is P53; commits before the merge use the old numbers.
 - **wl-xtasks `paradigms` merges right after ours**, that repository's `reward-structure-design` already merged into
@@ -108,8 +109,8 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9711 passed on this
-  branch** at this commit, 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9725 passed on this
+  branch** at `cd1782e0`, and one browser test that timed out under load and passed alone; 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
 - **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
   what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 42 (the PI, 2026-12-21; 36 before), skipping a
