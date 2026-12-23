@@ -1105,7 +1105,8 @@ capped. A kiosk's hand reward is unchanged. After a restart the last run's sizes
 start row's `task_file` (`Session._sizes_of`), since its `task` is the declared name, no path (ADR-0014).
 **A kiosk's approval page builds a lane's sizes at the lane's own mL per dose** (`Kiosk._preview`),
 as the lane's open does, so a size in doses is not refused there for want of a calibration; and it
-takes its kept pre-flight again when the animal's added sizes change.
+takes its kept pre-flight again when the animal's added sizes change. It judges the animal's limits by the
+lane's own rule (`Kiosk._limits`), so limits no lane opens on are said there, before staff approve.
 
 **`deliver` also keeps the instant the reward was commanded, once the pump returns**
 (`Welfare.last_delivery_wall_at`, P4d-2b b1, 2026-09-26). `Rig.reward` reads that instant

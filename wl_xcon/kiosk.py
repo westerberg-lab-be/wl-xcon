@@ -2295,6 +2295,34 @@ class Kiosk:
         self.log.row("lane_opened", at, **opened)
         return lane
 
+    def _limits(self, animal: str, bounds_path: Path) -> tuple:
+        """**`animal`'s bounds, and its reward ceilings in doses (`_doses`), as a lane opens on
+        them**, or `_NoLane` saying why none would: a file that does not load or is another
+        animal's, a ceiling not in whole doses or past the pump's most, an added size nobody
+        accepted. One rule for the lane (`_lane`) and the approval page's pre-flight (`_preview`),
+        so staff are shown the refusal before they approve. Needs the calibration
+        (`self.calibration`), which both ask for first."""
+        try:
+            bounds = _load_bounds(bounds_path)
+        except SystemExit as refused:
+            raise _NoLane(f"{bounds_path} did not load: {refused}") from None
+        except Exception as broken:  # noqa: BLE001 -- a bounds file is code
+            raise _NoLane(f"{bounds_path} did not load: {_cause(broken)}") from None
+        if bounds.subject != animal:
+            raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
+                          f"folder is {animal!r}'s; ceilings belong to an animal")
+        rewards = _doses(bounds, bounds_path, getattr(self.pump, "most", None))
+        # **An added size in doses past 10 mL at this calibration, never accepted** (the final
+        # review's M-9): the file's reader cannot judge a dose's volume, so the lane does.
+        try:
+            unwarned = _sizes.unwarned_high(_sizes.read_added(bounds_path.parent / _sizes.ADDED),
+                                            self.calibration.ml_per_dose)
+        except (_sizes.Unreadable, OSError) as unread:
+            raise _NoLane(f"its added sizes did not load: {unread}") from None
+        if unwarned:
+            raise _NoLane("; ".join(unwarned))
+        return bounds, rewards
+
     def _lane(self, animal: str, at: float) -> tuple[Lane, dict]:
         """`open_lane`'s lane and its row's fields, or `_NoLane` saying why not."""
         if self.ending is not None:
@@ -2321,25 +2349,7 @@ class Kiosk:
         bounds_path = self.subjects / animal / "bounds.py"
         if not bounds_path.is_file():
             raise _NoLane(f"it has no bounds file, {bounds_path}")
-        try:
-            bounds = _load_bounds(bounds_path)
-        except SystemExit as refused:
-            raise _NoLane(f"{bounds_path} did not load: {refused}") from None
-        except Exception as broken:  # noqa: BLE001 -- a bounds file is code
-            raise _NoLane(f"{bounds_path} did not load: {_cause(broken)}") from None
-        if bounds.subject != animal:
-            raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
-                          f"folder is {animal!r}'s; ceilings belong to an animal")
-        rewards = _doses(bounds, bounds_path, getattr(self.pump, "most", None))
-        # **An added size in doses past 10 mL at this calibration, never accepted** (the final
-        # review's M-9): the file's reader cannot judge a dose's volume, so the lane does.
-        try:
-            unwarned = _sizes.unwarned_high(_sizes.read_added(bounds_path.parent / _sizes.ADDED),
-                                            self.calibration.ml_per_dose)
-        except (_sizes.Unreadable, OSError) as unread:
-            raise _NoLane(f"its added sizes did not load: {unread}") from None
-        if unwarned:
-            raise _NoLane("; ".join(unwarned))
+        bounds, rewards = self._limits(animal, bounds_path)
         resumed = self._resumed.get(animal)
         # The lines of its record read past, by file (`_said_passed`), none until one is.
         passed: dict = {}
@@ -5254,7 +5264,7 @@ class Kiosk:
             bounds_path = self.subjects / animal / "bounds.py"
             if not bounds_path.is_file():
                 raise _NoLane(f"{animal} has no bounds file, {bounds_path}")
-            bounds = _load_bounds(bounds_path)
+            bounds, _ = self._limits(animal, bounds_path)
             task_path = parts.tasks / held.task
             if not task_path.is_file():
                 raise _NoLane(f"its task {held.task!r} is not a task file under {parts.tasks}")

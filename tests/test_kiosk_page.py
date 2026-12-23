@@ -644,6 +644,39 @@ def test_the_approvals_pre_flight_reads_sizes_in_doses_and_is_taken_again_when_o
     assert "'reward_correct' is in" in approval().checks_said
 
 
+@pytest.mark.parametrize("limits, said", [
+    ("in mL", "is in mL, and a kiosk reward is a whole number of doses"),
+    ("past the pump", "the kiosk's pump takes at most"),
+    ("an added size nobody accepted", "no warning was accepted for it")])
+def test_the_approval_says_which_limits_no_lane_opens_on(tmp_path, limits, said):
+    """**The join review's m1** (2026-12-23): limits the lane's open refuses are refused on the page
+    staff approve from too, in the lane's own words, never shown as a pre-flight that passed: the
+    animal would have been approved and then earned nothing."""
+    cage, service = _opened(tmp_path, [])
+    bounds = cage.subjects / "cd02" / "bounds.py"
+    ceiling = 'Ceiling(value=1, maximum=3, unit="doses")'
+    assert ceiling in bounds.read_text()
+    if limits == "in mL":
+        bounds.write_text(bounds.read_text().replace(
+            ceiling, 'Ceiling(value=0.1, maximum=0.3, unit="mL")'))
+    elif limits == "past the pump":
+        service.kiosk.pump.most = 2  # as the USB bridge's pump has (`bridge.Pump.most`)
+        bounds.write_text(bounds.read_text() + "\n")
+    else:
+        (cage.subjects / "cd02" / sizes.ADDED).write_text(json.dumps({
+            "name": "jackpot", "value": 2, "maximum": 120, "unit": "doses",
+            "by": {"kind": "box", "name": "ana"}, "at": cage.clock.wall() - 60, "run": None,
+            "warned_high": False}) + "\n")
+
+    service.kiosk._page.frame = None
+    service.kiosk._page.files_read_at = None
+    (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+    assert said in row.checks_said and row.checks == ()
+
+    assert service.kiosk.open_lane("cd02", cage.clock.wall()) is None
+    assert said in service.kiosk._refused["cd02"]
+
+
 def test_a_gaze_tasks_approval_says_nothing_untrue_of_a_settle_a_lane_never_uses(tmp_path):
     """**The merge review's M2** (2026-12-12): a gaze task proposed for cd02 with a fixation hold no
     longer than the settle before the fixation code. On a rig that is a warning; a lane strobes no
