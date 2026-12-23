@@ -2,10 +2,10 @@
 
 - **Status:** draft for PI review. Parts chosen with the PI part by part on 2026-12-13 to 2026-12-16 (`.superpowers/pc-specs/walkthrough-decisions.md`).
 - **Dates:** written 2026-12-13; rewritten 2026-12-16 for the 4U case, the ASUS ProArt GPU, the NH-D12L cooler and the Seasonic FOCUS PX-1000.
-- **Covers:** the three core PCs of each rig. Two rigs, so six PCs.
+- **Covers:** the three core PCs of each rig. Three rigs since 2026-12-23 (PI: two recording rigs and a training rig with the same three PCs), so nine PCs.
   - `rig/eye`, the wl-xeyes tracker PC;
   - `rig/task`, the wl-xcon task PC;
-  - `rig/cam`, the wl-xcamacq behavior-camera PC.
+  - `rig/cam`, the wl-xspectator behavior-camera PC.
 - **Replaces:**
   - S0 §4's task-PC rows for CPU, RAM, storage and network. S0 keeps the DAQ and cables.
   - The tracker-PC line of the wl-xeyes design's order list.
@@ -38,9 +38,9 @@ Success is six PCs that:
    - direct fiber from the task PC to the camera PC;
    - 25G fiber to the lab network.
 5. **Ordinary (non-ECC) memory.**
-6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8.
+6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8. **The task PC is bought first**, early, so the lab's clock can be tested against it (PI, 2026-12-23).
 7. **Real sessions record condensed eye video.** Full video is for short bursts in testing. So 4 TB per eye.
-8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xcamacq.
+8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xspectator.
 
 ## 3. Approaches considered
 
@@ -77,14 +77,15 @@ These parts are the same in all six PCs. One spare of each part marked * (§8).
 
 | Where | Device |
 |---|---|
-| Position 2 (CPU x8) | Camera card 1 (XIMEA host adapter, or one CoaXPress or KAYA card for both cameras) |
-| Position 5 (CPU x8) | Camera card 2 if the route needs two; else free |
+| Position 2 (CPU x8) | USB 3 card, a controller for each eye camera (below) |
+| Position 5 (CPU x8) | Free |
 | Position 7 (chipset Gen4 x4) | ConnectX-6 Lx. Port 1 goes direct to the task PC; port 2 goes to the lab network and NAS (Gen4 x4 is about 7.9 GB/s, above both ports' line rate) |
 | M.2_1 (CPU), M.2_3 (chipset) | Eye video, one per eye, 4 TB each (e.g. WD SN8100 4 TB) (PI) |
 | M.2_4 (chipset) | Linux |
 | SATA | Windows, on a 2.5" SSD **[call]** |
 
-No GPU. The eye cameras' maker is still open; order by 29 January 2027, else Blackflys by 12 February. The camera card and video drives are bought with the cameras.
+No GPU. **The eye cameras are chosen (PI, 2026-12-19): a Teledyne Blackfly S pair at 500/s, over USB 3,** each through a Newnex FireNEX-5000H+ fiber extender. So position 2 takes one USB 3 card with a
+controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays free, and no maker's camera card is bought. The card and the video drives are bought with the cameras, by 12 February 2027.
 
 ### 5.2 Task PC (`rig/task`): Ubuntu 24.04, with Windows dual-boot (S0 §2)
 
@@ -92,10 +93,11 @@ No GPU. The eye cameras' maker is still open; order by 29 January 2027, else Bla
 |---|---|
 | Position 2 (CPU x8) | **ASUS ProArt GeForce RTX 5070 Ti 16 GB** (PI), 304 × 126 × 50 mm, 2.5 slots, so it covers openings 2-4. One 16-pin socket; ASUS recommends 850 W (ASUS spec page, 2026-12-16) |
 | Position 5 (CPU x8) | ConnectX-6 Lx: port 1 to the tracker, port 2 to the camera PC, both direct |
-| Position 7 (chipset x4) | NI PCIe-6343 |
+| Position 7 (chipset x4) | NI PCIe-6353 (PI, 2026-12-23). x1, half length; at most 4.6 W at 3.3 V and 5.4 W at 12 V from the slot with no extra power connector (NI 374592D-01, June 2016, read 2026-12-23) |
 | M.2_1 | 2 TB NVMe: session records and preloaded images |
 | M.2_3 / M.2_4 | Linux / Windows |
 | Onboard AQC113 10GbE | Lab network |
+| Onboard I226-V 2.5GbE | Lab time by PTP, on a cable of its own to the rig's switch, since both fiber ports are direct links. Not needed if the AQC113 passes wl-time's clock test |
 
 - **Display:** PG32UCDM3, 4K 240 Hz 10-bit, over DisplayPort UHBR20.
 - **Until a UHBR20 fiber cable exists:** an active DP80 copper cable, about 3 m, through the waveguide beside the Intan and Neuropixels cables (PI, 2026-12-16).
@@ -109,11 +111,34 @@ No GPU. The eye cameras' maker is still open; order by 29 January 2027, else Bla
 | Position 2 (CPU x8) | **ASUS ProArt RTX 5070 Ti 16 GB** (PI), for live pose and video encoding |
 | Position 5 (CPU x8) | Behavior-camera card, which follows the eye-camera maker: KAYA Komodo III Quad CoF, an XIMEA MTP host adapter, or a 4-port ConnectX-7 for Emergent |
 | Position 7 (chipset x4) | ConnectX-6 Lx: port 1 direct to the task PC, port 2 to the lab |
-| M.2_1, M.2_3 | Behavior video, size from the wl-xcamacq design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
+| M.2_1, M.2_3 | Behavior video, size from the wl-xspectator design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
 | M.2_4 | Linux |
 | USB | The live acquisition card (two mics, accelerometer, barcode): MCC USB-1608GX, unless NI confirms Linux USB support in writing (PI, 2026-12-13) |
 
-The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xcamacq design draft (`.superpowers/xcamacq/`).
+The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xspectator design draft (`.superpowers/xcamacq/`).
+
+### 5.4 Acquisition PC and its chassis (`rig/ephys`): Windows 11, SpikeGLX
+
+Chosen with the PI on 2026-12-23. Prices, sources and the routes compared are in `docs/research/2026-12-23-recording-pc.md`. **It is Intel, unlike the other three:** SpikeGLX's page says the PXI drivers for imec hardware do not
+work on AMD computers (read 2026-12-23).
+
+| Part | Choice |
+|---|---|
+| Chassis, recording rigs | **NI PXIe-1088** (PI), 8 module slots: the signal card and four Neuropixels cards leave 3 free. 4U tall; NI asks for 44.45 mm clear above, below and behind |
+| Link, recording rigs | **NI's PCIe cable link, bundle 784177-01** (PXIe-8398, PCIe-8398, two cables) (PI). Not Thunderbolt: SpikeGLX's author reports unstable connections with it |
+| Chassis, training rig | **A chassis the lab already owns** (PI); model not known yet. Read its label before anything is bought for it |
+| CPU, board | **Intel Core Ultra 7 270K Plus, ASUS ProArt Z890-Creator WiFi** (PI) |
+| RAM | 2 × 16 GB DDR5 |
+| Drives | 1 TB for Windows; **2 × 8 TB (Samsung 9100 PRO)** in a recording rig, for 9 to 16 probes (PI); 1 × 2 TB in the training rig, which records only the signal card at first |
+| Slot 1 (x16) | The chassis link card. NI asks for an x16 slot, so the second CPU slot stays empty |
+| Bottom slot (chipset x4) | ConnectX-6 Lx: one port to the rig's switch, 25G fiber |
+| Graphics | The processor's own |
+| Case, cooler, PSU | As in §4. The cooler's fit on this socket and its rating at the processor's full power are UNVERIFIED |
+
+- **Data rate (calculated):** 16 probes and the signal card write about 402 MB/s, so a 4-hour session is 5.8 TB and the two drives hold two of them.
+- **SpikeGLX records from the NI card alone** by its documents and source, untested on this card. The training rig depends on it.
+- **Neuropixels and Intan are recorded together (PI, 2026-12-23),** so a recording rig gets a second PC for Intan's program unless V8 (XC-075) shows that one is enough (XC-928).
+- **Buy one set first**, for rig 1: no report was found of this board with this link card. Its first tests: the link, a 4-hour run with the NI card alone, the leakage between inputs (XC-929), and the power at the wall.
 
 ## 6. Links between them
 
@@ -133,10 +158,15 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 ## 7. Calls, and what is left
 
 **Calls (mine; correct any):**
-- **The lab network:** the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
+- **The lab network (PI, 2026-12-23, to wl-works): each rig has its own switch, "100g from server room main switch to each rig switch ... 25g between systems in rig".** So the tracker, camera and
+  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by copper **[call]**: its slots are full, and its fiber ports keep the direct links. The switches are a MikroTik CRS510 (25G fiber) and a CRS312 (copper) in each rig (PI, 2026-12-23, to wl-stack). The racks stand outside the booth's room, with 3.5 m of cable or less to the monitor (PI), so
+  the real route is measured before a rack or its cables are bought. As first written: the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
 - **Screens:** the tracker and camera PCs run headless, administered over the network. One keyboard, screen and mouse on a cart serves BIOS work.
 - **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
 - **Memory:** a kit on ASUS's support list, at JEDEC speed.
+
+- **Order in the rack:** the sync box sits on top of the rack (PI, to wl-sync, 2026-12-23), so the task PC and the signal card's chassis go at the top of it, within reach of the 2 m NI
+  cables. The tracker, camera and acquisition PCs go below. Measure the longest route, plug and bend included, before buying the cables for a rig.
 
 **Left to later:**
 - the eye-camera route, and with it each PC's camera card;
@@ -157,8 +187,8 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 - **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
 - **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating himself: "they are both fine, i checked" (2026-12-19).
 
-**Order quantities** across both rigs (rig 1's PCs and the spares first):
-- 7 each of CPU, board and ConnectX-6 Lx (6 + 1 spare);
-- 6 each of case, cooler and power supply;
-- 4 GPUs (task and camera PC per rig);
+**Order quantities** across the three rigs (rig 1's PCs and the spares first, then the training rig, then rig 2):
+- 10 each of CPU, board and ConnectX-6 Lx (9 + 1 spare);
+- 9 each of case, cooler and power supply;
+- 6 GPUs (task and camera PC per rig);
 - 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.

@@ -402,6 +402,38 @@ def test_the_bank_row_is_written_before_the_reward_is_commanded(tmp_path):
     assert found == [("exchange", [(3, 4, 2, pytest.approx(EXCHANGE_ML))])], found
 
 
+def test_the_exchanges_row_is_on_the_disk_itself_before_the_pump_is_told_to_pour(
+        tmp_path, monkeypatch):
+    """**A power cut after the pour must still find the tokens spent** (ruling F8): as the pump is
+    told to pour the exchange, `controls.jsonl` has been synced (`SessionRecord.sync`), and with the
+    exchange's row already in it, not only handed to the system's buffers."""
+    folders = _token_task(tmp_path, [_stage("Long", 20)])
+    service = _opened(folders)
+    session = service.session
+    pump = session.welfare.pump
+    poured, sync = pump.deliver, os.fsync
+    synced: dict[int, int] = {}
+    found = []
+
+    def fsync(handle):
+        sync(handle)
+        state = os.fstat(handle)
+        synced[state.st_ino] = state.st_size
+
+    def deliver(ml):
+        if math.isclose(ml, EXCHANGE_ML):
+            (file,) = Path(tmp_path).rglob("controls.jsonl")
+            state = file.stat()
+            found.append((synced.get(state.st_ino), state.st_size))
+        poured(ml)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    pump.deliver = deliver
+    _run(service, ["right"] * 3)
+    ((on_disk, written),) = found
+    assert written > 0 and on_disk == written
+
+
 # --- the boundary exchange (T3) ---------------------------------------------------------------------
 
 

@@ -32,7 +32,7 @@ stack. Nothing existing does that on Linux from Python.
 - **Two** head-fixed macaque recording rigs (five breakout boards fabbed, so headroom
   exists). Neuropixels via SpikeGLX on Windows acquisition PCs; Intan RHS for recording and
   stimulation. Those layers are unchanged by this project.
-- Task controller: Python on Linux, driving an NI PCIe-6343.
+- Task controller: Python on Linux, driving an NI PCIe-6353.
 - **v1 target:** the training ladder plus a first recording task, 2D and monocular.
   Stereoscopy and the neural-contingent loop follow, and are not architecturally precluded.
 - Eye tracking: OpenIrisDPI over UDP as the control path; its analog copy recorded so the

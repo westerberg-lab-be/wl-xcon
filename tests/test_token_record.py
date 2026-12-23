@@ -27,8 +27,10 @@ import random
 import subprocess
 import sys
 
+import msgpack
 import pytest
 
+from _frames import frame
 from test_hand_tokens import _give
 from tasks.allocation import ALLOCATION
 from test_page_browser import rig  # noqa: F401 -- `rig`, a fixture
@@ -557,3 +559,32 @@ def _token_codes_world(service) -> None:
         return _trial("right", values)
 
     service.session.world = built
+
+
+def test_a_runs_tokens_survive_the_wire_a_debt_with_its_sign():
+    """The console's token count is read off the frame (`link._tokens_in`): a balance in debt and
+    tokens waiting to be taken back keep their sign, and a run that has never exchanged keeps its
+    `None`s. A frame with no tokens decodes with none."""
+    for state in (link.TokenState(balance=-12, held=0, waiting=-3, since_exchange=6, debt_trials=2),
+                  link.TokenState(balance=None, held=4, waiting=1, since_exchange=None,
+                                  debt_trials=None)):
+        assert link.decode(link.encode(frame(tokens=state))).tokens == state
+    assert link.decode(link.encode(frame())).tokens is None
+
+
+@pytest.mark.parametrize("name, value", [
+    ("balance", "gone"), ("balance", True), ("balance", 1.5), ("balance", "3"),
+    ("waiting", None), ("waiting", False), ("waiting", 0.5),
+    ("held", -1), ("held", None), ("since_exchange", -1), ("debt_trials", -1), ("other", 1),
+])
+def test_a_frame_misshaping_its_tokens_is_refused_as_a_frame(name, value):
+    """A field gone, one too many, a count that is no whole number, or a count from 0 below 0."""
+    sent = frame(tokens=link.TokenState(balance=2, held=2, waiting=0, since_exchange=1,
+                                        debt_trials=0))
+    bad = msgpack.unpackb(link.encode(sent), raw=False)
+    if value == "gone":
+        del bad["tokens"][name]
+    else:
+        bad["tokens"][name] = value
+    with pytest.raises(link.FrameError):
+        link.decode(msgpack.packb(bad, use_bin_type=True))
