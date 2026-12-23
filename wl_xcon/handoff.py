@@ -47,7 +47,7 @@ from wl_xcon import record as _record
 from wl_xcon.record import CONFIG, WELFARE_NOTES, WHOLE, XCON_DIRNAME
 
 #: `wl_xpreproc.contracts.paths.SYSTEMS`, in its order: the systems its watcher can wait for. **Not
-#: `xeyes`**, the lab's own eye tracker, until its reader is merged there.
+#: the lab's own eye tracker**, listed as `xgaze` once its reader of version 2 is merged there (XC-742).
 SYSTEMS = ("syncbox", "spikeglx", "rhs", "ohdpi", "bcam")
 
 #: Each system as the New session dialog names it, for the person ticking it.
