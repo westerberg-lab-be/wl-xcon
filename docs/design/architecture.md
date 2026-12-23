@@ -39,7 +39,7 @@ Contracts here are proposals until frozen at milestone M0.
    +---+--------------------+---------------------+------------------+
        |                    |                     |
        v                    v                     v
-   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-shook /
+   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-xshook /
    barcode, session     record + stimulate   cameras / speakers / mic
    identity, log
 ```
@@ -63,7 +63,7 @@ breakout spec §3 and §9.2.
 - **Digital out (19):** 16 event-code bits on **P0.8–P0.23** (not zero-based), event
   strobe, reward commanded, stim trigger.
 - **Digital in (4):** task-patch photodiode comparator, flip-patch photodiode comparator
-  (a frame clock), chair-motion trigger from `wl-shook`, RHS stim output.
+  (a frame clock), chair-motion trigger from `wl-xshook`, RHS stim output.
 - **Analog in (9):** eye X/Y both eyes (from the ACCES DAC), joystick X/Y, 3 misc BNC.
 - **Not in copper:** touchscreen and audio output. Both are host-side, and touch events
   reach the recording clock only as strobed event codes.
