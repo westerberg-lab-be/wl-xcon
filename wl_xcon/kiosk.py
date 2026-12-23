@@ -5228,12 +5228,14 @@ class Kiosk:
         its plan. **Taken where the lane would start** (the Task 18 re-review, R3): at the stage its
         last kiosk record carries it to (`assignment.carried`, read and never written), else its
         assignment's own, on a session built as its lane's is and never opened, so nothing is
-        written. **Kept while what it reads stands**: its version, its bounds and task files, the
-        calibration; dropped when a command changes a file the page reads (`page_changed`) and when
+        written. **Kept while what it reads stands**: its version, its bounds file and the sizes added
+        beside it (`sizes.ADDED`), its task file, the calibration;
+        dropped when a command changes a file the page reads (`page_changed`) and when
         a lane's gate refuses (`_lane`). A lane's open takes its own again, which its gate judges."""
         parts = self.parts
         key = (animal, held.version, held.task, held.plan, held.start_block,
                _stamp(self.subjects / animal / "bounds.py"),
+               _stamp(self.subjects / animal / _sizes.ADDED),
                None if parts is None else _stamp(parts.tasks / held.task), id(self.calibration))
         cached = self._page.previews.get(key)
         if cached is not None:
@@ -5260,6 +5262,9 @@ class Kiosk:
             if went is not None and went.position is None:
                 went = None
             session.carried_on = went
+            # Its first trial's sizes, which its task checks build, in doses at the kiosk's
+            # calibration as its lane's are (`_lane`; the reward structure's item 5).
+            session.dose_volume = functools.partial(self._lane_ml_per_dose, animal)
             checked, owed = parts.preflight(session, task_path, dict(held.values), held.plan,
                                             None if went is not None else held.start_block)
         except SystemExit as refused:
