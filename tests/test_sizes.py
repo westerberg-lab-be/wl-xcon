@@ -485,3 +485,17 @@ def test_check_setting_refuses_what_item_7_refuses_and_warns_the_rest():
     with pytest.raises(Exceeded, match="Rust trial engine"):
         check(rewards, bounds, "reward:reward_task:delay_s", 3600)
     assert check(rewards, bounds, "reward:reward_task:form", "pour") is None
+
+
+@pytest.mark.parametrize("name, value, shown", [
+    ("reward:reward_task:ml", -0.1, "is -0.1, and"),
+    ("reward:reward_task:groups", 1.5, "is 1.5, and"),
+    ("reward:reward_task:form", "drip", "is 'drip', and"),
+])
+def test_a_refused_reward_setting_shows_the_value_it_was_given(name, value, shown):
+    """The console shows the refusal, so it names the value that was typed (`sizes._said`)."""
+    rewards = Rewards("task", (Size("reward_task", ml=0.2),), "reward_task")
+    bounds = _bounds({"reward_task": Ceiling(0.0, 0.3, "mL")})
+    with pytest.raises(Exceeded) as refused:
+        _sizes().check_setting(rewards, bounds, name, value, engine=True)
+    assert shown in str(refused.value)
