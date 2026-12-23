@@ -8,6 +8,7 @@ nothing of it is left in `sys.modules` for another test to find."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import os
 import sys
@@ -55,6 +56,27 @@ def _watcher():
             setattr(schema, name, module)
 
 
+@contextlib.contextmanager
+def _database_up_to_date():
+    """Their pass first asks the database whether it takes every system their code names
+    (`schema/systems_enum.py`, since their `63be3133`), importing that module as it asks: stood in
+    for during a pass, as the tables are, since there is no database here to be behind."""
+    schema = importlib.import_module("wl_xpreproc.schema")
+    name = "wl_xpreproc.schema.systems_enum"
+    stand_in = types.ModuleType(name)
+    stand_in.require_widened = lambda prefix: None
+    kept, had = sys.modules.get(name), getattr(schema, "systems_enum", None)
+    sys.modules[name] = schema.systems_enum = stand_in
+    try:
+        yield
+    finally:
+        del sys.modules[name], schema.systems_enum
+        if kept is not None:
+            sys.modules[name] = kept
+        if had is not None:
+            schema.systems_enum = had
+
+
 class Pipeline:
     """`scan()` passes over `root` once, as their daemon does, and gives each session's outcome by its
     folder's name; `landed` what each landed with, and `quarantined` each refusal's reason."""
@@ -98,7 +120,8 @@ class Pipeline:
             "topology": {name: str(state) for name, state in topology.items()}}
 
     def scan(self) -> dict[str, str]:
-        result = self.watcher.scan_once(self.root)
+        with _database_up_to_date():
+            result = self.watcher.scan_once(self.root)
         assert result.root_error is None
         return {Path(folder).name: str(outcome) for folder, outcome in result.outcomes.items()}
 
@@ -106,7 +129,8 @@ class Pipeline:
     def scan_paths(self) -> dict[str, str]:
         """`scan`, each outcome by its folder's path under `root`: a kiosk's animal is
         `<sid>/<animal>`, and each day of it copied and landed `kiosk-animals/<animal>/<day>/<sid>`."""
-        result = self.watcher.scan_once(self.root)
+        with _database_up_to_date():
+            result = self.watcher.scan_once(self.root)
         assert result.root_error is None
         root = self.root.resolve()
         return {Path(folder).resolve().relative_to(root).as_posix(): str(outcome)
