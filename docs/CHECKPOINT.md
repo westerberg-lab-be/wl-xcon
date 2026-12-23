@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-23**, on the branch `paradigms`, with `reward-structure-design` (`8075cc54`) merged in, at the
+**Last updated 2026-12-23**, on the branch `paradigms`, with `reward-structure-design` (`b4f5e855`) and `main` (`4da3a5be`) merged in, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -31,8 +31,9 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
   config may set a token setting, never a reward setting or a size; a config is attached in `Service._routed`,
   `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
   calibration (on `reward-structure-design` too since `5e15ba47`), kept while the library beside its task stands.
-- **Merged again the same day** (`8075cc54`): the sweep's 42 shards and their weights (`sweep-weights`), which never
-  timed this branch's `library.py` (XC-882: settle it before the hand sweep). The join
+- **Merged again the same day** (`8075cc54`): the sweep's shards and their weights (`sweep-weights`), 45
+  since the PI's choice of 2026-12-23, with an estimate for each of this branch's functions no weight named (the
+  weights' README; predicted 3.97 h for the heaviest shard, against the test's 4 h). The join
   review's minor findings m1 to m4 are fixed; m5 is the animal-settings design's (its §6 and §9).
 - **Numbers taken at the merge**: `link.SCHEMA` is 32 (the rewards' 31 over the session manifest's 30). This branch's
   XC-705 is XC-880 and its pitfall P46 is P53; commits before the merge use the old numbers.
@@ -67,9 +68,9 @@ opens and `xcon/DONE` once it has closed, a kiosk's per animal. Left: XC-740, XC
 ## The kiosk (on `main` since 2026-12-19)
 One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
 design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`). Every dose is on the disk before the
-pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-touchtrain's protocol 2
+pump is told (`dosing.py`, welfare-listed whole); a kiosk on its real pump is refused until wl-xarcade's protocol 2
 is built in (XC-746). **XC-704 is needed before the first real night.** Open with other repositories: XC-677 (wl.works'
-Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
+Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -94,7 +95,7 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-touchtrain).
   (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
   are not on the trial stream (XC-690). `wlx taskd --kiosk --bridge PATH` is refused today for its camera: identity's
-  hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
+  hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
 1. **`reward-structure-design`**, with its paired wl-xtasks branch (the four token codes): one push, the mutation
@@ -113,7 +114,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
   branch** at `cd1782e0`, and one browser test that timed out under load and passed alone; 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
 - **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 42 (the PI, 2026-12-21; 36 before), skipping a
+  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 42 before), skipping a
   tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
   (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and

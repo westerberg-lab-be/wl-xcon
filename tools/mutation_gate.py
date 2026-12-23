@@ -26,7 +26,8 @@ shard's share. Every by-time shard builds its map, whatever its count, unless it
 the run's (`run`). Since 2026-12-20 a weight is in *restored-suite runs*: a mutant's
 seconds over its own shard's restored suite, since a shard given the run's map builds none
 to divide by (XC-629). Re-weighed then from sweep 50622833657, whose shard 18 hit six hours
-(XC-754), the nightly became 42 shards (the PI, 2026-12-21).
+(XC-754), the nightly became 42 shards (the PI, 2026-12-21), and 45 with the rewards build's
+untimed functions (the PI, 2026-12-23).
 
 **A new module cannot silently escape the gate.** Every file in `wl_xcon/`
 must appear in `RETURNS` or in `EXEMPT` with a reason, and this script fails if one

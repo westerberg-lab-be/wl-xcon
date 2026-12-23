@@ -4,8 +4,9 @@ on:
   push:
   pull_request:
   schedule:
-    # The full sweep, nightly, sharded forty-two ways by function (twelve until
-    # 2026-10-22, twenty-four until 2026-11-09, thirty-six until 2026-12-21), cut by time
+    # The full sweep, nightly, sharded forty-five ways by function (twelve until
+    # 2026-10-22, twenty-four until 2026-11-09, thirty-six until 2026-12-21, forty-two
+    # until 2026-12-23), cut by time
     # since 2026-12-02, across the `mutation-full` matrix below. Not decoration: the
     # per-push gate (`mutation`, below) selects on changed files and never
     # escalates on GLOBAL, which cannot see a test deleted from `test_a.py` that
@@ -15,11 +16,11 @@ on:
   workflow_dispatch:
     # The "run the full sweep now" button: the same sharded full sweep the nightly
     # runs, on demand, for before a big merge -- see docs/CHECKPOINT.md's CI row for
-    # the alternative when forty-two parallel Actions jobs are not available (a local
+    # the alternative when forty-five parallel Actions jobs are not available (a local
     # sweep run as parallel lanes in separate `git archive` copies of the tree; the
     # harness mutates files in place, so separate copies are what let the lanes run
-    # at once). A dispatch runs as many jobs at once as the nightly does, all 42 since
-    # 2026-12-21 (same job, `mutation-full`), and it never looks up a quiet night (`nightly-plan`): a hand
+    # at once). A dispatch runs as many jobs at once as the nightly does, all 45 since
+    # 2026-12-23 (same job, `mutation-full`), and it never looks up a quiet night (`nightly-plan`): a hand
     # dispatch always sweeps.
 
 # **Superseded pushes are cancelled, sweeps never are** (the PI, 2026-12-06: "cap the
@@ -35,15 +36,15 @@ on:
 # Team ("Job concurrency limits for GitHub-hosted runners", docs.github.com/en/actions/
 # reference/limits, read 2026-12-08). The PI chose "Sweep 36, push 12" that day, asked
 # in the UI: the sweep runs all 36 shards at once and a push's gate its 12. On 2026-12-21
-# the sweep became 42 shards, all at once (the PI, "42 parts"; `mutation-full` below says
-# why): a sweep and a branch's push take 43 of the 60, and with a push to `main`'s 3 tests
-# and 12 mutation jobs, 58. The cancelling half above stands.
+# the sweep became 42 shards and on 2026-12-23 45, all at once (the PI, "42 parts", then
+# "45 parts"; `mutation-full` below says why): a sweep and a branch's push take 46 of the
+# 60, and with a push to `main`'s 3 tests and 12 mutation jobs, all 60. The cancelling half above stands.
 #
 # The group is workflow + ref + event name. The event name is what keeps the rest safe:
 # a push to a branch has its own group, so it can never cancel that branch's
 # `workflow_dispatch` sweep, and `schedule` and `workflow_dispatch` have groups of
 # their own. `cancel-in-progress` is true for `push` and `pull_request` only: a sweep
-# takes hours even 42 at once (its heaviest shard is predicted at 3.83 h, `mutation-full`
+# takes hours even 45 at once (its heaviest shard is predicted at 3.91 h, `mutation-full`
 # below; at 8 at a time it was about 11 h, an estimate, the CI-time design §7, not
 # measured), and a nightly that cancelled its predecessor would cancel it forever.
 #
@@ -56,8 +57,8 @@ on:
 # one: kept on purpose, the newest night sweeps the newest tree, as since 2026-11-21.
 # The same holds for hand dispatches of one ref: a second dispatch waits for the first,
 # a third replaces the second. A dispatch is not held by a nightly (different event,
-# different group), so a nightly and a dispatch can ask for 42 + 42 of the sweep's jobs,
-# and with a push's 12 that is 96, more than the Team plan's 60. The limits page does not
+# different group), so a nightly and a dispatch can ask for 45 + 45 of the sweep's jobs,
+# and with a push's 12 that is 102, more than the Team plan's 60. The limits page does not
 # say what becomes of jobs past it ("Unless otherwise stated, the expected behavior when a
 # limit is reached is that the workflow/job will get cancelled", read 2026-12-08); on
 # 2026-12-06, at Free's 20, the jobs past it waited. UNVERIFIED on the Team plan.
@@ -497,7 +498,7 @@ jobs:
     #
     # **The pins.** Each shard used to check out wl-preproc's and wl-xtasks' `main` as it
     # stood when that shard started. Under the cap of 8 (until 2026-12-08) the last of the
-    # 36 started hours after the first, and at 42 at once a shard can still wait for a free
+    # 36 started hours after the first, and at 45 at once a shard can still wait for a free
     # runner, so one run could sweep against several neighbor trees, and a
     # pass would name none of them. So both are read once, with `git ls-remote` (both
     # repositories are public, so it needs no token: see the checkout notes at the top;
@@ -737,18 +738,18 @@ jobs:
 
   mutation-full:
     # The full sweep -- every module in RETURNS, nothing left out by a diff -- split
-    # forty-two ways so no single job reaches the six-hour default that made this
+    # forty-five ways so no single job reaches the six-hour default that made this
     # job necessary (see the `mutation` job's comment for the measurement and the
     # GitHub docs citation). Nightly (`schedule`), and on demand
     # (`workflow_dispatch`) before a big merge, so a branch does not have to wait
     # for 03:17 UTC to get the check `--changed-only` cannot give it -- including a
     # GLOBAL change, which the `mutation` job now explicitly does not cover.
     # `fail-fast: false` so one red shard does not cancel, and hide, the other
-    # forty-one's results.
+    # forty-four's results.
     #
     # **By function since 2026-09-30, twelve ways then** (PI; six ways by whole
     # module before): `serve` alone held a shard for 2h42m in run 36737681413. Each
-    # shard is `tools/mutation_gate.py --shard K/42`'s K-th of forty-two
+    # shard is `tools/mutation_gate.py --shard K/45`'s K-th of forty-five
     # contiguous chunks of every selected function (modules by name, then
     # `mutate.py --all`'s own order), the chunks differing in size by at most one,
     # so a module can be cut between two shards; each runs `mutate.py --all --only
@@ -783,6 +784,10 @@ jobs:
     # predicted the heaviest at 4.64 h, and even an exact split at 4.13 h. The PI chose
     # "42 parts" (2026-12-21), to revisit downward once the probe lands (the CI time
     # revision 2 design, §5). Push runs stay at 12.
+    #
+    # **Forty-five ways since 2026-12-23.** The rewards build brought 207 functions no sweep
+    # had timed. With an estimate for each (the weights' README), 42 shards predicted the
+    # heaviest at 4.07 h; the PI chose "45 parts", 3.91 h.
     #
     # **Likely tests first, since 2026-11-21** (the CI-time build). Each shard holds
     # well over `MAP_FROM = 15` functions, so `tools/mutation_gate.py` first builds a
@@ -822,11 +827,11 @@ jobs:
     #
     # **All at once since 2026-12-08** (the PI, asked in the UI that day: "Sweep 36,
     # push 12"), when the organization moved to GitHub Team, 60 concurrent jobs (cited at
-    # `concurrency` at the top); all 42 since 2026-12-21 (the PI, "42 parts"). A sweep's
-    # wall time is then about its slowest shard, predicted at 3.83 h (the cut, below), plus
-    # the map job before it. A sweep alone takes 42 of the 60, so other repositories keep
-    # 18 while it runs; with a branch's push (1 test job) 43, with a push to `main` (3 test
-    # jobs, up to 12 mutation) 58; a nightly and a dispatch together ask for more than the 60.
+    # `concurrency` at the top); all 45 since 2026-12-23 (the PI, "45 parts"). A sweep's
+    # wall time is then about its slowest shard, predicted at 3.91 h (the cut, below), plus
+    # the map job before it. A sweep alone takes 45 of the 60, so other repositories keep
+    # 15 while it runs; with a branch's push (1 test job) 46, with a push to `main` (3 test
+    # jobs, up to 12 mutation) all 60; a nightly and a dispatch together ask for more than the 60.
     #
     # **Cut by time since 2026-12-02** (`--by-time`; XC-500). Equal counts were not equal
     # work: a `check` mutant selects about 2100 tests, so build E's sweep 46424030115 gave
@@ -866,13 +871,14 @@ jobs:
     # takes its fixed part (54-80 s in those 35) plus (1 + its mutants' restored-suite runs)
     # times its restored suite (1108-1830 s). The cut at 42: 5.69-6.48 restored-suite runs a
     # shard, the heaviest predicted at 90 + 7.48 x 1830 s = 3.83 h on the slowest restored
-    # suite seen. `tests/test_mutation_gate.py` holds it under 4 h. The probe changes these
+    # suite seen. At 45 with the 2026-12-23 estimates: 6.65 at most, 90 + 7.65 x 1830 s =
+    # 3.91 h. `tests/test_mutation_gate.py` holds it under 4 h. The probe changes these
     # times again; XC-844 weighs again under it.
     #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
     # so `hit` is empty and the sweep runs. Its two neighbor checkouts take the plan's
-    # pinned SHAs, so all 42 shards sweep one tree.
+    # pinned SHAs, so all 45 shards sweep one tree.
     #
     # **The run's one map, since 2026-12-07** (`mutation-map`, above). Each shard restores
     # it by its exact key and hands it to the gate (`--map`): its tree is this shard's, so
@@ -889,15 +895,15 @@ jobs:
     strategy:
       fail-fast: false
       # All at once since 2026-12-08 (the PI, "Sweep 36, push 12", on the Team plan's 60
-      # concurrent jobs); 42 since 2026-12-21 (the PI, "42 parts"). Before: 8 (the PI, 2026-11-21; kept on 2026-12-06, when 20 jobs were
+      # concurrent jobs); 42 from 2026-12-21, 45 since 2026-12-23 (the PI, "45 parts"). Before: 8 (the PI, 2026-11-21; kept on 2026-12-06, when 20 jobs were
       # in progress org-wide, 19 of them wl-xcon's, on GitHub Free's limit of 20; 9587726c
       # raised it to 12 in error); see `concurrency` above.
-      max-parallel: 42
+      max-parallel: 45
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
                 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
-                37, 38, 39, 40, 41, 42]
+                37, 38, 39, 40, 41, 42, 43, 44, 45]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -962,12 +968,12 @@ jobs:
         with:
           path: .mutation-map/map.json
           key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
-      - name: Mutation gate (by time, function shard ${{ matrix.shard }}/42)
+      - name: Mutation gate (by time, function shard ${{ matrix.shard }}/45)
         env:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
-        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/42 --by-time --map .mutation-map/map.json
+        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/45 --by-time --map .mutation-map/map.json
 
   mutation-full-passed:
     # Names, by its own `name:`, the tree and the two heads a sweep fully passed, and runs

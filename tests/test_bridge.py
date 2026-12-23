@@ -3,10 +3,10 @@ first hardware form of `dio`, and the kiosk's pump, whose dose path is welfare-c
 9).
 
 The carrier board does not exist yet, so the bridge here is a stand-in (`tests/_bridge.py`) built
-from `wl-touchtrain`'s interface note alone (`docs/wl-xcon-interface-note.md` at `7c3e530`, SHA-256
+from `wl-xarcade`'s interface note alone (`docs/wl-xcon-interface-note.md` at `7c3e530`, SHA-256
 `51b70a00...735f`, read 2026-12-12), and held first to the note's own vectors. **They are vendored,
 not imported**, as wl-preproc's fixtures are (`tests/test_saccade.py`): byte-identical copies of
-`docs/bridge-vectors/` there, each pinned by its SHA-256, so CI needs no `wl-touchtrain` and a copy
+`docs/bridge-vectors/` there, each pinned by its SHA-256, so CI needs no `wl-xarcade` and a copy
 that drifts fails.
 
 Then the port against that stand-in, and then the kiosk on it, through `Service.step` on the
@@ -49,7 +49,7 @@ from wl_xcon import assignment, bridge, cli, codelog, hostclock, kiosk, link, se
 from wl_xcon.task import After, On, Outcome, Reward, State, Trial
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wl-touchtrain"
-#: `wl-touchtrain`'s vector files at `7c3e530`: a published version is never edited there.
+#: `wl-xarcade`'s vector files at `7c3e530`: a published version is never edited there.
 SHA256 = {
     "protocol-v1.json": "e4c96e231898e70b1c7cca14a029cb75a48cd0c748a11bf7cb9c1d97a335fc25",
     "policy-v1.json": "e279495b0a56d742c4c78cf6f11e3f1e8e5cb6ba606407629ebbc04240f4427b",
@@ -63,7 +63,7 @@ ML = _cage.ML_PER_DOSE
 # --- the note's vectors, in full ------------------------------------------------------------------
 
 
-def test_the_vectors_are_wl_touchtrains_byte_for_byte():
+def test_the_vectors_are_wl_xarcades_byte_for_byte():
     for name, digest in SHA256.items():
         assert hashlib.sha256((FIXTURES / name).read_bytes()).hexdigest() == digest, name
     assert (len(PROTOCOL["valid"]), len(PROTOCOL["invalid"])) == (54, 20)
@@ -845,7 +845,7 @@ def _bridged(tmp_path, script=None, drinks=None, board=None, opened=True, tasks=
 
 class _Paced(_Kiosked):
     """**`_Kiosked` with the real pump's refusal lifted** (`Service.real_pump_waits_for`; XC-746):
-    these tests keep the bridge's dose path under test, which a kiosk runs once wl-touchtrain's
+    these tests keep the bridge's dose path under test, which a kiosk runs once wl-xarcade's
     protocol 2 is built in. The refusal itself is `tests/test_kiosk_real_pump.py`'s."""
 
     real_pump_waits_for = None

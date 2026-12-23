@@ -28,7 +28,7 @@ kiosk cannot tell a simulated cage from a real one (S6 §6, the rule `dio` keeps
 - `Absent`, used when no identity source is named: **every call refuses** (`IdentityAbsent`).
   It never answers "nobody", which would read as an empty cage: a kiosk with no camera would sit
   idle saying so while an animal stood at the screen, and nothing would say why.
-- `Hardware`, `wl-touchtrain`'s camera stream, is not built: it refuses (`NotBuilt`), naming the
+- `Hardware`, `wl-xarcade`'s camera stream, is not built: it refuses (`NotBuilt`), naming the
   note it waits for (`HARDWARE_WAITS_FOR`).
 
 **Two sources of a confirmation (D17).** `Asserted` wraps any form: during enrollment a staff
@@ -73,7 +73,7 @@ SOURCES = ("camera", "staff_asserted")
 #: reader of that log opens an image, not bytes standing for one.
 SYNTHETIC_FRAME = b"P5 16 16 255\n" + bytes([128]) * 256
 #: **What `Hardware` waits for**, as a person can look it up.
-HARDWARE_WAITS_FOR = "wl-touchtrain's interface note, identity-sample format (its spec §14)"
+HARDWARE_WAITS_FOR = "wl-xarcade's interface note, identity-sample format (its spec §14)"
 #: **The demo's keys** (`Keys`) for the three readings that name no animal.
 KEY_NOBODY = "0"
 KEY_UNKNOWN = "u"
@@ -342,7 +342,7 @@ class Absent:
 
 
 class Hardware:
-    """**`wl-touchtrain`'s camera stream, not built.** It refuses, naming what it waits for
+    """**`wl-xarcade`'s camera stream, not built.** It refuses, naming what it waits for
     (`HARDWARE_WAITS_FOR`), whatever it is given, so nothing configures a camera that reads
     nothing."""
 

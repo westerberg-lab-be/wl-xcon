@@ -20,7 +20,7 @@
   (`EVIOCSCLOCKID`): evdev stamps events on the realtime clock by default, which steps under NTP.
   That is the clock each word's `mono` is read on (`codelog.Timed`), so an offline fit of the
   recorder's strobe stamps against `mono` places each touch on the recording's clock **from its
-  own kernel stamp**, not from when its `RESPONSE_TOUCH` arrived (agreed with `wl-touchtrain`
+  own kernel stamp**, not from when its `RESPONSE_TOUCH` arrived (agreed with `wl-xarcade`
   2026-12-06; its interface note `docs/wl-xcon-interface-note.md` §6, branch `kiosk-design` at
   `f80f1b9`, read 2026-12-06; nothing here imports it). A device that refuses the clock is
   refused (`ClockRefused`). A reader thread decodes the device's records (`parse`) and keeps the
@@ -30,7 +30,7 @@
 (`ABS_X`, `ABS_Y`), which a multitouch panel's driver also reports for its first contact; a
 slot's own axes are passed over. **The axes are taken as the panel's pixels**: a panel whose
 axis range is not its display's needs its range mapped (`EVIOCGABS`), which waits on
-`wl-touchtrain`'s note for the touch input device, the one item its bridge note leaves out
+`wl-xarcade`'s note for the touch input device, the one item its bridge note leaves out
 (that note's own scope; XC-656).
 
 **The world.** `World(panel, contains, inner, *, strobe)` is a `run.World` whose

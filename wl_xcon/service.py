@@ -186,13 +186,13 @@ KIOSK_WAITS_FOR = f"its camera ({_identity.HARDWARE_WAITS_FOR})"
 #: **What a kiosk on its real pump waits for** (XC-746; the PI, 2026-12-19: "Merge, real kiosk pump
 #: refuses"). The USB bridge paces a kiosk's doses by a timer: `bridge.Port.ready` counts wl-juicer's
 #: queue by its design times (`bridge.Pump.calibrated`), and it can overrun the queue's 15 doses,
-#: for which the PI held the kiosk's merge on 2026-12-14, until wl-touchtrain's protocol 2 paces each
+#: for which the PI held the kiosk's merge on 2026-12-14, until wl-xarcade's protocol 2 paces each
 #: dose by the pump's witness line. Until that is built in, a kiosk session on the bridge, its real
 #: pump, is refused as it opens (`REAL_PUMP_REFUSED`, `Service._route`), before its pump is built,
 #: the box asked or anything sent to the bridge, and one found open as the service starts restarts
 #: held, its dose line never armed (`Service._restart_kiosk`). The simulated kiosk and the demo,
 #: whose pumps give nothing, are not refused. XC-746 lifts it.
-REAL_PUMP_WAITS_FOR = "wl-touchtrain's protocol 2 (witness pacing), backlog item XC-746"
+REAL_PUMP_WAITS_FOR = "wl-xarcade's protocol 2 (witness pacing), backlog item XC-746"
 #: **The kiosk open refused on its real pump**, in the page's words (`REAL_PUMP_WAITS_FOR`).
 REAL_PUMP_REFUSED = (
     f"a kiosk session does not open on its real pump yet: the USB bridge paces doses by a timer, "

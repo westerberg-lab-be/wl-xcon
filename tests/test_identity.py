@@ -120,7 +120,7 @@ def test_absent_refuses_and_never_answers_nobody():
 
 
 def test_hardware_names_what_it_waits_for():
-    with pytest.raises(NotBuilt, match=r"wl-touchtrain's interface note, identity-sample format "
+    with pytest.raises(NotBuilt, match=r"wl-xarcade's interface note, identity-sample format "
                                         r"\(its spec §14\)"):
         Hardware()
     with pytest.raises(NotBuilt):

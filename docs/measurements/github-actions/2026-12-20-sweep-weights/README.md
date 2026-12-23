@@ -59,10 +59,37 @@ rule is the 2026-12-06 README's:
   it being observable, and it was folded into `kiosk._no_run`; `estimates.json` then held 29, and
   the figures on this page are as computed with it.
 - **`kiosk._stamp`, dropped at the merge into `paradigms`** (2026-12-23), where it is
-  `library.file_stamp`; `estimates.json` holds 28.
+  `library.file_stamp`; `estimates.json` holds 28 of the 30.
 
 The 30 weighed 0.89 together. The next full sweep times them all; weighing from it drops this
 file.
+
+**Added 2026-12-23 for the rewards build: 207 functions** its tree has and the sweep's had not
+(`taskd` 46, `sizes` 43, `tokens` 21, `rewardrules` 15, others). At their modules' medians they
+weighed 4.9 together, which is too light to trust: sweep 47539866157 timed 101 functions of the
+then new `library.py` well above the median (XC-882, on the `paradigms` branch). So each takes the
+larger of its module's **mean** weight here and the mean of every weight, 0.0894: 21.5 together.
+With them 42 shards predict 4.07 h for the heaviest on the slowest runner seen, 45 shards 3.91 h;
+the PI chose 45 (2026-12-23, asked in the UI, "45 parts"). The next full sweep times them.
+
+**Added 2026-12-23 for the paradigms build: 134 functions** its tree has and neither the sweep's
+nor the rewards build's had (closes XC-882).
+
+- **`library.py`, 101 functions: their own times in sweep 47539866157**, of `paradigms` at
+  `f9be72dd`. Its 36 `mutation-full` logs, fetched again on 2026-12-23, print their restored
+  suites, so `tools/sweep_weights.py` over them gives this page's unit directly: each mutant's
+  seconds over its own shard's restored suite (shard 16, 1317.7 s; shard 17, 930.9 s). Not taken
+  through `../2026-12-06-paradigms-sweep-weights/`, whose unit is the map-run. 6.14 together, the
+  heaviest `library._level_said`, 1.02. They are estimates here, since that tree
+  and its suite were older and smaller than this one's.
+- **The other 33** (`web` 11, `link` 4, `service` 4, `resume` 3, `task` 3, `cli` 2, `library` 2,
+  `taskd` 2, `health` 1, `kiosk` 1): the rewards build's rule, the larger of the module's mean
+  weight here and 0.0894. 3.07 together. `library`'s two came after that sweep, and its own mean,
+  0.0608, is under 0.0894.
+
+With them the tree weighs 285.04 (3186 functions, none unweighed), and 45 shards predict 3.97 h for
+the heaviest (shard 12, 24 `check` functions, 6.77 runs) on the slowest runner seen: under the 4 h
+bound by little. 42 shards predict 4.24 h, 46 4.10 h, 48 3.96 h and 50 3.77 h.
 
 ## The cut these give
 
