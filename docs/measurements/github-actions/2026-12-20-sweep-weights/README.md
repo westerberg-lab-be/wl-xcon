@@ -91,6 +91,18 @@ With them the tree weighs 285.04 (3186 functions, none unweighed), and 45 shards
 the heaviest (shard 12, 24 `check` functions, 6.77 runs) on the slowest runner seen: under the 4 h
 bound by little. 42 shards predict 4.24 h, 46 4.10 h, 48 3.96 h and 50 3.77 h.
 
+**Added 2026-12-23 for the eye-calibration block, `paradigms` merged into it: 270 functions** its
+tree has and nothing above names (`taskd` 68, `calblock` 37, `eyemaps` 33, `web` 27, `drift` 22,
+`link` 14, `simeye` 13, `calibration` 12, `eye` 11, others). The same rule, each the larger of its
+module's mean weight here and 0.0894, which is what a function of a new module takes; 25.98
+together. The next full sweep times them.
+
+With them the tree weighs 310.96 (3446 functions, none unweighed), and **45 shards predict 4.34 h
+for the heaviest** (shard 8, 9 `check` functions, 7.48 runs) on the slowest runner seen, **over the
+4 h bound**: an even share alone, 6.91 runs, is 4.05 h. 42 shards predict 4.61 h, 46 4.19 h, 47
+4.15 h, 48 4.04 h, 49 4.12 h, **50 3.89 h** and 52 3.92 h. So the bound's test fails on this tree until the
+count is raised, which is the PI's to choose; neither the count nor the bound was changed here.
+
 ## The cut these give
 
 A job takes its fixed part plus (1 + its mutants' restored-suite runs) times its restored
