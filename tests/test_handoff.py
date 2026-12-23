@@ -63,9 +63,12 @@ def _warned(frame) -> list[str]:
 
 def test_the_names_copied_are_the_pipelines():
     theirs = _pipeline.their_paths
-    assert handoff.SYSTEMS == theirs.SYSTEMS == tuple(handoff.SYSTEM_NAMES)
+    assert handoff.SYSTEMS == tuple(handoff.SYSTEM_NAMES)
+    # Their reader of version 1 of the lab's own eye tracker's files lists it as `xeyes`. No rig offers
+    # that name: the files are `xgaze` from version 2, before any session is recorded (XC-742).
+    assert theirs.SYSTEMS in (handoff.SYSTEMS, (*handoff.SYSTEMS, "xeyes"))
     assert (handoff.MANIFEST, handoff.DONE) == (theirs.MANIFEST_FILENAME, theirs.DONE_MARKER_FILENAME)
-    assert "xeyes" not in handoff.SYSTEMS, "until their reader is merged"
+    assert not {"xeyes", "xgaze"} & set(handoff.SYSTEMS), "until their reader of version 2 is merged"
 
 
 @pytest.mark.parametrize("text", ['a "quoted" \\ name', "Ångström", "line\nbreak \x85",
