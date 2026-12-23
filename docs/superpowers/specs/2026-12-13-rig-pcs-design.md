@@ -5,7 +5,7 @@
 - **Covers:** the three core PCs of each rig. Three rigs since 2026-12-23 (PI: two recording rigs and a training rig with the same three PCs), so nine PCs.
   - `rig/eye`, the wl-xeyes tracker PC;
   - `rig/task`, the wl-xcon task PC;
-  - `rig/cam`, the wl-xcamacq behavior-camera PC.
+  - `rig/cam`, the wl-xspectator behavior-camera PC.
 - **Replaces:**
   - S0 §4's task-PC rows for CPU, RAM, storage and network. S0 keeps the DAQ and cables.
   - The tracker-PC line of the wl-xeyes design's order list.
@@ -40,7 +40,7 @@ Success is six PCs that:
 5. **Ordinary (non-ECC) memory.**
 6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8. **The task PC is bought first**, early, so the lab's clock can be tested against it (PI, 2026-12-23).
 7. **Real sessions record condensed eye video.** Full video is for short bursts in testing. So 4 TB per eye.
-8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xcamacq.
+8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xspectator.
 
 ## 3. Approaches considered
 
@@ -111,11 +111,11 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 | Position 2 (CPU x8) | **ASUS ProArt RTX 5070 Ti 16 GB** (PI), for live pose and video encoding |
 | Position 5 (CPU x8) | Behavior-camera card, which follows the eye-camera maker: KAYA Komodo III Quad CoF, an XIMEA MTP host adapter, or a 4-port ConnectX-7 for Emergent |
 | Position 7 (chipset x4) | ConnectX-6 Lx: port 1 direct to the task PC, port 2 to the lab |
-| M.2_1, M.2_3 | Behavior video, size from the wl-xcamacq design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
+| M.2_1, M.2_3 | Behavior video, size from the wl-xspectator design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
 | M.2_4 | Linux |
 | USB | The live acquisition card (two mics, accelerometer, barcode): MCC USB-1608GX, unless NI confirms Linux USB support in writing (PI, 2026-12-13) |
 
-The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xcamacq design draft (`.superpowers/xcamacq/`).
+The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xspectator design draft (`.superpowers/xcamacq/`).
 
 ### 5.4 Acquisition PC and its chassis (`rig/ephys`): Windows 11, SpikeGLX
 
