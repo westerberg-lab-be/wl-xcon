@@ -55,9 +55,11 @@ rule is the 2026-12-06 README's:
   47513514864's logs): 0.0149.
 - **One exception, `kiosk._never`:** it had run 404.7 s (18:54:50 to 19:01:35) when the job
   was cancelled, so it takes 404.7 / 1398.7 = 0.2894, a lower bound and above its module's
-  median.
+  median. **Dropped 2026-12-23**: sweep 50696750799's shard 24 reported it SURVIVED, no change to
+  it being observable, and it was folded into `kiosk._no_run`; `estimates.json` now holds 29, and
+  the figures on this page are as computed with it.
 
-The 30 weigh 0.89 together. The next full sweep times them all; weighing from it drops this
+The 30 weighed 0.89 together. The next full sweep times them all; weighing from it drops this
 file.
 
 ## The cut these give

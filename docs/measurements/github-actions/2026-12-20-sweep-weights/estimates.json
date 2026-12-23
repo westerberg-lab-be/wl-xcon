@@ -1,11 +1,10 @@
 {
  "unit": "restored-suite runs, as weights.json",
- "what": "ESTIMATES, NOT MEASUREMENTS: the 30 functions run 50622833657's shard 18 never judged (cancelled at six hours). README.md gives the rule.",
+ "what": "ESTIMATES, NOT MEASUREMENTS: 29 of the 30 functions run 50622833657's shard 18 never judged (cancelled at six hours); the 30th, kiosk._never, is gone since 2026-12-23. README.md gives the rule.",
  "rule": {
   "kiosk": "median of its 167 functions timed in this sweep (0.0232)",
   "levels": "none timed in this sweep: median of its 7 functions in the 2026-12-06 weights (0.0071 map-runs) over that sweep's median restored suite in map-runs (0.4763, 35 jobs of run 47513514864) = 0.0149",
-  "link": "median of its 99 functions timed in this sweep (0.0184)",
-  "kiosk._never": "running when the job was cancelled: 404.7 s so far (18:54:50 to 19:01:35) over the median restored suite of the other 35 jobs (1398.7 s) = 0.2894, a lower bound"
+  "link": "median of its 99 functions timed in this sweep (0.0184)"
  },
  "estimates": {
   "kiosk._behind_at_end": 0.0232,
@@ -18,7 +17,6 @@
   "kiosk._lane_file_sentence": 0.0232,
   "kiosk._lower": 0.0232,
   "kiosk._most_paid": 0.0232,
-  "kiosk._never": 0.2894,
   "kiosk._paused_sentence": 0.0232,
   "kiosk._resumed_sentence": 0.0232,
   "kiosk._rows": 0.0232,
