@@ -39,7 +39,7 @@ Contracts here are proposals until frozen at milestone M0.
    +---+--------------------+---------------------+------------------+
        |                    |                     |
        v                    v                     v
-   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-shook /
+   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-xshook /
    barcode, session     record + stimulate   cameras / speakers / mic
    identity, log
 ```
@@ -63,7 +63,7 @@ breakout spec §3 and §9.2.
 - **Digital out (19):** 16 event-code bits on **P0.8–P0.23** (not zero-based), event
   strobe, reward commanded, stim trigger.
 - **Digital in (4):** task-patch photodiode comparator, flip-patch photodiode comparator
-  (a frame clock), chair-motion trigger from `wl-shook`, RHS stim output.
+  (a frame clock), chair-motion trigger from `wl-xshook`, RHS stim output.
 - **Analog in (9):** eye X/Y both eyes (from the ACCES DAC), joystick X/Y, 3 misc BNC.
 - **Not in copper:** touchscreen and audio output. Both are host-side, and touch events
   reach the recording clock only as strobed event codes.
@@ -2026,7 +2026,10 @@ Behavioral visualization lives here; **neural visualization stays in `wl-expviz`
 not Fedora** (read 2026-08-31). `wl-stack` standardizes the lab on Fedora, so the task PC
 deviates deliberately: **Ubuntu 24.04 LTS**, recorded as a rig-class decision, dual-booting
 Windows to satisfy the MonkeyLogic swap. `PCIe-6343`-on-Linux is **UNVERIFIED** until a card
-runs on a bench (P10).
+runs on a bench (P10). The task PC runs the lab's code on **Python 3.13** in its own environment
+beside Ubuntu's system 3.12 (2026-12-20); nidaqmx's support for 3.13 is **UNVERIFIED** and is checked when
+the task PC is installed. PsychoPy is not installed here: it is a V1-only comparison tool in its own 3.12
+environment (ADR-0002, "Amended 2026-12-20").
 
 ## Open questions
 

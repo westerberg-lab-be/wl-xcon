@@ -35,6 +35,14 @@ changes to the note**, and says so before it builds.
   MCP2221A, USB CDC-ACM at 115200 8N1, on its own USB-C (our XC-750). `bridge.py` is still built against revision 4;
   moving it to the newer note is part of protocol 2 (XC-749), whose revision 7 states the unwitnessed-dose count, its
   accounting identity, and the candidate set since the last `owed == 0`.
+- **Protocol 2 pinned for XC-749 (2026-12-21):** your `00c4ca5` on main. Note revision 8, sha256
+  `ccf9390cde78dfece5f592478d4d5c122361462366726488013fc5e56ef7f2b6`; `docs/bridge-vectors/policy-v2.json`, sha256
+  `9939ce2bcb32bc3ec6104896739e796d314994e4ab909021da964f78a88036af` (85 scenarios); `protocol-v2.json`, sha256
+  `771b2b31b14d26f493e9ecb5ade006363ef2714d77e9223208a0b16dcbc0a050`. Reviewed by wl-xcon with no objection. R106: one
+  reward at a time (`juicer_ready` also needs `owed == 0` and an empty bridge queue). R110: a `State` dropped at the
+  bridge's transmit ring is invisible; wl-xcon's host rule (your `docs/rulings.md`, R110) is that a resolution it did
+  not see across an open makes the whole candidate set uncertain: counted given for each animal's maximum, possibly not
+  given for its minimum. `bridge.py` moves from revision 4 to this in XC-749's build, which the PI's welfare review covers.
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 
