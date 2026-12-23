@@ -70,7 +70,7 @@ from wl_xcon.web import (
     NO_MARK_ENDPOINT,
     PLAIN_RUN,
     PLAIN_RUN_LABEL,
-    REWARD_ONLY_PAUSED,
+    REWARD_UNAVAILABLE,
     RUN_TRIALS,
     SIGN_IN_FIRST,
     KEYS_RECHECK_MS,
@@ -1377,9 +1377,10 @@ def test_the_controls_offer_pause_mark_and_stop_while_running():
     assert '<button type="button" class="btn" data-cmd="pause">pause (P)</button>' in controls
     assert '<button type="button" class="btn" data-cmd="mark">mark (M)</button>' in controls
     assert '<button type="button" class="btn danger" data-cmd="stop">stop run</button>' in controls
-    # Every control but the manual reward, which waits for a pause (Task 13).
-    assert controls.count(" disabled") == 1
-    assert 'data-cmd="reward" disabled' in controls
+    # Every control, the manual reward among them: since the PI's ruling R-A (2026-12-21) it is
+    # given during a run, paused or not.
+    assert controls.count(" disabled") == 0
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 def test_a_paused_session_offers_resume_and_says_since_when_in_its_pill():
@@ -1781,26 +1782,30 @@ def test_the_script_pins_the_box_only_write_guard():
 # --- P4d-2b b2a, amended 2026-09-28 (PI): a manual reward during a pause -------------
 
 
-def test_during_a_run_the_reward_button_is_live_only_while_paused_and_greyed_otherwise():
-    """PI, 2026-09-28: a manual reward during a pause. During a run the button works only
-    while the session is paused (`paused_at`), and otherwise says why: greyed with its
-    reason while trials run, with the §2 sentence away from the box, and gone once a
-    `wlx run` session has ended. One button and no key: a click is one command. Outside a
-    run, in a `wlx taskd` session, it is live too (PI, 2026-09-29): see
+def test_during_a_run_the_reward_button_is_live_paused_or_not_and_greyed_otherwise():
+    """PI, 2026-09-28: a manual reward during a pause; the PI's ruling R-A (2026-12-21): any time,
+    except while the pump still pours, which the rig refuses with its sentence. During a run the
+    button works paused or not; greyed with its reason where the rig gives none (a frame of no
+    phase, before a run), with the §2 sentence away from the box, and gone once a `wlx
+    run` session has ended. One button and no key: a click is one command. Outside a run, in a
+    `wlx taskd` session, it is live too (PI, 2026-09-29): see
     `test_outside_a_run_the_hand_reward_and_mark_are_live_with_what_the_last_press_did`."""
     at = 1_700_000_030.0
     paused = _controls(paused_at=at)
     running = _controls()
+    awaiting = _controls(phase="")
     lan = fragments(frame(paused_at=at), view(on_box=False, can_write=False))["controls"]
     ended = fragments(frame(**STATES["returned"], paused_at=at), view())["controls"]
 
     assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in paused
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in running
     assert (
         f'<button type="button" class="btn" data-cmd="reward" disabled '
-        f'title="{REWARD_ONLY_PAUSED}">give reward</button>'
-    ) in running
-    assert REWARD_ONLY_PAUSED == (
-        "a manual reward is given only while the session is paused: pause first"
+        f'title="{REWARD_UNAVAILABLE}">give reward</button>'
+    ) in awaiting
+    assert REWARD_UNAVAILABLE == (
+        "a manual reward is given while a session is open: during a run, or in a wlx taskd "
+        "session between runs or while the return is awaited"
     )
     assert re.search(r'data-cmd="reward" disabled title="[^"]+">give reward', lan)
     assert CONTROLS_AT_THE_BOX in lan
@@ -1835,7 +1840,8 @@ def test_while_paused_the_controls_show_the_fluid_total_and_what_the_last_press_
         in controls
     )
     assert "last refused: the session is &lt;not&gt; paused" in controls
-    assert "fluid session" not in _controls(), "said beside the live button alone"
+    assert "fluid session" in _controls(), "said beside the live button, running too (R-A)"
+    assert "fluid session" not in _controls(phase=""), "said beside the live button alone"
 
 
 def test_the_scripts_top_level_names_are_each_declared_once():
@@ -1972,10 +1978,15 @@ def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_an
     page lost is *unknown*, never *not delivered*, with the fluid total to check first."""
     assert "if (!button || button.disabled || rewarding) { return; }" in _SCRIPT
     assert "rewarding = true;" in _SCRIPT
-    assert 'post({ kind: "reward" }, null, function () {' in _SCRIPT
+    # The size a button of the list beside it names, none for *give reward* (the reward
+    # structure's §11): every hand-reward button held together, and released together.
+    assert ('post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, '
+            'function () {') in _SCRIPT
     assert 'if (id === "controls") { holdReward(); }' in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"]').forEach""" in _SCRIPT
     assert "if (rewarding && button && !button.disabled) {" in _SCRIPT
-    assert """el("controls").querySelector('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert 'if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }' in _SCRIPT
     # `done` runs on the answer and on the failure alike, outside the answer's handler (the
     # console interface rework's whole-build review, M4).
     assert "} finally { done(); }" in _SCRIPT
@@ -2330,15 +2341,16 @@ def test_the_idle_control_bar_shows_a_refused_open_or_stranded_return():
 def test_the_phases_the_page_lights_the_reward_in_are_the_ones_the_rig_gives_it_in():
     """The b3a-2 final review, m3: `taskd.OUTSIDE_A_RUN` decides in which phases outside a
     run the rig gives a hand reward, and `web._hand_reward_now` repeats it. The page must
-    light the button in exactly those phases -- and during a run only while paused."""
+    light the button in exactly those phases -- and during a run, paused or not (R-A)."""
     from wl_xcon.taskd import OUTSIDE_A_RUN
     from wl_xcon.web import _hand_reward_now
 
     phases = ("", "running", "between_runs", "awaiting_return", "closed")
     lit = {phase for phase in phases if _hand_reward_now(frame(service=True, phase=phase))}
 
-    assert lit == set(OUTSIDE_A_RUN)
-    assert not any(_hand_reward_now(frame(service=False, phase=phase)) for phase in phases)
+    assert lit == {*OUTSIDE_A_RUN, "running"}
+    assert {phase for phase in phases
+            if _hand_reward_now(frame(service=False, phase=phase))} == {"running"}
     assert _hand_reward_now(frame(service=True, phase="running", paused_at=1_700_000_030.0))
 
 
@@ -2383,13 +2395,13 @@ def test_the_control_bar_offers_the_task_the_trials_and_the_preflight_as_the_moc
     assert document.index('id="pf-panel"') < document.index('id="setup"')
 
 
-def test_a_run_going_in_a_wlx_taskd_session_gives_no_hand_reward_until_xc_157():
-    """XC-157: during a trial the rig refuses a manual reward, so the page greys the
-    button with the reason -- a `wlx taskd` session's being a service is not enough."""
+def test_a_run_going_in_a_wlx_taskd_session_lights_the_hand_reward():
+    """The PI's ruling R-A (2026-12-21): during a run the rig gives a hand reward at the boundary
+    its press is drained at, paused or not, so the page lights the button while trials run; giving
+    it *in* the frame it reaches the rig stays XC-157's."""
     controls = fragments(frame(service=True, phase="running", paused_at=None), view())["controls"]
 
-    assert re.search(r'data-cmd="reward" disabled title="[^"]+"', controls)
-    assert html.escape(REWARD_ONLY_PAUSED) in controls
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 HOSTILE = 'x"><b>'
@@ -2860,7 +2872,7 @@ def test_a_frame_keeps_the_option_chosen_in_a_select():
     assert swap.index("var chosen") < swap.index("node.innerHTML = html;") < swap.index(
         "choose(node, chosen);"
     )
-    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); }' in swap
+    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }' in swap
     assert "if (option.value === value) { select.value = value; }" in _function("choose")
     # The dialog's animals, radios since the rig readings review's I1: the one chosen kept, and its
     # focus, once the sign-in has made the served radios usable again.
@@ -3216,11 +3228,12 @@ def test_gate_leaves_the_boxs_own_reason_alone_and_greys_the_rest_by_mode():
 
 
 def test_on_the_https_page_a_control_greyed_for_its_own_reason_never_carries_data_signin():
-    controls = fragments(frame(), _https_view())["controls"]
+    controls = fragments(frame(phase=""), _https_view())["controls"]
     reward = re.search(r"<button[^>]*data-cmd=\"reward\"[^>]*>", controls).group(0)
-    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", controls).group(0)
+    running = fragments(frame(), _https_view())["controls"]
+    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", running).group(0)
 
-    assert REWARD_ONLY_PAUSED in reward and "data-signin" not in reward
+    assert REWARD_UNAVAILABLE in reward and "data-signin" not in reward
     assert "data-signin" in pause and " disabled" in pause
     # Nothing on the https page says controls work only at the rig PC.
     assert CONTROLS_AT_THE_BOX not in controls
@@ -3340,7 +3353,7 @@ def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
     # The held button is released through `applySignIn`, which disables it if signed out.
-    released = _script_between("  function reward() {", "  // P4d-2b b3a-2 (spec §6.2): a run")
+    released = _script_between("  function reward(size) {", "  // P4d-2b b3a-2 (spec §6.2): a run")
     assert released.index("held.disabled = false;") < released.index("applySignIn();")
     # A press's end makes every box current through `settle`, which ends with the sign-in's gray.
     assert "settle();" in _script_between("  function release() {", "  // The boxes as the page")

@@ -169,10 +169,10 @@ def test_the_returns_flag_matches_what_the_module_needs():
 _MODULES = sorted(gate.RETURNS)
 
 #: Every count CI or a person could plausibly ask for -- a push runs 12, the nightly
-#: 24 from 2026-10-22, 36 from 2026-11-09 and 42 since 2026-12-21 -- then one past the
+#: 24 from 2026-10-22, 36 from 2026-11-09, 42 from 2026-12-21 and 45 since 2026-12-23 -- then one past the
 #: work itself (the package held 566 functions on 2026-09-30, 964 on 2026-10-22, 1474 on
 #: 2026-11-08).
-_COUNTS = [*range(1, 13), 24, 36, 42, 100, 1000]
+_COUNTS = [*range(1, 13), 24, 36, 42, 45, 100, 1000]
 
 
 @functools.cache
@@ -362,7 +362,7 @@ def test_by_time_every_function_lands_in_exactly_one_shard_in_order(n):
     assert [target for shard in shards for target in shard] == _targets()
 
 
-@pytest.mark.parametrize("n", [12, 42, 100])
+@pytest.mark.parametrize("n", [12, 45, 100])
 def test_by_time_each_shard_is_within_one_functions_weight_of_its_share(n):
     """What the cut is for: no shard holds more than its share and one function's weight,
     where by count `check`'s shards held thirty times what others did."""
@@ -483,7 +483,7 @@ def test_a_shard_cut_by_time_builds_its_map_under_map_from_and_says_what_it_weig
     small = next(
         k for k in range(1, 43)
         if 0 < sum(len(names) for _, names in gate.shard_plan(
-            _MODULES, k, 42, _functions(), _weights()
+            _MODULES, k, 45, _functions(), _weights()
         )) < _MAP_FROM
     )
     monkeypatch.setattr(
@@ -1136,7 +1136,7 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
 # ---------------------------------------------------------------------------
 # The workflow's two matrices (PI, 2026-10-22, "Both": the nightly 24 shards, a
 # push still 12; 2026-11-09, "36 jobs, re-run first": the nightly 36; 2026-12-21, "42 parts":
-# the nightly 42). A matrix and its own `--shard K/N` are written apart, so they
+# the nightly 42; 2026-12-23, "45 parts": the nightly 45). A matrix and its own `--shard K/N` are written apart, so they
 # can disagree, and the cheap way is silent: twelve jobs of `K/24` sweep half the
 # functions in a run that reads green.
 # ---------------------------------------------------------------------------
@@ -1168,15 +1168,16 @@ def _gate_shards(job: str) -> list[tuple[int, int]]:
 
 
 @pytest.mark.parametrize(
-    ("job", "n"), [("mutation", 12), ("mutation-full", 42)], ids=["push", "nightly"]
+    ("job", "n"), [("mutation", 12), ("mutation-full", 45)], ids=["push", "nightly"]
 )
 def test_each_mutation_job_runs_every_shard_of_its_own_count_once(job, n):
     """Each K from 1 to N once, every job of a matrix naming the same N, and that N
-    the PI's: 42 for the nightly, whose twelve outgrew GitHub's 360-minute job
+    the PI's: 45 for the nightly, whose twelve outgrew GitHub's 360-minute job
     limit (2, 8 and 7 of 12 shards cancelled on 2026-10-20, 21 and 22), whose
     twenty-four did too (4 of 24 on the pop-out build's sweep, run 42527410991;
     the PI, 2026-11-09: "36 jobs, re-run first"), and whose thirty-six did too (shard
-    18 of sweep 50622833657; the PI, 2026-12-21: "42 parts"), and 12 for a push ("Push
+    18 of sweep 50622833657; the PI, 2026-12-21: "42 parts"; 2026-12-23, for the rewards build's untimed
+    functions: "45 parts"), and 12 for a push ("Push
     runs stay at 12")."""
     assert _gate_shards(job) == [(k, n) for k in range(1, n + 1)]
 
@@ -1199,7 +1200,8 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 #: runs) times its restored suite's seconds. `_JOB_FIXED_S` is the largest of those 35 jobs'
 #: fixed part, 80.3 s (shard 31), rounded up to 10 s; `_SLOWEST_RESTORED_S` the slowest of
 #: their restored suites, 1829.9 s (shard 7), rounded up. At 36 shards these weights
-#: predicted 4.64 h; the PI chose 42 (2026-12-21, "42 parts").
+#: predicted 4.64 h; the PI chose 42 (2026-12-21, "42 parts"). With the
+#: rewards build's estimates 42 predicted 4.07 h; the PI chose 45 (2026-12-23, "45 parts").
 _JOB_FIXED_S = 90
 _SLOWEST_RESTORED_S = 1830
 #: GitHub cancels a job at six hours; the cut is held two under it, for a slower runner
@@ -1211,7 +1213,7 @@ _LONGEST_SHARD_S = 4 * 3600
 def test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner():
     """The committed cut -- the workflow's own shard count, the committed weights and
     estimates -- puts no shard near GitHub's six hours on the slowest runner seen. A shard
-    count lowered, or weights retaken that leave 42 shards too few, fails here before a
+    count lowered, or weights retaken that leave 45 shards too few, fails here before a
     nightly runs six hours to say so."""
     (n,) = {n for _, n in _gate_shards("mutation-full")}
     each = dict(zip(_targets(), gate.target_weights(_targets(), _weights())))
@@ -1269,16 +1271,16 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_sweep_runs_all_42_at_once_and_a_push_all_12():
+def test_the_sweep_runs_all_45_at_once_and_a_push_all_12():
     """The PI, 2026-12-08, asked in the UI when the organization moved to GitHub Team (60
     concurrent jobs against Free's 20): "Sweep 36, push 12"; on 2026-12-21 the sweep became
-    42 ("42 parts"), all at once. Until 2026-12-08 the sweep ran 8 at a
+    42 ("42 parts") and on 2026-12-23 45 ("45 parts"), all at once. Until 2026-12-08 the sweep ran 8 at a
     time and a push 4 (the PI's cap of 2026-11-21, kept on 2026-12-06 at Free's 20). Each
     cap is the job's whole matrix, so every shard starts at once, and no higher: a cap
     above the matrix would read as a choice no one made."""
     jobs = _jobs()
     full, push = jobs["mutation-full"]["strategy"], jobs["mutation"]["strategy"]
-    assert full["max-parallel"] == 42 == len(full["matrix"]["shard"])
+    assert full["max-parallel"] == 45 == len(full["matrix"]["shard"])
     assert push["max-parallel"] == 12 == len(push["matrix"]["shard"])
 
 

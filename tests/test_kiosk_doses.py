@@ -43,7 +43,7 @@ from test_kiosk_controls import _scripted, _to
 from test_kiosk_lanes import _bounds, _rows, _warnings
 from test_kiosk_open import FIRST, _block, _kiosk_open, _service
 from test_service import BY, _refused, _step
-from wl_xcon import kiosk, link, welfare
+from wl_xcon import kiosk, link, taskd, welfare
 from wl_xcon.bounds import Ceiling, Exceeded
 
 ANIMALS = ("ab01", "cd02")
@@ -78,6 +78,17 @@ def _earn(service, animal: str, source: str = "camera", by=None) -> None:
     """One trial of `animal`'s lane, bound as a boundary binds it: the scripted touch earns its
     reward."""
     assert service.kiosk.turn(animal, kiosk.Binding(animal, source, by))
+
+
+def _table(service, lane):
+    """The size table `lane`'s trial pays from, as its session builds one at the boundary (the
+    reward structure's Task 6): its task's sizes at the kiosk's calibration."""
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+
+    return build(lane.rewards, {}, lane.session.welfare.bounds,
+                 Pick(lane.rewards.default, "default"),
+                 ml_per_dose=service.kiosk.calibration.ml_per_dose)
 
 
 def _boundary(service) -> None:
@@ -159,16 +170,28 @@ def test_no_calibration_record_means_no_lane_and_no_manual_reward(tmp_path):
 def test_a_charge_with_no_calibration_is_refused_before_anything_is_given(tmp_path):
     """The charge itself holds the rule, whatever opened the lane: with the kiosk's calibration gone,
     a bound trial's reward is refused (`Uncalibrated`) before `Welfare.deliver`, nothing given,
-    charged or counted, and the lane stops, saying why."""
+    charged or counted. And no trial's size table is built without it (the reward structure's
+    Task 6: a size in doses is turned into mL only by a calibration), so the lane's next trial is
+    refused at its boundary (`Uncalibrated`), before it opens, and the lane stops, saying why."""
     cage, service = _opened(tmp_path)
     (a,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    paid, charged = list(cage.pump.delivered), a.session.welfare.commanded
+    pending = service.kiosk.ledger.pending()
     service.kiosk.calibration = None
+    binding = kiosk.Binding("ab01", "camera", None)
+    service.kiosk.bound = binding
 
     with pytest.raises(kiosk.Uncalibrated):
+        service.kiosk.charge(binding, "reward_correct")
+    assert cage.pump.delivered == paid and a.session.welfare.commanded == charged
+    assert service.kiosk.ledger.pending() == pending
+
+    with pytest.raises(kiosk.Uncalibrated, match="sizes cannot be built"):
         _earn(service, "ab01")
 
-    assert cage.pump.delivered == [] and a.session.welfare.commanded == 0.0
-    assert service.kiosk.ledger.pending() == () and a.state == kiosk.STOPPED
+    assert cage.pump.delivered == paid and a.session.welfare.commanded == charged
+    assert service.kiosk.ledger.pending() == pending and a.state == kiosk.STOPPED
 
 
 @pytest.mark.parametrize("record, says", [
@@ -351,9 +374,9 @@ def test_a_dose_identity_never_answered_is_credited_to_its_earner_at_the_end(tmp
 # --- the ceiling ------------------------------------------------------------------------------------
 
 
-def test_a_dose_past_the_animals_ceiling_is_refused(tmp_path):
+def test_a_dose_past_the_animals_ceiling_is_refused(tmp_path, monkeypatch):
     """A bounds file whose reward is past its own maximum gets no lane, naming it; and a reward past
-    the maximum reaching the charge -- the lane's bounds changed under it -- is refused there
+    the maximum reaching the charge -- from a table built wrong -- is refused there
     (`Exceeded`) before anything is given, charged or counted."""
     cage, service = _opened(tmp_path)
     _bounds(cage, "cd02", '"reward_correct": Ceiling(value=4, maximum=3, unit="doses")')
@@ -362,7 +385,19 @@ def test_a_dose_past_the_animals_ceiling_is_refused(tmp_path):
     assert "maximum" in row["why"], row
 
     (a,) = _lanes(service, cage, "ab01")
-    a.session.welfare.bounds.ceilings["reward_correct"] = Ceiling(4, 3, "doses")
+    a.session.welfare.bounds.ceilings["reward_correct"] = Ceiling(3, 3, "doses")
+    # Every amount is capped as its trial's table is built (the reward structure's Task 5), so a
+    # dose past the maximum reaches the charge only from a wrong table: one is made here.
+    built = taskd.Session._size_table
+
+    def wrong(self, task, at):
+        built(self, task, at)
+        entry = self.table.named["reward_correct"]
+        self.table = dataclasses.replace(self.table, named={
+            **self.table.named,
+            "reward_correct": dataclasses.replace(entry, doses=4, ml=4 * ML)})
+
+    monkeypatch.setattr(taskd.Session, "_size_table", wrong)
 
     with pytest.raises(Exceeded, match="maximum"):
         _earn(service, "ab01")
@@ -664,6 +699,7 @@ def test_a_charge_is_refused_unless_the_bound_lane_is_running(tmp_path):
     assert cage.pump.delivered == [] and service.kiosk.ledger.pending() == ()
 
     a.state = kiosk.RUNNING
+    a.session.table = _table(service, a)
     assert service.kiosk.charge(binding, "reward_correct") == ML
 
 

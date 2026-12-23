@@ -116,8 +116,11 @@ def test_a_plan_the_rig_can_run_adds_no_finding():
         (Plan([Block("b", [], trials=10)]), "has no conditions and ends on a number of trials"),
         (Plan([Block("b", [dataclasses.replace(NEAR, structure="search")])]),
          "plays structure 'search', which the task does not have"),
+        # Refused by its name for welfare whether or not the task declares a setting of it, as a
+        # draw and a factor of it are (the reward structure plan's Task 2).
         (Plan([Block("b", [Condition("c", {"reward_correct": 0.2}, target=1)])]),
-         "sets 'reward_correct', which is no setting the task declares"),
+         "sets 'reward_correct', a bounded setting, which the subject's bounded config sets and no "
+         "condition gives (welfare)"),
         (Plan([Block("b", [Condition("c", {"target_x": "far"}, target=1)])]),
          "sets 'target_x' to 'far', and it takes a finite number (deg)"),
         (Plan([Block("b", [Condition("c", {"target_x": 10**400}, target=1)])]),

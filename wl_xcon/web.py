@@ -296,11 +296,12 @@ NO_MARK_ENDPOINT = (
     "this console was started without the session's mark endpoint: give wlx serve "
     "--link PUB,REP,MARK, as wlx run was given it"
 )
-#: Why *give reward* is greyed while a run's trials run: during a run the rig gives a
-#: manual reward only while it is paused (PI, 2026-09-28); outside a run, in a `wlx
-#: taskd` session, it gives one between runs and while the return is awaited (PI,
-#: 2026-09-29, spec §6.0; `taskd.Session._manual_reward`).
-REWARD_ONLY_PAUSED = "a manual reward is given only while the session is paused: pause first"
+#: Why *give reward* is greyed when the rig gives none: it gives one any time a session is open
+#: -- during a run, paused or not (the PI's ruling R-A, 2026-12-21), and in a `wlx taskd` session
+#: between runs and while the return is awaited (PI, 2026-09-29, spec §6.0) -- and none after a
+#: `wlx run` session's run (XC-184) or once a session has closed (`taskd.Session._manual_reward`).
+REWARD_UNAVAILABLE = ("a manual reward is given while a session is open: during a run, or in a "
+                      "wlx taskd session between runs or while the return is awaited")
 #: **The most changes Apply all sends as one act** (the console interface rework's Task 6): a
 #: refused act writes a refusal per change, and a frame keeps only the last
 #: `link.REFUSAL_HISTORY` (50) of them, so an act of more could lose some boxes' own reasons. Below
@@ -600,7 +601,30 @@ def _fluid(frame: Telemetry, view: View) -> str:
         tone = "ok" if frame.fluid_today_ml >= frame.floor_ml else ""
         bar = (_pct(frame.fluid_today_ml, frame.floor_ml), tone)
     rows = [_supplement(frame), _reward_line(frame, view), _back_to_cage(frame)]
-    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows))
+    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows) + _sizes_label(frame))
+
+
+def _sizes_label(frame: Telemetry) -> str:
+    """**Whose reward sizes the session pays, beside the fluid figures, all session** (the reward
+    structure's §5 and §9; its plan's Task 13): "the animal's" or "set by the task", and once a
+    person's change to a task's own amount has applied, "set by the task, changed from trial N"
+    in the warnings' color (`Telemetry.reward_sizes`, `task_amounts_changed_from`). Its words
+    wrap, never cut (the polish rule). **Between runs, the run about to start's**: where a
+    pre-flight has checked a task, its declaration's kind (`Preflight.reward_sizes`), so the header
+    and the start page agree before the run as during it."""
+    kind = frame.reward_sizes
+    checked = frame.preflight
+    if frame.phase != "running" and checked is not None and checked.reward_sizes is not None:
+        kind = checked.reward_sizes
+    if kind == "task":
+        changed = frame.task_amounts_changed_from
+        said = ("set by the task" if changed is None
+                else f"set by the task, changed from trial {changed}")
+        tone = "" if changed is None else " warn"
+    else:
+        said, tone = "the animal's", ""
+    return (f'<div class="rsz"><span class="k">reward sizes</span> '
+            f'<span class="v{tone}">{_e(said)}</span></div>')
 
 
 def _supplement(frame: Telemetry) -> tuple:
@@ -1076,7 +1100,124 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="sub">for {task} · {plan} · a fail blocks the run; each unknown starts it '
         "only on your acknowledgement, by name, written into runs.jsonl</div>"
         f'<div class="pf" data-task="{task}">{rows}</div>'
+        + _sizes_table(frame.preflight, frame.subject)
+        + _ask_sizes(frame.preflight, view)
+        + _change_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
+    )
+
+
+def _amount(value: float, unit: str) -> str:
+    """An amount in its unit as the start page says it: mL to two places, doses whole."""
+    return f"{value:.2f} mL" if unit == "mL" else f"{value:g} {unit}"
+
+
+def _sizes_table(preflight, subject: str) -> str:
+    """**Whose reward sizes the run pays, and each one, before it starts** (the reward structure's
+    §5, §7 and §9; its plan's Task 13): "Reward sizes: the animal's (from <animal>'s limits)" or
+    "Reward sizes: set by the task" (`Preflight.reward_sizes`), then each size its first trial's
+    table holds (`Preflight.sizes`): its amount, its maximum and any cap -- a capped size, and one
+    paying no dose, in the warnings' color -- and a linked size's base and multiple, its own value
+    in the limits marked unused. **On a chair rig** (the session pays in mL, `missing_unit`), one
+    line saying its rewards are in mL until the Rust engine (the plan's Call 3). Nothing where the
+    task did not load; the label alone where its table could not be built, the task checks or
+    `reward sizes` item saying why. Its words wrap, never cut (the polish rule)."""
+    if preflight.reward_sizes is None:
+        return ""
+    label = ("Reward sizes: set by the task" if preflight.reward_sizes == "task"
+             else f"Reward sizes: the animal's (from {subject}'s limits)")
+    parts = [f'<div class="sub sz-head">{_e(label)}</div>']
+    if preflight.missing_unit == "mL":
+        parts.append('<div class="sub">on this chair rig its rewards are in mL until the Rust '
+                     "trial engine: no whole doses and no 15-dose limit yet, every maximum still "
+                     "held (the reward structure's Call 3)</div>")
+    for row in preflight.sizes:
+        paid = (_amount(row.ml, "mL") if row.doses is None
+                else f"{row.doses} dose{'' if row.doses == 1 else 's'} · {_amount(row.ml, 'mL')}")
+        notes = []
+        if row.capped:
+            notes.append(f"capped: asked {_amount(row.uncapped_ml, 'mL')}")
+        if row.doses == 0:
+            notes.append("pays nothing: less than one dose")
+        if row.base is not None:
+            linked = f"{row.multiple:g} × {row.base}"
+            if row.unused is not None:
+                linked += f"; its own {_amount(row.unused, row.unit)} in the limits is unused"
+            notes.append(linked)
+        tone = " warn" if row.capped or row.doses == 0 else ""
+        parts.append(
+            f'<div class="sz{tone}"><span class="sz-name">{_e(row.name)}</span>'
+            f'<span class="sz-n">{_e(paid)}</span>'
+            f'<span class="sz-n">maximum {_e(_amount(row.maximum, row.unit))}</span>'
+            + (f'<span class="sz-x">{_e(" · ".join(notes))}</span>' if notes else "")
+            + "</div>")
+    return '<div class="pf" id="reward-sizes">' + "".join(parts) + "</div>"
+
+
+def _ask_sizes(preflight, view: View) -> str:
+    """**The ask for a missing size** (the reward structure's §8, item 10; the PI, 2026-12-19, "Any
+    signed-in person, warn high"): for each size the run's task pays that the animal's limits lack
+    (`Preflight.missing`), its starting value and maximum in the session's unit, and *save*, which
+    sends a `link.AddSize` as the person signed in; the rig checks it (`sizes.ask`) and saves it
+    with their name, or refuses it. A maximum above 10 mL per reward shows the warning and its box,
+    which the person ticks to accept it (the page's script shows it as the maximum is typed; in a
+    unit other than mL it is always shown, the page knowing no dose's volume). None where every
+    size has a maximum. The rig's console alone asks: the kiosk page's form is XC-805."""
+    if not preflight.missing:
+        return ""
+    unit = _e(preflight.missing_unit)
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(name)}" data-unit="{unit}">'
+        f'<span class="ask-name">{_e(name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" data-ask-value aria-label="{_e(name)}: starting value in {unit}"'
+        f"{_gate(view)}> {unit}</label>"
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'data-ask-maximum aria-label="{_e(name)}: maximum in {unit}"{_gate(view)}> {unit}</label>'
+        f'<label class="chk ask-high"{"" if unit != "mL" else " hidden"}><input type="checkbox" '
+        f'data-ask-high aria-label="{_e(name)}: accept a maximum above 10 mL"{_gate(view)}> '
+        "above 10 mL per reward, the runaway bound (REW-03): accept the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save</button>'
+        "</div>"
+        for name in preflight.missing)
+    return (
+        '<div class="pf" id="ask-sizes"><div class="sub">the task pays '
+        + ("a size" if len(preflight.missing) == 1 else "sizes")
+        + " this animal's limits lack: enter each one's starting value and maximum, saved beside "
+        "its bounds.py with your name; the run starts once each has one</div>"
+        + rows + "</div>"
+    )
+
+
+def _change_sizes(preflight, view: View) -> str:
+    """**A size a person added, changed where it was added** (the PI's ruling R-E, 2026-12-21:
+    "done on the console"): for each size people added to the animal's limits
+    (`Preflight.added`), its starting value and maximum as the limits hold them now, in its unit,
+    and *save change*, which sends the same `link.AddSize` the ask does; the rig checks it
+    (`sizes.ask`), writes a new row with the person's name and when, and changes the limits, or
+    refuses it. The warning on a maximum above 10 mL is the ask's. None where none was added."""
+    if not preflight.added:
+        return ""
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(row.name)}" data-unit="{_e(row.unit)}">'
+        f'<span class="ask-name">{_e(row.name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" value="{row.value:g}" data-ask-value aria-label="{_e(row.name)}: starting '
+        f'value in {_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'value="{row.maximum:g}" data-ask-maximum aria-label="{_e(row.name)}: maximum in '
+        f'{_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="chk ask-high"{"" if row.unit != "mL" or row.maximum > 10 else " hidden"}>'
+        f'<input type="checkbox" data-ask-high aria-label="{_e(row.name)}: accept a maximum '
+        f'above 10 mL"{_gate(view)}> above 10 mL per reward, the runaway bound (REW-03): accept '
+        "the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save change'
+        "</button></div>"
+        for row in preflight.added)
+    return (
+        '<div class="pf" id="change-sizes"><div class="sub">sizes added to this animal\'s limits: '
+        "change one's starting value or maximum here, saved beside its bounds.py with your name, "
+        "the earlier entry kept</div>" + rows + "</div>"
     )
 
 
@@ -1222,24 +1363,106 @@ def _accepted(frame: Telemetry) -> dict:
 
 
 def _hand_reward_now(frame: Telemetry) -> bool:
-    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): a run
-    held paused (PI, 2026-09-28), or a `wlx taskd` session between runs or awaiting its
-    animal's return (PI, 2026-09-29, spec §6.0). During a trial it waits on XC-157, and
-    after a `wlx run` session's run on XC-184."""
-    return frame.paused_at is not None or (
+    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): during a
+    run, paused or not (the PI's ruling R-A, 2026-12-21: "Any time, except pump still
+    pouring"; a press during a trial is given at its end, and one while the pump's own pause
+    holds the session is refused by the rig with its sentence), or a `wlx taskd` session
+    between runs or awaiting its animal's return (PI, 2026-09-29, spec §6.0). After a `wlx
+    run` session's run it waits on XC-184."""
+    return frame.phase == "running" or (
         frame.service and frame.phase in ("between_runs", "awaiting_return")
     )
 
 
 def _reward_button(frame: Telemetry, view: View) -> str:
     """The manual reward's button (PI, 2026-09-28 and 2026-09-29): live whenever the rig
-    gives one (`_hand_reward_now`), and greyed with `REWARD_ONLY_PAUSED` while a run's
-    trials run, and with the §2 sentence away from the box. **One button and no key**:
+    gives one (`_hand_reward_now`), and greyed with `REWARD_UNAVAILABLE` when it gives none,
+    and with the §2 sentence away from the box. **One button and no key**:
     a click is one command, and the script holds the button until that command's
     answer."""
     live = _hand_reward_now(frame)
-    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_ONLY_PAUSED)}"')
+    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_UNAVAILABLE)}"')
     return f'<button type="button" class="btn" data-cmd="reward"{off}>give reward</button>'
+
+
+def _hand_sizes(frame: Telemetry, view: View) -> str:
+    """**The list beside *give reward*** (the reward structure's §11, item 8; the PI, 2026-12-19:
+    "any other named size this session uses one tap away"): each size the rig says a press may
+    name (`Telemetry.hand_sizes`), with its amount now, one button each, live exactly when *give
+    reward* is (`_hand_reward_now`) and held with it while a press is on its way. A capped size says
+    so. Nothing while the button is greyed, or when the session uses no other size. The amount is
+    the rig's at the frame; a press pays the rig's at the press."""
+    if not _hand_reward_now(frame) or not frame.hand_sizes:
+        return ""
+    off = _gate(view)
+    sizes = "".join(
+        f'<button type="button" class="btn small" data-cmd="reward" data-size="{_e(size.name)}"'
+        f'{off}>{_e(size.name)} {size.ml:g} mL{" · capped" if size.capped else ""}</button>'
+        for size in frame.hand_sizes
+    )
+    return f'<span class="hand-sizes" role="group" aria-label="give another size">or {sizes}</span>'
+
+
+#: **The commands of the token controls** (`_token_controls`), whose newest refusal they show.
+TOKEN_COMMANDS = ("tokens", "pay_out")
+#: **Why *pay out held tokens* is greyed during a run** (the PI's ruling R-B, 2026-12-21): the rig
+#: pays held tokens out during a run only while the session is paused, and not once it is stopping.
+PAY_OUT_PAUSED = ("during a run, held tokens are paid out only while the session is paused, and "
+                  "not once it is stopping")
+
+
+def _token_controls(frame: Telemetry, view: View) -> str:
+    """**Give, take and pay out, beside the balance** (the token economy design's §9, item T4; the
+    reward structure plan's Task 17; and the PI's ruling of 2026-12-20, "paying early should be
+    explicitly clicked by the experimenter, not done auto"), from `Telemetry.tokens`: nothing where
+    the rig offers none. **During a run** the run's balance, signed, *give 1* and *take 1*, which
+    apply at the next trial boundary, and *pay out held tokens* while the balance is above zero.
+    **Between runs** the tokens the last run holds, with *pay out held tokens* while there are any,
+    and *give 1* and *take 1*, which wait for the next run, with how many wait; **awaiting the
+    animal's return** the held tokens and their pay-out alone, since no run comes. And the newest
+    refusal of either, with the rig's sentence. The amounts are the rig's at the press."""
+    tokens = frame.tokens
+    if tokens is None:
+        return ""
+    off = _gate(view)
+    give = (f'<button type="button" class="btn small" data-cmd="tokens" data-count="1"{off}>'
+            f'give 1</button>'
+            f'<button type="button" class="btn small" data-cmd="tokens" data-count="-1"{off}>'
+            f'take 1</button>')
+    pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
+           f'</button>')
+    if tokens.balance is not None:
+        # **During a run, only while paused, and never once a stop is decided** (the PI's ruling
+        # R-B, 2026-12-21): otherwise greyed, its reason in its title.
+        if frame.paused_at is None or frame.stopped_because:
+            pay = (f'<button type="button" class="btn small" data-cmd="pay_out" disabled '
+                   f'title="{_e(PAY_OUT_PAUSED)}">pay out held tokens</button>')
+        # **The balance signed, the trials since its last exchange, and the debt warning** (the
+        # plan's Task 18 and Call 8: the screen draws none below zero, the console shows the debt):
+        # each its own piece, so the row wraps between them and never cuts one.
+        pieces = [f'<span class="nm">tokens {tokens.balance}</span>']
+        if tokens.since_exchange is not None:
+            many = "trial" if tokens.since_exchange == 1 else "trials"
+            pieces.append(f'<span class="nm">{tokens.since_exchange} {many} since exchange</span>')
+        if tokens.debt_trials is not None:
+            pieces.append(f'<span class="pill warn token-debt" role="status">in debt '
+                          f'{tokens.debt_trials} trials</span>')
+        pieces.append(give)
+        if tokens.balance > 0:
+            pieces.append(pay)
+    else:
+        pieces = []
+        if tokens.held > 0:
+            pieces += [f'<span class="nm">tokens held {tokens.held}</span>', pay]
+        if frame.phase == "between_runs":
+            pieces += [f'<span class="nm">next run {tokens.waiting:+d}</span>'
+                       if tokens.waiting else '<span class="nm">tokens, next run</span>', give]
+        if not pieces:
+            return ""
+    refused = [refusal for refusal in frame.refusals if refusal.name in TOKEN_COMMANDS]
+    if refused:
+        pieces.append(f'<span class="nm">last refused: {_e(refused[-1].why)}</span>')
+    return f'<span class="hand-tokens" role="group" aria-label="tokens">{"".join(pieces)}</span>'
 
 
 def _reward_answer(frame: Telemetry) -> str:
@@ -1325,8 +1548,9 @@ def _outside_a_run(frame: Telemetry, view: View) -> str:
     )
     note = _note(view)
     return (
-        lead + _reward_button(frame, view) + _mark_button(view) + _reward_answer(frame)
-        + _session_refused(frame.refusals) + note
+        lead + _reward_button(frame, view) + _hand_sizes(frame, view)
+        + _token_controls(frame, view) + _mark_button(view)
+        + _reward_answer(frame) + _session_refused(frame.refusals) + note
     )
 
 
@@ -1354,7 +1578,7 @@ def _controls(frame: Telemetry | None, view: View) -> str:
     return (
         f'<button type="button" class="btn" data-cmd="{cmd}"{off}>{label}</button>'
         f"{_mark_button(view)}"
-        f"{_reward_button(frame, view)}"
+        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}{_token_controls(frame, view)}"
         f'<button type="button" class="btn danger" data-cmd="stop"{off}>stop run</button>'
         f"{_reward_answer(frame)}{note}"
     )
@@ -5195,6 +5419,9 @@ body.session-shut .session { display: none !important; }
 .strip .lines .x { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .strip .lines .warn { color: var(--warn); font-weight: 600; }
 .strip .lines .crit { color: var(--crit); font-weight: 600; }
+.strip .rsz { font-size: 12.5px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.strip .rsz .v { color: var(--ink); font-weight: 600; }
+.strip .rsz .v.warn { color: var(--warn); }
 .banners { display: grid; gap: 6px; }
 .banner { border-radius: 6px; padding: 6px 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .banner.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
@@ -5584,6 +5811,14 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .dialog .actions { display: flex; justify-content: flex-end; }
 .controlbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 12px; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+/* The list beside *give reward* (the reward structure's §11): wraps as the bar does, and a long
+   size's name wraps inside its own button rather than leaving the bar. */
+.hand-sizes { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 12px; }
+.hand-sizes > .btn { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+/* Give, take and pay out beside the balance (the reward structure plan's Task 17): wraps as the
+   list beside *give reward* does, and a refusal's long sentence wraps inside the bar, never cut. */
+.hand-tokens { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; }
+.hand-tokens > .nm { overflow-wrap: anywhere; min-width: 0; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
 /* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
@@ -5711,6 +5946,20 @@ button.pill { border: 0; cursor: pointer; }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
 .pf .row { display: grid; grid-template-columns: 12px minmax(0, 10em) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); min-height: 30px; }
 .pf .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* The ask for a missing size (the reward structure's §8, item 10): a row that wraps, never cuts. */
+.pf .row.ask { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pf .row.ask .ask-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pf .row.ask .ask-n { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pf .row.ask .field { width: 6em; }
+.pf .row.ask .ask-high { color: var(--warn); }
+#ask-sizes, #change-sizes { margin-top: 8px; }
+#reward-sizes { margin-top: 8px; }
+#reward-sizes .sz-head { font-weight: 600; color: var(--ink); }
+#reward-sizes .sz { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
+#reward-sizes .sz-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz-n { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+#reward-sizes .sz-x { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz.warn .sz-name, #reward-sizes .sz.warn .sz-x { color: var(--warn); }
 #warnings .row, #dn-warnings .row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 #warnings .val, #dn-warnings .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #warnings .sub, #dn-warnings .sub { grid-column: 2; }
@@ -6429,6 +6678,9 @@ _PAGE_SCRIPT = """
   // Task 7), by the suggestion they were ticked for and each pairing's number, kept across the
   // frames that redraw the panel.
   var widened = {};
+  // What a person typed and ticked in the ask for a missing size (the reward structure's §8, item
+  // 10), by the size's name and the field, kept across the frames that redraw the pre-flight.
+  var asked = {};
   var returnFor = null;
   function el(id) { return document.getElementById(id); }
   function say(text, tone) {
@@ -8449,7 +8701,7 @@ _PAGE_SCRIPT = """
     // After it: a radio is served grayed on the https page until the sign-in makes it usable.
     if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
-    if (id === "preflight") { restoreAcks(); restoreStarts(); }
+    if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }
     if (id === "rt-train") { restoreWidening(); }
     if (id === "plan-sel") { preselect(); }
     if (id === "end-actions") { settleOpen(); }
@@ -8601,6 +8853,49 @@ _PAGE_SCRIPT = """
       var value = widened[box.getAttribute("data-suggestion") + ":" + box.getAttribute("data-widen")];
       if (value !== undefined) { box.checked = value; }
     });
+  }
+  // The ask for a missing size, and the change of an added one: what was typed and ticked put back,
+  // and each warning shown as its maximum says.
+  var ASKING = "#ask-sizes [data-ask], #change-sizes [data-ask]";
+  function restoreAsked() {
+    Array.prototype.forEach.call(document.querySelectorAll(ASKING), function (row) {
+      var name = row.getAttribute("data-ask");
+      ["value", "maximum"].forEach(function (field) {
+        var typed = asked[name + "/" + field];
+        if (typed !== undefined) { row.querySelector("[data-ask-" + field + "]").value = typed; }
+      });
+      var box = row.querySelector("[data-ask-high]");
+      if (box) { box.checked = asked[name + "/high"] === true; }
+      showHigh(row);
+    });
+  }
+  // The warning on a maximum above 10 mL per reward (REW-03), shown while the maximum typed is
+  // above it; in another unit always, since the page knows no dose's volume.
+  function showHigh(row) {
+    var label = row.querySelector(".ask-high");
+    if (!label) { return; }
+    var maximum = Number(row.querySelector("[data-ask-maximum]").value);
+    label.hidden = row.getAttribute("data-unit") === "mL" && !(maximum > 10);
+  }
+  function addSize(button, detail) {
+    var row = button.closest("[data-ask]");
+    var name = row.getAttribute("data-ask");
+    var value = row.querySelector("[data-ask-value]").value.trim();
+    var maximum = row.querySelector("[data-ask-maximum]").value.trim();
+    if (value === "" || maximum === "" || !isFinite(Number(value)) || !isFinite(Number(maximum))) {
+      tell("not sent: " + name + "'s starting value and maximum are each a number of " +
+           row.getAttribute("data-unit"), "crit");
+      return;
+    }
+    if (!clearAllowed(detail, "add_size/" + name)) { return; }
+    var high = row.querySelector("[data-ask-high]");
+    var label = row.querySelector(".ask-high");
+    post({ kind: "add_size", name: name, value: Number(value), maximum: Number(maximum),
+           accept_high: Boolean(high && label && !label.hidden && high.checked) },
+      function (answer) {
+        // Saved, the pre-flight is taken again, so its item says so and the form goes.
+        if (answer.status === "sent" && betweenRuns()) { takePreflight(false); }
+      });
   }
   function restoreAcks() {
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
@@ -9177,22 +9472,28 @@ _PAGE_SCRIPT = """
     lastToggleAt = now;
     return true;
   }
+  // Every hand-reward button is held while one press is on its way: *give reward* and each size
+  // in the list beside it (the reward structure's §11), so a press is one reward, of one size.
   function holdReward() {
-    var button = el("controls").querySelector('[data-cmd="reward"]');
-    if (rewarding && button && !button.disabled) {
-      button.disabled = true;
-      button.setAttribute("data-held", "1");
-    }
+    el("controls").querySelectorAll('[data-cmd="reward"]').forEach(function (button) {
+      if (rewarding && button && !button.disabled) {
+        button.disabled = true;
+        button.setAttribute("data-held", "1");
+      }
+    });
   }
-  function reward() {
+  // `size`, the size a button in the list names, sent with the press; none for *give reward*,
+  // whose usual size the rig picks.
+  function reward(size) {
     var button = el("controls").querySelector('[data-cmd="reward"]');
     if (!button || button.disabled || rewarding) { return; }
     rewarding = true;
     holdReward();
-    post({ kind: "reward" }, null, function () {
+    post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, function () {
       rewarding = false;
-      var held = el("controls").querySelector('[data-cmd="reward"][data-held]');
-      if (held) { held.removeAttribute("data-held"); held.disabled = false; }
+      el("controls").querySelectorAll('[data-cmd="reward"][data-held]').forEach(function (held) {
+        held.removeAttribute("data-held"); held.disabled = false;
+      });
       applySignIn();
     });
   }
@@ -9481,6 +9782,21 @@ _PAGE_SCRIPT = """
         return;
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
+      if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
+      // Hand tokens and the pay-out (the reward structure's Task 17), each held as a clear is: a
+      // double click is one press.
+      if (cmd === "tokens") {
+        if (!clearAllowed(e.detail, "tokens" + button.getAttribute("data-count"))) { return; }
+        post({ kind: "tokens", count: Number(button.getAttribute("data-count")) });
+        return;
+      }
+      if (cmd === "pay_out") {
+        if (!clearAllowed(e.detail, "pay_out")) { return; }
+        post({ kind: "pay_out" });
+        return;
+      }
+      // The ask for a missing size (the reward structure's §8, item 10): a double click is one save.
+      if (cmd === "add_size") { addSize(button, e.detail); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.
       if (cmd === "clear") {
         var clearKey = button.getAttribute("data-condition")
@@ -9590,6 +9906,9 @@ _PAGE_SCRIPT = """
       newColorRead(changed);
     }
     else if (e.target.matches("input[data-ack]")) { acked[e.target.getAttribute("data-ack")] = e.target.checked; }
+    else if (e.target.matches("input[data-ask-high]")) {
+      asked[e.target.closest("[data-ask]").getAttribute("data-ask") + "/high"] = e.target.checked;
+    }
     else if (e.target.id === "start-block") {
       picked.block = e.target.value;
       showStage();
@@ -9628,6 +9947,13 @@ _PAGE_SCRIPT = """
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
     if (edited) { refresh(edited); showBar(); }
+    // What is typed in the ask for a missing size is kept, and its warning shown as it is typed.
+    var asking = e.target && e.target.closest && e.target.closest(ASKING);
+    if (asking && e.target.matches("[data-ask-value], [data-ask-maximum]")) {
+      asked[asking.getAttribute("data-ask") + "/" +
+            (e.target.hasAttribute("data-ask-value") ? "value" : "maximum")] = e.target.value;
+      showHigh(asking);
+    }
     // What is typed in a New color panel is kept, so a frame replacing the cards keeps it.
     var typing = e.target && e.target.closest && e.target.closest("[data-newc]");
     if (typing) { newColorShow(typing); newColorRead(typing); }
@@ -11278,7 +11604,7 @@ _EXCEPTION_NAMES = frozenset(
        "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable",
        "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StillOpen", "StreamsFull", "TooLarge",
        "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared",
-       "Unknown", "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
+       "Unknown", "Unreadable", "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})
 
 #: An exception's class name before its message, as Python prints one (`OSError: ...`): one of

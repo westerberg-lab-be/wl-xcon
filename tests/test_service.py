@@ -1645,9 +1645,9 @@ def test_a_check_shows_the_runs_preflight_and_starts_nothing(tmp_path):
     assert (frame.phase, frame.run_index) == ("between_runs", None)
     assert frame.preflight.task == TASK
     assert [(i.name, i.result) for i in frame.preflight.items] == [
-        ("task checks", "pass"), ("warnings", "unknown"), ("starting values", "pass"),
-        ("bounded config", "pass"), ("out of cage", "pass"), ("pump calibration", "unknown"),
-        ("eye tracker", "unknown"),
+        ("task checks", "pass"), ("reward sizes", "pass"), ("warnings", "unknown"),
+        ("starting values", "pass"), ("bounded config", "pass"), ("out of cage", "pass"),
+        ("pump calibration", "unknown"), ("eye tracker", "unknown"),
     ]
     assert _runs(service.root) == [] and service.session.card.codes == [4128], "nothing ran"
 
@@ -2237,7 +2237,7 @@ def test_a_task_whose_declarations_are_malformed_fails_its_preflight_and_the_ser
 
 #: What a check of the reference task shows, item by item, when nothing raises.
 CHECKED = {
-    "task checks": "pass", "warnings": "unknown", "starting values": "pass",
+    "task checks": "pass", "reward sizes": "pass", "warnings": "unknown", "starting values": "pass",
     "bounded config": "pass", "out of cage": "pass", "pump calibration": "unknown",
     "eye tracker": "unknown",
 }
@@ -2247,6 +2247,8 @@ CHECKED = {
     ("builder", "names"),
     [
         ("task", ("task checks",)),
+        # The reward structure's §8, item 10: the sizes its task pays that the animal lacks.
+        ("missing_sizes", ("reward sizes",)),
         ("warnings", ("warnings",)),
         ("values", ("starting values",)),
         ("files", ("bounded config",)),
@@ -2275,12 +2277,16 @@ def test_an_item_whose_check_raises_fails_by_its_name_and_the_service_goes_on(
     ended = _step(service, _end())
 
     shown = {i.name: i for i in checked.preflight.items}
-    assert list(shown) == list(CHECKED), "every item shows, in its place"
+    # A task that did not load pays no size anyone knows of, so none is asked about: the task
+    # checks item's fail says why the run does not start (the reward structure's ruling F37).
+    expected = [name for name in CHECKED if not (builder == "task" and name == "reward sizes")]
+    assert list(shown) == expected, "every item shows, in its place"
     for name in names:
         assert shown[name].result == "fail"
         assert "RuntimeError: broken on purpose" in shown[name].said
     for name, result in CHECKED.items():
-        if name not in names and not (builder == "task" and name in ("starting values", "warnings")):
+        if name not in names and not (builder == "task" and name in ("starting values", "warnings",
+                                                                       "reward sizes")):
             assert shown[name].result == result, name
     assert (started.phase, started.run_index) == ("between_runs", None)
     assert f"pre-flight failed, so the run does not start: {names[0]}: " in _refused(started)[-1]
@@ -2330,7 +2336,9 @@ def test_an_item_whose_check_raises_a_fault_that_cannot_be_said_fails_by_its_typ
     ended = _step(service, _end())
 
     shown = {i.name: i for i in checked.preflight.items}
-    assert list(shown) == list(CHECKED), "every item shows, in its place"
+    # As above: a task file that did not load is asked no size.
+    expected = [name for name in CHECKED if not (where == "task file" and name == "reward sizes")]
+    assert list(shown) == expected, "every item shows, in its place"
     for name in names:
         assert (shown[name].result, shown[name].said) == (
             "fail", f"this item's check did not finish: {said}",
@@ -2361,8 +2369,9 @@ def test_an_acknowledged_run_starts_records_who_acknowledged_what_and_ends_betwe
     assert (frame.phase, frame.run_index, frame.stop_kind) == ("between_runs", 0, "completed")
     start, end = _runs(service.root)
     assert {r["name"]: r["acknowledged_by"] for r in start["preflight"]} == {
-        "task checks": None, "warnings": BY_MAP, "starting values": None, "bounded config": None,
-        "out of cage": None, "pump calibration": BY_MAP, "eye tracker": BY_MAP,
+        "task checks": None, "reward sizes": None, "warnings": BY_MAP, "starting values": None,
+        "bounded config": None, "out of cage": None, "pump calibration": BY_MAP,
+        "eye tracker": BY_MAP,
     }
     assert (start["by"], start["seed"], start["trials"]) == (BY_MAP, 7, 3)
     assert "unplanned" not in start, "retired by the PI, 2026-10-01 (P4d-2b spec §4.0)"
@@ -5306,18 +5315,17 @@ def test_with_no_session_open_a_hand_reward_is_refused_and_says_what_it_waits_fo
     )
 
 
-def test_during_a_run_a_hand_reward_is_still_given_only_while_paused(tmp_path):
-    """XC-157 is the reward during a trial, given the moment it is pressed; until it is
-    built, a press while trials run is refused as b2a refused it, and nothing is given.
-    This passes before the change too: it pins that the change did not widen it."""
+def test_during_a_run_a_hand_reward_is_given_at_the_boundary_its_press_is_drained_at(tmp_path):
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". A press while
+    trials run is given at the next boundary, unpaused, `MANUAL_REWARD` strobed and its row saying
+    so; giving it *in* the frame it reaches the rig stays XC-157's."""
     link = _Script({2: [ManualReward(by=BY)]})
     service = _service(tmp_path, link=link)
 
     frame = _step(service, _open(), _start())
 
-    (refusal,) = [r for r in frame.refusals if r.name == "reward"]
-    assert "the session is not paused" in refusal.why and "no reward was given" in refusal.why
-    assert 4134 not in service.session.card.codes
+    assert [r for r in frame.refusals if r.name == "reward"] == []
+    assert 4134 in service.session.card.codes
 
 
 def test_a_reward_drained_after_the_end_that_records_the_return_gives_nothing(tmp_path):

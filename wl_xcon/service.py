@@ -118,7 +118,9 @@ from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
+from wl_xcon import sizes as _sizes
 from wl_xcon import resume as _resume_mod
+from wl_xcon import rewardrules as _rules
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
@@ -138,10 +140,12 @@ from wl_xcon.codes import UNNUMBERED, Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
+from wl_xcon.task import TOKENS_MAX_BALANCE, rewards_of
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
-    Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
+    Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, record_added_sizes,
+    start_rows,
 )
 from wl_xcon.welfare import OUT_OF_CAGE, Deployment, SessionClock
 from wl_xcon.welfare import Simulated as SimulatedPump
@@ -710,6 +714,41 @@ def _unasked(
     )
 
 
+def _added_rows(session) -> tuple:
+    """**The sizes people added to the session's animal's limits, to change** (`link.Preflight.
+    added`; the PI's ruling R-E, 2026-12-21): each name of `sizes.ADDED` beside its `bounds.py`,
+    in the order first added, at the value and maximum its limits hold now. None on a kiosk lane,
+    whose page asks nothing (XC-805), and none where the file cannot be read: the session's load
+    already refused one it could not (`cli._load_bounds`)."""
+    if session.spec.lane is not None or not session.spec.bounds_config:
+        return ()
+    try:
+        rows = _sizes.read_added(Path(session.spec.bounds_config).parent / _sizes.ADDED)
+    except (_sizes.Unreadable, OSError):
+        return ()
+    held = session.welfare.bounds.ceilings
+    return tuple(_link.AddedRow(name, held[name].value, held[name].maximum, held[name].unit)
+                 for name in _sizes.latest_added(rows) if name in held)
+
+
+def _size_rows(rewards, table, bounds) -> tuple:
+    """**The start page's sizes** (`link.SizeRow`; the reward structure's §5, §7 and §9, its plan's
+    Task 13): each declared size, in order, as `table` -- its first trial's, at the run's starting
+    values, the default size's own entry -- holds it, with its maximum and unit from the animal's
+    limits and, for a linked size, its own value there, which the task does not use."""
+    rows = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        ceiling = bounds.ceilings[size.name]
+        linked = size.base is not None
+        rows.append(_link.SizeRow(
+            name=size.name, ml=entry.ml, maximum=float(ceiling.maximum), unit=ceiling.unit,
+            capped=entry.capped, uncapped_ml=entry.uncapped_ml, doses=entry.doses,
+            base=size.base, multiple=None if entry.multiple is None else float(entry.multiple),
+            unused=float(ceiling.value) if linked else None))
+    return tuple(rows)
+
+
 def _unfinished(names: tuple[str, ...], broken: BaseException) -> tuple:
     """A fail for each of `names`, the pre-flight items whose check raised `broken`, said
     through `_said`, so one whose own `str()` raises is said by its type (XC-291)."""
@@ -750,6 +789,10 @@ _SERVICE_COMMANDS = (
     _link.ApproveAssignment,
     # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
     _link.AcknowledgeRestart,
+    # A person's answer to the ask for a missing size (the reward structure's §8, item 10): taken
+    # between runs by the open session (`taskd.Session._add_size`), through `Service._route`'s
+    # hand-off to it, unchanged; refused during a run, as the others here are.
+    _link.AddSize,
 )
 #: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
 #: animal's lane of a kiosk session, and a one-animal session has none.
@@ -1217,7 +1260,8 @@ class Service:
         **A kiosk serving trials does not wait** (XC-687; the kiosk plan's Task 10): while its next
         boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
         its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
-        for a console as the service does.
+        for a console as the service does, and one waiting for its pump to pour no longer than the
+        pour has left (`kiosk.Kiosk.pour_left_s`; the reward structure's §12).
 
         **A kiosk found open as the service started is resumed first** (`_restart_kiosk`; the kiosk
         plan's Task 12), by a pass that finds no session and no kiosk open, before the commands it
@@ -1230,12 +1274,19 @@ class Service:
         self._refresh_host_clock()
         if self.open_kiosks and self.kiosk is None and self.session is None:
             self._restart_kiosk(self.open_kiosks.pop(0))
+        wait = HOUSEKEEPING_S
         try:
             serving = self.kiosk is not None and self.kiosk.ready()
+            if serving:
+                wait = 0.0
+            elif self.kiosk is not None:
+                # A kiosk waiting for its pump to pour waits no longer than the pour has left (the
+                # reward structure's §12), so its trial starts as the pour ends.
+                wait = min(HOUSEKEEPING_S, self.kiosk.pour_left_s())
         except Exception as broken:  # noqa: BLE001 -- contained (XC-688), said by `_kiosk_fault`
             serving = False
             self._kiosk_fault(broken)
-        mark = self.link.idle(0.0 if serving or self._handing() else HOUSEKEEPING_S)
+        mark = self.link.idle(0.0 if self._handing() else wait)
         if mark:
             self._mark(mark)
         commands = self.link.drain()
@@ -2860,11 +2911,23 @@ class Service:
             return
         session, bounds = built
         now_bounds = bounds_record(bounds)
+        # **A size a person added in this session whose row was written and whose `config.json`
+        # was not** (the reward structure's item 10: the process killed between the two,
+        # `taskd.Session._add_size`): not a change of limits but the size added, read from its row
+        # by `_build`'s `_load_bounds`, so not counted as changed; `config.json` is repaired once
+        # the session is resumed, below. An unreadable file is `_build`'s refusal already.
+        try:
+            unrecorded = _sizes.unrecorded(
+                Path(session.spec.bounds_config).parent / _sizes.ADDED,
+                restoration.bounds_at_open["ceilings"], found.left_at)
+        except (_sizes.Unreadable, OSError):
+            unrecorded = ()
         changed = sorted(
             name
             for kind in ("ceilings", "minima")
             for name in set(restoration.bounds_at_open[kind]) | set(now_bounds[kind])
             if restoration.bounds_at_open[kind].get(name) != now_bounds[kind].get(name)
+            and not (kind == "ceilings" and name in unrecorded)
         )
         if changed:
             self._refuse(command.KIND, command.by,
@@ -2942,6 +3005,13 @@ class Service:
             # write (review fix round 1, Important 1). Through `_sentence_or`, as above.
             self._refuse(command.KIND, command.by, _sentence_or(refused, _UNRESUMED))
             return
+        if unrecorded:
+            # Repaired only once resumed, so a refused resume writes nothing. Not written, the
+            # record stays as it was, and the next resume takes the size from its row again.
+            try:
+                record_added_sizes(directory, {name: bounds.ceilings[name] for name in unrecorded})
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         session.offered_tasks = self._tasks()
         self.session = session
         # A return asked about it while it was stranded is moot now, as `_close_stranded`
@@ -3193,6 +3263,9 @@ class Service:
                 task, self.allocation, session.spec.geometry, session.spec.calibration,
                 deployment=session.spec.deployment, plan=plan, start_block=start_block,
                 frame_period=session.spec.frame_period,
+                # Its sizes, built against the animal's limits at the session's calibration (the
+                # reward structure's §10): a maximum past 15 doses fails this item.
+                bounds=session.welfare.bounds, ml_per_dose=session.ml_per_dose(),
             )
             checked = (item,)
         except Exception as broken:  # noqa: BLE001 -- see the docstring
@@ -3232,6 +3305,51 @@ class Service:
                 loaded, _preflight.starting(loaded, values),
                 session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
 
+        # **Its sizes, as its first trial's table holds them at its starting values** (the reward
+        # structure's §5, §7 and §9; its plan's Task 13): the start page's table, and each cap and
+        # each size paying no dose a warning of the run's, asked with its others. None where a
+        # size has no maximum (the `reward sizes` item asks for it) or the build refuses (the task
+        # checks item says why), and none where it raises: what raised is that item's to say.
+        declared, table = None, None
+        if loaded is not None:
+            try:
+                declared = rewards_of(loaded)
+                if not _sizes.lacking(declared, session.welfare.bounds):
+                    table = _sizes.build(
+                        declared, session.reward_settings(_preflight.starting(loaded, values),
+                                                          task=loaded),
+                        session.welfare.bounds, _rules.Pick(declared.default, _rules.DEFAULT),
+                        ml_per_dose=session.ml_per_dose())
+            except Exception:  # noqa: BLE001 -- see above
+                table = None
+        priced = ([] if table is None
+                  else warnlist.of_sizes(table, declared, session.welfare.bounds))
+        # **A kiosk lane whose largest reward and largest token exchange pass the pump's queue
+        # together** (XC-871; the PI's welfare review item 9, 2026-12-21: "Warn when it loads"): a
+        # warning of the run's, asked with its others as the lane opens, never a refusal. The
+        # exchange entry at the most the run's balance can hold (its starting maximum), the largest
+        # an exchange pays. A build that raises here is the run start's own table to refuse, so
+        # nothing is warned for it.
+        tokens = None if loaded is None else loaded.tokens
+        if (table is not None and tokens is not None and self.kiosk is not None
+                and session.spec.lane is not None):
+            try:
+                starting = _preflight.starting(loaded, values)
+                most = starting.get(TOKENS_MAX_BALANCE, tokens.max_balance)
+                if isinstance(most, float) and most.is_integer():
+                    most = int(most)
+                if isinstance(most, int) and not isinstance(most, bool) and most >= 1:
+                    priced = priced + warnlist.of_exchange_room(
+                        _sizes.build(
+                            declared, session.reward_settings(starting, task=loaded),
+                            session.welfare.bounds,
+                            _rules.Pick(declared.default, _rules.DEFAULT),
+                            ml_per_dose=session.ml_per_dose(), exchange=tokens.exchange,
+                            balances=range(most, most + 1)),
+                        _sizes.MOST_DOSES)
+            except Exception:  # noqa: BLE001 -- see above
+                pass
+
         def warned():
             try:
                 # The setup's warnings too (XC-352's C6-C8): known at the open, asked with the
@@ -3252,17 +3370,30 @@ class Service:
                     ),
                 )
             item, found = _preflight.warnings(
-                rig + warnlist.of_findings(findings + beyond + reached),
+                rig + warnlist.of_findings(findings + beyond + reached) + priced,
                 session.spec.session_kind,
                 session.accepted_keys(),
             )
             owed.extend(found)
             return item
 
+        # **The sizes its task pays that the animal's limits lack** (the reward structure's §8, item
+        # 10): an item that fails naming them, so the run does not start, and the names the page
+        # asks a person for (`link.AddSize`), in the unit this session pays in. With no task
+        # loaded, the task checks item has failed already and there is nothing to ask.
+        missing: tuple = ()
+        if loaded is not None:
+            try:
+                missing = _sizes.lacking(rewards_of(loaded), session.welfare.bounds)
+            except Exception:  # noqa: BLE001 -- the item below says what raised
+                missing = ()
         return _link.Preflight(
             task=task.name,
             items=(
                 *checked,
+                *(() if loaded is None else _contained(
+                    (_preflight.REWARD_SIZES,),
+                    lambda: _preflight.missing_sizes(loaded, session.welfare.bounds))),
                 *_contained((_preflight.WARNINGS,), warned),
                 *_contained(
                     (_preflight.STARTING_VALUES,),
@@ -3295,6 +3426,11 @@ class Service:
             plan=plan,
             plans=() if loaded is None else tuple(loaded.plans),
             start_block=start_block,
+            missing=missing,
+            missing_unit=_sizes.ML if session.ml_per_dose() is None else _sizes.DOSES,
+            added=_added_rows(session),
+            reward_sizes=None if declared is None else declared.kind,
+            sizes=() if table is None else _size_rows(declared, table, session.welfare.bounds),
             **self._start_offers(session, task, loaded, values, plan, start_block),
         ), owed
 

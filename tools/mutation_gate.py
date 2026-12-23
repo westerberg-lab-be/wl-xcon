@@ -26,7 +26,8 @@ shard's share. Every by-time shard builds its map, whatever its count, unless it
 the run's (`run`). Since 2026-12-20 a weight is in *restored-suite runs*: a mutant's
 seconds over its own shard's restored suite, since a shard given the run's map builds none
 to divide by (XC-629). Re-weighed then from sweep 50622833657, whose shard 18 hit six hours
-(XC-754), the nightly became 42 shards (the PI, 2026-12-21).
+(XC-754), the nightly became 42 shards (the PI, 2026-12-21), and 45 with the rewards build's
+untimed functions (the PI, 2026-12-23).
 
 **A new module cannot silently escape the gate.** Every file in `wl_xcon/`
 must appear in `RETURNS` or in `EXEMPT` with a reason, and this script fails if one
@@ -199,6 +200,22 @@ RETURNS: dict[str, str] = {
     # The kiosk design §5.5a: each dose on the disk before the pump is told (`Recorded`). Its tests kill
     # real processes and wait on a thread, as the bridge's do.
     "dosing": "None",
+    # The reward structure plan's Task 3: which size a trial pays (`pick`, `Tally`). Pure; its tests
+    # need nothing outside the process.
+    "rewardrules": "None",
+    # The reward structure plan's Task 5: the trial's size table (`build`, `now`, `warnings`,
+    # `check_setting`, `write_added`, `read_added`). Its tests write into tmp_path; nothing outside.
+    "sizes": "None",
+    # The reward structure plan's Task 12: the pour wait (`bound_s`, `wait`, `hold`, `check`). Pure; its
+    # tests need nothing outside the process.
+    "pour": "None",
+    # The reward structure plan's Task 15: the run's token bank (`Bank`, `Row`, `debt_sentence`); since
+    # its Task 18 the row of tokens on the screen (`TokenRow`, `row`, `look_in_force`) and the tokens a
+    # resume holds again (`HeldAfterRestart`). Pure; its tests need nothing outside the process.
+    "tokens": "None",
+    # The reward structure plan's Task 16: the token exchange (`exchange`, `due`, `at_boundary`).
+    # Its tests run sessions on the simulators and kill a real process; nothing outside.
+    "exchange": "None",
     # XC-356: the two files the data pipeline takes a session in by. Its tests run sessions in
     # tmp_path and read them with wl-xpreproc's own watcher; nothing outside the process.
     "handoff": "None",

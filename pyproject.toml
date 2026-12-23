@@ -29,8 +29,9 @@ dev = ["pytest>=8", "coverage>=7.10"]
 # writer against their reader means having their reader importable. Deliberately the
 # minimum: `pip install -e ./wl-preproc` would pull DataJoint, Kilosort and
 # SpikeInterface, which is exactly the pipeline stack `tests/conftest.py` says has no
-# business near a task PC. numpy and pydantic are already here.
-contract = ["pyyaml>=6"]
+# business near a task PC. numpy and pydantic are already here. pandas since 2026-12-23: their
+# watcher imports their eye readers, which import it (their 63be3133); the bound is theirs.
+contract = ["pyyaml>=6", "pandas>=2"]
 # What the CONSOLE needs: the link between `taskd` and a console process.
 # ADR-0003 chose ZeroMQ with msgpack for control/telemetry on 2026-08-31 and named
 # these two as its consequence. Deliberately an extra rather than a core dependency:

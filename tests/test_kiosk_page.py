@@ -33,7 +33,7 @@ from _ports import endpoints as free_endpoints
 from _rig import DIRECT
 from test_kiosk_open import FIRST, _block, _kiosk_open, _log, _service
 from test_service import _step
-from wl_xcon import assignment, check, identity, link, preflight, welfare
+from wl_xcon import assignment, check, identity, link, preflight, sizes, welfare
 from wl_xcon import web as _web
 from wl_xcon.cli import _load_task
 from wl_xcon.codes import PROVISIONAL
@@ -616,6 +616,32 @@ def test_the_approvals_pre_flight_is_taken_again_when_its_task_file_changes(tmp_
     task.write_text(task.read_text().replace('Param("fix_size", unit="deg", low=0.0, start=3.0)',
                                              'Param("fix_size", unit="deg", low=0.0, start=0.5)'))
     assert "dot-under-finger" in codes()
+
+
+def test_the_approvals_pre_flight_reads_sizes_in_doses_and_is_taken_again_when_one_is_added(
+        tmp_path):
+    """The approval's task checks build the lane's sizes at the kiosk's calibration, as the lane
+    will, so an animal's limits in doses pass them; and a size added beside those limits takes the
+    kept pre-flight again, with no command sent -- here one the limits file defines too, which no
+    lane opens on."""
+    cage, service = _opened(tmp_path, [])
+
+    def approval():
+        service.kiosk._page.frame = None
+        service.kiosk._page.files_read_at = None
+        (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+        return row
+
+    before = approval()
+    (checked,) = [item for item in before.checks if item.name == preflight.TASK_CHECKS]
+    assert (checked.result, before.checks_said) == (preflight.PASS, ""), checked.said
+
+    (cage.subjects / "cd02" / sizes.ADDED).write_text(json.dumps({
+        "name": "reward_correct", "value": 1.0, "maximum": 2.0, "unit": "doses",
+        "by": {"kind": "box", "name": "ana"}, "at": cage.clock.wall() - 60, "run": None,
+        "warned_high": False}) + "\n")
+
+    assert "'reward_correct' is in" in approval().checks_said
 
 
 def test_a_gaze_tasks_approval_says_nothing_untrue_of_a_settle_a_lane_never_uses(tmp_path):

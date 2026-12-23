@@ -41,6 +41,7 @@ from _rig import RIG
 # 49119030463: `test_c3_path.py` hung on this file's).
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from test_kiosk_binding import _jump, _lanes, _starts
+from test_kiosk_doses import _table
 from test_kiosk_lanes import _bounds, _rows
 from test_kiosk_open import ALLOCATION, _allocation, _block, _kiosk_open, _Kiosked
 from test_service import BY, _end, _open, _refused, _step
@@ -1281,6 +1282,8 @@ def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path,
         (lane,) = _lanes(service, cage, "ab01")
         held = service.kiosk
         held.bound = kiosk.Binding("ab01", "camera", None)
+        # The trial's size table, as its boundary builds it (the reward structure's Task 6).
+        lane.session.table = _table(service, lane)
         before = len(passed)
         if not answers:
             cable.mute = {"Dose"}
@@ -1603,6 +1606,12 @@ def test_a_kiosk_runs_on_its_bridge_with_the_ports_own_thread(tmp_path):
         # A threshold no loaded machine reaches: what is tested is the hand-over, not how long.
         port = bridge.Port(live.path, answer_s=10.0)
         service = _served(cage, port)
+        # **This host's time passes between passes** (the reward structure's §12): each trial now
+        # waits for the pump to finish pouring, timed by the port on this host's clock, and the
+        # simulated link never waits the time `Kiosk.pour_left_s` asks, so a pass waits a moment of
+        # it, rather than outrun it on the cage's.
+        idle = service.link.idle
+        service.link.idle = lambda timeout: (time.sleep(0.001), idle(timeout))[1]
         try:
             _step(service, _kiosk_open(kiosk=_block()))
             assert port._thread.is_alive() and port.fault() is None
@@ -1637,7 +1646,8 @@ def test_a_lane_whose_bounds_allow_more_than_the_bridge_takes_is_refused(tmp_pat
 
 def test_no_trial_starts_while_the_pumps_queue_has_no_room_for_its_reward(tmp_path):
     """The pump still giving 15 doses: ab01 at the screen gets no trial whose dose it would drop, the
-    kiosk neither paused nor spinning, and trials go on as it drains."""
+    kiosk neither paused nor spinning, and trials go on once it has given them all (the reward
+    structure's §12: every trial starts with the queue empty)."""
     cage, service, cable, port = _bridged(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
     _until(service, cage, lambda: len(_starts(lane)) >= 1)
@@ -1653,7 +1663,9 @@ def test_no_trial_starts_while_the_pumps_queue_has_no_room_for_its_reward(tmp_pa
 def test_no_trial_starts_while_the_pump_has_no_room_for_all_it_could_pay(tmp_path):
     """ab01's trial can pay twice, eight doses each time it is told to, so sixteen: more than the
     pump's queue of 15 holds. It starts only once the pump has given every dose before it, and staff
-    are told so once. At seven doses a reward it needs room for fourteen, not seven."""
+    are told so once. At seven doses a reward it would need room for fourteen, not seven; since the
+    reward structure's §12 every trial waits for the pump to finish whatever room it has, so one
+    dose still pouring holds it either way."""
     cage, service, cable, port = _bridged(tmp_path, tasks=_pays_twice(tmp_path),
                                           script=[_cage.arrive(5000.0, "ab01")])
     _bounds(cage, "ab01", '"reward_correct": Ceiling(value=7, maximum=8, unit="doses")')
@@ -1663,7 +1675,7 @@ def test_no_trial_starts_while_the_pump_has_no_room_for_all_it_could_pay(tmp_pat
     def giving(doses: int) -> None:
         port._drained_at = cable.now + doses * port._dose_s
 
-    for left, starts in ((2, False), (1, True), (0, True)):
+    for left, starts in ((2, False), (1, False), (0, True)):
         giving(left)
         assert port.room() == 15 - left and room("ab01") is starts, left
     assert not [said for said in _warned(service) if "ab01" in said and "pump" in said]
@@ -1696,29 +1708,31 @@ def _pays_on_entry(tmp_path):
 
 
 def test_a_reward_paid_on_entering_a_state_waits_for_the_pumps_room_too(tmp_path):
-    """ab01's right trial pays as it enters a state, not on a transition. With the pump's queue full
-    no trial starts until it has room, and every dose charged is taken."""
+    """ab01's right trial pays as it enters a state, not on a transition. With the pump still giving
+    what it was sent no trial starts until it has given it all (the reward structure's §12), and
+    every dose charged is taken."""
     cage, service, cable, port = _bridged(tmp_path, tasks=_pays_on_entry(tmp_path))
     (lane,) = _lanes(service, cage, "ab01")
     _until(service, cage, lambda: len(_rows(cage, "charged")) >= 1)
     turn, rooms = service.kiosk.turn, []
     service.kiosk.turn = lambda *given: rooms.append(port.room()) or turn(*given)
-    # Four doses' time past a full queue, longer than a trial takes, so a trial started at once would
-    # be refused its dose.
-    port._dose_s = 2.0
-    port._drained_at = cable.now + 19 * 2.0
+    # A full queue, longer than a trial takes, so a trial started at once would be refused its dose.
+    port._dose_s = 1.0
+    port._drained_at = cable.now + 15 * 1.0
     _until(service, cage, lambda: len(_rows(cage, "charged")) >= 3, seconds=60.0)
-    assert rooms and min(rooms) >= 1
+    assert rooms and set(rooms) == {15}
     assert not _paused(service) and not any(
         row.get("pump_raised") for row in _rows(cage, "charged"))
 
 
-@pytest.mark.parametrize("was, now, room, starts", [(1, 3, 1, False), (1, 3, 3, True),
-                                                    (3, 1, 1, True)])
+@pytest.mark.parametrize("was, now, room, starts", [(1, 3, 1, False), (1, 3, 3, False),
+                                                    (3, 1, 1, False), (1, 3, 15, True),
+                                                    (3, 1, 15, True)])
 def test_the_room_is_asked_for_at_the_reward_the_next_trial_pays(tmp_path, was, now, room, starts):
     """ab01's reward changed from the console applies as its next trial begins, so that trial's room
-    is asked for at the new value: none starts with room for the old alone, and one starts once the
-    new, smaller, fits. No dose is refused."""
+    is asked for at the new value. Since the reward structure's §12 no trial starts while the pump
+    is still giving anything, whatever room it has, so a trial starts only once it has given every
+    dose, and pays the new value. No dose is refused."""
     cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5.0, "ab01")])
     _bounds(cage, "ab01", f'"reward_correct": Ceiling(value={was}, maximum=4, unit="doses")')
     (lane,) = _lanes(service, cage, "ab01")
@@ -1727,7 +1741,7 @@ def test_the_room_is_asked_for_at_the_reward_the_next_trial_pays(tmp_path, was, 
     started = len(_starts(lane))
     port._dose_s = 100.0
     port._drained_at = cable.now + (15 - room) * 100.0 - 1.0
-    assert port.room() == room and service.kiosk.ready() is starts
+    assert port.room() == room and service.kiosk._room("ab01") is starts
     for _ in range(3):
         _step(service)
     assert (len(_starts(lane)) > started) is starts and not _paused(service)

@@ -82,7 +82,13 @@ next trial). Nothing in this build can: the calibration is loaded once, as `wlx 
 a calibration's age is accepted in every kind; the rest are fixed when a run starts; and those
 that can appear during a run since the PI's rulings on XC-352 (2026-10-11) are accepted as they
 happen, in every kind, by whoever set the value or paused: a pause the allocation cannot mark
-(D5), and a live value outside its declared range (D2) -- `outside-range`, `longer-than-declared`
+(D5), a pump that has not finished the last reward within the pour wait's bound (the reward
+structure's §12, item 11, `pour unfinished`, accepted by the rig's pump as it pauses the session),
+a size of the trial's table capped by a person's change (`reward capped`, the reward structure
+plan's Task 13: accepted by who set a multiple as they set it, or at the boundary by nobody where a
+raised base brought it about; asked with a run's pre-flight like any other, with `reward pays no
+dose`, and the load-time `long-reward-delay`),
+and a live value outside its declared range (D2) -- `outside-range`, `longer-than-declared`
 for a wait longer than any the task declares, and each warning the task's checks give widened
 to it and not as declared (`overlapping-windows`, `crowded-array`, `unrealizable-color`,
 `wrong-setup` and the rest, each prefixed "with 'x' at v, outside its declared range"); one its
@@ -125,6 +131,31 @@ HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
 PAUSE_UNMARKED = "pause unmarked"
+#: **A pump that has not finished the last reward within the pour wait's bound** (`pour`;
+#: `taskd.Session._await_pour`; the reward structure's §12, the PI's item 11): accepted as the rig's
+#: pump pauses the session, in every kind, its sentence item 11's.
+POUR_UNFINISHED = "pour unfinished"
+#: **A size of the trial's table its maximum caps** (`of_sizes`; the reward structure's §7 and §9,
+#: its plan's Task 13): a linked size, naming the contrast it actually pays; a task's own amount
+#: over the animal's maximum, loudly; or an animal's value past its own maximum. Accepted in every
+#: kind (the PI's warnings over refusals): asked in a run's pre-flight, and accepted as it appears
+#: between trials, by who set the value or, at the boundary, by nobody (`taskd.Session`).
+REWARD_CAPPED = "reward capped"
+#: **A size paying no dose** (`of_sizes`; §7's "round down, record exact"): its amount below one
+#: dose at a kiosk's calibration, or 0; allowed (REW-09), never refused.
+REWARD_NO_DOSE = "reward pays no dose"
+#: **A token balance at or below zero for the set number of trials** (`taskd.Session._tokens_warned`;
+#: the token economy design's §7, item T7; the reward structure plan's Task 15): an animal that may be
+#: working unpaid in fluid, accepted at the boundary by nobody in every kind; a warning, never a
+#: refusal.
+TOKEN_DEBT = "token debt"
+#: **A kiosk lane whose largest reward and largest token exchange together pass the pump's queue**
+#: (`of_exchange_room`; XC-871, the PI's welfare review item 9, 2026-12-21: "Warn when it loads"):
+#: an exchange waits at a boundary while the pump's queue has no room for it (`kiosk._Charged.
+#: exchange_waits`), and the trial's own reward is in that queue, so it can never be paid while
+#: that reward still pours and its tokens may be lost at the run's end. Asked with the run's other
+#: warnings as the lane opens, accepted in every kind: a warning, never a refusal.
+EXCHANGE_NO_ROOM = "exchange no room"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
 #: The display's mode against the rig file's (`of_display`; build E's Task 7).
@@ -216,6 +247,52 @@ class Entry:
 def of_findings(findings: Iterable) -> list[Entry]:
     """A task's warnings: its load-time findings that are warnings, each under its code."""
     return [Entry(f.code, f.detail, f.accepted_in) for f in findings if f.is_warning]
+
+
+def of_sizes(table, rewards, bounds) -> list[Entry]:
+    """**A trial's size table's warnings** (`sizes.warnings`, each whole and in its order; the
+    reward structure's §7 and §9, its plan's Task 13): each capped size's, `REWARD_CAPPED`, and each
+    size paying no dose, `REWARD_NO_DOSE`, accepted in every kind. Which is which is read from the
+    table, never from the words: `sizes.warnings` says, for each declared size in order, its cap
+    where its entry is capped and then its dose where it pays none. The delay past 10 s is the
+    task's load-time finding (`check.LONG_REWARD_DELAY`, through `of_findings`)."""
+    from wl_xcon.sizes import warnings
+
+    said = list(warnings(table, rewards, bounds))
+    codes: list[str] = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        if entry.capped:
+            codes.append(REWARD_CAPPED)
+        if entry.doses == 0:
+            codes.append(REWARD_NO_DOSE)
+    if len(codes) != len(said):
+        raise ValueError(f"the size table gives {len(said)} warning(s) for {len(codes)} cap(s) "
+                         f"and dose(s) it holds")
+    return [Entry(code, detail, SESSION_KINDS) for code, detail in zip(codes, said)]
+
+
+def of_exchange_room(table, most_doses: int) -> list[Entry]:
+    """**A kiosk lane's largest reward and largest token exchange past the pump's queue together**
+    (`EXCHANGE_NO_ROOM`; XC-871): `table` a size table built with the exchange entry at the most
+    the run's balance can hold (`sizes.build`), `most_doses` the queue's depth (`sizes.MOST_DOSES`).
+    The largest reward is the declared size paying the most whole doses, the first in the
+    declaration's order on a tie; the largest exchange, the exchange entry paying the most. One
+    warning naming both when their doses together pass `most_doses`, else none; none for a table
+    without whole doses (no calibration) or without an exchange."""
+    paid = [entry for entry in table.sizes.values() if entry.doses]
+    exchanged = [entry for entry in table.exchange.values() if entry.doses]
+    if not paid or not exchanged:
+        return []
+    reward = max(paid, key=lambda entry: entry.doses)
+    exchange = max(exchanged, key=lambda entry: entry.doses)
+    if reward.doses + exchange.doses <= most_doses:
+        return []
+    return [Entry(EXCHANGE_NO_ROOM, (
+        f"the largest reward, {reward.size} at {reward.doses} doses, and the largest token "
+        f"exchange, {exchange.size} at {exchange.doses} doses, together pass the pump's queue of "
+        f"{most_doses} doses: the exchange can never be paid while {reward.size} is still "
+        f"pouring, and the tokens it cannot pay will be lost at the run's end"), SESSION_KINDS)]
 
 
 def of_calibration(calibration: Calibration, today: date, unloaded: bool = False) -> list[Entry]:

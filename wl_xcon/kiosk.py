@@ -159,8 +159,10 @@ from wl_xcon import dosing as _dosing
 from wl_xcon import hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
+from wl_xcon import pour as _pour
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
+from wl_xcon import sizes as _sizes
 from wl_xcon import touch as _touch
 from wl_xcon import warnlist
 from wl_xcon import welfare as _welfare
@@ -169,8 +171,9 @@ from wl_xcon.actor import read as _actor_read
 from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
-from wl_xcon.bounds import Reconciliation, reconcile_report
+from wl_xcon.bounds import Bounds, Ceiling, Reconciliation, reconcile_report
 from wl_xcon.cli import _load_bounds, _load_task
+from wl_xcon.declarations import is_reward_setting
 from wl_xcon import record as _record
 from wl_xcon.record import (
     ACCEPTED_WARNINGS,
@@ -186,9 +189,11 @@ from wl_xcon.record import (
     SessionRecord,
     _local,
 )
-from wl_xcon.run import Interrupted, longest_trial_frames, payments
-from wl_xcon.task import Outcome, Trial
+from wl_xcon.rewardrules import Pick
+from wl_xcon.run import EXCHANGED, Interrupted, longest_trial_frames, payments
+from wl_xcon.task import EndOfBlock, EveryN, Outcome, Rewards, Tokens, Trial, rewards_of
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
+from wl_xcon.tokens import ACTION as TOKEN_ACTION
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
@@ -938,6 +943,12 @@ class Lane:
     #: The lane's rewards in doses as they were last read, and the most doses one trial can pay
     #: under them (`Kiosk._pays`).
     pays: tuple | None = None
+    #: Its task's reward declaration (`task.rewards_of`), which its trial tables are built from
+    #: (`Kiosk._pays`); `None` until its run starts.
+    rewards: Rewards | None = None
+    #: Its task's token declaration (`task.Tokens`), whose exchange size the room count reads
+    #: (`Kiosk._pays`); `None` for a task declaring none, and until its run starts.
+    tokens: Tokens | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1007,9 +1018,49 @@ class _Charged:
         self.kiosk = kiosk
         self.animal = animal
         self.card = card
+        #: What this trial paid, `(entry, at)` per reward charged, as `welfare.Rig.paid`: cleared
+        #: by the lane's session as each trial starts.
+        self.paid: list = []
+        #: **The lane's run's token bank** (`tokens.Bank`), as `welfare.Rig.bank`: its own animal's
+        #: (the token design's §16), set by the lane's session as a run of a task declaring tokens
+        #: starts, `None` otherwise.
+        self.bank = None
 
     def mark(self, code: int) -> None:
         self.card.emit(code)
+
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
+        """**A `Token`'s count, to the lane's own bank** (the token design's §16; the reward
+        structure plan's Task 15, the controller's ruling F20), as `welfare.Rig.token`, its row's
+        reason `action:<name>`: no fluid, no charge. With no bank open it is refused, never
+        dropped."""
+        if self.bank is None:
+            raise RuntimeError(f"a task commanded {count} tokens on frame {frame} in {self.animal}'s "
+                               f"lane, and no run's token bank is open to keep them; nothing was "
+                               f"kept")
+        self.bank.change(count, frame, TOKEN_ACTION if name is None else f"{TOKEN_ACTION}:{name}")
+
+    def exchange_waits(self, entry) -> "str | None":
+        """**Why the pump cannot pour exchange `entry` now**, or `None` (the final review's I-7): its
+        queue has room for fewer doses than the entry (`bridge.Pump.room`; wl-juicer's queue holds
+        15 and drops what is past them), the trial's own reward still in it. A pump that says
+        nothing of its room has it, as `Kiosk._room` reads it."""
+        room = getattr(self.kiosk.pump, "room", None)
+        if room is None or entry.doses is None:
+            return None
+        free = room()
+        if free >= entry.doses:
+            return None
+        return (f"the pump's queue has room for {free} doses, and the exchange is {entry.doses}, so "
+                f"it waits for the pour")
+
+    def exchange(self, balance: int):
+        """**A token exchange at `balance`, charged as a reward** (the token design's §6 and §16,
+        item T1; the reward structure plan's Task 16, the controller's ruling F20): the lane table's
+        exchange entry for it (`sizes.Exchanged`), through `Kiosk.charge` and its binding rule,
+        exactly as `reward` charges a size, and kept in `paid`. Returns the entry paid."""
+        self.reward(_sizes.Exchanged(balance))
+        return self.paid[-1][0]
 
     def reward(self, ref: str) -> None:
         kiosk = self.kiosk
@@ -1041,6 +1092,11 @@ class _Charged:
             # which writes its `fault` row; the trial ends `fault` at its next frame (`Watch`) unless
             # it ended on this one. A stop of the process that cuts the charge short is kept at the
             # trial's end (`Kiosk._settle`).
+            #
+            # **And it is on its trial's line** (the reward structure's §13; its plan's Task 9): the
+            # line's `fluid_ml` counts it, so its `rewards` holds the entry it was charged, with the
+            # instant the charge was asked, the lane's `Welfare` keeping none for a pump that raised.
+            self.paid.append((kiosk.lanes[self.animal].session.table.entry(ref), kiosk._asked_at))
             kiosk._keep_charged(fault)
             return
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
@@ -1052,8 +1108,13 @@ class _Charged:
         # (the plan's Task 15; Call 7: a dose belongs to the day it was charged).
         dose = kiosk._issued_doses
         kiosk._given.append(dose)
-        held = kiosk.lanes[binding.animal].session.welfare
-        kiosk._charges.keep(dose, binding, held.bounds.ceilings[ref].value, ml,
+        session = kiosk.lanes[binding.animal].session
+        held = session.welfare
+        # **The entry the charge paid, from the lane's trial table** (the PI's item 5): its doses
+        # for the row, and kept in this trial's `paid`, as a rig's `Rig.reward` keeps it.
+        entry = session.table.entry(ref)
+        self.paid.append((entry, held.last_delivery_wall_at))
+        kiosk._charges.keep(dose, binding, entry.doses, ml,
                             held.last_delivery_wall_at, kiosk._owed.get(dose, _NO_OWED)[1])
 
 
@@ -1861,6 +1922,9 @@ class Kiosk:
         #: **When a pump that raised may be tried again** (`Settings.pump_retry_s`; the PI,
         #: 2026-12-10 and 2026-12-12), a wall instant, or `None` while no such pause holds.
         self._pump_retry_at: float | None = None
+        #: **The pour wait in progress** (`_room`; the reward structure's §12, the controller's ruling
+        #: F13): the wall instant it began and its bound, or `None` while no trial waits on the pump.
+        self._pour_wait: tuple[float, float] | None = None
         #: Each open pause's entry in `_faults`, by source, given its end when it clears (the gap
         #: rows' faults, the Task 16 review's M5).
         self._fault_entries: dict[str, dict] = {}
@@ -2096,6 +2160,23 @@ class Kiosk:
             return own
         return own + earlier.uncertain.get(animal, 0.0)
 
+    def _ml_per_dose(self) -> float | None:
+        """The calibrated volume of one dose a lane's trial table is built at (`calibration`), or
+        `None` with no calibration record, when no dose has a volume."""
+        return None if self.calibration is None else self.calibration.ml_per_dose
+
+    def _lane_ml_per_dose(self, animal: str) -> float:
+        """**The volume of one dose `animal`'s lane builds its trial's table at**, read as each is
+        built: a lane's sizes are whole doses, so with the calibration record gone under an open
+        lane its next trial is refused at its boundary (`Uncalibrated`), before it opens and before
+        anything is given or charged, as the charge refuses one; its run ends on it as a fault and
+        the lane stops, saying why (`turn`)."""
+        if self.calibration is None:
+            raise Uncalibrated(f"each reward for {animal} is refused: {self.uncalibrated}; its "
+                               f"next trial's sizes cannot be built, so no reward was given and "
+                               f"nothing was charged")
+        return self.calibration.ml_per_dose
+
     def _no_water(self) -> str | None:
         """**Why this kiosk can give no animal water**, for its page and `/health`: no pump calibration
         (`uncalibrated`, without its aside on how a dose is measured); `None` while it has one."""
@@ -2248,6 +2329,15 @@ class Kiosk:
             raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
                           f"folder is {animal!r}'s; ceilings belong to an animal")
         rewards = _doses(bounds, bounds_path, getattr(self.pump, "most", None))
+        # **An added size in doses past 10 mL at this calibration, never accepted** (the final
+        # review's M-9): the file's reader cannot judge a dose's volume, so the lane does.
+        try:
+            unwarned = _sizes.unwarned_high(_sizes.read_added(bounds_path.parent / _sizes.ADDED),
+                                            self.calibration.ml_per_dose)
+        except (_sizes.Unreadable, OSError) as unread:
+            raise _NoLane(f"its added sizes did not load: {unread}") from None
+        if unwarned:
+            raise _NoLane("; ".join(unwarned))
         resumed = self._resumed.get(animal)
         # The lines of its record read past, by file (`_said_passed`), none until one is.
         passed: dict = {}
@@ -2294,6 +2384,9 @@ class Kiosk:
         # (`Watch`), keeping any hook its session was built with. Both before its run starts, which
         # reads them.
         session.rig = _Charged(self, animal, session.card)
+        # **Its trial tables in whole doses, at the kiosk's calibration** (the reward structure's
+        # item 5; `taskd.Session.ml_per_dose`), read as each table is built.
+        session.dose_volume = functools.partial(self._lane_ml_per_dose, animal)
         # **Its record's files kept whole through a write the disk refuses** (`_LaneFiles`; the
         # plan's Task 15b), before it opens or resumes, which write its first rows.
         session.keeper = self._keeper(animal)
@@ -2451,7 +2544,8 @@ class Kiosk:
             raise _NoLane(f"its run did not start: {refused}") from None
         lane = Lane(animal=animal, session=session, trials=trials, last_seen=at,
                     boundary=boundary, assigned=_assignment.recorded(held), watch=watch,
-                    structures=tuple(task.structures.values()))
+                    structures=tuple(task.structures.values()), rewards=rewards_of(task),
+                    tokens=task.tokens)
         if resumed is not None:
             lane.state = resumed[0]
             self._restored(lane, restoration, resumed)
@@ -2817,7 +2911,9 @@ class Kiosk:
         by the display (XC-687). **Never while the kiosk is paused** (the plan's Task 16), nor
         while identity refuses to say who is there: the service then waits between passes as for an
         idle kiosk, and each boundary reads the faults again, so it resumes by itself without
-        spinning."""
+        spinning. **Nor while the pump is still pouring** (`_poured`; the reward structure's §12): the
+        service then waits no longer than the pour has left (`pour_left_s`), so the trial starts as
+        the pour ends, and no pass is taken in between, since a display's idle does not wait."""
         if self.ended or self.held is not None or self.paused_for is not None:
             return False
         try:
@@ -2827,15 +2923,31 @@ class Kiosk:
         binding = bind(reading, self)
         return binding is not None and self._room(binding.animal)
 
+    def pour_left_s(self) -> float:
+        """**How long the service may wait before its next pass while the pump pours** (the reward
+        structure's §12): no longer than the pump says it still owes, nor past the wait's bound, so
+        the next boundary asks again as the pour ends or as the bound passes; `math.inf` when no
+        wait is running."""
+        if self._pour_wait is None or self.pump is None:
+            return math.inf
+        began, bound = self._pour_wait
+        return max(0.0, min(_pour.pouring(self.pump), began + bound - self.wall()))
+
     def _room(self, animal: str) -> bool:
-        """**Whether the pump's queue has room for all `animal`'s next trial can pay**
-        (`bridge.Pump.room`; wl-xarcade's note §4: wl-juicer's queue holds 15 doses, drops what is
-        past them, and only wl-xcon's pacing keeps it from filling). With none, no trial starts at
-        this boundary. **A trial that can pay more than the queue holds**, or whose most cannot be
-        told (`_pays`), starts only once the queue is empty, and staff are told so, once: a reward it
-        earns past what the pump then has room for is refused, never dropped unsaid -- charged,
-        marked `pump_raised`, and the kiosk paused for the pump (`bridge.Port.ready`). A pump that
-        says nothing of its room has it."""
+        """**Whether `animal`'s next trial may start: the pump has finished pouring, and its queue
+        has room for all that trial can pay** (`bridge.Pump.room`; wl-touchtrain's note §4: wl-juicer's
+        queue holds 15 doses, drops what is past them, and only wl-xcon's pacing keeps it from
+        filling). With either not so, no trial starts at this boundary.
+
+        **No trial starts until the pump has finished every dose before it** (the reward structure's
+        §12, the PI's item 11, 2026-12-19; stricter than the room this asked alone until then), so
+        every trial starts with the queue empty, whatever room it has (`_poured`). **A trial that can
+        pay more than the queue holds**, or whose most cannot be told (`_pays`), is still told to staff,
+        once: a reward it earns past what the pump then has room for is refused, never dropped unsaid
+        -- charged, marked `pump_raised`, and the kiosk paused for the pump (`bridge.Port.ready`). A
+        pump that says nothing of its room has it."""
+        if not self._poured():
+            return False
         room = getattr(self.pump, "room", None)
         if room is None:
             return True
@@ -2843,22 +2955,91 @@ class Kiosk:
         owed = self._pays(animal)
         return room() >= (owed if most is None else min(owed, most))
 
+    def _poured(self) -> bool:
+        """**Whether the pump has finished pouring** (`pour.finished`; item 11), asked by `_room` at a
+        boundary that would bind a trial. **A thin call site, off the welfare list** (the plan's Call
+        6): what is decided -- the bound and the sentence -- is `pour`'s. **A wait has the same bound
+        as a rig's** (the controller's ruling F13): it begins at the first boundary that finds the
+        pump still pouring, bounded by the doses it still owed then, at its own pace, plus the margin
+        (`pour.still_owed_bound_s`), on the kiosk's wall. **Past the bound the kiosk pauses for the
+        pump**, item 11's sentence its cause, as a pump that failed a dose pauses it
+        (`_Faults.pump_raised`, read by the next boundary's `_sense`): its `fault` row by the pump,
+        the sentence warned, until the console's pump retry wait is over, when a new wait begins. No
+        pump, nothing to wait for."""
+        pump = self.pump
+        if pump is None:
+            return True
+        now = self.wall()
+        if self._pour_wait is None:
+            if _pour.finished(pump):
+                return True
+            self._pour_wait = (now, _pour.still_owed_bound_s(pump))
+        began, bound = self._pour_wait
+        said = _pour.check(pump, now - began, bound)
+        if said is None:
+            return False
+        self._pour_wait = None
+        if isinstance(said, _pour.NotPoured):
+            self._faulting.pump_raised = RuntimeError(said.sentence)
+            return False
+        return True
+
     def _pays(self, animal: str) -> float:
         """**The most doses one trial of `animal`'s task can pay**, by its rewards as they stand now
         (`_most_paid`, over every trial structure the task has, since its plan may play any);
         infinite where a trial could pay again and again. **At the rewards that trial will play with**:
         one staged now applies as its pass begins, before it starts (`taskd.Session._apply_staged`),
-        the last staged of one name standing. Worked out again only when a reward changes."""
+        the last staged of one name standing. Worked out again only when a reward changes.
+
+        **Counted from the trial's size table** (the reward structure's §10; the controller's
+        ruling F4): a table built as the lane's session builds one (`sizes.build`), at the kiosk's
+        calibration and with the values staged now in place of their sizes' own, each size its
+        whole doses there; and the task's default size, whose entry the trial's rule has not yet
+        picked, at the most of every declared size, so it is never too few. One that cannot be
+        built, the most cannot be told: infinite.
+
+        **And a token task's exchange** (the reward structure plan's Task 14; the controller's
+        ruling F41): each `Exchange` and each `Token` gaining tokens counts as the dearest exchange
+        entry (`run.EXCHANGED`), its size's maximum in doses; an exchange size with no maximum to
+        read, infinite. **An exchange at the trial's boundary** (every N trials or a block's end;
+        the plan's Task 16) counts the same once more, since it is paid in the trial's turn."""
         lane = self.lanes[animal]
-        doses = {name: ceiling.value
-                 for name, ceiling in lane.session.welfare.bounds.ceilings.items()
-                 if ceiling.unit == DOSES}
-        for name, _, now, _, bounded, *_ in lane.session.staged:
-            if bounded:
-                doses[name] = now
+        session = lane.session
+        rewards = lane.rewards
+        held = session.welfare.bounds
+        staged = {name: now for name, _, now, _, bounded, *_ in session.staged if bounded}
+        ceilings = dict(held.ceilings)
+        for name, now in staged.items():
+            ceiling = ceilings.get(name)
+            if ceiling is not None:
+                ceilings[name] = Ceiling(now, ceiling.maximum, ceiling.unit)
+        # And each reward setting staged (the reward structure plan's Task 8), over those in force.
+        settings = {**session.reward_settings(),
+                    **{name: now for name, _, now, *_ in session.staged
+                       if is_reward_setting(name)}}
+        try:
+            if rewards is None:
+                raise ValueError("no run")
+            table = _sizes.build(rewards, settings,
+                                 Bounds(held.subject, ceilings, held.minima),
+                                 Pick(rewards.default, "default"),
+                                 ml_per_dose=self._ml_per_dose())
+        except (ValueError, TypeError):
+            return math.inf
+        doses = {name: entry.doses for name, entry in table.sizes.items()}
+        doses[rewards.default] = max(doses.values(), default=0)
+        if lane.tokens is not None:
+            exchanged = held.ceilings.get(getattr(lane.tokens.exchange, "size", None))
+            doses[EXCHANGED] = math.inf if exchanged is None else exchanged.maximum
         if lane.pays is None or lane.pays[0] != doses:
             most = max((_most_paid(structure, doses) for structure in lane.structures),
                        default=math.inf)
+            # **And an exchange its boundary pays** (the plan's Task 16, item T3): a lane whose
+            # tokens exchange every N trials or at a block's end pays it before its trial's line,
+            # in the same turn, so its trial's room counts the dearest exchange once more.
+            if lane.tokens is not None and any(isinstance(trigger, (EveryN, EndOfBlock))
+                                               for trigger in lane.tokens.triggers):
+                most += doses[EXCHANGED]
             lane.pays = (doses, most)
             held = getattr(self.pump, "most", None)
             if held is not None and most > held:
@@ -3319,8 +3500,11 @@ class Kiosk:
         mL are returned. **Who drank it** is asked of identity at the boundaries after
         (`_attribute`), unless a staff assertion holds now, whose animal is bound as its drinker
         here, at the charge (item 10). **Refused**, nothing given or charged: no binding, one that is
-        not the trial in flight's, or one whose lane is gone or not running (`Unbound`); and no
-        calibration record (`Uncalibrated`): a dose count is never charged as mL.
+        not the trial in flight's, or one whose lane is gone or not running (`Unbound`); no
+        calibration record (`Uncalibrated`): a dose count is never charged as mL; and a `ref` not
+        in the lane's trial size table, or no table (`Exceeded`). **What it pays is that table's
+        entry** (`taskd.Session.table`, built at the trial's boundary; the PI's item 5,
+        2026-12-19): its whole doses, checked again against their maximum by `deliver_doses`.
 
         Welfare-critical (`docs/design/architecture.md`): it is how a reward reaches fluid."""
         if self.ended:
@@ -3334,11 +3518,22 @@ class Kiosk:
         if calibration is None:
             raise Uncalibrated(f"{ref!r} for {binding.animal} is refused: {self.uncalibrated}; no "
                                f"reward was given and nothing was charged")
+        # **Its doses are the lane's trial table's** (the PI's item 5, 2026-12-19): `ref` resolved
+        # in the table its session built at this trial's boundary, a name not in it refused here,
+        # before a dose is numbered.
+        table = lane.session.table
+        try:
+            if table is None:
+                raise KeyError(f"{ref!r} is refused: no trial's size table is in force")
+            entry = table.entry(ref)
+        except KeyError as missing:
+            raise _welfare.Exceeded(f"{missing.args[0]} for {binding.animal}; no reward was "
+                                    f"given and nothing was charged") from None
         self._issued_doses += 1
         dose = self._issued_doses
         self._owed[dose] = ((binding.animal, binding.source, binding.by), self._asserted())
         return lane.session.welfare.deliver_doses(
-            ref, calibration.ml_per_dose, lane.session.wall_now(), dose=dose, ledger=self.ledger)
+            entry, calibration.ml_per_dose, lane.session.wall_now(), dose=dose, ledger=self.ledger)
 
     def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str,
                  fault: bool = False) -> None:
@@ -5033,12 +5228,14 @@ class Kiosk:
         its plan. **Taken where the lane would start** (the Task 18 re-review, R3): at the stage its
         last kiosk record carries it to (`assignment.carried`, read and never written), else its
         assignment's own, on a session built as its lane's is and never opened, so nothing is
-        written. **Kept while what it reads stands**: its version, its bounds and task files, the
-        calibration; dropped when a command changes a file the page reads (`page_changed`) and when
+        written. **Kept while what it reads stands**: its version, its bounds file and the sizes added
+        beside it (`sizes.ADDED`), its task file, the calibration;
+        dropped when a command changes a file the page reads (`page_changed`) and when
         a lane's gate refuses (`_lane`). A lane's open takes its own again, which its gate judges."""
         parts = self.parts
         key = (animal, held.version, held.task, held.plan, held.start_block,
                _stamp(self.subjects / animal / "bounds.py"),
+               _stamp(self.subjects / animal / _sizes.ADDED),
                None if parts is None else _stamp(parts.tasks / held.task), id(self.calibration))
         cached = self._page.previews.get(key)
         if cached is not None:
@@ -5065,6 +5262,9 @@ class Kiosk:
             if went is not None and went.position is None:
                 went = None
             session.carried_on = went
+            # Its first trial's sizes, which its task checks build, in doses at the kiosk's
+            # calibration as its lane's are (`_lane`; the reward structure's item 5).
+            session.dose_volume = functools.partial(self._lane_ml_per_dose, animal)
             checked, owed = parts.preflight(session, task_path, dict(held.values), held.plan,
                                             None if went is not None else held.start_block)
         except SystemExit as refused:
@@ -5570,7 +5770,9 @@ def _most_paid(structure: Trial, doses: Mapping[str, float]) -> float:
     pays as it starts, and the dearest way through its states from there, or infinite where a trial
     can come round to a reward again. What each step pays is the engine's own account
     (`run.payments`), rewards paid on entering a state among them. Counted over every way the states
-    allow, whether or not a trial could meet it, so it is never too few."""
+    allow, whether or not a trial could meet it, so it is never too few. **Each `Exchange`, and each
+    `Token` gaining tokens**, which can fill a row, counts as `doses[run.EXCHANGED]`, the dearest
+    exchange entry (the reward structure plan's Task 14), and nothing where `doses` gives none."""
     start, taken = payments(structure)
 
     def paid(refs: tuple) -> float:

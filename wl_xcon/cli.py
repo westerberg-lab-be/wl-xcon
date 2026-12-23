@@ -25,6 +25,7 @@ from wl_xcon import handoff
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
+from wl_xcon import sizes as _sizes
 from wl_xcon import trialstream as _trialstream
 from wl_xcon import warnlist
 from wl_xcon.marks import TIME_FORMATS as _TIME_FORMATS
@@ -357,12 +358,35 @@ def _load_bounds(path: Path):
     source each time** (`_from_source`), never a bytecode cache that could hold the limits
     as they were before a rewrite of the same size within the same second (the PI,
     2026-11-08: "Approve the fix").
+
+    **Then the sizes people added** (reward §8, the PI's item 9): `sizes.ADDED` beside it, **the
+    latest row of each name** through `Bounds.add` (the PI's ruling R-E, 2026-12-21: a change on
+    the console writes a new row, the latest wins, the history stays). A row it cannot read, a
+    name `path` defines too -- in any row -- and a row `add` refuses are each refused with the file
+    and the line, never guessed at.
     """
     module, code = _from_source(path)
     exec(code, vars(module))
     found = vars(module).get("BOUNDS")
     if not isinstance(found, Bounds):
         raise SystemExit(f"{path} must define BOUNDS")
+    added = path.parent / _sizes.ADDED
+    try:
+        rows = _sizes.read_added(added)
+    except _sizes.Unreadable as unread:
+        raise SystemExit(f"refused: {unread}") from None
+    own = set(found.ceilings)
+    latest = {}
+    for line, row in enumerate(rows, start=1):
+        if row.name in own:
+            raise SystemExit(f"refused: {added}, line {line}: {row.name!r} is in {path} too; a "
+                             f"size is in one file, and a person removes the other")
+        latest[row.name] = (line, row)
+    for line, row in latest.values():
+        try:
+            found.add(row.name, row.value, row.maximum, row.unit, row.by, row.at)
+        except Exceeded as why:
+            raise SystemExit(f"refused: {added}, line {line}: {why}") from None
     return found
 
 
@@ -1792,17 +1816,20 @@ def main(argv: list[str] | None = None) -> int:
         "host that can reach the REP port can, under an invented name, send every "
         "command the link accepts: `set` (change a setting, a reward volume among "
         "them), `stop`, `pause`, `resume`, `reward` (a manual reward, "
-        "while paused), `schedule` and `cancel` (a scheduled stop), `mark` (a mark's "
+        "while paused), `tokens` (tokens given or taken, at the next trial), `pay_out` (the "
+        "tokens held paid out as fluid), `schedule` and `cancel` (a scheduled stop), `mark` (a mark's "
         "note), `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`hand_back`, `range`, `form`, `color`, `choice` (one of a setting's choices, by its "
         "words), `apply_many` (several settings together), "
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "thirteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "fourteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
-        "acknowledging unknown pre-flight items), `end` (end a session, recording the "
+        "acknowledging unknown pre-flight items), `add_size` (a reward size the animal's "
+        "limits lack, its starting value and maximum, saved beside its limits between runs), "
+        "`end` (end a session, recording the "
         "return time), `resume_session`, `lane` (one animal's lane of a kiosk session sent "
         "any of the run's commands above but `reward`), the kiosk's `enroll`, `assert_animal` "
         "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
@@ -2087,7 +2114,9 @@ def main(argv: list[str] | None = None) -> int:
         "invented name, send every command it accepts: here `open` (open a session, "
         "recording the departure time and the fluid the animal has already had today, "
         "and accepting warnings), `check`, `start` (start a run, acknowledging unknown "
-        "pre-flight items), `end` (end a session, recording the return time), "
+        "pre-flight items), `add_size` (a reward size the animal's limits lack, its starting "
+        "value and maximum, saved beside its limits between runs), `end` (end a session, "
+        "recording the return time), "
         "`resume_session`, `lane` (one animal's lane of a kiosk session sent a command for its "
         "run), the kiosk's `enroll`, `assert_animal` and `end_assertion` (a staff word on which "
         "animal is at it, crediting its trials and doses), `edit_assignment` and "
@@ -2096,7 +2125,8 @@ def main(argv: list[str] | None = None) -> int:
         "longer told of it), and `define_color` (write a new color as a color set's proposed "
         "file beside the tasks folder), and `wlx run`'s as well: `set` (a reward volume among the "
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
-        "reward, also while the animal's return is awaited), `schedule`, `cancel`, "
+        "reward, also while the animal's return is awaited), `tokens` (also between runs, for "
+        "the next), `pay_out` (also the tokens a run held), `schedule`, `cancel`, "
         "`mark`, `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and `revert`; "
         "see `wlx run "
@@ -2693,6 +2723,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except Exceeded as refused:
                 raise SystemExit(f"refused: {refused}") from refused
+            # **A size the task pays that the animal's limits lack** (the reward structure's §8,
+            # item 10; its plan's Call 7): `wlx run` has no console to ask on, so it refuses here,
+            # before the session's clock starts and its departure is asked about, with the
+            # pre-flight item's sentence. Imported here: `preflight` imports this module.
+            from wl_xcon.preflight import PASS, missing_sizes
+            asked = missing_sizes(task, session.spec.bounds, where=str(args.bounds))
+            if asked.result != PASS:
+                raise SystemExit(
+                    f"task refused, session not started, nothing recorded: {_printable(asked.said)}")
 
             # **Guarantees `session.end()` on every exit from here on** (Task 9 fix
             # round 1). Before this, `session.end()` ran only inside
