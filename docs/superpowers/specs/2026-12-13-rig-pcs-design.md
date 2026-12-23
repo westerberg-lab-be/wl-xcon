@@ -93,7 +93,7 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 |---|---|
 | Position 2 (CPU x8) | **ASUS ProArt GeForce RTX 5070 Ti 16 GB** (PI), 304 × 126 × 50 mm, 2.5 slots, so it covers openings 2-4. One 16-pin socket; ASUS recommends 850 W (ASUS spec page, 2026-12-16) |
 | Position 5 (CPU x8) | ConnectX-6 Lx: port 1 to the tracker, port 2 to the camera PC, both direct |
-| Position 7 (chipset x4) | NI PCIe-6353 (PI, 2026-12-23). Its slot width and power are not yet read from its own specifications |
+| Position 7 (chipset x4) | NI PCIe-6353 (PI, 2026-12-23). x1, half length; at most 4.6 W at 3.3 V and 5.4 W at 12 V from the slot with no extra power connector (NI 374592D-01, June 2016, read 2026-12-23) |
 | M.2_1 | 2 TB NVMe: session records and preloaded images |
 | M.2_3 / M.2_4 | Linux / Windows |
 | Onboard AQC113 10GbE | Lab network |

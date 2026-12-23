@@ -433,7 +433,7 @@ operator picks the setup at session start (`2026-09-28-direct-view-design.md` §
 > ([6353](https://www.ni.com/en/shop/model/pcie-6353.html), [6343](https://www.ni.com/en/shop/model/pcie-6343.html)). wl-sync compared the
 > two pinouts (NI 370784K-01, Figures A-5 and A-18): they differ only at pin 20, which its board leaves open. The signal
 > card stays the **PXIe-6353** (PI, offered the PCIe version too), 12–13 weeks ([page](https://www.ni.com/en/shop/model/pxie-6353.html)), with
-> a chassis and an acquisition PC in each rig. That makes 12 cables.
+> a chassis and an acquisition PC in each rig. That makes 12 cables, 2 m long (PI): the PCs share the sync box's rack.
 >
 > **Neural hardware in hand (PI, 2026-12-23):** Intan: a stimulation controller, a recording controller, and headstages with
 > cables; models and counts not yet taken. Neuropixels: no cards, headstages, cables or probes.
