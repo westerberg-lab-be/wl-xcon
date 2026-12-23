@@ -124,6 +124,9 @@ The PI, 2026-11-07: *"everything should be adjustable in the console"*. Here tha
   setting and locks none.
 
 ### 3.4 No welfare-listed code changes
+**Since 2026-12-23** `Service._route` is welfare-listed too (it was not when this was written), so the config is
+attached in `Service._start_from_config`, called from the unlisted `Service._routed`, which then calls `_route`
+unchanged; read `_routed` for `_route` here and in §5.8.
 Nothing in `tests/welfare_manifest.json` changes; `tools/welfare_diff.py` reads `SAME` for every item at the merge.
 The welfare-listed code this design passes near, and how it stays untouched:
 - **`service.Service._start`** (`service.py:1988-2052`) builds the run's `RunSpec` from the task path and the values

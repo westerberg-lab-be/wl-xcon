@@ -987,6 +987,13 @@ keep the numbers you accepted. Yours to accept, amend or refuse.
   watered with water it did not get.
 - **A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI: *"Don't count it"*), as
   your §9 note already records: `pump_raised`, apart from both marks, never filed.
+- **A dose a crash left uncertain** (added 2026-12-13; the PI, that day, asked in the UI: a killed program or a power
+  cut in the middle of a trial must not lose the record of water the animal may have drunk). Two new fields in
+  `GET /sessions`: `uncertain` (`{"ml", "doses"}`) in each `subjects` entry and `uncertain_ml` in each `days` entry,
+  **each an "of which" figure inside `pump_raised` and `pump_raised_ml`**, and a part ` · uncertain 0.094 mL, not
+  received` in the water readings. Nothing you file changes: such a dose is in no `received`. **If you do not read
+  the new fields**, you show the dose as one the pump raised on, which says it was probably not given, when nobody
+  knows. Before 2026-12-13 it was listed nowhere at all. The appendix's rule 3a says the rest.
 - **The marks you file as `basis`** are the two keys of each entry's `received`: `seen_drinking` and
   `credited_to_earner`, closed (your §5.1). The second is **the PI's decision of 2026-12-06** (wl-xcon's kiosk design
   §2): a reward no confirmed animal was seen drinking is credited to the animal that earned it, reaches you as
@@ -1064,7 +1071,7 @@ XC-622, to be asked if the PI wants it.
 - **`/health`'s `task` as the declared name** (Task 8; item 7 above; our XC-616, which this section closes, its
   appendix's copy now XC-624).
 - **Each offered config setting's label, unit, low, high and step** (Task 9's ruling, `3493395c`): these travel on the
-  rig's own telemetry to its console page (`link.ConfigRow.params`, wire schema 30; 27 when told), **not in the index**; wl.works reads
+  rig's own telemetry to its console page (`link.ConfigRow.params`, wire schema 32; 27 when told), **not in the index**; wl.works reads
   nothing of them. The index's config entries carry `settings` as values only, and a task's `settings` carry each
   setting's `label`, `unit`, `low` and `high` already.
 

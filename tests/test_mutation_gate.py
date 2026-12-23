@@ -1679,40 +1679,25 @@ def test_the_gate_diffs_from_the_merge_base_so_a_force_push_selects_its_own_chan
         gate.ROOT = old_root
 
 
-# --- One Python on a branch's pushes (the PI, 2026-12-06: less CI usage) ------------------------------
+# --- Python 3.13 only (the lab owner's ruling, 2026-12-20) --------------------------------------------
 
 
-def _test_matrix_pythons(event: str, ref: str) -> list[str]:
-    """The `test` job's Python versions for one event and ref: the matrix's `fromJSON`
-    expression evaluated with the two contexts it reads. `&&` and `||` return an
-    operand, as Python's `and` and `or` do, so the translation keeps its meaning."""
-    import json
-
-    expr = _jobs()["test"]["strategy"]["matrix"]["python"]
-    assert isinstance(expr, str), expr
-    prefix, suffix = "${{ fromJSON(", ") }}"
-    assert expr.startswith(prefix) and expr.endswith(suffix), expr
-    inner = expr[len(prefix):-len(suffix)]
-    tree = ast.parse(
-        inner.replace("&&", " and ").replace("||", " or ")
-        .replace("github.event_name", repr(event)).replace("github.ref", repr(ref)),
-        mode="eval",
-    )
-    names = [n for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Call, ast.Attribute))]
-    assert not names, ast.dump(tree)  # only literals, comparisons and and/or are left
-    return json.loads(eval(compile(tree, "<matrix>", "eval"), {"__builtins__": {}}))
+def test_the_test_job_runs_python_313_alone_on_every_event():
+    """The `test` job's matrix is the one literal ["3.13"], whatever the event or ref: the
+    branch-push shortcut (3.12 alone) and the 3.11 to 3.13 range are gone. A matrix that
+    reads a context again would need this test to evaluate it, so it is refused here."""
+    assert _jobs()["test"]["strategy"]["matrix"]["python"] == ["3.13"]
 
 
-def test_a_branch_push_tests_the_middle_python_and_everything_else_all_three():
-    """A push to a branch other than `main` runs the middle Python alone; `main`'s
-    pushes, the nightly, a dispatch and a pull request run all three ends of the
-    supported range (the matrix's comment says why 3.13 is kept)."""
-    every = ["3.11", "3.12", "3.13"]
-    assert _test_matrix_pythons("push", "refs/heads/ci-queue") == ["3.12"]
-    assert _test_matrix_pythons("push", "refs/heads/main") == every
-    for event, ref in (("schedule", "refs/heads/main"), ("workflow_dispatch", "refs/heads/ci-queue"),
-                       ("pull_request", "refs/pull/7/merge")):
-        assert _test_matrix_pythons(event, ref) == every, event
+def test_pyproject_and_the_manifest_say_python_313_or_later():
+    import tomllib
+
+    import yaml
+
+    root = gate.ROOT
+    assert tomllib.loads((root / "pyproject.toml").read_text())["project"]["requires-python"] == ">=3.13"
+    third = yaml.safe_load((root / "wl.yaml").read_text())["third_party"]
+    assert [d["constraint"] for d in third if d["name"] == "python"] == [">=3.13"]
 
 
 # --- A push mutates the functions it changed (the PI, 2026-12-07) -----------------------------------

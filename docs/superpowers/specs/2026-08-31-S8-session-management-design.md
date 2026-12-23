@@ -135,13 +135,19 @@ ceilings the console cannot exceed and the task cannot touch.**
 |---|---|
 | Reward | Volume per delivery, rate. **Not a daily total** — see the correction at the head of this file: the daily fluid figure is a floor, and only the per-delivery volume is a ceiling |
 | Session | **Time out of the cage** — the one duration limit (§5.2), eight hours (the PI corrected the twelve recorded here on 2026-10-01). **Not maximum trials**: there is no session-length maximum (PI, 2026-09-19), and per-condition targets are a task's config, carried by `scheduler`. *(Removed 2026-10-08: the PI confirmed no break rule exists; it was a leftover. The row ended "Mandatory breaks".)* |
-| Tokens | Token-to-fluid conversion, maximum accumulation [@seo2009behavioral] |
+| Tokens | Token-to-fluid conversion [@seo2009behavioral]. *Revised 2026-12-19 (the PI's item T9 of [the token economy design](2026-12-19-token-economy-design.md), §12): the maximum accumulation left this row. It is a task setting (`task.Tokens.max_balance`, a console setting with the task's default), because a balance is not fluid; fluid stays bounded per exchange, which pays one of the task's sizes under the maximum a person set for it (`Bounds.cap`), so saving up can never pay more than one delivery's maximum.* |
 | Stimulation | Amplitude, pulse width, frequency, train duration, duty cycle, charge per phase and charge density, refractory, deliveries per session [@mccreery1990charge; @shannon1992model; @rajan2015effects] |
 
 Two structural properties, not conventions:
 
 - **A task cannot express a magnitude.** `Reward(P.reward_small)` resolves through the subject's
   ceiling; `Reward(ml=5.0)` does not type-check (S1 §2.3). The guardrail is the type, not review.
+  *Revised 2026-12-19 (the PI's item 1 of [the reward structure design](2026-12-19-reward-structure-design.md), §16):
+  a task names a size; a person sets its maximum.* `Reward` still takes only a name; a task of the
+  `"task"` kind may state its sizes' amounts in mL in its one declared table; and every amount,
+  the task's or computed, is capped at the animal's maximum when the trial's size table is built
+  (`sizes.build`, through `Bounds.cap`) and checked again at delivery (`Bounds.check_amount`). A
+  size the limits lack is entered by a person, saved with who and when, before the run starts.
 - **One mechanism across rig and kiosk** (S13), so the less-supervised deployment gets no weaker
   path of its own.
 
@@ -690,7 +696,7 @@ made by the PI and conditional on the reporting above.
 
 **"Is this refusal earned?" should be a lookup, not a reading.** §5.2c earns the
 `_finite`/`_magnitude` refusals as a class — two messages every numeric entry point reaches
-— but `welfare.py` has **forty-eight** `raise` sites and `bounds.py` **five**, and a
+— but `welfare.py` has **fifty-four** `raise` sites and `bounds.py` **nine**, and a
 reviewer sitting at `returned_to_cage`'s five would not find them there. Every one is below,
 with the failure it was written against and where the argument lives.
 
@@ -714,8 +720,17 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `has no ceiling in the bounded config` | A typo becoming an unbounded parameter: `rewrd_correct` set to 5.0 would otherwise be accepted, bounded by nothing | §4 |
 | `may not exceed` | The console ceiling. Reward volume is the parameter most often adjusted mid-session and the one where a slip is a dose | §4 |
 | `declares no … minimum, so nothing can say what the day still owes` | A missing floor reads exactly like a floor of zero, so nobody would ever be told to supplement | §5.2b |
+| `has no maximum in the bounded config` | **An amount for a size with no maximum**, which would be paid unbounded: `Bounds.cap`, the one copy of the cap, refuses it, and `Bounds.check_amount` through it | the reward structure design §16 item 2 (the PI, 2026-12-19) |
+| `every amount is capped before delivery, so the table it came from is wrong` | **An amount past its maximum at delivery**: every amount is capped when the trial's sizes are built, so one past its maximum at the charge means the table is wrong, and nothing is given | the reward structure design §16 items 2 and 3 (the PI, 2026-12-19) |
+| `a size is added once, and the one there stands` | **A size a person enters over one the animal's limits already hold**: `Bounds.add` adds a size once and never replaces a maximum | the reward structure design §8, §16 item 2 (the PI, 2026-12-19) |
+| `entered with it; it is not added` | **A size entered with a starting value past its own maximum** | the reward structure design §8, §16 item 2 (the PI, 2026-12-19) |
+| `a size is added before it is changed` | **A change of a size the animal's limits do not hold** (`Bounds.amend`): only a size a person added is changed on the console, and one not there is added first | the reward structure design §8 as revised by the PI's ruling R-E (2026-12-21) |
+| `its unit stays the one it was added in` | **A change of an added size in another unit** (`Bounds.amend`): a size in mL changed in doses, or the reverse, would pay a different amount under the same numbers | the reward structure design §8 as revised by the PI's ruling R-E (2026-12-21) |
+| `entered with it; it is not changed` | **A change of an added size to a starting value past its own maximum** (`Bounds.amend`) | the reward structure design §8 as revised by the PI's ruling R-E (2026-12-21) |
 | **`welfare.py`** | | |
 | `no pump is configured` | A no-op pump lets a session score every trial correct and dispense nothing; the first sign is a weight check days later | module docstring; `dio.Absent` |
+| `so nothing can be said to have finished pouring` | **No pump asked whether it has poured** (`Absent.pouring_s`): a pump that says nothing could be taken as done, and the next trial started on a reward nobody knows was given; refused as its `deliver` is | the reward structure design §12, §16 item 11 (the PI, 2026-12-19) |
+| `a simulated pump's pace is seconds above 0 a dose, with a volume of a dose above` | **A simulated pump's pace it cannot keep** (`Simulated`): a pace with no volume of a dose cannot turn a volume into time, and one not above 0 would say a reward is still pouring forever or never was, so the pour wait it stands in for would hold every trial or none | the reward structure design §12, §16 item 11 (the PI, 2026-12-19) |
 | `declares no … minimum, so a session could never say what the day still owes` | The same missing floor, refused at session start rather than at close | §5.2b |
 | `has no … ceiling, so a session out of the cage would be unbounded` | A missing limit is not an absent one | §5.2 item 4 |
 | `states an … ceiling while this session declares the animal is at home` | The declaration and the config disagreeing is a limit switched off by a flag | S13 §4.0 |
@@ -747,11 +762,19 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `which takes no head-fixation marks, so the animal cannot be recorded as released` | **The closing half of the same record.** `taskd.Session.head_released` strobes `HEAD_RELEASED`, so guarding only the opening mark left a console action able to put a 4129 in a stream that never carried a 4128 — a restraint record for restraint nothing marked. Found by asking what the documented claim *"no stream carries a HEAD_RELEASED with no HEAD_FIXED before it"* actually depended on: `run()`, and nothing else | §5.2 item 4 |
 | `was amended with no reason given, so it is refused rather than recorded blank` | **A blank reason looks like an answer.** The PI asked for a reason on 2026-09-20 precisely so that a departure time somebody changed can be explained months later; a row recording the change and not the cause answers nothing it would be read for, and is worse than the absence of a row because it appears to | §5.2 item 4 |
 | `was amended by nobody, so it is refused` | **An anonymous change to the clock that bounds a session.** `--as WHO` is required for a console write because a forgeable or invented actor is worse than none, and this moves the one quantity `must_stop` reads. It is in `welfare` rather than in `cli` so that the console action P4d-2 adds cannot reach the record around it | §5.2 item 4 |
+| **`welfare.py`: a reward's route through the trial's size table** (the reward structure's plan, Task 6; the PI's items 3 and 4, 2026-12-19) | | |
+| `no trial's size table is in force` | **A reward with no table to pay it from**: `Rig.reward` before any trial's table was built, which would otherwise have read a size's value from the limits, unpicked and uncapped | the reward structure design §16 item 4 (the PI, 2026-12-19) |
+| `is no size in this trial's table, so it pays nothing` | **A name the trial's table does not hold**: a size the task does not declare, refused with nothing charged rather than paid at whatever the limits hold | the reward structure design §16 item 4 (the PI, 2026-12-19) |
+| **`welfare.py`: a token's count passed to the run's bank** (the reward structure's plan, Task 15; the token economy design's §5, no fluid) | | |
+| `and no run's token bank is open to keep them; nothing was kept` | **A token with no bank to count it**: `Rig.token` outside a run of a task declaring tokens, which the load check already refuses (`bad-tokens`); refused rather than dropped, so a count the record should hold is never lost quietly. It moves no fluid either way | the token economy design §5 (the PI, 2026-12-19) |
+| `an exchange of … tokens is refused: no trial's size table is in force` | **A token exchange with no table to pay it from**: `Rig.exchange` before any trial's table was built; refused with nothing charged, as `Rig.reward` is (the bank's row is never written: `exchange.exchange` finds the entry first) | the token economy design §12 item T1 (the PI, 2026-12-19) |
+| `tokens has no exchange entry in this trial's table, so it pays nothing` | **A balance the trial's table holds no exchange entry for**, or one that is not a whole number: refused with nothing charged rather than paid at an amount no table capped | the token economy design §12 items T1 and T2 (the PI, 2026-12-19) |
 | **`welfare.py`: the kiosk's doses** (the kiosk plan's Task 11; the PI's welfare review of 2026-12-06, items 6, 8, 10 and 12) | | |
 | `a kiosk reward, and a dose count is never charged as mL` | **A dose count read as a volume.** A kiosk reward is a whole number of doses; through `deliver`, one dose would be charged and pumped as 1 mL, twenty times a nominal 50 µL dose. Until Task 11 every kiosk reward path raised before `deliver` for this reason | kiosk design §5.4a, §5.9 item 12 |
 | `so no reward of it is given` | `deliver_doses`' own unknown name: a reward the bounds never named, refused before anything is charged rather than raising a bare `KeyError` mid-trial | §4 |
 | `is in …, and a kiosk reward is a whole number of doses` | A reward in mL reaching the dose path, which would multiply a volume by a dose's volume | kiosk design §5.9 item 12 |
-| `past its maximum of` | **A dose past the animal's ceiling.** `Bounds.set` holds the maximum only when a console sets the value; a bounded config can be written with its value above its maximum, and nothing else between it and the pump would notice | kiosk design §5.5; the kiosk plan's Global Constraints |
+| `came from a table built with no dose calibration` | **A kiosk reward with no count of doses**: an entry of a table built with no calibration, in mL, reaching the dose path. A dose past the animal's ceiling, which this file refused as `past its maximum of` until the reward structure's Task 6, is now refused by `Bounds.check_amount` in doses (`every amount is capped before delivery`, above), on the entry the lane's table pays | the reward structure design §16 item 5 (the PI, 2026-12-19) |
+| `so its table was built at another calibration` | **A table built at another calibration than the pump's**: its `ml` is not its doses at this pump's volume of a dose, so the charge and the pump would disagree | the reward structure design §16 item 5 (the PI, 2026-12-19) |
 | `and a count of doses is a whole number` | A part of a dose, which the pump cannot give: a fractional count would be charged as a volume nobody delivered | kiosk design §5.9 item 12 |
 | `doses are numbered from 1` | A dose number that is not one, so "counted once" could be dodged by a number no other dose could collide with | kiosk design §5.5 |
 | `a dose of no volume is a calibration nobody measured` | A calibrated volume of zero would turn every dose into nothing and every daily figure into "nothing given" while the pump ran | kiosk design §5.4a |
@@ -766,10 +789,16 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `per-trial reward limit caps a manual press` | **A manual press with nothing to cap it**: no lane of the kiosk holds a `reward_correct` in doses, so no animal's limit is known, and a press bounded only by its own setting is refused | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
 | `'s per-trial reward limit of` | **A manual press past the limit of the animal at the spout**, or, with nobody seen or the camera unsure, of the smallest lane's: its `reward_correct` maximum in doses, which a rig's press stays within as one delivery of it | the PI, 2026-12-06, asked in the UI: "Animal's reward limit"; `taskd.Session._manual_reward` |
 
-**Fifty-three refusals. Two rows are the §5.2c guards** — `is not a real number` and
-`cannot be negative`, which every numeric entry point reaches — **and fifty-one are
-structural** (sixteen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
-2026-12-06, and three with its manual press's cap the same day). (This said "nine of them are the two guards"; that figure counted neither rows
+**Sixty-three refusals. Two rows are the §5.2c guards** — `is not a real number` and
+`cannot be negative`, which every numeric entry point reaches — **and sixty-one are
+structural** (seventeen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
+2026-12-06, and three with its manual press's cap the same day; then, with the reward
+structure's plan's Task 6 on 2026-12-20, one of the thirteen, `past its maximum of`, replaced by
+`check_amount`'s row and two added for the table's doses; four the reward structure's sizes,
+added with its plan's Task 4 on 2026-12-20; two the reward's route through the trial's
+table, added with its Task 6; and two the pumps' word on whether they have poured, added with its
+Task 12 on 2026-12-20). (This said fifty-three when the table
+already had fifty-four rows.) (This said "nine of them are the two guards"; that figure counted neither rows
 nor `raise` sites and could not be reproduced from either, so it is replaced with two that
 `tests/test_welfare.py` checks.) Every message is kept verbatim in the code — they are what an
 operator reads — and this table is the index into why each exists.
@@ -851,6 +880,55 @@ gap, for a task-layer session. Read from source the same day:
 **This is not a welfare-path defect and nothing here is blocked on it.** Zero-volume reward is
 already correct, already allowed and already visible (§5.2c); what is missing is a vocabulary
 for the thing the zero *means*.
+
+*Since 2026-12-20 (the reward structure plan's Task 14): the vocabulary exists.* A task declares its
+tokens (`task.Tokens`: gains and losses by outcome or condition, the maximum balance, debt, the
+triggers, the exchange size and the row's look), and `Token(count, name)` and `Exchange()` are
+actions, each checked at load. The bank, the exchange through the size table, the record and the
+codes are the plan's Tasks 15 to 18; the design is
+[the token economy design](2026-12-19-token-economy-design.md), approved by the PI on 2026-12-19.
+
+*Since 2026-12-20 (the plan's Task 15): the persistent count exists, for one run of a task.* Each run
+of a task declaring tokens keeps a bank (`tokens.Bank`), zero as the run starts: `welfare.Rig.token`
+passes a `Token`'s count to it on its frame, **moving no fluid**, and the task's outcome and condition
+rules change it at the trial's end. Every change is a row, a gain past the maximum balance or a loss
+past zero without debt recorded `refused`, and every trial line carries the balance at its start and
+end and its changes with their frames (item 1 above, answered for a run rather than a session: the
+bank lives for one run, the design's §5). Tokens left as a run ends are lost (`lost_at_end`, on the
+end row), no fluid paid for them (item T5); a balance at or below zero for the set trials is a warning
+(item T7). The conversion rule (item 2) is the exchange, Task 16; the codes (item 3), Task 18.
+
+*Since 2026-12-20 (the plan's Task 16): the conversion rule exists (item 2 above), on the one route to
+the pump.* An exchange pays the trial size table's entry for the balance (`sizes.Table.exchange`,
+capped at the exchange size's maximum and in whole doses, spending only the tokens it paid for)
+through `welfare.Rig.exchange` and `Welfare.deliver` -- or a kiosk lane's `Kiosk.charge` -- so the
+day's accounting sees it as any reward, and `Rig` stays the one-file answer. It is triggered every N
+completed trials and at a block's end, at the boundary before the triggering trial's line, which
+holds it; the bank's row is written and synced before the reward is commanded, so a stop between
+them leaves the tokens spent and the fluid charged once, and a run that goes on after its process
+stopped restores its balance from the record rather than starting at zero (items T1, T3 and T6).
+
+*Since 2026-12-20 (the plan's Task 17): a person gives, takes and pays out tokens.* A hand token
+(item T4) changes the bank at the next trial boundary, recorded with who, and moves no fluid; between
+runs it waits for the next run. A run's end in a `wlx taskd` session holds what is left rather than
+losing it at once (item T5 deferred, the PI's ruling of 2026-12-20): **a block or run ended early, by a
+person's stop or a welfare limit, pays no exchange by itself**, and a person may click *pay out held
+tokens*, one exchange of the whole balance through the last trial's size table, checked against the
+animal's limits and charged by `Welfare.deliver` as every exchange, its refusal shown and recorded.
+`exchange.pay_out` refuses it, nothing spent, charged or given, at a balance of zero or below ("a
+pay-out exchanges the tokens held, and the balance is …, so there is nothing to pay"), with no table
+entry for the balance ("… has no exchange entry in the last trial's table, so nothing is paid out")
+and past the size's maximum (`bounds.check_amount`'s own sentence); `exchange.py` joins §5.2d's
+files when it is listed whole (the plan's Task 20). The
+tokens not paid out are lost when the next run starts or the session ends.
+
+*Since 2026-12-20 (the plan's Task 18): tokens held survive a restart between runs* (XC-823). A run's
+end row records, beside the tokens held, the exchange entry the last trial's size table gave each
+balance up to that count, so a session resumed after its process stopped between runs holds them again,
+less any pay-out after the run: a person's *pay out held tokens* pays through the recorded entry, checked
+again against the animal's limits and charged by `Welfare.deliver` as every exchange, and tokens not paid
+out are lost, recorded, when the next run starts or the session closes. Before this a restart dropped
+them without a record. A token task is refused at load until wl-xtasks allocates the four token codes.
 
 ---
 

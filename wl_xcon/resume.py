@@ -22,6 +22,7 @@ from pathlib import Path
 
 from wl_xcon import actor as actors
 from wl_xcon import link as _link
+from wl_xcon.declarations import is_reward_setting
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.levels import Levels, task_name
 from wl_xcon.library import declared, valid_name
@@ -90,6 +91,140 @@ class LastRun:
     before: "LastRun | None" = None
 
 
+#: **The key a run that goes on writes its token bank's start under** (the token design's §10, item
+#: T6; the reward structure plan's Task 16), on its `runs.jsonl` start row: `BankCarried.as_record`.
+TOKENS_KEY = "tokens_from"
+#: **The controls rows a token balance is read back from**: an exchange's (`taskd.Session.
+#: _exchange_row`), and a person's hand tokens (the plan's Task 17), each naming its trial.
+EXCHANGE_ROW = "exchange"
+HAND_TOKENS_ROW = "tokens"
+#: **A person's pay-out of the tokens held** (`taskd.Session._payout_row`; the PI, 2026-12-20): an
+#: exchange no line holds, so a resume counts every one's mL as given, and one naming a trial after
+#: the last line starts a run that goes on from what it kept.
+PAYOUT_ROW = "payout"
+#: **Tokens held and lost unpaid** (`taskd.Session._lose_held`; the PI, 2026-12-20): the held run's
+#: tokens, lost as the next run started or the session closed.
+TOKENS_LOST_ROW = "tokens_lost"
+#: **The key a run that ended holding tokens writes what their pay-out would pay under** (XC-823; the
+#: reward structure plan's Task 18), on its `runs.jsonl` end row: each balance up to the one held
+#: with the last trial's exchange entry for it, every field.
+HELD_EXCHANGE = "held_exchange"
+
+
+@dataclass(frozen=True)
+class HeldAfter:
+    """**Tokens a run held for a pay-out, still held when its process stopped** (XC-823): the run,
+    the count, and each exchange entry its end row recorded, by balance, as written."""
+
+    run: int
+    balance: int
+    exchange: tuple
+
+
+def held_after(run: "LastRun | None") -> "HeldAfter | None":
+    """**What a session stopped between runs still held for a pay-out** (XC-823; the reward
+    structure plan's Task 18): its last run's end row's `tokens_held`, less what a pay-out after the
+    run kept (`payout` rows naming no trial, each leaving `kept`), and nothing once a `tokens_lost`
+    row says they were lost; `None` where nothing is held. Read, never judged: `taskd.Session.resume`
+    holds them again, as the run's end left them."""
+    if run is None or run.end is None:
+        return None
+    balance = run.end.get("tokens_held") or 0
+    if not isinstance(balance, int) or isinstance(balance, bool) or balance <= 0:
+        return None
+    for row in run.controls:
+        if row.get("kind") == PAYOUT_ROW and row.get("trial_number") is None:
+            balance = int(row["kept"])
+        elif row.get("kind") == TOKENS_LOST_ROW:
+            balance = 0
+    if balance <= 0:
+        return None
+    return HeldAfter(run.run, balance, tuple(run.end.get(HELD_EXCHANGE) or ()))
+
+
+def held_killed(run: "LastRun | None") -> "HeldAfter | None":
+    """**What a run killed mid-run still had in its token bank** (the final review's I-1): a run of a
+    task declaring tokens (its start row's `TOKENS_KEY`) with no end row, its balance as
+    `bank_carried` reads it back; `None` where nothing is held. No end row recorded exchange entries
+    for them, so none are given. Read, never judged: `taskd.Session.resume` holds them again, so a
+    run that goes on from it carries them and any other run's start loses them, recorded."""
+    if run is None or run.end is not None or TOKENS_KEY not in run.start:
+        return None
+    balance = bank_carried(run).balance
+    return HeldAfter(run.run, balance, ()) if balance > 0 else None
+
+
+@dataclass(frozen=True)
+class BankCarried:
+    """**What a run that goes on starts its token bank from** (item T6): the balance and the count
+    of completed trials an every-N exchange counts by, read from the stopped run's record
+    (`bank_carried`)."""
+
+    balance: int
+    completed: int
+
+    def as_record(self) -> dict:
+        return {"balance": self.balance, "completed": self.completed}
+
+
+def bank_carried(run: LastRun) -> BankCarried:
+    """**The stopped run's token balance and completed trials, from its record** (the token design's
+    §10, item T6; the reward structure plan's Task 16): from what its own start row carried
+    (`TOKENS_KEY`, a restart after a restart), the last line's `end` and each line counted toward its
+    condition; then, in the order written, each row after its last line -- an exchange's whose
+    trial has no line, its tokens kept and its completed count (spent, never paid again), and a
+    person's hand tokens before a trial that has no line (the controller's ruling F25), and a person's
+    pay-out before one, its tokens kept (the PI's ruling of 2026-12-20). **Never
+    zero for a run that had tokens.** A trial in flight's own changes, never on a line, are not
+    restored; `Session.resume` says how many trials' may be missing (`in_flight`)."""
+    opened = run.start.get(TOKENS_KEY) or {}
+    balance = int(opened.get("balance", 0))
+    completed = int(opened.get("completed", 0))
+    last = 0
+    for line in run.lines:
+        held = line.get("tokens")
+        if held is not None:
+            balance = int(held["end"])
+        completed += line.get("counting") == "counted"
+        last = max(last, int(line.get("trial_number") or 0))
+    for row in run.controls:
+        number = row.get("trial_number")
+        if number is None and row["kind"] in (PAYOUT_ROW, TOKENS_LOST_ROW):
+            # **After the run, between runs** (the final review's I-1): a pay-out of the tokens held
+            # keeps its `kept`, and their loss leaves none.
+            balance = int(row["kept"]) if row["kind"] == PAYOUT_ROW else 0
+            continue
+        if not isinstance(number, int) or number <= last:
+            continue
+        if row["kind"] == EXCHANGE_ROW:
+            balance, completed = int(row["kept"]), int(row["completed"])
+        elif row["kind"] == PAYOUT_ROW:
+            balance = int(row["kept"])
+        elif row["kind"] == HAND_TOKENS_ROW:
+            balance += int(row["count"])
+    return BankCarried(balance, completed)
+
+
+def in_flight(run: "LastRun | None", starts: list) -> int:
+    """**How many trials of `run` started and wrote no line** (item T6): its `trial_starts.jsonl`
+    rows, `starts`, whose trial number no line of it holds -- the trial its process was stopped in,
+    whose token changes are not restored. 0 for none."""
+    if run is None:
+        return 0
+    lined = {line.get("trial_number") for line in run.lines}
+    return len({row.get("trial_number") for row in starts
+                if row.get("run") == run.run and row.get("trial_number") not in lined})
+
+
+def _exchanged_unlined(controls: list, lines: list) -> list:
+    """Each exchange row whose trial wrote no line (`bank_carried`): its mL charged before its
+    reward was commanded and on no line's `fluid_ml`, so a resume counts it as given (the token
+    design's §10)."""
+    lined = {(line.get("run"), line.get("trial_number")) for line in lines}
+    return [row for row in controls if row["kind"] == EXCHANGE_ROW
+            and (row.get("run"), row.get("trial_number")) not in lined]
+
+
 @dataclass(frozen=True)
 class Restoration:
     session_id: str
@@ -151,6 +286,23 @@ class Restoration:
     #: Task 14 re-review's R2), by file name, earlier restarts' torn lines and any line damaged
     #: some other way alike; empty for a rig's.
     passed: dict = field(default_factory=dict)
+    #: **The reward settings a person set for the last run's task** (the reward structure's item 7;
+    #: `taskd.Session._rewarded`), by name, each at the `now` of its last `set` row in the change log
+    #: in a run of that task (the PI's ruling R-D, 2026-12-21: a reward setting carries to later
+    #: runs of the same task only); empty for none.
+    rewarded: dict = field(default_factory=dict)
+    #: **Every task's, by the task's content hash** (`versions.task` on each run's start row; the PI's
+    #: ruling R-D): what `taskd.Session._rewarded_by` restores, so a later run of any task the
+    #: session ran starts from that task's settings.
+    rewarded_by: dict = field(default_factory=dict)
+    #: **The first trial a person's change to a task's own amount applied to** (the design's §9;
+    #: `taskd.Session.task_amounts_changed_from`): the least `trial_number` of a row carrying
+    #: `departs_from_task`, or `None` for none.
+    task_amounts_changed_from: int | None = None
+    #: **How many trials of its last run started and wrote no line** (`in_flight`; the token
+    #: design's §10, item T6): whose token changes a resume does not restore, which its `session
+    #: resumed` row says.
+    in_flight: int = 0
 
 
 def _rows(directory: Path, name: str, extra: "Mapping[str, Sequence[str]] | None" = None
@@ -559,8 +711,17 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     hand = [row for row in controls if row["kind"] == "reward"]
     commanded = sum(float(line["fluid_ml"]) for line in lines)
     commanded += sum(float(row["ml"]) for row in hand)
+    # **A token exchange whose trial wrote no line** (the token design's §10, item T6): charged as
+    # given, once -- its row was on the disk before its reward was commanded, and a line that holds
+    # it counts it already.
+    commanded += sum(float(row["ml"]) for row in _exchanged_unlined(controls, lines))
+    # **A person's pay-out of the tokens held** (the PI, 2026-12-20): on no line, ever -- paid at a
+    # boundary before a trial, or after a run -- so each is counted from its synced row, once.
+    paid_out = [row for row in controls if row["kind"] == PAYOUT_ROW]
+    commanded += sum(float(row["ml"]) for row in paid_out)
     instants = [line["last_reward_at"] for line in lines if line["last_reward_at"] is not None]
     instants += [row["at"] for row in hand if row["at"] is not None]
+    instants += [row["at"] for row in paid_out if row["at"] is not None]
 
     # The run and task numbers each start row recorded, the largest of each (the final
     # review's I3). Never counted from the rows: a run that raised after `start_run` and
@@ -631,6 +792,19 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
             or (change["run"] == run_index and change["name"] in bounded)
         ):
             bounded[change["name"]] = float(change["now"])
+    # **The reward settings a person set, and the mark of a task amount changed** (the reward
+    # structure's item 13: `Session.resume` restores them): the last `set` row of each, by its
+    # `sequence`, **for each task, by the content hash its run's start row names** (the PI's ruling
+    # R-D, 2026-12-21: a setting carries to later runs of the same task only); a revert never names
+    # one. The last run's task's are `rewarded`.
+    task_of = {row["run"]: (row.get("versions") or {}).get("task") for row in run_rows}
+    rewarded_by: dict = {}
+    for change in sorted(strobed, key=lambda c: c["sequence"]):
+        if change.get("kind", "set") == "set" and is_reward_setting(change["name"]):
+            rewarded_by.setdefault(task_of.get(change["run"]), {})[change["name"]] = change["now"]
+    rewarded = dict(rewarded_by.get(task_of.get(run_index), {}))
+    departed = [int(change["trial_number"]) for change in strobed
+                if change.get("departs_from_task") is True]
     # How the last run ended, for the frames and the summary (the final review's M1): its
     # end row's reason, or, with none, that its process died in it. A session that ran no
     # run and was ended says so, as `Session.end_runs` words it.
@@ -652,6 +826,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         )
         stop_kind = "operator"
     accepted, damaged = _warnings(directory, session_kind, extra)
+    last_run = _last(directory.parent.name, runs, lines, changes, controls, chained=True)
     return Restoration(
         session_id=str(config["session_id"]),
         subject=str(config["subject"]),
@@ -687,9 +862,13 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
             else (False if isinstance(config["setup"].get("half_ipd_cm"), (int, float))
                   and not isinstance(config["setup"]["half_ipd_cm"], bool) else None)),
         change=max((c["change"] for c in changes if "change" in c), default=0),
-        last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
+        last_run=last_run,
+        in_flight=in_flight(last_run, starts),
         torn=len(torn_files), torn_files=torn_files, passed=passed,
         demo="demo" in config,
+        rewarded=rewarded,
+        rewarded_by=rewarded_by,
+        task_amounts_changed_from=min(departed, default=None),
     )
 
 

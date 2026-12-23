@@ -195,6 +195,28 @@ RETURNS: dict[str, str] = {
     # The paradigms build: the name rule, the paradigm, config and designing declarations, the
     # versions and the parser's read of declared literals.
     "library": "None",
+    # The kiosk design §5.5a: each dose on the disk before the pump is told (`Recorded`). Its tests kill
+    # real processes and wait on a thread, as the bridge's do.
+    "dosing": "None",
+    # The reward structure plan's Task 3: which size a trial pays (`pick`, `Tally`). Pure; its tests
+    # need nothing outside the process.
+    "rewardrules": "None",
+    # The reward structure plan's Task 5: the trial's size table (`build`, `now`, `warnings`,
+    # `check_setting`, `write_added`, `read_added`). Its tests write into tmp_path; nothing outside.
+    "sizes": "None",
+    # The reward structure plan's Task 12: the pour wait (`bound_s`, `wait`, `hold`, `check`). Pure; its
+    # tests need nothing outside the process.
+    "pour": "None",
+    # The reward structure plan's Task 15: the run's token bank (`Bank`, `Row`, `debt_sentence`); since
+    # its Task 18 the row of tokens on the screen (`TokenRow`, `row`, `look_in_force`) and the tokens a
+    # resume holds again (`HeldAfterRestart`). Pure; its tests need nothing outside the process.
+    "tokens": "None",
+    # The reward structure plan's Task 16: the token exchange (`exchange`, `due`, `at_boundary`).
+    # Its tests run sessions on the simulators and kill a real process; nothing outside.
+    "exchange": "None",
+    # XC-356: the two files the data pipeline takes a session in by. Its tests run sessions in
+    # tmp_path and read them with wl-xpreproc's own watcher; nothing outside the process.
+    "handoff": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

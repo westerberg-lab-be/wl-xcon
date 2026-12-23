@@ -124,6 +124,7 @@ explicitly, so our directory is simply ignored by it.
 
 - **We write no `DONE` marker** and are not part of session-complete detection. Our absence
   never blocks ingest. This contradicts the parent spec §12.2, which promised one; corrected.
+  *(Amended 2026-12-13, XC-356: we do write `xcon/DONE`, which the manifest's `expects_rig_record: true` makes the pipeline wait for; still no `SYSTEMS` member. [The design](2026-12-13-session-manifest-design.md).)*
 - **Our alignment comes entirely from the codes we strobe**, which the syncbox and spikeglx
   extractors carry. That is the whole reason we need no extractor, and it is why obligation 3
   in §4 is not optional.

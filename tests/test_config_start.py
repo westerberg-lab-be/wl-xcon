@@ -83,7 +83,7 @@ def _refused_before_start(service, monkeypatch, config: str) -> str:
     """The sentence a start naming `config` is refused with, `Service._start` never called and
     nothing kept to start."""
     _forbid_start(service, monkeypatch)
-    service._route(_start(config=config))
+    service._routed(_start(config=config))
     assert service._starting is None
     frame = _step(service)
     assert frame.run_index is None and _runs(service.root) == []
@@ -210,7 +210,7 @@ def test_a_start_naming_a_config_attaches_it_to_the_run(tmp_path):
     service = _opened(tmp_path)
     _write(service, "standard")
 
-    service._route(_start(config="standard"))
+    service._routed(_start(config="standard"))
 
     run = service._starting[0]
     version = config_version(Config(name="standard", task="fixation", title="t", purpose="p",
@@ -369,7 +369,7 @@ def test_a_refused_start_attaches_nothing(tmp_path):
     service = _opened(tmp_path)
     _write(service, "standard")
 
-    service._route(_start(config="standard", acknowledged=()))
+    service._routed(_start(config="standard", acknowledged=()))
 
     assert service._starting is None
     frame = _step(service)
@@ -386,9 +386,9 @@ def test_start_judges_the_values_that_run(tmp_path):
     _write(service, "standard")
     values = {**VALUES, "fix_hold": 0.4}
 
-    service._route(_start(values=dict(values), config="standard"))
+    service._routed(_start(values=dict(values), config="standard"))
     picked, service._starting = service._starting, None
-    service._route(_start(values=dict(values)))
+    service._routed(_start(values=dict(values)))
     plain = service._starting
 
     run = picked[0]
@@ -414,7 +414,7 @@ def test_a_start_with_no_config_reaches_start_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(service_module, "config_for_start", unread)
     command = _start()
 
-    service._route(command)
+    service._routed(command)
 
     assert called == [command] and called[0] is command
     assert service._starting[0].config is None

@@ -659,8 +659,8 @@ def test_a_restart_the_box_cannot_confirm_resumes_with_a_warning(tmp_path):
 def test_a_charged_row_is_written_at_the_trials_end_never_in_its_frames(tmp_path):
     """The Task 12 review, I2, and the PI's answer of 2026-12-07 (asked in the UI): the session log
     is written at no frame of a trial. A dose's `charged` row is kept in storage made before the
-    trial and written at the trial's end, at its boundary, once the trial's line is written; a
-    crash inside a trial loses at most that trial's rewards' rows."""
+    trial and written at the trial's end, at its boundary, once the trial's line is written. What a
+    crash inside a trial would lose is in `dose_intents.jsonl` (`test_kiosk_write_first.py`)."""
     cage, service = _opened(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
     log = service.kiosk.log
@@ -741,6 +741,8 @@ def test_more_charges_in_a_trial_than_its_slots_are_all_written():
     rows = []
 
     class Kiosk:
+        _found: list = []
+
         def _charged(self, *row):
             rows.append(row)
 
@@ -1598,12 +1600,19 @@ def _damaged(cage, kind: str, dose: int) -> int:
     return at + 1
 
 
+def _unrecorded(cage, dose: int) -> None:
+    """`dose`'s line taken out of `dose_intents.jsonl`, as for a dose given before the file was."""
+    path = cage.sessions / FIRST / "kiosk" / "dose_intents.jsonl"
+    lines = [line for line in path.read_text().splitlines() if json.loads(line)["dose"] != dose]
+    path.write_text("".join(line + "\n" for line in lines))
+
+
 @pytest.mark.parametrize("unreadable", ["cut", "no figure"])
 def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tmp_path, unreadable):
     """ab01 drank two doses; the first one's `charged` row is damaged -- cut short, or its volume not
-    a number. The kiosk restarts and runs, not held; the dose is named with its line on the console
-    and counted nowhere -- not its ledger, its page, nor `GET /sessions`; the next dose has a number
-    of its own; and the kiosk ends."""
+    a number -- and no line of `dose_intents.jsonl` holds it. The kiosk restarts and runs, not held;
+    the dose is named with its line on the console and counted nowhere -- not its ledger, its page,
+    nor `GET /sessions`; the next dose has a number of its own; and the kiosk ends."""
     from wl_xcon import listing
 
     cage, service = _opened(tmp_path, {1: "ab01", 2: "ab01"})
@@ -1611,6 +1620,7 @@ def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tm
     _earn(service, "ab01")
     _earn(service, "ab01")
     _step(service)
+    _unrecorded(cage, 1)
     if unreadable == "cut":
         line = _damaged(cage, "charged", 1)
     else:
@@ -1642,8 +1652,82 @@ def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tm
     assert sum(mark["ml"] for mark in subject["received"].values()) == pytest.approx(2 * ML)
 
 
+@pytest.mark.parametrize("damage", ["cut", "no figure", "no charged row"])
+def test_a_dose_the_log_names_only_where_it_is_damaged_is_counted_from_its_record_as_uncertain(
+        tmp_path, damage):
+    """**A dose is accounted for only by a `charged` row that can be read** (the write-first review,
+    M1). ab01 drank two doses; the second one's `charged` row is cut short, has no figure, or is
+    gone with its `attributed` row left. `dose_intents.jsonl` holds it, so the restart counts it
+    from there as uncertain: toward every limit the kiosk keeps -- the ledger's charge, what ab01
+    earned, the pump's commanded water -- and never as received, on the page, in the listing or in
+    the restart's own rows. Who drank it is the log's `attributed` row, written once. Restarted
+    again, nothing changes."""
+    from wl_xcon import listing
+
+    cage, service = _opened(tmp_path, {1: "ab01", 2: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _step(service)
+    path = cage.sessions / FIRST / "kiosk" / "session.jsonl"
+    if damage == "cut":
+        _damaged(cage, "charged", 2)
+        # A line cut short is no row; the dose is named by its `attributed` row's line.
+        (line,) = [i + 1 for i, text in enumerate(path.read_text().splitlines())
+                   if '"kind": "attributed"' in text and '"dose": 2,' in text]
+    else:
+        rows = [json.loads(text) for text in path.read_text().splitlines()]
+        (line,) = [i + 1 for i, row in enumerate(rows)
+                   if row["kind"] == "charged" and row["dose"] == 2]
+        if damage == "no figure":
+            rows[line - 1]["ml"] = "a lot"
+        else:
+            del rows[line - 1]
+            (line,) = [i + 1 for i, row in enumerate(rows)
+                       if row["kind"] == "attributed" and row["dose"] == 2]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    for restart in range(2):
+        again, frame = _restarted(cage)
+        kept = again.kiosk
+        assert kept.held is None
+        said = " ".join(control.said for control in frame.controls)
+        assert "counted in no animal's water" not in said
+        # Said where its record charged it; after that, the restart's own `charged` row does.
+        assert (f"dose 2: line {line}" in said) is (restart == 0 or damage == "no figure")
+        assert ("as uncertain: toward every limit, and never as received" in said) is (restart == 0)
+        # Every limit counts it.
+        assert kept.ledger.charged_ml() == pytest.approx(2 * ML)
+        assert kept._earned_before["ab01"] == pytest.approx(2 * ML)
+        assert sum(kept._commanded.values()) == pytest.approx(2 * ML)
+        assert 2 in kept._uncertain and 2 in kept._undelivered
+        # No reader counts it received.
+        day = kept.ledger.day("ab01", "2027-01-14")
+        assert day.earned_ml == pytest.approx(2 * ML)
+        assert day.received_seen_ml + day.received_credited_ml == pytest.approx(ML)
+        assert day.pump_raised_ml == pytest.approx(ML)
+        (row,) = [row for row in _step(again).kiosk_frame.lanes if row.animal == "ab01"]
+        assert row.received_seen_ml + row.received_credited_ml == pytest.approx(ML)
+        assert row.uncertain_ml == pytest.approx(ML)
+        (subject,) = [subject for subject in listing.Listing(cage.sessions).entry(FIRST)["subjects"]
+                      if subject["subject"] == "ab01"]
+        assert sum(mark["ml"] for mark in subject["received"].values()) == pytest.approx(ML)
+        assert subject["uncertain"] == {"ml": ML, "doses": 1}
+        log = [json.loads(text) for text in path.read_text().splitlines()
+               if text.startswith("{") and text.endswith("}")]
+        charged = [row for row in log if row["kind"] == "charged" and row["dose"] == 2
+                   and isinstance(row.get("ml"), float)]
+        assert [(row["uncertain"], row["pump_raised"]) for row in charged] == [(True, True)]
+        assert len([row for row in log if row["kind"] == "attributed" and row["dose"] == 2]) == 1
+        restarted = [row for row in log if row["kind"] == "restarted"]
+        assert restarted[0]["uncertain"] == [{"dose": 2, "earned_by": "ab01", "ml": ML}]
+        assert all("uncertain" not in row for row in restarted[1:])
+        again.shutdown()
+
+
 def test_a_damaged_doses_number_is_never_given_again(tmp_path):
-    """The session's only dose, its `charged` row damaged: the next dose is the second."""
+    """The session's only dose, its `charged` row damaged: the next dose is the second, after the
+    restart's own `charged` row of the first, counted from `dose_intents.jsonl` as uncertain."""
     cage, service = _opened(tmp_path, {1: "ab01"})
     _lanes(service, cage, "ab01")
     _earn(service, "ab01")
@@ -1653,7 +1737,8 @@ def test_a_damaged_doses_number_is_never_given_again(tmp_path):
     _lanes(again, cage, "ab01")
     _earn(again, "ab01")
     held = (cage.sessions / FIRST / "kiosk" / "session.jsonl").read_text().splitlines()[line:]
-    assert [row["dose"] for row in map(json.loads, held) if row["kind"] == "charged"] == [2]
+    charged = [row for row in map(json.loads, held) if row["kind"] == "charged"]
+    assert [(row["dose"], row.get("uncertain")) for row in charged] == [(1, True), (2, None)]
 
 
 def test_a_dose_with_only_who_drank_it_damaged_is_credited_to_its_earner(tmp_path):
@@ -1677,11 +1762,80 @@ def test_a_pause_open_at_a_restart_keeps_when_it_began(tmp_path):
     """The pump stalls and the kiosk pauses; `wlx taskd` starts again with it stalled still: the page's
     and `/health`'s *paused since* is the pause's first instant, not missing, not the restart's."""
     cage, service = _opened(tmp_path, {})
-    service.kiosk.pump.fault = lambda: "stalled"
+    cage.pump.fault = lambda: "stalled"
     before = _passes_at(service, cage, 1.0, 2.0).kiosk_frame
     assert before.paused_for is not None and before.paused_since is not None
     again, _ = _restarted(cage)
-    again.kiosk.pump.fault = lambda: "stalled"
     after = _passes_at(again, cage, 30.0, 31.0).kiosk_frame
     assert after.paused_for is not None
     assert after.paused_since == before.paused_since == _rows(cage, "fault")[0]["at"]
+
+
+def test_a_lane_rebuilt_stopped_ends_with_its_kiosk_and_nothing_is_said_of_its_run(tmp_path):
+    """**`kiosk._no_run`**, a stopped lane's run, ended before it starts: ab01's lane, stopped before
+    the restart and rebuilt stopped as ab01 returns, has no run parked, and the End ends the kiosk
+    with no word of a run the card refused to end."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _step(service, _to("ab01", link.Stop(by=BY)))
+
+    again, _ = _restarted(cage)
+    (ab01,) = _lanes(again, cage, "ab01")
+    assert ab01.state == kiosk.STOPPED and again.kiosk.parked() == []
+    _step(again, _end(returned=None))
+
+    assert again.kiosk is None
+    assert [row["kind"] for row in _rows(cage, "closed")] == ["closed"]
+    assert _warnings(again, "end words") == []
+
+
+def _card_refuses_end_words(lane, cause: str) -> None:
+    """`lane`'s session cannot close its run: the card refuses its end words with a fault that is not
+    an `OSError` (a disk's refusal is the keeper's to carry; this is the other kind)."""
+    def refused(*args, **kwargs):
+        raise RuntimeError(cause)
+
+    lane.session.close_run = refused
+
+
+def test_a_kiosk_ended_says_which_animals_run_the_card_refused_to_end(tmp_path):
+    """**`kiosk._ends_unsent`**, on the End: ab01's run is ended and the card refuses its end words.
+    The warning names the animal, the session and the cause, and the End goes on to close."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _card_refuses_end_words(lane, "the card is full of itself")
+    session_id = service.kiosk.session_id
+
+    _step(service, _end(returned=None))
+
+    (said,) = [line for line in _warnings(service, "ab01") if "end words" in line]
+    assert said.startswith(f"ab01's run in kiosk session {session_id} ended, but the card refused")
+    assert "the card is full of itself" in said
+    assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_a_stop_says_which_animals_run_the_card_refused_to_end(tmp_path):
+    """**`kiosk._ends_unsent`**, on a stop (Ctrl-C): the same warning, the stop going on."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _card_refuses_end_words(lane, "the card is full of itself")
+    session_id = service.kiosk.session_id
+
+    service.shutdown()
+
+    (said,) = [line for line in _warnings(service, "ab01") if "end words" in line]
+    assert said.startswith(f"ab01's run in kiosk session {session_id} ended, but the card refused")
+    assert "the card is full of itself" in said
+
+
+def test_a_stopped_lanes_run_is_a_generator_already_ended():
+    """**`kiosk._no_run`**: a generator, closed before it starts, so a lane rebuilt stopped has no
+    run to park and nothing to end (`_never`, the generator it closes, is one too)."""
+    import inspect
+
+    assert inspect.isgeneratorfunction(kiosk._never)
+    run = kiosk._no_run()
+    assert inspect.isgenerator(run) and inspect.getgeneratorstate(run) == inspect.GEN_CLOSED

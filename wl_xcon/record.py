@@ -4,8 +4,10 @@ Written into `<root>/<YYYY-MM-DD_NN>/xcon/`, which `wl-preproc`'s frozen
 path contract already reserves for us by name -- **deliberately outside `SYSTEMS`**,
 because a member needs a `DONE` marker, an `AcquisitionSystem` row and a timebase
 extractor, and *"an experiment controller's log carries no barcode and needs no
-alignment."* So we write no marker and never block session-complete detection, and
-our alignment comes entirely from the codes we strobe.
+alignment."* Our alignment comes entirely from the codes we strobe. A `DONE` here is not a
+member's: it is the rig's record saying it is whole, which the session's manifest tells the
+pipeline to wait for (`handoff.py`, XC-356), written after the session has closed and never by
+this module.
 
 **Streamed, never accumulated.** A crash loses the tail, not the day -- the lesson
 `wl-sync` learned when its own recorder held a whole session in memory and a crash
@@ -970,6 +972,12 @@ class SessionRecord:
         identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
         lab_day: "str | None" = _NO_LANE,  # type: ignore[assignment]
+        reward_sizes: str = "animal",
+        rewards: tuple = (),
+        task_amounts_changed: bool = False,
+        pour_wait_s: "float | None" = None,
+        run_s: "float | None" = None,
+        tokens: "dict | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1061,6 +1069,25 @@ class SessionRecord:
         2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
 
+        **And what it paid, and from which sizes** (the reward structure's §13; its plan's Task 9):
+        `reward_sizes`, the label, `"animal"` or `"task"` (§5), its task's declaration's kind,
+        `"animal"` for a task declaring none; `rewards`, one map per reward the trial paid, in
+        order, each `sizes.Entry.as_record` gives it -- its size, kind, why, the mL paid, asked
+        (`uncapped_ml`) and after the cap before rounding (`exact_ml`), whether capped, its doses,
+        form, groups, gap and delay, and when it was earned -- so `fluid_ml` is their sum (a test
+        holds it); `task_amounts_changed`, true on every line from the first trial a person's
+        change to a task's own amount applied to (§9), **the key absent otherwise**; and
+        `pour_wait_s`, how long the trial's start waited for the pour before it (§12; the plan's
+        Task 12): 0.0 when the pump had nothing left to give, null on a kiosk lane's line. A size
+        is never in `params`. **And `run_s`** (the plan's Task 13): the run clock a timed reward
+        schedule reads, at the trial's end -- seconds of trials run, frames at the frame period and
+        each interval between trials, from the run's start, or, in a run that went on from one its
+        process stopped in, from that run's (`rewardrules.Carried`) -- so a resume puts the clock
+        where it was; null where none was given. **And `tokens`** (the token economy design's §10;
+        the plan's Task 15): the run's token balance at the trial's start and end and the trial's
+        changes in order, each its kind, count, reason and frame (`tokens.Bank.as_line`); null for a
+        task declaring none.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
@@ -1113,6 +1140,14 @@ class SessionRecord:
                 # realized". The start row's `color_sets[name].realized` keeps its name.
                 "color_realized": color_realized,
                 "stimuli": stimuli,
+                # The reward structure's §13: the label, each reward paid, the pour's wait, and the
+                # mark of a task's own amount changed, which only a marked line carries.
+                "reward_sizes": reward_sizes,
+                "rewards": list(rewards),
+                "pour_wait_s": pour_wait_s,
+                "run_s": run_s,
+                "tokens": tokens,
+                **({"task_amounts_changed": True} if task_amounts_changed else {}),
                 **(lane if given else {}),
             },
             sort_keys=True,
@@ -1459,6 +1494,20 @@ class SessionRecord:
             return
         with _opened(path, "a") as handle:
             handle.write(line + "\n")
+
+    def sync(self, name: str) -> None:
+        """**File `name`'s rows on the disk itself**, not only in the system's buffers (`os.fsync`):
+        for a row that must outlast a power cut before what follows it is done -- a token exchange's,
+        before its reward is commanded (the reward structure plan's Task 16; the controller's ruling
+        F8). A kiosk lane's rows are its keeper's to write, so nothing here; raises the disk's
+        `OSError`."""
+        if self.keeper is not None:
+            return
+        handle = os.open(self.directory / name, os.O_RDONLY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
 
     def __enter__(self) -> SessionRecord:
         return self

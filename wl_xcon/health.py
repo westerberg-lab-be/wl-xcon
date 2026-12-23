@@ -343,8 +343,13 @@ def _water_text(entry: dict) -> str:
     parts = [f"seen drinking {received['seen_drinking']['ml']:.3f} mL",
              f"credited to earner {received['credited_to_earner']['ml']:.3f} mL",
              f"earned {entry['earned']['ml']:.3f} mL"]
-    if entry["pump_raised"]["ml"]:
-        parts.append(f"pump raised {entry['pump_raised']['ml']:.3f} mL, not received")
+    # The doses a stop left uncertain are a part of the raised ones, said as themselves.
+    uncertain = entry["uncertain"]["ml"]
+    raised = entry["pump_raised"]["ml"] - uncertain
+    if raised > 0.0005:
+        parts.append(f"pump raised {raised:.3f} mL, not received")
+    if uncertain:
+        parts.append(f"uncertain {uncertain:.3f} mL, not received")
     parts.append(f"{pending} reward{'' if pending == 1 else 's'} pending")
     parts.append("day closed" if entry["day_closed"] else "day open")
     return " · ".join(parts)

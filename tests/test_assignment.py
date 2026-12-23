@@ -458,3 +458,22 @@ def test_a_last_kiosk_record_cut_short_is_carried_past_its_torn_line_and_says_so
 
     assert went is not None and went.stage == whole.stage
     assert seen == {"record": torn, "passed": 1, "torn_last": True}
+
+
+@pytest.mark.parametrize("values", [
+    {"reward_correct": float("nan")}, {"reward_correct": float("inf")},
+    {"steps": [1.0, float("nan")]}, {"steps": [{"each": float("-inf")}]},
+    {"nested": {"deeper": {"x": float("nan")}}}, {"nested": {"list": [[float("inf")]]}},
+], ids=["nan", "inf", "in-a-list", "in-a-list-of-maps", "in-maps", "in-lists-in-maps"])
+def test_a_file_holding_a_number_that_is_not_finite_is_refused_where_it_is_read(subjects, values):
+    """`json.loads` reads `NaN` and `Infinity`, which the file never holds: a file edited by hand to
+    hold one, however deep in its settings, is refused naming its path, never read as an
+    assignment (the writer already refuses one; this is the reader's own check)."""
+    assignment.propose(subjects, ANIMAL, FIRST, JAKE)
+    file = assignment.path(subjects, ANIMAL)
+    data = json.loads(file.read_text(encoding="utf-8"))
+    data["current"]["values"] = values
+    file.write_text(json.dumps(data, allow_nan=True), encoding="utf-8")
+
+    with pytest.raises(Torn, match="not finite"):
+        assignment.load(subjects, ANIMAL)

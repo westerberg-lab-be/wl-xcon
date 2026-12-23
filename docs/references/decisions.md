@@ -784,6 +784,7 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-08-31, engineering default (a welfare structure, S8 §4).
 - **Where:** [S8 §4](../superpowers/specs/2026-08-31-S8-session-management-design.md#4-the-bounded-config); [S1 §2.3](../superpowers/specs/2026-08-31-S1-task-model-design.md#23-actions); [S1a §3](../superpowers/specs/2026-08-31-S1a-vocabulary-design.md#3-actions); [controller architecture §7.3](../superpowers/specs/2026-08-31-controller-architecture-design.md#73-the-bounded-config).
 - **Basis:** Engineering default. No published source sets a per-delivery or rate ceiling for fluid reward (searched 2026-10-08: the NC3Rs page, NRC 2003 ch. 3, Prescott et al. 2010's abstract, and PubMed for reward-volume limits in macaque fluid control). Keeping magnitudes out of task code is a software-safety structure, not a literature choice.
+- **Revised:** 2026-12-19, the PI, in the session's question dialog ("Approve all", item 1 of [the reward structure design](../superpowers/specs/2026-12-19-reward-structure-design.md), §16): **a task names a size; a person sets its maximum.** `Reward` still takes only a name and still refuses a number, but a task declaring its sizes of the kind `"task"` may state their amounts in mL in its one declared table. Every amount, the task's or computed (a linked size's base times its multiple), is held under a maximum a person set for that animal: capped with a loud warning when the trial's size table is built (`sizes.build`, through `bounds.Bounds.cap`), checked again at every delivery (`Bounds.check_amount`), and recorded with the amount asked; a size the animal's limits lack is entered by a person before the run starts, saved with who and when. The ceilings a console cannot exceed are unchanged. Basis: PI decision; no published basis (searched for jackpot, reward magnitude, reward size and incentive coding, 2026-12-19, the design's §19). Built by [the reward structure plan](../superpowers/plans/2026-12-19-reward-structure.md), Tasks 4 and 5.
 
 ### REW-03 — `reward_correct`'s maximum is 10 mL, a runaway-fluid fault bound far above any dose; its value (0.05 mL) is a placeholder
 - **Decided:** 2026-09-19, the PI (S8 open item 6: a runaway-fluid fault limit is wanted, "and it is `reward_correct`'s maximum").
@@ -831,11 +832,13 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-08-31, engineering default (S8 §4, §5.3); the design is open (S8 §8 item 9, 2026-09-20: nothing in the task vocabulary models a token yet).
 - **Where:** [S8 §4](../superpowers/specs/2026-08-31-S8-session-management-design.md#4-the-bounded-config), [§5.3](../superpowers/specs/2026-08-31-S8-session-management-design.md#53-tokens) and [§8](../superpowers/specs/2026-08-31-S8-session-management-design.md#8-open-items) item 9; [S1 §10](../superpowers/specs/2026-08-31-S1-task-model-design.md#10-open-items) item 3; [S1a §3](../superpowers/specs/2026-08-31-S1a-vocabulary-design.md#3-actions); [controller architecture §5.6](../superpowers/specs/2026-08-31-controller-architecture-design.md#56-cross-trial-state).
 - **Basis:** Engineering default. The two bounded quantities are the parameters of the published token schedule: a fixed exchange rate (one drop per token) and a fixed count at which the exchange happens (six) [@seo2009behavioral] (Materials and Methods, "Behavioral task"). No source sets limits on either.
+- **Revised:** 2026-12-19, the PI, in the session's question dialog ("Approve all", item T9 of [the token economy design](../superpowers/specs/2026-12-19-token-economy-design.md), §5, §6 and §12): **the maximum accumulation is no longer bounded config**. It is a task setting (`task.Tokens.max_balance`, a console setting with the task's default), because a balance is not fluid; conversion stays bounded, since an exchange pays one of the task's sizes, held under the maximum a person set for that animal (`Bounds.cap`), so saving up never pays more than one delivery's maximum. The token vocabulary is no longer unimplemented: `task.Tokens`, `Token` and `Exchange` are declared and checked at load since [the reward structure plan](../superpowers/plans/2026-12-19-reward-structure.md)'s Task 14 (2026-12-20). Basis: PI decision; engineering default for the split (the design's §15).
 
 ### REW-11 — A change to a bounded setting (a reward size) is validated when offered and applied at the next trial boundary; presets, revert and carried-over values never carry it
 - **Decided:** 2026-09-19, the PI (a welfare-bounded change defers like an ordinary parameter, S9a §8.1); b3a's rule that a setting made in a session lasts that session, across its runs (XC-026 §3); 2026-10-07, the PI (Batch R7: a bounded setting is never instant, and presets, revert and carried values never carry one).
 - **Where:** [S9a §8.1](../superpowers/specs/2026-08-31-S9a-console-design.md#81-a-welfare-bounded-change-used-to-apply-immediately-and-no-longer-does); [engine spec §17](../superpowers/specs/2026-10-07-engine-design.md#17-parameters-and-live-control-n14-nr7) items 2 and 6; the brainstorm notes, [Batch R7 and "Taken without asking"](../superpowers/specs/2026-10-07-engine-brainstorm-notes.md#the-design-reviews-questions-asked-2026-10-07); [XC-026 resume spec §3](../superpowers/specs/2026-10-01-xc026-resume-design.md#3-what-a-resume-does).
 - **Basis:** PI decision and engineering; no published basis was found (a brief search, 2026-10-08).
+- **Revised:** 2026-12-19, the PI, in the session's question dialog ("Approve all", item 7 of [the reward structure design](../superpowers/specs/2026-12-19-reward-structure-design.md), §6, §7 and §16): **extended to every reward setting** -- a size's multiple, a task's own amount, a form, groups, a gap and a delay, and a rule's N, K, T or list (`declarations.is_reward_setting`) -- because each changes how much fluid a session pays. Each is checked when a person offers it (`taskd.Session.set`, through `sizes.check_setting`: a task's own amount past the animal's maximum is refused while the person is looking), applied at the next trial boundary, recorded in `parameter_changes.jsonl` (a task's own amount with `departs_from_task: true`, marking the session from that trial for the rest of it), and never drawn, factored, staircased, carried by a run's starting values, reverted or handed back. It lasts the session across its runs, as a bounded setting does by b3a's rule above, and a resume restores it (the builder's call in Task 8, an engineering default for the PI's review: the design says how a change applies, not how long it lasts). Until the Rust engine a delay or pulses set by a person are refused, as at load (the controller's ruling F5). Basis: PI decision; no published basis (the design's §19). Built by [the reward structure plan](../superpowers/plans/2026-12-19-reward-structure.md), Task 8.
 
 ### REW-12 — An adaptive procedure may choose which named reward entry a trial pays (e.g. `reward_streak`), never an amount
 - **Decided:** 2026-10-07, the PI.
@@ -846,6 +849,7 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-09-28 and 2026-09-29, the PI.
 - **Where:** [P4d-2b spec §5.0](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#50-rulings-pi-2026-09-27-asked-in-plain-terms), [§5.1](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#51-what-the-rig-does) and [§6.0](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#60-rulings-pi-2026-09-29-asked-in-plain-terms); [architecture.md, "Components"](../design/architecture.md#components).
 - **Basis:** PI decision. "Supplemental manual rewards are common" is the PI's statement of practice; no published source for it was found. Recording every hand reward follows the guidance to keep records of the fluid earned and of supplements [@nrc2003guidelines] (ch. 3, "Methods of Assessing Nutrition and Hydration", p. 60).
+- **Revised:** 2026-12-19, the PI, in the session's question dialog ("Approve all", item 8 of [the reward structure design](../superpowers/specs/2026-12-19-reward-structure-design.md), §4, §11 and §16): **the usual size by default, any named size the session uses one tap away.** The button still gives the animal's `reward_correct` at its value, in every session. Beside it the console lists each other size the session uses -- those in the tables of its runs so far, and between runs the last run's (the design's call) -- with its amount now; a press of one gives that size at its amount as its run's declaration pays it (an animal's size its value, a task's its own amount, a linked size its base times its multiple), held to its maximum, and a press naming any other size is refused with nothing given. Each is recorded by name in `controls.jsonl`, with the size's kind (`size_kind`), the amount asked and whether it was capped. When a hand reward is given, and a kiosk's, are unchanged. Basis: PI decision; no published basis (the design's §19). Built by [the reward structure plan](../superpowers/plans/2026-12-19-reward-structure.md), Task 10.
 
 ### REW-14 — The reference tasks reward only a CORRECT trial, after the target (or calibration target) hold
 - **Decided:** 2026-08-31, engineering default (`tasks/fixation_detection.py`, the first reference task, written that day; the others since).
@@ -861,6 +865,91 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-09-26, the PI (accepted from the GUI review).
 - **Where:** [P4d-2b spec §4.0](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#40-rulings-held-from-the-mockup-rounds) (the GUI review's item 8) and [§5.1](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#51-what-the-rig-does).
 - **Basis:** PI decision; operational, with no published basis. Stopping at X mL leaves any shortfall to the supplement (REW-01).
+
+### REW-19 — A task's sizes are the animal's or the task's, labeled in the task file, the start page, the session header and every trial record
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §5](../superpowers/specs/2026-12-19-reward-structure-design.md#5-the-two-labeled-kinds) and §13; built in its plan's Tasks 1, 9 and 13.
+- **Basis:** PI decision; no published basis. No paper in the library tests reward size as a design variable or sets a reward-size policy (searched for jackpot, magnitude, reward size and amount, incentive and value coding, 2026-12-19, as §19 records).
+
+### REW-20 — A task pays named sizes, independent or linked (a base times a multiple), and picks a trial's size by any rule: condition, chance (a jackpot), streak or schedule; rule settings and multiples are console settings
+- **Decided:** 2026-12-19, the PI; multiples as settings is the session's call under his 2026-11-07 rule.
+- **Where:** [the reward structure design §6](../superpowers/specs/2026-12-19-reward-structure-design.md#6-named-sizes-and-the-rules-that-choose-them) and §7.
+- **Basis:** PI decision. Revises REW-12 (an adaptive procedure chooses a named entry) to any rule.
+
+### REW-21 — A linked size past its maximum is capped and warned; the trial records the paid and uncapped amounts and a cap flag
+- **Decided:** 2026-12-19, the PI (the record is the session's call).
+- **Where:** [the reward structure design §7](../superpowers/specs/2026-12-19-reward-structure-design.md#7-linked-sizes-and-capping) and §13.
+- **Basis:** PI decision.
+
+### REW-22 — A size the animal's limits lack is asked of a person before the run, saved with who and when, asked once
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §8](../superpowers/specs/2026-12-19-reward-structure-design.md#8-a-size-the-animals-limits-lack-asked-of-a-person).
+- **Basis:** PI decision.
+
+### REW-23 — A task may state exact amounts; over the animal's maximum they are capped and warned loudly; a person may change them, and the session is marked
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §9](../superpowers/specs/2026-12-19-reward-structure-design.md#9-task-defined-amounts).
+- **Basis:** PI decision. Revises REW-02.
+
+### REW-24 — A task may set a reward's delivery form and a delay; a pulsed reward's total is held to the maximum and its doses to the pump's 15-dose queue; the next trial waits for the pour
+- **Decided:** 2026-12-19, the PI (form and delay); the rest the session's call.
+- **Where:** [the reward structure design §10](../superpowers/specs/2026-12-19-reward-structure-design.md#10-delivery-form-delay-the-total-against-the-maximum-and-the-15-dose-queue) and §12.
+- **Basis:** PI decision and engineering default.
+
+### REW-25 — A hand reward is the usual size by default, any named size the session uses one tap away
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §11](../superpowers/specs/2026-12-19-reward-structure-design.md#11-hand-rewards).
+- **Basis:** PI decision. Revises REW-13.
+
+### REW-26 — A computed amount is rounded down to whole doses, never up; the record keeps the exact amount and what was paid
+- **Decided:** 2026-12-19, the PI ("Round down, record exact").
+- **Where:** [the reward structure design §7](../superpowers/specs/2026-12-19-reward-structure-design.md#7-linked-sizes-and-capping) and §13.
+- **Basis:** PI decision.
+
+### REW-27 — Any signed-in person may enter a new size's maximum, recorded by name; above 10 mL per reward warns and is allowed
+- **Decided:** 2026-12-19, the PI ("Any signed-in person, warn high").
+- **Where:** [the reward structure design §8](../superpowers/specs/2026-12-19-reward-structure-design.md#8-a-size-the-animals-limits-lack-asked-of-a-person).
+- **Basis:** PI decision; 10 mL is REW-03's runaway bound.
+
+### REW-28 — A reward's delay has no top and is warned past 10 s
+- **Decided:** 2026-12-19, the PI ("No top, warn past 10 s").
+- **Where:** [the reward structure design §10](../superpowers/specs/2026-12-19-reward-structure-design.md#10-delivery-form-delay-the-total-against-the-maximum-and-the-15-dose-queue).
+- **Basis:** PI decision.
+
+### REW-29 — Tokens serve value studies, motivation and training; the task sets the rules, the engine keeps an exact bank
+- **Decided:** 2026-12-19, the PI (purpose); the split between the task's rules and the engine's bank is the session's call.
+- **Where:** [the token economy design §1, §5 and §15](../superpowers/specs/2026-12-19-token-economy-design.md#15-proposed-rows-for-docsreferencesdecisionsmd); `task.Tokens`, `tokens.Bank`.
+- **Basis:** PI decision, with precedent for an on-screen token exchanged for juice [@seo2009behavioral] (Materials and Methods, "Behavioral task"; Fig. 1a).
+
+### REW-30 — Unspent tokens are lost at the run's end; the daily floor covers the fluid
+- **Decided:** 2026-12-19, the PI (item T5). A bank lives for one run of a task, and switching task loses it the same way (the session's call). A run that goes on after its process stopped is the same run's bank, restored from its record (item T6).
+- **Where:** [the token economy design §5, §10 and §12](../superpowers/specs/2026-12-19-token-economy-design.md#5-the-bank); `tokens.Bank.end_run`, `resume.bank_carried`.
+- **Basis:** PI decision; no published basis.
+
+### REW-31 — Whether a balance may go below zero is the task's
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the token economy design §7](../superpowers/specs/2026-12-19-token-economy-design.md#7-gains-losses-and-debt); `task.Tokens.debt`.
+- **Basis:** PI decision.
+
+### REW-32 — A person may give or take tokens from the console, recorded with who and shown on screen
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the token economy design §9](../superpowers/specs/2026-12-19-token-economy-design.md#9-hand-tokens); the console's control is the reward structure plan's Task 17, and a resume reads its rows back after the last line (`resume.bank_carried`).
+- **Basis:** PI decision.
+
+### REW-33 — An exchange pays through the reward structure, capped at the size's maximum, spending only the tokens paid for; the maximum balance is a task setting
+- **Decided:** 2026-12-19, the session's call, approved by the PI in his welfare review of the token design (items T1-T3, T9); built 2026-12-20 (the reward structure plan's Task 16). A fixed exchange spends the whole positive balance; a per-token one spends the tokens its paid amount covers, rounded down to whole doses, the record keeping the uncapped amount (the plan's Call 9, the controller's rulings F6 and F7). The bank's row is written and synced before the reward is commanded, so a stop between them leaves the tokens spent and the fluid charged once.
+- **Where:** [the token economy design §6 and §10](../superpowers/specs/2026-12-19-token-economy-design.md#6-exchange-tokens-into-fluid); `exchange`, `sizes.build`'s exchange entries, `welfare.Rig.exchange`.
+- **Basis:** Engineering default. Revises REW-10.
+
+### REW-34 — A block ended early pays no exchange by itself; a person pays out the tokens held by a click, charged and limit-checked as any exchange
+- **Decided:** 2026-12-20, the PI ("paying early should be explicitly clicked by the experimenter, not done auto"); built the same day (the reward structure plan's Task 17). So a `wlx taskd` run's end holds its tokens, lost only when the next run starts or the session ends unpaid (REW-30's loss deferred, never removed); the console's *pay out held tokens* is one exchange of the whole balance through the last trial's size table, refused and recorded when the animal's limits refuse it. Every N and a block's end on the same trial pay one exchange (the PI, the same day).
+- **Where:** [the token economy design §5 and §6](../superpowers/specs/2026-12-19-token-economy-design.md#5-the-bank); [S8 §5.3](../superpowers/specs/2026-08-31-S8-session-management-design.md#53-tokens); `exchange.pay_out`, `tokens.Bank.hold`, `taskd.Session._pay_out`.
+- **Basis:** PI decision.
+
+### REW-35 — The row of tokens: one built stimulus per count, the first token at the declared place and the rest rightward; a token task refused while its four codes are unallocated
+- **Decided:** 2026-12-20, built in the reward structure plan's Task 18. The screen shows `max(balance, 0)` tokens, the console the balance signed (the plan's Call 8). The row runs rightward from its first token, each a spacing of true visual angle from the last, so a gained token adds one at the right and none moves; its shape, size, spacing and place are console settings (the controller's ruling F18; the PI's rule of 2026-11-07 that every number is one), each place computed where it is drawn (the PI, 2026-10-19). The four token codes are looked up by name, and a task declaring tokens is refused at load while the allocation lacks any (ADR-0007: wl-xcon numbers nothing).
+- **Where:** [the token economy design §8 and §10](../superpowers/specs/2026-12-19-token-economy-design.md#8-how-the-count-is-shown); `tokens.row`, `tokens.TokenRow`, `run.TokenShow`, `check._token_code_faults`.
+- **Basis:** Engineering default (the row's direction and the refusal); the look as settings, a PI rule.
 
 ## Welfare limits
 
@@ -1017,6 +1106,17 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-12-11, the PI, asked in the UI on the kiosk plan's Task 19 field draft, whether a dose the pump raised on, which a camera may still see an animal "drink", counts toward that animal's received water: "Don't count it". The question named the protected water-ledger code it changes, so the answer is its welfare approval: welfare.py changed with the PI's approval, asked in the UI on 2026-12-11 ('Don't count it'): a dose the pump raised on is not received water; it is listed apart as pump_raised and never in received.
 - **Where:** [the kiosk design §5.5](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#55-reward-and-water) and §5.8; [`wl_xcon/welfare.py`](../../wl_xcon/welfare.py) (`Ledger.pump_raised`, `Ledger.day`, `DayFigures.pump_raised_ml`); [`wl_xcon/kiosk.py`](../../wl_xcon/kiosk.py) (`_Charged.reward`, `Kiosk.manual_reward`, `Kiosk._restore`); [`wl_xcon/listing.py`](../../wl_xcon/listing.py); [`tests/test_health.py`](../../tests/test_health.py) (`test_a_dose_the_pump_raised_on_is_in_neither_mark`), [`tests/test_kiosk_water.py`](../../tests/test_kiosk_water.py).
 - **Basis:** PI decision; no published source. A pump that raised may have given nothing, so counting the dose as received could tell wl.works an animal drank water it never had; listed apart, it stays in the day's commanded total and its earner's earned water, where a reconciliation and the animal's people can see it.
+
+### WEL-31 — A kiosk's dose is on the disk before its pump is told; one whose outcome a stop lost is uncertain: charged, not received, and said beside the received figure
+- **Decided:** 2026-12-13, the PI, asked in the UI on the kiosk branch's final review (its M5): a killed program or a power cut in the middle of a trial must not lose the record of water the animal may have drunk. How such a dose is counted was first the coordinator's ruling of the same day, following WEL-30: charged against every limit, not received, its amount and whose shown beside the received figure, and credited to the one who earned it where nobody had said who drank.
+- **Revised:** 2026-12-13, the coordinator's ruling and the engineering defaults below made the PI's decisions, asked in the UI once it was built: "Approve 1-5 (Recommended)": 1) every kiosk dose written to its own record and synced before the pump is told (dosing.py); 2) an uncertain dose counts toward every limit, never as received; 3) a record that cannot be saved gives no dose, plus a wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a damaged row counted by rule 2. Asked separately what a disk full or failing should do: "Also alert wl.works", so "no record, no water" stays and a stopped kiosk alerts wl.works, built after the merge with the daily-minimum warning job (XC-744). The same day, "Yes, add dosing.py (Recommended)": `wl_xcon/dosing.py` is welfare-listed whole.
+- **Where:** [the kiosk design §5.5a](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#55a-a-dose-is-on-the-disk-before-the-pump-is-told); [`wl_xcon/dosing.py`](../../wl_xcon/dosing.py) (`Recorded`); [`wl_xcon/kiosk.py`](../../wl_xcon/kiosk.py) (`_Doses`, `Kiosk._restore_water`); [`wl_xcon/listing.py`](../../wl_xcon/listing.py); [`tests/test_kiosk_write_first.py`](../../tests/test_kiosk_write_first.py).
+- **Basis:** PI decision; no published source. That no water is given when the record can't be written (rule 3), and the two rules of the restart added 2026-12-13 for the write-first review's M1 and M2, are the PI's decisions of that day, no longer engineering defaults: a dose is accounted for only by a `charged` row of the session log that can be read, so one the log names only in a damaged row is uncertain too (rule 5); and a `dose_intents.jsonl` that cannot be read back holds the kiosk, giving no water until its End, since a dose's number could otherwise be given twice (rule 4). The 2 s a trial's end waits for the record (`dosing.RECORD_S`, unmeasured on a kiosk, XC-705) and no pump wait after a kill remain engineering defaults.
+
+### WEL-32 — A kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in; the two functions that hold it back are welfare-listed
+- **Decided:** 2026-12-19, the PI, asked in the UI on the kiosk real-pump guard's welfare item: "Approve". The item: a kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written, the page saying why (XC-746); a kiosk session found still open when such a computer restarts comes back held (no trials, no doses, the pump's dose line never switched on) until it is ended; the simulated kiosk and the demo are not affected; it lifts when protocol 2 is built in, with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746), whose commit deletes the two checks. Asked the same day whether `Service._route` and `Service._restart_kiosk`, which hold the two checks, join the welfare list: "Yes, list both".
+- **Where:** [the kiosk design §5.4a](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#54a-the-kiosks-dio-wl-touchtrains-usb-bridge) and §5.9, item 14; [the architecture's welfare-critical modules](../design/architecture.md); [`wl_xcon/service.py`](../../wl_xcon/service.py) (`Service._route`, `Service._restart_kiosk`, `REAL_PUMP_WAITS_FOR`, `REAL_PUMP_REFUSED`); [`tests/welfare_manifest.json`](../../tests/welfare_manifest.json); [`tests/test_kiosk_real_pump.py`](../../tests/test_kiosk_real_pump.py).
+- **Basis:** PI decision; no published source. The bridge paces a kiosk's doses by a timer, counting wl-juicer's queue of 15 doses by its design times, which can overrun it; the PI held the kiosk's merge for it on 2026-12-14 and on 2026-12-19 chose to merge with the real pump refused ("Merge, real kiosk pump refuses") until protocol 2 paces each dose by the pump's witness line.
 
 ## Task design and psychophysics
 

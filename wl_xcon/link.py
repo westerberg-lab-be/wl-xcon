@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, fields
 from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
+from wl_xcon import handoff
 from wl_xcon import screen as screens
 from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
@@ -351,9 +352,37 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses`, `log_refused`,
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
 #: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
-#: `uncalibrated`.
-#: 30 (the paradigms build's Task 7, 2026-12-03; its design §5.8, its plan's Rulings 3 and 9),
-#: which took 27 on its branch and became 30 at its merge after the kiosk's 28 and 29 (2026-12-13):
+#: `uncalibrated`; and, 2026-12-13, `LaneRow.uncertain_ml`.
+#: 30 (the session manifest's design, 2026-12-13; XC-356): `Idle.systems`, **which of the data
+#: pipeline's systems the rig has**, and `Idle.systems_ticked`, which of them start ticked on the New
+#: session dialog; and an open's `systems`, the ones ticked. Nothing else changed meaning. A reader of
+#: 29 refuses 30 and 30 refuses 29, by name, for all three shapes.
+#: 31 (the reward structure plan's Task 10, 2026-12-20; its design's §11, item 8, the PI's approval
+#: of 2026-12-19), which took 30 on its branch and became 31 at its merge after the session
+#: manifest's 30 (XC-356): `Telemetry.hand_sizes`, **the sizes a hand reward may name** (each a
+#: `HandSize`: name, mL now, capped), which the page lists beside *give reward*; and on the wire a
+#: `ManualReward`'s `size` (a command, not a frame: no schema of its own). Nothing else changed
+#: meaning. **And since the plan's Task 11** (2026-12-20; its design's §8, item 10):
+#: `Preflight.missing` and `missing_unit`, the sizes the run's task pays that the animal's limits
+#: lack, which the page asks a person for; and on the wire an `AddSize`, the answer (a command).
+#: **And since its Task 19** (2026-12-21; the PI's ruling R-E): `Preflight.added` (each an
+#: `AddedRow`), the sizes people added, which the page offers to change by the same `AddSize`.
+#: **And since its Task 13** (2026-12-20; its design's §5, §7 and §9): `Preflight.reward_sizes` and
+#: `sizes` (each a `SizeRow`), whose sizes the run pays and each one's amount, maximum and cap, on
+#: the start page; and `Telemetry.reward_sizes` and `task_amounts_changed_from`, the header's label.
+#: **And since its Task 17** (2026-12-20; the token design's §9, item T4, and the PI's ruling of
+#: 2026-12-20 on paying out): `Telemetry.tokens` (a `TokenState`: the run's balance, the tokens
+#: held after it and the hand tokens waiting for the next), and on the wire a `HandTokens` and a
+#: `PayOut` (commands). **And since its Task 18** (2026-12-20; the token design's §8 and item
+#: T7): a `TokenState`'s `since_exchange` and `debt_trials`, the trials since the run's last
+#: exchange and the debt warning while it stands, beside the balance.
+#: **The next number free at merge** (the plan's ledger, F39): `calibration-block`
+#: takes 30 on its branch, now taken by the session manifest, so it renumbers at its merge, as
+#: `paradigms` did (32, below); the plan's later tasks add their commands and fields under 31. A reader
+#: of 30 refuses 31 and 31 refuses 30, by name, for all three shapes.
+#: 32 (the paradigms build's Task 7, 2026-12-03; its design §5.8, its plan's Rulings 3 and 9),
+#: which took 27 on its branch, then 30 after the kiosk's 28 and 29 (2026-12-13), and became 32 at
+#: its merge after the reward structure's 31 (2026-12-23):
 #: **a config picked at a run's start**. On the wire, `StartRun.config`, the config's name within
 #: its task under the key `config`, absent for none -- a command, not a frame: no schema of its own.
 #: In the frame, the pre-flight's offer, `Preflight.configs` (each a `ConfigRow`: name, title,
@@ -365,9 +394,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: `Idle.offered_titles` (each `(file, name, title)`, `""` where undeclared), beside
 #: `offered_tasks`, which a start still sends; and **the config a run that would go on from a
 #: stopped one would preselect**, `Preflight.continues_config` (Task 8), the config that run
-#: recorded. Nothing else changed meaning. A reader of 29 refuses 30 and 30 refuses 29, by name, for
+#: recorded. Nothing else changed meaning. A reader of 31 refuses 32 and 32 refuses 31, by name, for
 #: all three shapes.
-SCHEMA = 30
+SCHEMA = 32
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -607,12 +636,22 @@ class Applied:
     by: str
 
 
+#: **The section a reward setting's row sits in** (`ParamRow.section`; the reward structure plan's
+#: Task 8, its design's §6, §7 and §9): each setting of the run's task's reward declaration
+#: (`declarations.is_reward_setting`) -- a size's multiple, amount, form, groups, gap and delay, a
+#: rule's N, K, T or list -- at the value in force, which a person sets between trials through
+#: `Session.set` (`SetParameter`, a number or a word as `_setting` carries one) and which applies at
+#: the next boundary. Not bounded: its checks are `sizes.check_setting`'s, never a ceiling's.
+REWARD_SETTINGS = "Reward settings"
+
+
 @dataclass(frozen=True, slots=True)
 class ParamRow:
     """One settable value, as the browser console's parameter pane shows it (P4d-2b
     spec §3: "the parameter row is generated from it").
 
-    From `taskd.Session.parameters`: a task `Param` with its current value, or a
+    From `taskd.Session.parameters`: a task `Param` with its current value, a reward setting of
+    the run's task's reward declaration in force (section `REWARD_SETTINGS`), or a
     welfare ceiling (`bounded=True`) over `[0, maximum]`. `value` is `None` when the
     task declares a parameter nobody set -- a console prints *unset*, never `0` --
     and may be a string for a categorical one.
@@ -860,6 +899,77 @@ class ScheduledStop:
 
 
 @dataclass(frozen=True, slots=True)
+class HandSize:
+    """**One size the hand reward may name, with its amount now** (`Telemetry.hand_sizes`; schema
+    30; the reward structure's §11, item 8): its name, the mL a press of it pays (`sizes.now`, held
+    to its maximum) and whether its maximum cut it. The page lists each beside *give reward*, one
+    tap away. What a press pays is the rig's at the press, never this row's."""
+
+    name: str
+    ml: float
+    capped: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TokenState:
+    """**A run's tokens as the console's controls show them** (`Telemetry.tokens`; schema 31; the
+    token economy design's §9, the reward structure plan's Task 17): `balance`, the open run's bank
+    (signed, as debt may take it below zero), `None` outside a run; `held`, the tokens a run that
+    ended holds for a person's *pay out held tokens* (the PI, 2026-12-20), 0 for none; and `waiting`,
+    the hand tokens a person gave between runs, net, which the next run takes as it starts. The page
+    offers *give* and *take* beside it while a run of a task declaring tokens is open or between runs
+    after one, and the pay-out while the balance or the held tokens are above zero. Shown, never
+    acted on: what a press does is the rig's at the press.
+
+    **And, during a run** (the plan's Task 18): `since_exchange`, the trials since its last exchange
+    (`tokens.Bank.since_exchange`), and `debt_trials`, the trials in a row its balance has ended at
+    or below zero once the debt warning stands (`tokens.Bank.debt_trials`, item T7), else `None`;
+    both `None` outside a run."""
+
+    balance: int | None
+    held: int
+    waiting: int
+    since_exchange: int | None = None
+    debt_trials: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AddedRow:
+    """**A size a person added to the animal's limits, as the start page offers it to change**
+    (`Preflight.added`; schema 31; the PI's ruling R-E, 2026-12-21: "done on the console, where the
+    size was added"): its name, and its starting value and maximum in its unit as the limits hold
+    them now. The change is an `AddSize` naming it, which `sizes.ask` checks and saves."""
+
+    name: str
+    value: float
+    maximum: float
+    unit: str
+
+
+@dataclass(frozen=True, slots=True)
+class SizeRow:
+    """**One size the run about to start pays, as its start page lists it** (`Preflight.sizes`;
+    schema 31; the reward structure's §5, §7 and §9, its plan's Task 13): its name; the mL it pays
+    (`ml`, what its first trial's table holds at the run's starting values, capped and, at a
+    kiosk's calibration, rounded down to `doses`, else `None`); its maximum in the animal's limits
+    in its `unit`; whether that maximum caps it, and the amount asked before the cap
+    (`uncapped_ml`); a linked size's `base` and `multiple`; and, for a linked size, its own value in
+    the animal's limits, which this task does not use (`unused`, `None` where it has none). Shown,
+    never acted on: what a trial pays is its own table's."""
+
+    name: str
+    ml: float
+    maximum: float
+    unit: str
+    capped: bool
+    uncapped_ml: float
+    doses: "int | None"
+    base: "str | None" = None
+    multiple: "float | None" = None
+    unused: "float | None" = None
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """One recent control event for a console's changes feed (P4d-2b spec §5.1):
     from `taskd.Session.controls`. `kind` is `stop`, `pause`, `resume`, `mark`,
@@ -877,7 +987,9 @@ class Control:
     search build, 2026-11-07), `withdrawn` (a waiting change taken back by a person, each setting
     of the act; the console interface rework, which the change log records as a `withdrawn` row),
     `display` (a display that failed: the trial it ended `FAULT`, a layout too large for its slot
-    among them, or the screen between trials it could not show; build E's Task 6), or `warning` (a
+    among them, or the screen between trials it could not show; build E's Task 6), `size` (a reward
+    size a person added between runs, saved beside the animal's limits; the reward structure's item
+    10), or `warning` (a
     warning said as it happens, since the PI's rulings on XC-352, 2026-10-11);
     `by` is who sent it, `None` for a mark's stamp, whose sender arrives with its note;
     `at` is on the session's anchored clock; `said` is the sentence after the kind.
@@ -968,14 +1080,32 @@ class Preflight:
     pool: "PoolRow | None" = None
     previous: str | None = None
     continues: str | None = None
-    #: **The task's configs, for the run's start** (schema 30; the paradigms build's Task 7; its
+    #: **The sizes the run's task pays that the animal's limits lack** (schema 31; the reward
+    #: structure's §8, item 10), by name, in the declaration's order, which the page asks a person
+    #: for (`AddSize`), in `missing_unit`, the unit the session pays in: mL on a chair rig until
+    #: the Rust engine (the plan's Call 3), doses on a kiosk. None where every size has a maximum.
+    missing: tuple = ()
+    missing_unit: str = "mL"
+    #: **The sizes people added to the animal's limits** (schema 31; the PI's ruling R-E,
+    #: 2026-12-21), each an `AddedRow` at the value and maximum in force, which the page offers to
+    #: change where they were added; none where none was added, and on a kiosk lane (XC-805).
+    added: tuple = ()
+    #: **Whose sizes the run pays, and each one** (schema 31; the reward structure's §5, its plan's
+    #: Task 13): its task's reward declaration's kind, `"animal"` or `"task"` (`None` where the task
+    #: did not load), which the start page says as "Reward sizes: the animal's (from <animal>'s
+    #: limits)" or "Reward sizes: set by the task"; and each size its first trial's table holds, a
+    #: `SizeRow`, in the declaration's order -- none where that table could not be built, which
+    #: the task checks or `reward sizes` item says why.
+    reward_sizes: "str | None" = None
+    sizes: tuple = ()
+    #: **The task's configs, for the run's start** (schema 32; the paradigms build's Task 7; its
     #: design §5.8): each config in `<library>/tasks/<the loaded task's declared name>/` that the
     #: rig would start a run from, a `ConfigRow`, sorted by file (`library.offered_configs`), and a
     #: line for each it left out, saying why, which the page shows under its select. **Never an
     #: item**, so nothing here fails a run. `()` for a task that declares no name or did not load.
     configs: tuple = ()
     configs_unread: tuple = ()
-    #: **The config the run it would go on from recorded** (schema 30; the paradigms build's Task 8;
+    #: **The config the run it would go on from recorded** (schema 32; the paradigms build's Task 8;
     #: its design §5.8's call), by its name, for the page to preselect beside `continues`; `None`
     #: where it would go on from nothing, or from a run that recorded no config (`Session.
     #: continues_config`). Shown, never applied: a start names its own config.
@@ -984,7 +1114,7 @@ class Preflight:
 
 @dataclass(frozen=True, slots=True)
 class ConfigRow:
-    """**One config the run's start offers** (schema 30; the paradigms build's Task 7): its name
+    """**One config the run's start offers** (schema 32; the paradigms build's Task 7): its name
     within its task, which a start sends (`StartRun.config`), its title and purpose as its file
     declares them, its version (`library.config_version`), and its settings, each name to the
     starting value the page puts into the run's values when it is picked."""
@@ -994,7 +1124,7 @@ class ConfigRow:
     purpose: str
     version: str
     settings: dict
-    #: **What the page shows each of its settings by** (schema 30; the paradigms build's Task 9):
+    #: **What the page shows each of its settings by** (schema 32; the paradigms build's Task 9):
     #: one `ConfigSetting` per setting it sets that the task declares, in its settings' order, from
     #: the task the offer was loaded from (`Service._start_offers`), so the run's starting values
     #: show by label and unit in the editor's own field before the session's first run, when the
@@ -1004,7 +1134,7 @@ class ConfigRow:
 
 @dataclass(frozen=True, slots=True)
 class ConfigSetting:
-    """**A config's setting as the page shows it** (schema 30; the paradigms build's Task 9): its
+    """**A config's setting as the page shows it** (schema 32; the paradigms build's Task 9): its
     name, and the task's label, unit, limits (`None` for an open side), step, and whether it is
     whole or a percent -- what the editor's field (`web._field`) and its limits (`web._limits`) are
     drawn from, read from the task's `Param` (`task.step_of` for the step)."""
@@ -1320,6 +1450,10 @@ class LaneRow:
     #: **What it drank today of doses the pump raised on** (the PI, 2026-12-11, asked in the UI:
     #: "Don't count it"): in neither received figure, shown apart.
     pump_raised_ml: float = 0.0
+    #: **What it may have drunk today of doses a stop of `wlx taskd` left uncertain** (the kiosk
+    #: design §5.5a; the PI, 2026-12-13): in neither received figure nor `pump_raised_ml`, shown
+    #: apart.
+    uncertain_ml: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1579,7 +1713,8 @@ def _kiosk_kinds() -> dict:
                       "received_credited_ml": "num", "earned_ml": "num", "floor_ml": "num?",
                       "trials": "int", "percent_correct": "num?", "task": "str?", "stage": "str?",
                       "state": "str", "last_seen": "num?", "said": "str", "here": "bool",
-                      "behind": "words", "faulted": "bool", "pump_raised_ml": "num"},
+                      "behind": "words", "faulted": "bool", "pump_raised_ml": "num",
+                      "uncertain_ml": "num"},
             AtKiosk: {"animal": "str?", "confidence": "num?", "source": "str?",
                       "asserted_by": "str?", "image_at": "num?", "seen": "str", "since": "num?",
                       "image": "bytes?", "enrolling": "bool?"},
@@ -1763,7 +1898,12 @@ class Idle:
     #: panel (`service.Service.identity`, `panel`), so its console is the kiosk page, with the
     #: kiosk's open form while none is open. `False` for a rig's service.
     kiosk_host: bool = False
-    #: **The offered task files' declared names and titles** (schema 30; the paradigms build's
+    #: **The data pipeline's systems this rig has, and which start ticked** (schema 30; XC-356): the
+    #: rig file's (`geometry.Rig.systems`), for the New session dialog. None on a demo service, whose
+    #: sessions no system records.
+    systems: tuple[str, ...] = ()
+    systems_ticked: tuple[str, ...] = ()
+    #: **The offered task files' declared names and titles** (schema 32; the paradigms build's
     #: Task 7): as `Telemetry.offered_titles`, beside `offered_tasks`. `()` by default.
     offered_titles: tuple = ()
 
@@ -1789,6 +1929,8 @@ class Idle:
         kiosk: str | None = None,
         kiosk_frame: "KioskFrame | None" = None,
         kiosk_host: bool = False,
+        systems=(),
+        systems_ticked=(),
         offered_titles=(),
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
@@ -1818,6 +1960,8 @@ class Idle:
             kiosk=kiosk,
             kiosk_frame=kiosk_frame,
             kiosk_host=kiosk_host,
+            systems=tuple(systems),
+            systems_ticked=tuple(systems_ticked),
             offered_titles=tuple(tuple(row) for row in offered_titles),
         )
 
@@ -1987,7 +2131,8 @@ class Telemetry:
     #: `session.spec.bounds_config`: the bounded config's file. Empty when nobody
     #: named one, which a console says rather than filling in.
     bounds_config: str
-    #: `session.parameters`, as `ParamRow`s: the task's declarations, then the welfare
+    #: `session.parameters`, as `ParamRow`s: the task's declarations, its reward settings
+    #: (`REWARD_SETTINGS`; the reward structure plan's Task 8), then the welfare
     #: ceilings a console may stage (P4d-2b spec §3); since schema 19 each with where its value
     #: comes from in the open block and the conditions that set or draw it.
     params: tuple
@@ -2201,7 +2346,23 @@ class Telemetry:
     #: once per change. A mapping with a whole-number `version`, else `None`: before a run, and for
     #: a task whose description could not be made (the changes feed says why).
     drawings: dict | None = None
-    #: **The offered task files' declared names and titles** (schema 30; the paradigms build's
+    #: **The sizes a hand reward may name** (schema 31; the reward structure's §11, item 8;
+    #: `taskd.Session.hand_sizes`), each a `HandSize`: every size the session uses that *give
+    #: reward* does not already give, with its amount now, in the order the run declared them,
+    #: while a press is taken (paused, or a `wlx taskd` session outside a run); `()` otherwise.
+    hand_sizes: tuple = ()
+    #: **Whose sizes the session pays, for the header** (schema 31; the reward structure's §5 and
+    #: §9, its plan's Task 13; `taskd.Session._publish`): the run's task's reward declaration's
+    #: kind, the last run's between runs, `"animal"` before any; and the trial a person's change to
+    #: a task's own amount first applied to (`Session.task_amounts_changed_from`), `None` while none
+    #: has, never cleared in the session.
+    reward_sizes: str = "animal"
+    task_amounts_changed_from: "int | None" = None
+    #: **The run's tokens, for the console's give, take and pay-out** (schema 31; the reward
+    #: structure plan's Task 17; `taskd.Session.token_state`): a `TokenState`, or `None` where no
+    #: token control is offered -- a run of a task declaring none, or outside a run after none.
+    tokens: "TokenState | None" = None
+    #: **The offered task files' declared names and titles** (schema 32; the paradigms build's
     #: Task 7, its plan's Ruling 3; `session.offered_titles`): `(file, name, title)` for each of
     #: `offered_tasks`, in its order, `""` where the file declares none (`library.offered_title`),
     #: read with the parser once per housekeeping pass, so the picker shows each title with its
@@ -2210,7 +2371,9 @@ class Telemetry:
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
-           drawings: dict | None = None) -> "Telemetry":
+           drawings: dict | None = None, hand_sizes: tuple = (), reward_sizes: str = "animal",
+           task_amounts_changed_from: "int | None" = None,
+           tokens: "TokenState | None" = None) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -2379,7 +2542,7 @@ class Telemetry:
             preflight=session.preflight,
             question=session.question,
             offered_tasks=tuple(session.offered_tasks),
-            # The paradigms build's Task 7 (schema 30): each offered file's name and title.
+            # The paradigms build's Task 7 (schema 32): each offered file's name and title.
             offered_titles=tuple(session.offered_titles),
             # Session-levels spec §5: the session's own reading, and welfare's.
             performance=session.performance,
@@ -2472,6 +2635,16 @@ class Telemetry:
             # The setting drawings build's Task 6 (schema 27): the run's description, handed in by
             # `Session._publish`, as its answers are.
             drawings=drawings,
+            # The reward structure's Task 10 (schema 31): the sizes a press may name, handed in by
+            # `Session._publish`, which builds them at the boundary.
+            hand_sizes=tuple(HandSize(*row) for row in hand_sizes),
+            # The reward structure's Task 13 (schema 31): the header's label, handed in by
+            # `Session._publish`.
+            reward_sizes=reward_sizes,
+            task_amounts_changed_from=task_amounts_changed_from,
+            # The reward structure's Task 17 (schema 31): the run's tokens, handed in by
+            # `Session._publish`.
+            tokens=tokens,
         )
 
 
@@ -2578,7 +2751,19 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
             "start": preflight.pool.start},
         "previous": preflight.previous,
         "continues": preflight.continues,
-        # The task's configs, offered and left out (schema 30; the paradigms build's Task 7).
+        # The sizes to ask a person for (schema 31; the reward structure's §8, item 10).
+        "missing": list(preflight.missing),
+        "missing_unit": preflight.missing_unit,
+        # The sizes added, to change (schema 31; the PI's ruling R-E).
+        "added": [{"name": row.name, "value": row.value, "maximum": row.maximum,
+                   "unit": row.unit} for row in preflight.added],
+        # Whose sizes the run pays, and each (schema 31; the reward structure's Task 13).
+        "reward_sizes": preflight.reward_sizes,
+        "sizes": [{"name": row.name, "ml": row.ml, "maximum": row.maximum, "unit": row.unit,
+                   "capped": row.capped, "uncapped_ml": row.uncapped_ml, "doses": row.doses,
+                   "base": row.base, "multiple": row.multiple, "unused": row.unused}
+                  for row in preflight.sizes],
+        # The task's configs, offered and left out (schema 32; the paradigms build's Task 7).
         "configs": [{"name": c.name, "title": c.title, "purpose": c.purpose,
                      "version": c.version, "settings": dict(c.settings),
                      # What the page shows each setting by (the paradigms build's Task 9).
@@ -2587,7 +2772,7 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
                                  "percent": p.percent} for p in c.params]}
                     for c in preflight.configs],
         "configs_unread": list(preflight.configs_unread),
-        # The config the run it would go on from recorded (schema 30; the paradigms build's Task 8).
+        # The config the run it would go on from recorded (schema 32; the paradigms build's Task 8).
         "continues_config": preflight.continues_config,
     }
 
@@ -2739,7 +2924,10 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 "kiosk_frame": None if telemetry.kiosk_frame is None
                 else _kiosk_out(telemetry.kiosk_frame),
                 "kiosk_host": telemetry.kiosk_host,
-                # The offered task files' names and titles (schema 30).
+                # The rig's systems, and those ticked (schema 30).
+                "systems": list(telemetry.systems),
+                "systems_ticked": list(telemetry.systems_ticked),
+                # The offered task files' names and titles (schema 32).
                 "offered_titles": [list(row) for row in telemetry.offered_titles],
             },
             use_bin_type=True,
@@ -2895,7 +3083,7 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         "preflight": _preflight_out(telemetry.preflight),
         "question": _question_out(telemetry.question),
         "offered_tasks": list(telemetry.offered_tasks),
-        # The offered task files' names and titles (schema 30).
+        # The offered task files' names and titles (schema 32).
         "offered_titles": [list(row) for row in telemetry.offered_titles],
         "performance": _performance_out(telemetry.performance),
         "returned_at": telemetry.returned_at,
@@ -2983,6 +3171,18 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for answer in telemetry.judged],
         # The run's description for the setting drawings (schema 27; the build's Task 6).
         "drawings": telemetry.drawings,
+        # The sizes a hand reward may name (schema 31; the reward structure's Task 10).
+        "hand_sizes": [{"name": size.name, "ml": size.ml, "capped": size.capped}
+                       for size in telemetry.hand_sizes],
+        # The header's label (schema 31; the reward structure's Task 13).
+        "reward_sizes": telemetry.reward_sizes,
+        "task_amounts_changed_from": telemetry.task_amounts_changed_from,
+        # The run's tokens (schema 31; the reward structure's Task 17).
+        "tokens": (None if telemetry.tokens is None
+                   else {"balance": telemetry.tokens.balance, "held": telemetry.tokens.held,
+                         "waiting": telemetry.tokens.waiting,
+                         "since_exchange": telemetry.tokens.since_exchange,
+                         "debt_trials": telemetry.tokens.debt_trials}),
     }
 
 
@@ -3205,6 +3405,8 @@ def _idle_from(data: dict) -> Idle:
         kiosk_frame=None if data["kiosk_frame"] is None
         else _kiosk_in(KioskFrame, data["kiosk_frame"]),
         kiosk_host=_flag(data["kiosk_host"]),
+        systems=_words_of(data["systems"]),
+        systems_ticked=_words_of(data["systems_ticked"]),
         offered_titles=_titles_in(data["offered_titles"]),
     )
 
@@ -3317,7 +3519,7 @@ def _nicknames_in(value: object) -> tuple:
 
 
 def _titles_in(value: object) -> tuple:
-    """**The offered task files' names and titles off the wire** (`offered_titles`; schema 30): a
+    """**The offered task files' names and titles off the wire** (`offered_titles`; schema 32): a
     list of three-item lists, each a file, its declared name and its title, all strings, as a tuple
     of triples; anything else a malformed frame (`TypeError`, which `decode` makes a
     `FrameError`)."""
@@ -3332,7 +3534,7 @@ def _titles_in(value: object) -> tuple:
 
 
 def _configs_in(value: object) -> tuple:
-    """**The pre-flight's offered configs off the wire** (`Preflight.configs`; schema 30): each a
+    """**The pre-flight's offered configs off the wire** (`Preflight.configs`; schema 32): each a
     mapping of a config's name, title, purpose and version, all strings, and its settings, each a
     name to a finite number that is not a bool or a word; anything else a malformed frame
     (`TypeError` or `ValueError`, which `decode` makes a `FrameError`)."""
@@ -3353,13 +3555,13 @@ def _configs_in(value: object) -> tuple:
     return tuple(rows)
 
 
-#: The keys of one `ConfigSetting` on the wire (schema 30; the paradigms build's Task 9).
+#: The keys of one `ConfigSetting` on the wire (schema 32; the paradigms build's Task 9).
 _CONFIG_SETTING_KEYS = frozenset({"name", "label", "unit", "low", "high", "step", "whole",
                                   "percent"})
 
 
 def _config_params_in(value: object, settings: dict) -> tuple:
-    """**What the page shows a config's settings by, off the wire** (`ConfigRow.params`; schema 30):
+    """**What the page shows a config's settings by, off the wire** (`ConfigRow.params`; schema 32):
     a list of mappings of exactly `_CONFIG_SETTING_KEYS`, each naming one of the config's settings
     once; its label and unit words, each limit a finite number that is not a bool or `None`, its
     step a finite number above 0, whole and percent flags; anything else a malformed frame
@@ -3614,6 +3816,12 @@ def _telemetry_from(data: dict) -> Telemetry:
                        "pairings": tuple(data["preflight"]["pool"]["pairings"])})),
                 previous=data["preflight"]["previous"],
                 continues=data["preflight"]["continues"],
+                missing=tuple(_word_of(name) for name in data["preflight"]["missing"]),
+                missing_unit=_word_of(data["preflight"]["missing_unit"]),
+                added=_added_rows_in(data["preflight"]["added"]),
+                reward_sizes=(None if data["preflight"]["reward_sizes"] is None
+                              else _word_of(data["preflight"]["reward_sizes"])),
+                sizes=_size_rows_in(data["preflight"]["sizes"]),
                 configs=_configs_in(data["preflight"]["configs"]),
                 configs_unread=_words_of(data["preflight"]["configs_unread"]),
                 continues_config=(None if data["preflight"]["continues_config"] is None
@@ -3668,7 +3876,91 @@ def _telemetry_from(data: dict) -> Telemetry:
         display=_display_in(data["display"]),
         judged=_judged_in(data["judged"]),
         drawings=_drawings_in(data["drawings"]),
+        hand_sizes=_hand_sizes_in(data["hand_sizes"]),
+        reward_sizes=_word_of(data["reward_sizes"]),
+        task_amounts_changed_from=(None if data["task_amounts_changed_from"] is None
+                                   else _whole(data["task_amounts_changed_from"])),
+        tokens=_tokens_in(data["tokens"]),
     )
+
+
+def _signed(value: object) -> int:
+    """A wire whole number of either sign -- a token balance: an `int`, never a bool, or a
+    malformed frame (`TypeError`)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"a token count is a whole number, not {value!r}")
+    return value
+
+
+def _tokens_in(value: object) -> "TokenState | None":
+    """**The run's tokens, off the wire** (`Telemetry.tokens`; schema 31): `None`, or a map of
+    `balance` (a whole number of either sign, or `None`), `held` (from 0), `waiting` (either
+    sign), `since_exchange` and `debt_trials` (each from 0, or `None`), else a malformed frame
+    (`TypeError`)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"balance", "held", "waiting",
+                                                     "since_exchange", "debt_trials"}:
+        raise TypeError(f"a run's tokens are its balance, held, waiting, trials since an exchange "
+                        f"and debt, not {value!r}")
+    return TokenState(balance=None if value["balance"] is None else _signed(value["balance"]),
+                      held=_whole(value["held"]), waiting=_signed(value["waiting"]),
+                      since_exchange=(None if value["since_exchange"] is None
+                                      else _whole(value["since_exchange"])),
+                      debt_trials=(None if value["debt_trials"] is None
+                                   else _whole(value["debt_trials"])))
+
+
+_SIZE_ROW = ("name", "ml", "maximum", "unit", "capped", "uncapped_ml", "doses", "base",
+             "multiple", "unused")
+
+
+def _size_rows_in(value: object) -> tuple:
+    """**The sizes a run's start page lists, off the wire** (`Preflight.sizes`; schema 31): a list
+    of `SizeRow` maps, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a pre-flight's sizes are a list, not {value!r}")
+    rows = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != set(_SIZE_ROW):
+            raise TypeError(f"a pre-flight's size is {', '.join(_SIZE_ROW)}, not {row!r}")
+        rows.append(SizeRow(
+            name=_word_of(row["name"]), ml=_real(row["ml"]), maximum=_real(row["maximum"]),
+            unit=_word_of(row["unit"]), capped=_flag(row["capped"]),
+            uncapped_ml=_real(row["uncapped_ml"]),
+            doses=None if row["doses"] is None else _whole(row["doses"]),
+            base=None if row["base"] is None else _word_of(row["base"]),
+            multiple=None if row["multiple"] is None else _real(row["multiple"]),
+            unused=None if row["unused"] is None else _real(row["unused"])))
+    return tuple(rows)
+
+
+def _added_rows_in(value: object) -> tuple:
+    """**The sizes added, off the wire** (`Preflight.added`; schema 31; the PI's ruling R-E): a list
+    of `{name, value, maximum, unit}`, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a pre-flight's added sizes are a list, not {value!r}")
+    rows = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {"name", "value", "maximum", "unit"}:
+            raise TypeError(f"an added size is its name, value, maximum and unit, not {row!r}")
+        rows.append(AddedRow(name=_word_of(row["name"]), value=_real(row["value"]),
+                             maximum=_real(row["maximum"]), unit=_word_of(row["unit"])))
+    return tuple(rows)
+
+
+def _hand_sizes_in(value: object) -> tuple:
+    """**The sizes a hand reward may name, off the wire** (`Telemetry.hand_sizes`; schema 31): a
+    list of `{name, ml, capped}`, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the hand reward's sizes are a list, not {value!r}")
+    sizes = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {"name", "ml", "capped"}:
+            raise TypeError(f"a hand reward's size is its name, ml and capped, not {row!r}")
+        sizes.append(HandSize(name=_word_of(row["name"]), ml=_real(row["ml"]),
+                              capped=_flag(row["capped"])))
+    return tuple(sizes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3803,9 +4095,72 @@ class ManualReward:
     sentence at any other time: during a trial it waits on XC-157, with no session open
     on XC-158, and after a `wlx run` session's run on XC-184. **Never sent twice**:
     `wlx serve` answers one it cannot confirm *unknown*, and nothing on the command path
-    re-sends a command."""
+    re-sends a command.
+
+    **And since the reward structure (schema 31; its design's §11, item 8, the PI, 2026-12-19) it
+    may name a size**: `size` `None`, the button, gives `reward_correct` as above; a name, one of
+    the list beside it, gives that size at its amount now, which must be one the session uses
+    (`taskd.Session.sizes_used`), or it is refused with nothing given. The amount is still the
+    rig's, never the console's: a press names a size, never mL."""
 
     KIND: ClassVar[str] = "reward"
+
+    by: Actor
+    size: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AddSize:
+    """**A person's answer to the ask for a missing size** (the reward structure's §8, item 10;
+    the PI, 2026-12-19, "Any signed-in person, warn high"): a size the run's task pays and the
+    animal's limits lack (`Preflight.missing`), its starting `value` and its `maximum`, in the unit
+    the session pays in (`Preflight.missing_unit`), and whether the person accepted the warning on
+    a maximum above 10 mL per reward (`accept_high`). Between runs of a `wlx taskd` session it goes
+    to the session (`taskd.Session`), whose `sizes.ask` checks and saves it with who and when, or
+    refuses it with nothing saved. **The wire checks only its shape** (`_command_from`): a name, two
+    numbers and a flag; what the numbers may be is `sizes.ask`'s to say, the one copy of item
+    10's checks (the controller's ruling F9)."""
+
+    KIND: ClassVar[str] = "add_size"
+
+    by: Actor
+    name: str
+    value: float
+    maximum: float
+    accept_high: bool
+
+
+#: **The most tokens one hand-token press gives or takes** (`HandTokens.count`): a press is a
+#: person's correction of a count, and a number past this is a typo, refused on the wire. A
+#: housekeeping bound, not a welfare one: a token moves no fluid, and the bank's maximum holds a give.
+HAND_TOKENS_LIMIT = 100
+
+
+@dataclass(frozen=True, slots=True)
+class HandTokens:
+    """**A person gives or takes tokens from the console** (the token economy design's §9, item T4;
+    the reward structure plan's Task 17; the PI, 2026-12-19: "give or take from the console,
+    recorded with who, shown on screen"): `count` tokens, above 0 to give, below to take, from 1 to
+    `HAND_TOKENS_LIMIT` either way. **Applied at the next trial boundary** (`taskd.Session
+    ._hand_tokens`), as a setting is, so no trial's count changes under it; given between runs, it
+    waits for the next run. A take below zero follows the task's debt rule. Moves no fluid."""
+
+    KIND: ClassVar[str] = "tokens"
+
+    by: Actor
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PayOut:
+    """**A person pays out the tokens held** (the PI, 2026-12-20: a block ended early, by a person's
+    stop or a welfare limit, never pays its end-of-block exchange automatically; "paying early should
+    be explicitly clicked by the experimenter, not done auto"): the run's balance, or the tokens a
+    run that ended holds, exchanged as one exchange through the trial's table (`exchange.pay_out`),
+    charged and held to the animal's limits as any exchange is, and recorded with who
+    (`taskd.Session._pay_out`). Carries who clicked it and nothing else: the amount is the rig's."""
+
+    KIND: ClassVar[str] = "pay_out"
 
     by: Actor
 
@@ -3887,6 +4242,11 @@ class OpenSession:
     #: kiosk open names no animal, departure, fluid or answer (`animal` and `departure` `""`, the
     #: rest `None`): its animals are its group's, and none leaves its cage.
     kiosk: KioskOpen | None = None
+    #: **The systems recording this session** (XC-356): the New session dialog's ticks, each from
+    #: `handoff.SYSTEMS`, which the data pipeline waits for before it takes the session in. `None`,
+    #: from a sender that names none, is the rig's own ticks (`service.Service._systems_ticked`). A
+    #: demo's and a kiosk's are not read.
+    systems: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3925,7 +4285,7 @@ class StartRun:
     #: The block of `plan` the run starts at, by its name, or `None` for the first (the pop-out
     #: search build's Task 6; its design §3.6, "the trainer picks").
     start_block: str | None = None
-    #: **The config the run is started from** (schema 30; the paradigms build's Task 7; its design
+    #: **The config the run is started from** (schema 32; the paradigms build's Task 7; its design
     #: §5.8), by its name within the task, or `None` for the task's own starting values. Held to
     #: the one name rule (`task.NAME_RULE`) as it arrives; the config's values travel in `values`
     #: as any starting value does, and the service judges the name before `Service._start`, which
@@ -4415,6 +4775,9 @@ Command = (
     | ScheduleStop
     | CancelScheduledStop
     | ManualReward
+    | AddSize
+    | HandTokens
+    | PayOut
     | OpenSession
     | CheckRun
     | StartRun
@@ -4563,7 +4926,21 @@ def _encode_command(command: Command) -> bytes:
             "by": actors.to_map(command.by),
             "cid": command.cid,
         }
-    elif isinstance(command, (Stop, Pause, Resume, CancelScheduledStop, ManualReward)):
+    elif isinstance(command, ManualReward):
+        # The size a press names, `None` for the button (schema 31; the reward structure's §11).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "size": command.size}
+    elif isinstance(command, HandTokens):
+        # A person's hand tokens (the reward structure's Task 17).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "count": command.count}
+    elif isinstance(command, PayOut):
+        # A person's pay-out of the tokens held (the PI, 2026-12-20).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by)}
+    elif isinstance(command, AddSize):
+        # A person's answer to the ask for a missing size (the reward structure's §8, item 10).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "name": command.name,
+                   "value": command.value, "maximum": command.maximum,
+                   "accept_high": command.accept_high}
+    elif isinstance(command, (Stop, Pause, Resume, CancelScheduledStop)):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by)}
     elif isinstance(command, (NextBlock, BackBlock)):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by),
@@ -4608,6 +4985,8 @@ def _encode_command(command: Command) -> bytes:
                 "finger_mm": command.kiosk.finger_mm,
                 "pump_retry_s": command.kiosk.pump_retry_s,
             },
+            # XC-356: the systems ticked, or none said.
+            "systems": None if command.systems is None else list(command.systems),
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -4618,7 +4997,7 @@ def _encode_command(command: Command) -> bytes:
         if isinstance(command, StartRun):
             payload["trials"] = command.trials
             payload["acknowledged"] = list(command.acknowledged)
-            # The config picked (schema 30; the paradigms build's Task 7), absent for none, so a
+            # The config picked (schema 32; the paradigms build's Task 7), absent for none, so a
             # start with none is the payload it was.
             if command.config is not None:
                 payload["config"] = command.config
@@ -5084,6 +5463,69 @@ def _decode_command(payload: bytes) -> Command:
     return _command_from(msgpack.unpackb(payload, raw=False))
 
 
+def _hand_size(value: object, by: Actor) -> str | None:
+    """**The size a hand reward names** (`ManualReward.size`; schema 31): `None` for the button,
+    else a name of 1 to `TEXT_LIMIT` printable characters, never blank; anything else refuses the
+    press, nothing given. Whether the session uses it is `taskd`'s to say."""
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not value.strip() or len(value) > TEXT_LIMIT
+            or not value.isprintable()):
+        raise CommandRefused(
+            "reward", by,
+            f"a hand reward names a size by a name of 1 to {TEXT_LIMIT} printable characters, or "
+            f"none for the usual size, and {_quoted(value)} is not one, so it is refused; no "
+            f"reward was given")
+    return value
+
+
+def _hand_count(value: object, by: Actor) -> int:
+    """**How many tokens a hand-token press gives (above 0) or takes (below)** (`HandTokens.count`):
+    a whole number from 1 to `HAND_TOKENS_LIMIT` either way, never a bool; anything else refuses the
+    press, nothing given or taken."""
+    if (isinstance(value, bool) or not isinstance(value, int) or value == 0
+            or abs(value) > HAND_TOKENS_LIMIT):
+        raise CommandRefused(
+            HandTokens.KIND, by,
+            f"a hand token gives (above 0) or takes (below 0) a whole number of tokens, from 1 to "
+            f"{HAND_TOKENS_LIMIT} either way, and {_quoted(value)} is not one, so it is refused; no "
+            f"token was given or taken")
+    return value
+
+
+def _add_size(data: dict, by: Actor) -> AddSize:
+    """**A person's answer to the ask for a missing size, by its shape** (`AddSize`; the reward
+    structure's §8, item 10): a name of 1 to `TEXT_LIMIT` printable characters, never blank; a
+    starting value and a maximum, each a number and never a bool; and whether the warning on a
+    maximum above 10 mL was accepted, true or false. Anything else is refused, nothing saved.
+    What the numbers may be -- real, 0 or more, the value not past the maximum -- is `sizes.ask`'s
+    to say, the one copy of item 10's checks."""
+    name = data.get("name")
+    if (not isinstance(name, str) or not name.strip() or len(name) > TEXT_LIMIT
+            or not name.isprintable()):
+        raise CommandRefused(
+            AddSize.KIND, by,
+            f"a size is named by 1 to {TEXT_LIMIT} printable characters, and {_quoted(name)} is "
+            f"not one, so it is refused; nothing was saved")
+    numbers = {}
+    for key in ("value", "maximum"):
+        number = data.get(key)
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            raise CommandRefused(
+                AddSize.KIND, by,
+                f"a size's {'starting value' if key == 'value' else key} is a number of its unit, "
+                f"and {_quoted(number)} is not one, so it is refused; nothing was saved")
+        numbers[key] = number
+    accept_high = data.get("accept_high")
+    if not isinstance(accept_high, bool):
+        raise CommandRefused(
+            AddSize.KIND, by,
+            f"whether the warning on a maximum above 10 mL was accepted is true or false, and "
+            f"{_quoted(accept_high)} is neither, so it is refused; nothing was saved")
+    return AddSize(by=by, name=name, value=numbers["value"], maximum=numbers["maximum"],
+                   accept_high=accept_high)
+
+
 def _command_from(data: dict) -> Command:
     """A command from its fields, every one checked before a command exists (M8, P4d-2b
     b2a): what `_decode_command` reads off the wire, and since P4d-2b b3a-2 what
@@ -5105,9 +5547,20 @@ def _command_from(data: dict) -> Command:
         by = _actor(data.get("by"), name)
         return SetParameter(name=name, value=_setting(data.get("value"), name, by), by=by,
                             cid=_cid(data, kind, by))
+    if kind == ManualReward.KIND:
+        by = _actor(data.get("by"), kind)
+        return ManualReward(by=by, size=_hand_size(data.get("size"), by))
+    if kind == AddSize.KIND:
+        by = _actor(data.get("by"), kind)
+        return _add_size(data, by)
+    if kind == HandTokens.KIND:
+        by = _actor(data.get("by"), kind)
+        return HandTokens(by=by, count=_hand_count(data.get("count"), by))
+    if kind == PayOut.KIND:
+        return PayOut(by=_actor(data.get("by"), kind))
     simple = {
         command.KIND: command
-        for command in (Stop, Pause, Resume, CancelScheduledStop, ManualReward)
+        for command in (Stop, Pause, Resume, CancelScheduledStop)
     }
     if kind in simple:
         return simple[kind](by=_actor(data.get("by"), kind))
@@ -5218,6 +5671,16 @@ def _command_from(data: dict) -> Command:
                 f"an open's demo is true or false, and {_quoted(demo)} is neither, so it is "
                 f"refused",
             )
+        systems = data.get("systems")
+        if systems is not None and (
+                not isinstance(systems, (list, tuple))
+                or any(not isinstance(name, str) for name in systems)
+                or handoff.unknown_systems(systems)):
+            raise CommandRefused(
+                "open", by,
+                f"the systems recording a session are from {', '.join(handoff.SYSTEMS)}, the ones "
+                f"the data pipeline knows, and {_quoted(systems)} is not that, so it is refused",
+            )
         accepted = data.get("accepted")
         if (
             not isinstance(accepted, (list, tuple))
@@ -5268,6 +5731,7 @@ def _command_from(data: dict) -> Command:
             amend_reason=reason,
             accepted=tuple((code, detail) for code, detail in accepted),
             demo=demo,
+            systems=None if systems is None else handoff.ordered(systems),
         )
     if kind in ("check", "start"):
         by = _actor(data.get("by"), kind)
@@ -5910,6 +6374,8 @@ _COMMAND_EXPOSURE = {
     "schedule": ("both", "schedule a stop"),
     "cancel": ("both", "cancel a scheduled stop"),
     "reward": ("both", "give a manual reward, while paused or, in `wlx taskd`, between runs or while its return is awaited"),
+    "tokens": ("both", "give or take a run's tokens, at the next trial boundary or, in `wlx taskd`, at the next run's start"),
+    "pay_out": ("both", "pay out a run's tokens as fluid through its exchange size, or in `wlx taskd` the tokens a run that ended holds"),
     "clear": ("both", "clear trials from a condition's count"),
     "drum": ("both", "switch drumming"),
     "training": ("both", "switch a training setting"),
@@ -5928,6 +6394,7 @@ _COMMAND_EXPOSURE = {
     "revert": ("both", "take the run's settings and ranges back to an earlier change"),
     "open": ("taskd", "open a session, recording the animal's departure time and the fluid it has already had today, and accepting warnings"),
     "check": ("taskd", "take a run's pre-flight"),
+    "add_size": ("taskd", "add a reward size the animal's limits lack, its starting value and maximum, between runs"),
     "start": ("taskd", "start a run, acknowledging its unknown pre-flight items"),
     "end": ("taskd", "end a session, recording the animal's return time"),
     "resume_session": ("taskd", "resume a stranded session"),

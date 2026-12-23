@@ -17,10 +17,15 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 send instant on the host's `CLOCK_MONOTONIC`. It goes with the kiosk's other asks (the kiosk plan's Task 20). Its
 section is headed "TOLD, NOT ASKED" with that name.
 
-**Opened 2026-12-11, not yet delivered (the kiosk plan's Task 20; XC-678):** a kiosk session's record, one session
-number for several animals: its folders, what its rows add, and how it might land (S13 §5, candidate 3). Sent with
-the `RESPONSE_TOUCH` note below it. Its section is headed
-"OPEN — a kiosk session's record".
+**Opened 2026-12-11 (the kiosk plan's Task 20; XC-678), answered 2026-12-13 by wl-xpreproc's kiosk intake design,
+built 2026-12-20 on branch `session-manifest`:** a kiosk session's record, one session number for several animals. Its
+manifests and markers are written as that design's §5 asks; what is built, and one ask (XC-790), are the last section
+of this file, "TOLD 2026-12-20".
+
+**Opened 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** each reward a trial paid, its
+size, why, paid and uncapped amounts and cap, on the trial line; the reward declaration on the run's start row; the
+change rows for reward settings; the hand reward's new fields; and, after the token build, `tokens` and the exchange
+row. Written from wl-xcon's branch `reward-structure-design` (not merged). The last section of this file.
 
 **Answered 2026-12-03 (built and merged at wl-preproc `main` `7051ea2`; read from wl-xcon's paradigms design at `ec4315fc`, written here after the fact):** the paradigms build's asks (the design §5.13.1): `TaskTypeCode` 1-7 retired in place, a task's own code 100-255 in `RUN_START` and every `BLOCK_START`, a calibration block by the gaze-calibration task's code, and each run's declared `task`, `task_file`, `task_code`, paradigms, config, `config_changed` at its start and end and the versions of its config, paradigms and parts, read and listed. Left with wl-preproc: the gaze-calibration task's code and each later code when wl-xtasks allocates them (XC-618), and a real `runs.jsonl` from this build to compare (XC-619). The last section of this file.
 
@@ -518,7 +523,7 @@ all at its `main` `1dda41b`. Its later `main` `9773bda` changed only `docs/CHECK
 | XC-094 | Carry it, designed once XC-006 settles the switching rule and the second map. | XC-094 waits on XC-006. |
 | XC-095 | Corrected: its eye spec §1.1 and §6 say `DataQuality` is necessary, not sufficient (100 on all 1,177,799 frames of each eye). `EyeQuality` and the validity mask now read a lost eye from the 0s OpenIrisDPI writes (branch `fix/eye-loss`). | Closed. |
 | XC-096 | No: staleness stays in our behavioral table, not `EyeQuality` (one row per session per eye; staleness is per trial). | Closed. Whether the published trials table carries it is decided with XC-321. |
-| XC-098 | wl-xcon writes `session_manifest.yaml` at the session folder's root. | XC-356. A session with no task PC still needs another writer, not yet settled. |
+| XC-098 | wl-xcon writes `session_manifest.yaml` at the session folder's root. | Built 2026-12-13 (XC-356; the last section here). A session with no task PC still needs another writer, not yet settled. |
 | XC-197 | (a) The task assigns condition numbers, from 1, fixed within a task version, 0 for none. (b) The "overridden" flag is accepted for the published trials table. | Tell it both field names (XC-197). |
 | XC-321 | The agent's file is accepted unread: ingest never reads `xcon/`. Reading the records into the dataset is open there, not scheduled. | Extension constraint and the re-archive note (XC-357); XC-321 stays. |
 | XC-323 to XC-326 | Listed as open in its handover with no answer. | All four stay as they were. |
@@ -1937,7 +1942,8 @@ fit today:
   drank with no lane has a folder holding `doses.jsonl` alone. An animal ID `kiosk` is refused, so no animal's folder
   is `kiosk/`.
 - **`SessionManifest.subject` is one string.** A kiosk session has several animals, and who they are is known only
-  as they come. Who writes a kiosk session's manifest is open with the rig's (our XC-356).
+  as they come. A rig's session has had its manifest since 2026-12-13 (our XC-356); a kiosk's writes none until this is
+  answered, and the smallest change that would do it is proposed in the last section here.
 - **"One record is one wl-xcon session, which is one animal"** (`events/rigruns.py`). On a kiosk, one record is one
   animal's lane in a session several animals share. Each lane's `config.json` names its own animal, so your
   `config.json` check reads each animal's folder as its own.
@@ -1958,11 +1964,29 @@ folders to your answer before any animal records.
   (`null` for a trial ended `animal_changed`, which is no trial of that animal's).
 - **Run and block numbers on the wire are session-wide counters** (our XC-685 ruling): each lane's own record keeps
   its own run and block numbers, and `kiosk/session.jsonl`'s **`numbered`** rows map them (`animal`, `level`, `own`,
-  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number on the wire, with no
-  `numbered` row for either.
+  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number, and its `restarted` row
+  says which (**`skipped`**, `{"run": 3, "block": 2}`; added 2026-12-13). **A skipped block number can be on the wire**
+  (corrected 2026-12-13; this page said before that skipped numbers never reach it): a block's `BLOCK_START` goes out
+  with its first trial and its `numbered` row is written only at that trial's end, so a process killed in that trial
+  leaves the number on the wire, framing that trial. The restart then writes that block's `numbered` row itself, with
+  the skipped number, **`by`** `{"kind": "system", "name": "taskd"}` and **`trial`**, the `TRIAL_NUMBER` it framed,
+  just before its `restarted` row. A skipped run number never reaches the wire: a run's `numbered` row is written
+  before its `RUN_START`. Every skipped number with no `numbered` row is a hole.
+- **Run and block ends are named by the session log** (added 2026-12-13; your kiosk intake, item 5). On a kiosk
+  each lane's run, and its open block, stay open across other animals' trials, so `BLOCK_END` (3) and `RUN_END` (4),
+  which carry no number, interleave between lanes. **Each one has an `ended` row** in `kiosk/session.jsonl`:
+  `{"kind": "ended", "at", "at_local", "animal", "level", "own", "wire", "word", "process", "n"}`. `level` is `run`
+  or `block`, `own` and `wire` the run's or block's own and wire numbers (its `numbered` row's), `word` 3 or 4, and
+  `process` and `n` the word's row in `kiosk/words.jsonl`: join there and check `word`. No codec change: the codec
+  stays frozen. Whatever ends it has a row: a person's stop, the run's own end (at its animal's next turn), a plan's
+  advance (a lone `BLOCK_END`), a person's next or back, the kiosk's End and Ctrl-C at `wlx taskd`. **The End and
+  Ctrl-C now close every lane still running** with `BLOCK_END` (if a block is open) and `RUN_END`, then the
+  allocation's 4136, as a person's stop does; before 2026-12-13 they sent none. A lane whose own trial Ctrl-C falls in
+  sends none, as a rig, and a killed process none at all: its runs stay open on the wire, and the animal's next run
+  starts with a new `RUN_START`. `n` is `null` only on a kiosk with no word log yet, which strobes nothing.
 - **Each lane's start row names its own task, and the card carries that task's code** (2026-12-13, when the paradigms
   build reached the kiosk): `task` the declared name, `task_file`, `task_code`, `paradigm_home`, `paradigm_also_in` and
-  `versions.paradigms` as on a rig ("the paradigms build" section, at the end), and the task word of each `RUN_START`
+  `versions.paradigms` as on a rig ("the paradigms build" section, near the end), and the task word of each `RUN_START`
   and `BLOCK_START` is that lane's task's code, beside the session-wide number. Two lanes may run two tasks, so the
   code changes from one run on the card to the next. `config`, `config_settings`, `config_changed` and
   `versions.config` are always `null`: a lane starts from its animal's assignment, which names no config.
@@ -2001,6 +2025,13 @@ folders to your answer before any animal records.
     count it"*): a dose the pump raised on is not received water. A drinker's file that holds only the `attributed`
     row (another animal earned it) has no `charged` row to join; the earner's file and `kiosk/session.jsonl` hold
     it.
+  - **A dose a kill or a power cut left uncertain** (added 2026-12-13; the PI, that day, asked in the UI) is marked
+    **`uncertain: true`** on its `charged` row, beside `pump_raised: true`, and on its `attributed` row. Nobody knows
+    whether it was given. The restart wrote both rows, with the dose's own instant in the `charged` row's `at` and
+    the number of the trial that earned it in **`trial_number`**, which no other dose row carries. It is credited to
+    its earner (`credited_to_earner`) unless staff had said who was drinking. **A reader that does not know the mark**
+    and leaves out `pump_raised` doses, as asked above, still counts received water right, and misses only that this
+    water may have been drunk. The trial itself may have no line in `trials.jsonl`: it died with the process.
   - A manual reward nobody was seen drinking (`unattributed`) is in no animal's file, only in the session log. **On
     a kiosk `MANUAL_REWARD` names no animal**: the strobe carries no subject, and who drank it is the session log's
     `attributed` row.
@@ -2008,7 +2039,7 @@ folders to your answer before any animal records.
   `seen`, `unknown_face`, `swap`, `lane_opened`, `lane_refused`, `lane_paused`, `lane_resumed`, `lane_stopped`
   (`fault: true` when a fault stopped it), `assignment_edit`, `fault`, `fault_cleared`, `restarted`,
   `restart_acknowledged`, `lab_day`, `assertion`, `scale`, `calibration`, `manual_reward`, `charged`, `attributed`,
-  `service_stopped`, `numbered`, `lane_row` and `mended`. Among them:
+  `service_stopped`, `numbered`, `ended`, `lane_row` and `mended`. Among them:
   - **`lab_day` rows**, one at each Brussels midnight the session crosses, `day` and, after a restart whose down time
     crossed midnight, the days it `entered`;
   - **`lane_row` rows**: an animal's row its own file refused, carried in order (`animal`, `file`, `row`). **The
@@ -2021,6 +2052,16 @@ folders to your answer before any animal records.
     animal's own **file** that cannot be written (`animal`, `file`), which pauses nothing.
 - **`kiosk/words.jsonl` and `kiosk/clock.jsonl`**, the card's words and the process's clock pairs, in the shapes you
   accepted for `xcon/` (lab time), one pair for the whole kiosk, every word's `mono` among them (the note above).
+- **`kiosk/dose_intents.jsonl`** (added 2026-12-13), **each dose as it was about to be given**, one line a dose,
+  synced before the pump is told: `kind` (`dose`), `dose`, `at`, `at_local`, `lab_day`, `earned_by`, `source`,
+  `asserted_by`, `drinker`, `doses`, `ml`, `trial_number` (`null` for a manual reward) and, for a manual reward,
+  `press`, the fields of its `manual_reward` row. **It is what a restart mends the session log from, and never a
+  count of water**: nearly every dose in it has its `charged` row too, and one the pump refused is in it as well. **A
+  reader that does not know it** misses nothing once the kiosk has restarted. If a kiosk was killed and never
+  started again, the doses of its last trial are in this file alone, so water the animal may have had is missing
+  from your figures: a `dose` here that no `charged` row of `kiosk/session.jsonl` that can be read names is uncertain,
+  charged and not received. The `restarted` row carries **`uncertain`**, the doses that restart found (`dose`, `earned_by`, `ml`), only
+  when there were any.
 - **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
   rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's
   boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`**, **`reservoir`** and, since 2026-12-12,
@@ -2123,3 +2164,239 @@ hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `
   migration commit, the design §5.12); a code not mirrored is listed as its number meanwhile. Our XC-618.
 - **A real `runs.jsonl`** from a run of this build, which wl-preproc compares against its fixtures once our build lands
   (its handover: "Any difference is a follow-up"). Our XC-619.
+
+---
+
+# TOLD 2026-12-13: `session_manifest.yaml` and `xcon/DONE` are written (XC-356), and what a kiosk needs (XC-678)
+
+> Built on wl-xcon's branch `session-manifest`, on top of `kiosk-design`; neither is on its `main` yet. Read against
+> your `main` at `2bf19f91` (2026-12-13). [Our design](superpowers/specs/2026-12-13-session-manifest-design.md). The
+> tests take real sessions through your own `scan_once` and verifier (`tests/test_handoff.py`), your database stood in
+> for.
+
+**What you can rely on.**
+
+- **Both files in every session a rig runs.** The manifest is there from the session's open; `xcon/DONE` comes once,
+  after the animal's return is recorded and the sync box has answered to the close, with the size and BLAKE3 of every
+  file in `xcon/`. Nothing it lists changes afterward. A session stopped in mid-course has no `DONE` until it is closed.
+- **`DONE` leaves out** names starting with a dot and any SQLite file (`.sqlite`, `.sqlite3`, `.db`, and their `-wal`,
+  `-shm` and `-journal`): the training-records agent's file is built, and built again, after the close (XC-357).
+- **`xcon/config.json` has a new key, `manifest`**, holding what the manifest says, so the file can be made again from
+  the record. Your `config.json` check reads past it.
+- **`rig` is `""` until a rig is named** in its rig file (our XC-741), which your lag correction reads as no rig.
+  **`stimulus_calibration_id` is null** for a session on the sRGB standard, which nobody measured.
+- **`xeyes` is never listed** until your `SYSTEMS` has it.
+- **A demo** writes both, `expected_systems` empty, and `config.json`'s `demo` key still marks it. **Its own ID,
+  `demo-YYYYMMDD-HHMMSS`, is no session number, so you quarantine such a folder as `manifest_invalid`.** A demo meant for
+  you is numbered `YYYY-MM-DD_00`, which the sync box never gives. Say if you would rather take `demo-` IDs.
+- **After a repair by hand**, `wlx hand-over --again <folder>` writes `DONE` anew. You keep what you landed before it.
+
+**The smallest change that would take in a kiosk session** (proposed; yours to accept, amend or refuse). One pipeline
+session per animal, so your key, `(subject, session_datetime)`, and "one record is one animal" both stand:
+
+1. **`SessionManifest` gains one optional field, `animal_folder: str | None = None`**: one folder name, no slash. Its
+   default leaves every manifest as it is. We would write one manifest per animal, at
+   `<sid>/<animal>/session_manifest.yaml`: the kiosk's one `session_id`, that animal as `subject`, and `animal_folder`
+   naming its folder.
+2. **The watcher looks one folder deeper** in a session folder that has a `kiosk/` and no manifest of its own. There
+   `session_id` is compared with the parent folder's name, and `animal_folder` with the folder's.
+3. **`SessionLayout` takes `animal_folder`**: `xcon_dir` is then `<sid>/<animal>/xcon/`, and every system's folder stays
+   `<sid>/<system>/`, shared by the kiosk's animals.
+4. **`expects_rig_record` then waits for two markers**: the animal's `xcon/DONE`, and one `kiosk/DONE` (`system: kiosk`)
+   for the shared files, since the `numbered` rows that map the wire's numbers are in `kiosk/session.jsonl`.
+
+An animal that drank with no lane has a folder of `doses.jsonl` alone: we would write it no manifest, unless you want
+one. What stays yours: a shared recording is then landed once per animal, with that session's trials picked out by the
+animal's own trial numbers. **Until this is answered a kiosk session writes neither file, and the kiosk's open form says
+that the pipeline can't take it in yet.**
+
+# TOLD 2026-12-20: a kiosk session is handed over as your kiosk intake design asks (XC-678), and one ask
+
+> Built on wl-xcon's branch `session-manifest`, after `kiosk-design` merged to its `main`; not yet on its `main`.
+> Read against your `main` at `94265e61` (2026-12-20): your design
+> `docs/superpowers/specs/2026-12-13-kiosk-intake-design.md` §5, items 1, 2 and 4, `contracts/manifest.py`,
+> `contracts/done.py`, `ingest/kiosk.py`, `ingest/watcher.py` and `archive/kiosk.py`. Our tests take simulated kiosk
+> sessions through your own `scan_once`, `check_animal`, `unlisted_files` and `drinker_folders`
+> (`tests/test_handoff.py`), your database stood in for.
+
+**What you can rely on.**
+
+- **One manifest per animal that had a lane**, at `<sid>/<animal>/session_manifest.yaml`: the kiosk's one `session_id`
+  (the folder's name), that animal as `subject`, `animal_folder` its folder, `expects_rig_record` true. `started_at` is
+  the kiosk session's open, the `opened` row's `at`, for every animal, so it agrees with the sync box's first barcode
+  and with your `day_start`. Each lane's `config.json` holds it under `manifest`, as a rig's does. A rig's manifest has
+  no `animal_folder` key.
+- **`expected_systems` is `["syncbox"]` when the kiosk's sync module runs**, as on a rig: the rig file ticks it and the
+  box is not our simulator. A demo kiosk lists none.
+- **An animal's own `xcon/DONE`**, a drinker's too, since your `unlisted_files` wants every file under a marker; and
+  **one `kiosk/DONE`** (`system: kiosk`), every file under `kiosk/` with its size and BLAKE3. All are written after the
+  session log's `closed` row and the sync box's answer to the close, on the idle passes after the End.
+- **A drinker with no lane gets no manifest.**
+- **An animal whose record is behind at the End gets its manifest and no `DONE`** (your §5.7): a lane file the `closed`
+  row's `behind` lists, or a `doses.jsonl` an unanswered `fault` row names that lacks a dose row of the animal's the
+  session log holds (a restart rebuilds it, with no `fault_cleared` row). Its next kiosk lane mends the lane files as
+  it reads its stage carry; the next End hands the old session over then. Declaring a shortfall final from the console
+  is not built (our XC-660), and nothing mends a `doses.jsonl` after its close.
+- **Every regular file is listed**, a name starting with a dot among them (your §5 item 4, "every file"), in a rig's
+  `xcon/DONE` too, but SQLite files (the XC-288 agent's, rebuilt after the close; none is written at a kiosk yet, our
+  XC-791). Our own temporary file a power cut left is removed first and said in that folder's `handoff.jsonl`, which
+  is listed. A folder holding a link gets no `DONE`, and the console names the link.
+
+**One ask (our XC-790).** Your `drinker_folders` takes an animal for a drinker only when the `opened` row's `roster`
+names it. **The roster is empty by default**, meaning any enrolled face may work (our kiosk design §5.8), so at a kiosk
+opened as it stands no drinker is ever one by your rule, and its folder keeps the kiosk folder from being freed (your
+`archive/kiosk.py`). Would you read an empty roster as the `opened` row's `enrolled`, which it always carries?
+
+**Done (2026-12-20):** wl-xpreproc merged it as 7e0f6f7c: `drinker_folders` takes the kiosk's group as the `opened` row's `enrolled` together with its `roster`. XC-790 is closed.
+
+# OPEN — the reward structure: each reward's size, why and cap on the trial line (the reward structure plan's Task 9, 2026-12-19; XC-451)
+
+> Opened 2026-12-19 (the reward structure's §14 and §20), written 2026-12-20 from wl-xcon's branch
+> `reward-structure-design` (built through its Task 9, not yet merged to its `main`); the designs are
+> [`superpowers/specs/2026-12-19-reward-structure-design.md`](superpowers/specs/2026-12-19-reward-structure-design.md)
+> §5, §9, §11, §13 and [`superpowers/specs/2026-12-19-token-economy-design.md`](superpowers/specs/2026-12-19-token-economy-design.md)
+> §10, approved by the PI 2026-12-19. Read against wl-xpreproc's `main` at `1df20ebf` (2026-12-20):
+> `events/rigtrials.py` (`OPTIONAL`, `RigTrial`, `read_rig_trials`) and `nwb/trial_record.py` (`fluid_ml`'s column).
+> Your reader passes over a key it does not name, so every line written today reads as before: nothing breaks while
+> you decide. Yours to accept, amend or refuse.
+
+## What changes on our side
+
+**Every trial line gains four keys** (`SessionRecord.trial`), each optional to you, since a line written before this
+build has none of them:
+
+- **`reward_sizes`**, `"animal"` or `"task"`: whose amounts the task's sizes are, the animal's limits' or the task's
+  own (§5). A task declaring nothing is `"animal"`.
+- **`rewards`**, a list, one map per reward the trial paid, in the order paid, `[]` for none. Each map's keys (written
+  sorted, as every map on the line):
+  - `size`, the size's name (`reward_correct`, `jackpot`, ...), the one actually paid where a rule picked it;
+  - `kind`, `"animal"` or `"task"`, as `reward_sizes`;
+  - `why`, what chose it: `default`, `named` (a `Reward` naming that size), `condition <name>`, `chance 1 in <N>`,
+    `streak of <K>`, `schedule every <N>`, `schedule every <T> s`, `schedule list`; `exchange` (tokens, since this
+    build's Task 16: an exchange paid at the trial's boundary, after its outcome and before its line);
+  - `ml`, the mL paid; `uncapped_ml`, the amount asked before any cap; `exact_ml`, after the cap and before rounding
+    down to whole doses; `capped`, true where the size's maximum cut it;
+  - `doses`, whole doses, or null where the session has no dose calibration (a chair rig until the Rust engine);
+  - `form`, `"pour"` or `"pulses"`; `groups`, the doses in each group (`[]` with no calibration); `gap_s` and
+    `delay_s`, in seconds (both 0 on the Python loop);
+  - `at`, when it was earned, on the session's wall clock, as `last_reward_at` is.
+- **`task_amounts_changed`**, `true` on every line from the first trial a person's change to a task's own amount
+  applied to (§9), for the rest of the session. **Absent** on every other line, never `false`.
+- **`pour_wait_s`**, how long the trial's start waited for the previous pour (§12), in seconds: `0.0` when the pump
+  had nothing left to give; **null** on a kiosk lane's line, whose wait is not yet carried to the lane (its Task 12,
+  2026-12-20). A wait past its bound pauses the session as the rig, `by` `{"kind": "system", "name": "pump"}` on the
+  `pause` control row (as the display's pause is), with a new `warnings.jsonl` row, `code` `"pour unfinished"`, `how`
+  `"pump"`, by the same system, its text the sentence the feed shows: "the pump has not finished the last reward
+  after N s; nothing more is commanded until it has". A kiosk's is its `fault` row, `by` the same.
+- **`run_s`** (this build's Task 13, 2026-12-20), the run clock a timed reward schedule reads (`schedule every <T>
+  s`), at the trial's end, in seconds: frames at the frame period and each interval between trials since the run's
+  start or, in a run that went on from one its process stopped in, since that run's start. Not a wall time; null on
+  a line written without one. A resume reads it to put the clock where it was.
+- **Two new `warnings.jsonl` codes** (this build's Task 13; values, not shapes): `"reward capped"`, a size its maximum
+  caps, and `"reward pays no dose"`, a size below one dose at a kiosk's calibration. Each is accepted with the run's
+  other warnings at its start (`how` `"start"`), by the person who set the value that caused it (`how` `"set"`), or,
+  where a raised base capped a linked size between trials, at that boundary by nobody (`how` `"boundary"`, `by`
+  null). A delay past 10 s set live is accepted as `"long-reward-delay"`, `how` `"set"`.
+- **`tokens`** (this build's Task 15; token §10), on every line, **null for a task declaring no tokens**: `{"start":
+  int, "end": int, "changes": [...]}`, the run's token balance as the trial started and as its line is written, and
+  the trial's changes in order, each `{"kind", "count", "reason", "frame"}`. `kind` is `gain`, `loss`, `exchange`
+  (since the build's Task 16) or `refused` (a change the maximum balance, or a task allowing no debt, did not take);
+  `count` is signed, a gain above 0 and a loss below, and for `refused` the part not taken; `reason` is
+  `action:<name>` for a `Token` on an edge, named by the `Token` (since Task 16; `action` before), an outcome's value
+  (`correct`) or `condition:<name>` for the task's rules at the trial's end, and for an exchange what triggered it,
+  `every <N> trials`, `end of block`, or both joined by ` and `; `frame` is the trial's frame it happened on (a rule's:
+  the trial's last; an exchange's null, at the boundary). An exchange's change adds `spent` and `kept`, and its count
+  is minus `spent`. Every change but a refused one sums to `end - start`; a hand token given between trials is
+  no line's (its row will be `controls.jsonl`'s, below), so a line's `start` is the line before's `end` plus the hand
+  tokens between them.
+- **The run's end row** (`runs.jsonl`, this build's Task 15) of a task declaring tokens gains **`token_balance`**, the
+  balance as the run ended, and **`lost_at_end`**, how many tokens were lost with it (0 when it ended at or below
+  zero), no fluid paid for them; both absent from every other end row. A run that goes on from one its process
+  stopped in keeps its balance (since the build's Task 16): its start row's `tokens_from`, below.
+- **One more `warnings.jsonl` code** (this build's Task 15): `"token debt"`, "<animal>'s token balance has been at or
+  below zero for <N> trials", accepted at the boundary by nobody (`how` `"boundary"`, `by` null), a warning only.
+- **And one more** (2026-12-21, XC-871): `"exchange no room"`, on a kiosk lane whose largest reward and largest token
+  exchange together pass the pump's 15-dose queue, naming both sizes, accepted with the run's other warnings at its
+  start (`how` `"start"`); a warning only.
+
+**`fluid_ml` is unchanged in meaning**: the trial's whole commanded difference. It equals the sum of its `rewards[].ml`
+on every line (a 500-trial simulated test and the session fuzzer's I23 hold them equal, within 1e-9 mL). `params` never
+carries a size or a reward setting.
+
+**The run's start row** (`runs.jsonl`) gains **`rewards`**, the declaration as the run starts: `kind`; `default` (the
+size a trial pays when no rule picks another); `sizes`, in the task's order, each with its `size`, the amount it pays
+as the run starts (`ml`, `uncapped_ml`, `exact_ml`, `capped`, `doses`), its `maximum` and `unit` from the animal's
+limits, its `base` and `multiple` (null where it is not linked to another size), `form`, `groups`, `gap_s`,
+`delay_s`; and `rules`, in order, each `{"rule": name, "kind": "condition" | "chance" | "streak" | "schedule",
+"size": ... (or "pays": {condition: size} for a condition rule), "settings": {field: value}}`, its settings as in force
+then (`one_in`, `after`, `every`, `every_s`, `trials:<block>` as a space-separated word of places). After the token
+build it gains **`tokens`**, the token declaration (token §10). **A run that goes on from one its process stopped in**
+(this build's Task 13) also gains **`reward_rules_from`**, what its reward rules carried: `seed` and `run` (whose
+chances it draws, the first run of a chain of restarts), `paid_in_row`, `paid_trials`, `run_s` and
+`last_timed_pick_s` (null before a timed pick); absent on every other start row. **Every start row of a run of a task
+declaring tokens** (this build's Task 16) gains **`tokens_from`**, `{"balance": int, "completed": int}`: the balance
+its bank starts at and the completed trials its every-N exchange counts from, `0` and `0` for a fresh run, and for a
+run that goes on from one its process stopped in, what that run's record left (its last line's `end`, then any
+exchange or hand-token row after it).
+
+**Change rows** (`parameter_changes.jsonl`, since this build's Task 8): one `set` row for each change to a reward
+setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap_s`, `delay_s`) or
+`reward:rule:<rule>:<field>`, shaped as a bounded change's, `meaning` null. A change to a task's own amount
+(`reward:<size>:ml`) carries **`departs_from_task: true`**.
+
+**Hand rewards** (`controls.jsonl`, kind `reward`, this build's Task 10): `entry` and `ml` as today, `entry` now
+any size the session uses (the button's is still `reward_correct`), plus `size_kind` (`animal` or `task`, the size's
+declaration; written so because the row's own `kind` is the control's, `reward`), `uncapped_ml` and `capped`. **Exchange rows** (since this build's Task 16): kind `exchange`, written and synced
+before the exchange's reward is commanded, `by` null, with `trial_number` (the triggering trial's), `spent`, `kept`,
+`ml`, `doses` (null with no calibration), `size`, `completed` (the run's completed trials then), `reason` (as the
+line's change), `run`, `at` and `at_local`. The trial's line holds the same exchange in `rewards` and `tokens`, and
+its `fluid_ml` its mL; a row whose trial has no line is an exchange its process was stopped in, charged as given and
+on no line. **Since the token build's Task 17** (a person's tokens and pay-out; the PI's ruling of 2026-12-20):
+
+- **Hand-token rows**, kind `tokens`: `by` (the member), `trial_number` (the trial it applies before, so on no
+  line), `count` (the tokens taken, signed, after the maximum balance and the debt rule), `asked` (the count the person
+  sent), `balance` (after), `run`, `at`, `at_local`. No fluid.
+- **Pay-out rows**, kind `payout`: a person's exchange of the balance held, written and synced before its reward is
+  commanded, `by` the member, with `trial_number` (the trial it was paid before, null when paid between runs),
+  `spent`, `kept`, `ml`, `doses`, `size`, `completed`, `reason` (`paid out by <name>`), `run`, `at`, `at_local`. **On no
+  line**: its mL is commanded fluid beside the lines' `fluid_ml`, as a hand reward's is.
+- **`payout_refused`** (a pay-out the limits or the table refused: `by`, `reason`, `balance`) and **`tokens_lost`**
+  (tokens a run held, lost unpaid as the next run started or the session ended: `count`, negative, `reason`), neither
+  moving fluid.
+- **The end row** of a token run in a `wlx taskd` session gains **`tokens_held`**: the tokens kept for a pay-out as the
+  run ended; its `lost_at_end` is then 0, the loss being the later `tokens_lost` row's.
+
+**Since the token build's Task 18** (2026-12-20): the start row's **`tokens`** is written, the declaration in
+`declarations.canonical`'s shape (`{"class": "Tokens", "fields": {...}}`, every field); the end row of a run holding
+tokens gains **`held_exchange`**, a list of the last trial's exchange entry for each balance from 1 to `tokens_held`
+(`balance` and the entry's fields), which a resume reads to hold them again (XC-823); and each `exchange`, `payout`
+and `tokens` row carries **`event_code`**, the code strobed with it.
+
+**Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
+on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,
+whatever the sizes. The four token codes are wl-xtasks' to allocate, in 4096-32767, and it allocated them on
+2026-12-21 (wl-xcon's XC-873; held in wl-xcon's `tasks/allocation.py` until wl-xtasks publishes its own):
+**`TOKEN_GAINED` 4146, `TOKEN_LOST` 4147, `TOKEN_EXCHANGED` 4148, `HAND_TOKEN` 4149**. Since the build's Task 18 they
+are strobed: a gain or loss on the frame the bank takes it (an outcome's after the outcome marker and before
+`TRIAL_END`), an exchange and a hand token with their rows. One code for each `gain` or `loss` change on the line, so
+the n-th strobe of each times the n-th such change.
+
+## The ask
+
+1. **Read the optional trial-line fields** `reward_sizes`, `rewards` (each `size`, `kind`, `why`, `ml`,
+   `uncapped_ml`, `exact_ml`, `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s`, `at`), `task_amounts_changed`,
+   `pour_wait_s`, `run_s` and `tokens` (your `rigtrials.py`'s `OPTIONAL`), and the end row's `token_balance`,
+   `tokens_held` and `lost_at_end`.
+2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
+   beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
+3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
+   (`departs_from_task`), the `controls.jsonl` hand-reward fields `size_kind`, `uncapped_ml` and `capped`, and the
+   hand-token and exchange rows.
+4. **Name the four token codes**, 4146 to 4149 above, in whatever table names the 4096-32767 codes you read.
+
+`fluid_ml` is unchanged in meaning; nothing you read today moves.
+
+## What is deliberately not asked for
+
+- A size on the stream. Doses on the reward line stay the timing of each dose.
+- Any change to how `fluid_ml` is read or summed.

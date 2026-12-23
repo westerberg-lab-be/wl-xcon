@@ -1164,7 +1164,7 @@ class Keyed:
     kiosk plan's Task 1), **read between trials too** (`Source.look`): a kiosk reads who is there
     once at each boundary, where no trial's frame polls the source, so each reading first looks
     (nothing, while a trial is under way, whose frames have polled it). Key `k` confirms the `k`th
-    animal; `0`, `u` and `s` reach only `press` (XC-653)."""
+    animal; `0`, `u` and `s` reach only `self.keys.press`, `identity.Keys.press` (XC-653)."""
 
     def __init__(self, source: Source, animals: "tuple[str, ...]", *,
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -1178,9 +1178,6 @@ class Keyed:
     def latest(self):
         self._source.look()
         return self.keys.latest()
-
-    def press(self, key: str) -> None:
-        self.keys.press(key)
 
     def drank(self, dose: int):
         return self.keys.drank(dose)

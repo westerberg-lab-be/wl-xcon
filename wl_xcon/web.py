@@ -55,6 +55,7 @@ from importlib import resources
 from pathlib import PurePath
 
 from wl_xcon import animals as _names
+from wl_xcon import handoff
 from wl_xcon import health as _health
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
@@ -184,6 +185,7 @@ FRAGMENT_IDS = (
     "dn-demo",
     "dn-number",
     "dn-subject",
+    "dn-systems",
     "dn-warnings",
     "drawings",
     "drawing-values",
@@ -298,11 +300,12 @@ NO_MARK_ENDPOINT = (
     "this console was started without the session's mark endpoint: give wlx serve "
     "--link PUB,REP,MARK, as wlx run was given it"
 )
-#: Why *give reward* is greyed while a run's trials run: during a run the rig gives a
-#: manual reward only while it is paused (PI, 2026-09-28); outside a run, in a `wlx
-#: taskd` session, it gives one between runs and while the return is awaited (PI,
-#: 2026-09-29, spec §6.0; `taskd.Session._manual_reward`).
-REWARD_ONLY_PAUSED = "a manual reward is given only while the session is paused: pause first"
+#: Why *give reward* is greyed when the rig gives none: it gives one any time a session is open
+#: -- during a run, paused or not (the PI's ruling R-A, 2026-12-21), and in a `wlx taskd` session
+#: between runs and while the return is awaited (PI, 2026-09-29, spec §6.0) -- and none after a
+#: `wlx run` session's run (XC-184) or once a session has closed (`taskd.Session._manual_reward`).
+REWARD_UNAVAILABLE = ("a manual reward is given while a session is open: during a run, or in a "
+                      "wlx taskd session between runs or while the return is awaited")
 #: **The most changes Apply all sends as one act** (the console interface rework's Task 6): a
 #: refused act writes a refusal per change, and a frame keeps only the last
 #: `link.REFUSAL_HISTORY` (50) of them, so an act of more could lose some boxes' own reasons. Below
@@ -614,7 +617,30 @@ def _fluid(frame: Telemetry, view: View) -> str:
         tone = "ok" if frame.fluid_today_ml >= frame.floor_ml else ""
         bar = (_pct(frame.fluid_today_ml, frame.floor_ml), tone)
     rows = [_supplement(frame), _reward_line(frame, view), _back_to_cage(frame)]
-    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows))
+    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows) + _sizes_label(frame))
+
+
+def _sizes_label(frame: Telemetry) -> str:
+    """**Whose reward sizes the session pays, beside the fluid figures, all session** (the reward
+    structure's §5 and §9; its plan's Task 13): "the animal's" or "set by the task", and once a
+    person's change to a task's own amount has applied, "set by the task, changed from trial N"
+    in the warnings' color (`Telemetry.reward_sizes`, `task_amounts_changed_from`). Its words
+    wrap, never cut (the polish rule). **Between runs, the run about to start's**: where a
+    pre-flight has checked a task, its declaration's kind (`Preflight.reward_sizes`), so the header
+    and the start page agree before the run as during it."""
+    kind = frame.reward_sizes
+    checked = frame.preflight
+    if frame.phase != "running" and checked is not None and checked.reward_sizes is not None:
+        kind = checked.reward_sizes
+    if kind == "task":
+        changed = frame.task_amounts_changed_from
+        said = ("set by the task" if changed is None
+                else f"set by the task, changed from trial {changed}")
+        tone = "" if changed is None else " warn"
+    else:
+        said, tone = "the animal's", ""
+    return (f'<div class="rsz"><span class="k">reward sizes</span> '
+            f'<span class="v{tone}">{_e(said)}</span></div>')
 
 
 def _supplement(frame: Telemetry) -> tuple:
@@ -1254,7 +1280,124 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="sub">for {task} · {plan} · a fail blocks the run; each unknown starts it '
         "only on your acknowledgement, by name, written into runs.jsonl</div>"
         f'<div class="pf" data-task="{task}">{rows}</div>'
+        + _sizes_table(frame.preflight, frame.subject)
+        + _ask_sizes(frame.preflight, view)
+        + _change_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
+    )
+
+
+def _amount(value: float, unit: str) -> str:
+    """An amount in its unit as the start page says it: mL to two places, doses whole."""
+    return f"{value:.2f} mL" if unit == "mL" else f"{value:g} {unit}"
+
+
+def _sizes_table(preflight, subject: str) -> str:
+    """**Whose reward sizes the run pays, and each one, before it starts** (the reward structure's
+    §5, §7 and §9; its plan's Task 13): "Reward sizes: the animal's (from <animal>'s limits)" or
+    "Reward sizes: set by the task" (`Preflight.reward_sizes`), then each size its first trial's
+    table holds (`Preflight.sizes`): its amount, its maximum and any cap -- a capped size, and one
+    paying no dose, in the warnings' color -- and a linked size's base and multiple, its own value
+    in the limits marked unused. **On a chair rig** (the session pays in mL, `missing_unit`), one
+    line saying its rewards are in mL until the Rust engine (the plan's Call 3). Nothing where the
+    task did not load; the label alone where its table could not be built, the task checks or
+    `reward sizes` item saying why. Its words wrap, never cut (the polish rule)."""
+    if preflight.reward_sizes is None:
+        return ""
+    label = ("Reward sizes: set by the task" if preflight.reward_sizes == "task"
+             else f"Reward sizes: the animal's (from {subject}'s limits)")
+    parts = [f'<div class="sub sz-head">{_e(label)}</div>']
+    if preflight.missing_unit == "mL":
+        parts.append('<div class="sub">on this chair rig its rewards are in mL until the Rust '
+                     "trial engine: no whole doses and no 15-dose limit yet, every maximum still "
+                     "held (the reward structure's Call 3)</div>")
+    for row in preflight.sizes:
+        paid = (_amount(row.ml, "mL") if row.doses is None
+                else f"{row.doses} dose{'' if row.doses == 1 else 's'} · {_amount(row.ml, 'mL')}")
+        notes = []
+        if row.capped:
+            notes.append(f"capped: asked {_amount(row.uncapped_ml, 'mL')}")
+        if row.doses == 0:
+            notes.append("pays nothing: less than one dose")
+        if row.base is not None:
+            linked = f"{row.multiple:g} × {row.base}"
+            if row.unused is not None:
+                linked += f"; its own {_amount(row.unused, row.unit)} in the limits is unused"
+            notes.append(linked)
+        tone = " warn" if row.capped or row.doses == 0 else ""
+        parts.append(
+            f'<div class="sz{tone}"><span class="sz-name">{_e(row.name)}</span>'
+            f'<span class="sz-n">{_e(paid)}</span>'
+            f'<span class="sz-n">maximum {_e(_amount(row.maximum, row.unit))}</span>'
+            + (f'<span class="sz-x">{_e(" · ".join(notes))}</span>' if notes else "")
+            + "</div>")
+    return '<div class="pf" id="reward-sizes">' + "".join(parts) + "</div>"
+
+
+def _ask_sizes(preflight, view: View) -> str:
+    """**The ask for a missing size** (the reward structure's §8, item 10; the PI, 2026-12-19, "Any
+    signed-in person, warn high"): for each size the run's task pays that the animal's limits lack
+    (`Preflight.missing`), its starting value and maximum in the session's unit, and *save*, which
+    sends a `link.AddSize` as the person signed in; the rig checks it (`sizes.ask`) and saves it
+    with their name, or refuses it. A maximum above 10 mL per reward shows the warning and its box,
+    which the person ticks to accept it (the page's script shows it as the maximum is typed; in a
+    unit other than mL it is always shown, the page knowing no dose's volume). None where every
+    size has a maximum. The rig's console alone asks: the kiosk page's form is XC-805."""
+    if not preflight.missing:
+        return ""
+    unit = _e(preflight.missing_unit)
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(name)}" data-unit="{unit}">'
+        f'<span class="ask-name">{_e(name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" data-ask-value aria-label="{_e(name)}: starting value in {unit}"'
+        f"{_gate(view)}> {unit}</label>"
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'data-ask-maximum aria-label="{_e(name)}: maximum in {unit}"{_gate(view)}> {unit}</label>'
+        f'<label class="chk ask-high"{"" if unit != "mL" else " hidden"}><input type="checkbox" '
+        f'data-ask-high aria-label="{_e(name)}: accept a maximum above 10 mL"{_gate(view)}> '
+        "above 10 mL per reward, the runaway bound (REW-03): accept the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save</button>'
+        "</div>"
+        for name in preflight.missing)
+    return (
+        '<div class="pf" id="ask-sizes"><div class="sub">the task pays '
+        + ("a size" if len(preflight.missing) == 1 else "sizes")
+        + " this animal's limits lack: enter each one's starting value and maximum, saved beside "
+        "its bounds.py with your name; the run starts once each has one</div>"
+        + rows + "</div>"
+    )
+
+
+def _change_sizes(preflight, view: View) -> str:
+    """**A size a person added, changed where it was added** (the PI's ruling R-E, 2026-12-21:
+    "done on the console"): for each size people added to the animal's limits
+    (`Preflight.added`), its starting value and maximum as the limits hold them now, in its unit,
+    and *save change*, which sends the same `link.AddSize` the ask does; the rig checks it
+    (`sizes.ask`), writes a new row with the person's name and when, and changes the limits, or
+    refuses it. The warning on a maximum above 10 mL is the ask's. None where none was added."""
+    if not preflight.added:
+        return ""
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(row.name)}" data-unit="{_e(row.unit)}">'
+        f'<span class="ask-name">{_e(row.name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" value="{row.value:g}" data-ask-value aria-label="{_e(row.name)}: starting '
+        f'value in {_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'value="{row.maximum:g}" data-ask-maximum aria-label="{_e(row.name)}: maximum in '
+        f'{_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="chk ask-high"{"" if row.unit != "mL" or row.maximum > 10 else " hidden"}>'
+        f'<input type="checkbox" data-ask-high aria-label="{_e(row.name)}: accept a maximum '
+        f'above 10 mL"{_gate(view)}> above 10 mL per reward, the runaway bound (REW-03): accept '
+        "the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save change'
+        "</button></div>"
+        for row in preflight.added)
+    return (
+        '<div class="pf" id="change-sizes"><div class="sub">sizes added to this animal\'s limits: '
+        "change one's starting value or maximum here, saved beside its bounds.py with your name, "
+        "the earlier entry kept</div>" + rows + "</div>"
     )
 
 
@@ -1400,24 +1543,106 @@ def _accepted(frame: Telemetry) -> dict:
 
 
 def _hand_reward_now(frame: Telemetry) -> bool:
-    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): a run
-    held paused (PI, 2026-09-28), or a `wlx taskd` session between runs or awaiting its
-    animal's return (PI, 2026-09-29, spec §6.0). During a trial it waits on XC-157, and
-    after a `wlx run` session's run on XC-184."""
-    return frame.paused_at is not None or (
+    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): during a
+    run, paused or not (the PI's ruling R-A, 2026-12-21: "Any time, except pump still
+    pouring"; a press during a trial is given at its end, and one while the pump's own pause
+    holds the session is refused by the rig with its sentence), or a `wlx taskd` session
+    between runs or awaiting its animal's return (PI, 2026-09-29, spec §6.0). After a `wlx
+    run` session's run it waits on XC-184."""
+    return frame.phase == "running" or (
         frame.service and frame.phase in ("between_runs", "awaiting_return")
     )
 
 
 def _reward_button(frame: Telemetry, view: View) -> str:
     """The manual reward's button (PI, 2026-09-28 and 2026-09-29): live whenever the rig
-    gives one (`_hand_reward_now`), and greyed with `REWARD_ONLY_PAUSED` while a run's
-    trials run, and with the §2 sentence away from the box. **One button and no key**:
+    gives one (`_hand_reward_now`), and greyed with `REWARD_UNAVAILABLE` when it gives none,
+    and with the §2 sentence away from the box. **One button and no key**:
     a click is one command, and the script holds the button until that command's
     answer."""
     live = _hand_reward_now(frame)
-    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_ONLY_PAUSED)}"')
+    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_UNAVAILABLE)}"')
     return f'<button type="button" class="btn" data-cmd="reward"{off}>give reward</button>'
+
+
+def _hand_sizes(frame: Telemetry, view: View) -> str:
+    """**The list beside *give reward*** (the reward structure's §11, item 8; the PI, 2026-12-19:
+    "any other named size this session uses one tap away"): each size the rig says a press may
+    name (`Telemetry.hand_sizes`), with its amount now, one button each, live exactly when *give
+    reward* is (`_hand_reward_now`) and held with it while a press is on its way. A capped size says
+    so. Nothing while the button is greyed, or when the session uses no other size. The amount is
+    the rig's at the frame; a press pays the rig's at the press."""
+    if not _hand_reward_now(frame) or not frame.hand_sizes:
+        return ""
+    off = _gate(view)
+    sizes = "".join(
+        f'<button type="button" class="btn small" data-cmd="reward" data-size="{_e(size.name)}"'
+        f'{off}>{_e(size.name)} {size.ml:g} mL{" · capped" if size.capped else ""}</button>'
+        for size in frame.hand_sizes
+    )
+    return f'<span class="hand-sizes" role="group" aria-label="give another size">or {sizes}</span>'
+
+
+#: **The commands of the token controls** (`_token_controls`), whose newest refusal they show.
+TOKEN_COMMANDS = ("tokens", "pay_out")
+#: **Why *pay out held tokens* is greyed during a run** (the PI's ruling R-B, 2026-12-21): the rig
+#: pays held tokens out during a run only while the session is paused, and not once it is stopping.
+PAY_OUT_PAUSED = ("during a run, held tokens are paid out only while the session is paused, and "
+                  "not once it is stopping")
+
+
+def _token_controls(frame: Telemetry, view: View) -> str:
+    """**Give, take and pay out, beside the balance** (the token economy design's §9, item T4; the
+    reward structure plan's Task 17; and the PI's ruling of 2026-12-20, "paying early should be
+    explicitly clicked by the experimenter, not done auto"), from `Telemetry.tokens`: nothing where
+    the rig offers none. **During a run** the run's balance, signed, *give 1* and *take 1*, which
+    apply at the next trial boundary, and *pay out held tokens* while the balance is above zero.
+    **Between runs** the tokens the last run holds, with *pay out held tokens* while there are any,
+    and *give 1* and *take 1*, which wait for the next run, with how many wait; **awaiting the
+    animal's return** the held tokens and their pay-out alone, since no run comes. And the newest
+    refusal of either, with the rig's sentence. The amounts are the rig's at the press."""
+    tokens = frame.tokens
+    if tokens is None:
+        return ""
+    off = _gate(view)
+    give = (f'<button type="button" class="btn small" data-cmd="tokens" data-count="1"{off}>'
+            f'give 1</button>'
+            f'<button type="button" class="btn small" data-cmd="tokens" data-count="-1"{off}>'
+            f'take 1</button>')
+    pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
+           f'</button>')
+    if tokens.balance is not None:
+        # **During a run, only while paused, and never once a stop is decided** (the PI's ruling
+        # R-B, 2026-12-21): otherwise greyed, its reason in its title.
+        if frame.paused_at is None or frame.stopped_because:
+            pay = (f'<button type="button" class="btn small" data-cmd="pay_out" disabled '
+                   f'title="{_e(PAY_OUT_PAUSED)}">pay out held tokens</button>')
+        # **The balance signed, the trials since its last exchange, and the debt warning** (the
+        # plan's Task 18 and Call 8: the screen draws none below zero, the console shows the debt):
+        # each its own piece, so the row wraps between them and never cuts one.
+        pieces = [f'<span class="nm">tokens {tokens.balance}</span>']
+        if tokens.since_exchange is not None:
+            many = "trial" if tokens.since_exchange == 1 else "trials"
+            pieces.append(f'<span class="nm">{tokens.since_exchange} {many} since exchange</span>')
+        if tokens.debt_trials is not None:
+            pieces.append(f'<span class="pill warn token-debt" role="status">in debt '
+                          f'{tokens.debt_trials} trials</span>')
+        pieces.append(give)
+        if tokens.balance > 0:
+            pieces.append(pay)
+    else:
+        pieces = []
+        if tokens.held > 0:
+            pieces += [f'<span class="nm">tokens held {tokens.held}</span>', pay]
+        if frame.phase == "between_runs":
+            pieces += [f'<span class="nm">next run {tokens.waiting:+d}</span>'
+                       if tokens.waiting else '<span class="nm">tokens, next run</span>', give]
+        if not pieces:
+            return ""
+    refused = [refusal for refusal in frame.refusals if refusal.name in TOKEN_COMMANDS]
+    if refused:
+        pieces.append(f'<span class="nm">last refused: {_e(refused[-1].why)}</span>')
+    return f'<span class="hand-tokens" role="group" aria-label="tokens">{"".join(pieces)}</span>'
 
 
 def _reward_answer(frame: Telemetry) -> str:
@@ -1503,8 +1728,9 @@ def _outside_a_run(frame: Telemetry, view: View) -> str:
     )
     note = _note(view)
     return (
-        lead + _reward_button(frame, view) + _mark_button(view) + _reward_answer(frame)
-        + _session_refused(frame.refusals) + note
+        lead + _reward_button(frame, view) + _hand_sizes(frame, view)
+        + _token_controls(frame, view) + _mark_button(view)
+        + _reward_answer(frame) + _session_refused(frame.refusals) + note
     )
 
 
@@ -1532,7 +1758,7 @@ def _controls(frame: Telemetry | None, view: View) -> str:
     return (
         f'<button type="button" class="btn" data-cmd="{cmd}"{off}>{label}</button>'
         f"{_mark_button(view)}"
-        f"{_reward_button(frame, view)}"
+        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}{_token_controls(frame, view)}"
         f'<button type="button" class="btn danger" data-cmd="stop"{off}>stop run</button>'
         f"{_reward_answer(frame)}{note}"
     )
@@ -4769,6 +4995,32 @@ def _dn_number(frame: Idle) -> str:
     return f'<span data-sync-box="{_e(box)}">{said}</span>'
 
 
+def _dn_systems(frame: Idle, view: View) -> str:
+    """**Which systems record the session**, in the New session dialog (XC-356): a tick for each of
+    the data pipeline's systems this rig has (`Idle.systems`), the rig's own ticked
+    (`Idle.systems_ticked`), and what a tick does. And for a demo, which no system records, how one
+    is numbered for the pipeline to take it in; the script shows the one that applies
+    (`showNumber`)."""
+    demo = (
+        '<span class="sub" data-for="demo" hidden>none: the rig alone records a demo. The data '
+        "pipeline takes one in only if its id is a session number, such as "
+        '<span class="flag mono">YYYY-MM-DD_00</span>, which the sync box never gives</span>'
+    )
+    if frame.demo:
+        return demo
+    ticks = "".join(
+        f'<label class="pick"><input type="checkbox" data-system="{_e(name)}"'
+        f'{" checked" if name in frame.systems_ticked else ""}{_gate(view)}>'
+        f"<span>{_e(handoff.SYSTEM_NAMES.get(name, name))}</span></label>"
+        for name in frame.systems
+    ) or '<span class="nm">this rig\'s file lists no recording system</span>'
+    return (
+        f'<div data-for="rig"><div class="picks">{ticks}</div><span class="sub">tick each system '
+        "recording this session: the data pipeline waits for every one ticked, and takes the "
+        f"session in without the others</span></div>{demo}"
+    )
+
+
 def _idle(frame: Idle, view: View) -> dict[str, str]:
     """The page while `wlx taskd` has no session open (P4d-2b spec §6.1: "the page shows
     *no session open* beside the form that opens one"): every pane as before any frame,
@@ -4801,6 +5053,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["dn-number"] = _dn_number(frame)
     # A demo service offers `testmonk` alone, chosen (demo mode §4.1); a rig its animals.
     panes["dn-subject"] = _animal_choices(frame, view)
+    panes["dn-systems"] = _dn_systems(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
     return panes
@@ -5162,6 +5415,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "dn-demo": "",
         "dn-number": "",
         "dn-subject": _animal_choices(None, view),
+        "dn-systems": "",
         "dn-warnings": "",
         # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
         # none before a run or where it could not be made, and the rows' values.
@@ -5254,6 +5508,8 @@ _FONT_FACES = "".join(
 _CSS = """
 :root {
   --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #030711; --muted: #55606f;
+  /* The steps above the page ground: raised (buttons, inputs, the open tab), selected (the chosen row), the card's fill. In light mode they keep their paper values. */
+  --raised: #fffefb; --selected: #f2f0e9; --card: #f2f0e9;
   --rule: rgb(136 148 166 / 0.45); --edge: rgb(3 7 17 / 0.08);
   --accent: #0a6e6b; --accent-fg: #faf8f3; --accent-soft: #dfecea;
   --ok: #2e7a4f; --ok-soft: #deefe4; --warn: #9a5b00; --warn-soft: #f6e7cf;
@@ -5274,8 +5530,8 @@ _CSS = """
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #030711; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
-    --rule: rgb(136 148 166 / 0.3); --edge: rgb(250 248 243 / 0.1);
+    --bg: #030711; --surface: #030711; --surface-2: #0b111d; --raised: #0b111d; --selected: #0f1725; --card: #030711; --ink: #faf8f3; --muted: #8ea0bc;
+    --rule: #131f32; --edge: #131f32;
     --accent: #12a5a1; --accent-fg: #030711; --accent-soft: #0f3a44;
     --ok: #5cba80; --ok-soft: #133427; --warn: #e6a646; --warn-soft: #382a12;
     --crit: #f07166; --crit-soft: #3c1b1a;
@@ -5355,6 +5611,9 @@ body.session-shut .session { display: none !important; }
 .strip .lines .x { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .strip .lines .warn { color: var(--warn); font-weight: 600; }
 .strip .lines .crit { color: var(--crit); font-weight: 600; }
+.strip .rsz { font-size: 12.5px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.strip .rsz .v { color: var(--ink); font-weight: 600; }
+.strip .rsz .v.warn { color: var(--warn); }
 .banners { display: grid; gap: 6px; }
 .banner { border-radius: 6px; padding: 6px 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .banner.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
@@ -5369,7 +5628,7 @@ body.session-shut .session { display: none !important; }
 .main > input { position: absolute; opacity: 0; pointer-events: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--rule); }
 .tab { border: 1px solid transparent; border-bottom: 0; padding: 7px 12px 6px; cursor: pointer; font-family: var(--cond); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; font-size: 12.5px; color: var(--muted); border-radius: 6px 6px 0 0; margin-bottom: -1px; }
-#t-runtime:checked ~ .tabs [for="t-runtime"], #t-task:checked ~ .tabs [for="t-task"], #t-training:checked ~ .tabs [for="t-training"], #t-setup:checked ~ .tabs [for="t-setup"], #t-warn:checked ~ .tabs [for="t-warn"], #t-end:checked ~ .tabs [for="t-end"] { background: var(--surface); border-color: var(--edge); color: var(--ink); }
+#t-runtime:checked ~ .tabs [for="t-runtime"], #t-task:checked ~ .tabs [for="t-task"], #t-training:checked ~ .tabs [for="t-training"], #t-setup:checked ~ .tabs [for="t-setup"], #t-warn:checked ~ .tabs [for="t-warn"], #t-end:checked ~ .tabs [for="t-end"] { background: var(--raised); border-color: var(--edge); color: var(--ink); }
 #t-runtime:focus-visible ~ .tabs [for="t-runtime"], #t-task:focus-visible ~ .tabs [for="t-task"], #t-training:focus-visible ~ .tabs [for="t-training"], #t-setup:focus-visible ~ .tabs [for="t-setup"], #t-warn:focus-visible ~ .tabs [for="t-warn"], #t-end:focus-visible ~ .tabs [for="t-end"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tabpanel { display: none; flex-direction: column; gap: 10px; }
 #t-runtime:checked ~ .panels #tp-runtime, #t-task:checked ~ .panels #tp-task, #t-training:checked ~ .panels #tp-training, #t-setup:checked ~ .panels #tp-setup, #t-warn:checked ~ .panels #tp-warn, #t-end:checked ~ .panels #tp-end { display: flex; }
@@ -5418,9 +5677,9 @@ body.session-shut .session { display: none !important; }
 .ssec .ssec > h4 { text-transform: none; letter-spacing: 0; font-weight: 500; border-bottom: 0; }
 .ssec > h4 .ns, .skeep > h4 .ns, .tab .tns { color: var(--accent); font-weight: 600; }
 .line { display: flex; align-items: center; gap: 5px; box-sizing: border-box; width: 100%; height: 20px; margin: 0; padding: 0 4px; border: 0; border-radius: 3px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; line-height: 20px; text-align: left; cursor: pointer; min-width: 0; }
-.line:hover { background: var(--surface-2); }
+.line:hover { background: var(--raised); }
 .line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.line[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.line[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
 .line > .mk { flex: none; min-width: 2em; font-size: 11px; color: var(--accent); white-space: nowrap; text-align: center; }
 .line > .ln { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .line > .lv { flex: 0 1 auto; max-width: 62%; min-width: 0; font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
@@ -5431,7 +5690,7 @@ body.session-shut .session { display: none !important; }
 .line.ceiling > .ln { color: var(--warn); font-weight: 600; }
 .line.newcolor > .ln { color: var(--accent); }
 .summary .line.nofind { display: flex !important; opacity: 0.35; }
-.summary .line.found { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-2); }
+.summary .line.found { box-shadow: inset 3px 0 0 var(--accent); background: var(--selected); }
 .line.draft > .lv, .line.sending > .lv { color: var(--accent); font-style: italic; }
 .line.unconfirmed > .mk { color: var(--warn); }
 .top > .nomatch { font-size: 12.5px; font-weight: 600; color: var(--crit); }
@@ -5644,7 +5903,7 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .nofind { display: none !important; }
 .panel .top.tools { justify-content: flex-start; }
 .top > .field.find { width: 220px; max-width: 100%; font-size: 13px; padding: 2px 6px; }
-.box { position: relative; border: 1px solid var(--rule); border-radius: 5px; padding: 3px 6px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; background: var(--surface-2); min-width: 0; }
+.box { position: relative; border: 1px solid var(--rule); border-radius: 5px; padding: 3px 6px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; background: var(--card); min-width: 0; }
 .box.wide { grid-column: span 2; }
 @media (max-width: 520px) { .box.wide { grid-column: auto; } }
 .box:has(> details.more[open]) { grid-column: 1 / -1; background: var(--surface); }
@@ -5706,8 +5965,8 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .box > .more > summary { position: absolute; top: 1px; right: 2px; list-style: none; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 3px; color: var(--muted); }
 .box > .more > summary::-webkit-details-marker { display: none; }
 .box > .more > summary::marker { content: ""; }
-.box > .more > summary:hover, .box > .more[open] > summary { background: var(--surface); color: var(--ink); }
-.box .detail .pin[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.box > .more > summary:hover, .box > .more[open] > summary { background: var(--raised); color: var(--ink); }
+.box .detail .pin[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
 .box .detail { display: grid; gap: 3px; margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--rule); font-size: 12.5px; min-width: 0; }
 .box .detail > * { min-width: 0; overflow-wrap: anywhere; }
 .box .detail .what { color: var(--ink); }
@@ -5730,12 +5989,12 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .tk.f-hang { background: var(--ink); } .tk.f-other { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 11.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
+.screen { border: 1px solid var(--edge); border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .xbtn { width: 30px; height: 30px; display: grid; place-items: center; border: 1.5px solid var(--distract); color: var(--distract); background: transparent; border-radius: 6px; cursor: pointer; padding: 0; flex: none; }
 .xbtn:hover { background: var(--distract); color: var(--bg); }
 .xbtn svg { width: 12px; height: 12px; }
-.btn { border: 1px solid var(--rule); background: var(--surface); color: inherit; border-radius: 5px; padding: 5px 12px; cursor: pointer; font-family: var(--cond); font-weight: 600; font-size: 14px; }
+.btn { border: 1px solid var(--rule); background: var(--raised); color: inherit; border-radius: 5px; padding: 5px 12px; cursor: pointer; font-family: var(--cond); font-weight: 600; font-size: 14px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .scrim { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 16px; z-index: 30; overflow-y: auto; }
 .scrim > .dialog { margin: auto; }
@@ -5744,6 +6003,14 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .dialog .actions { display: flex; justify-content: flex-end; }
 .controlbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 12px; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+/* The list beside *give reward* (the reward structure's §11): wraps as the bar does, and a long
+   size's name wraps inside its own button rather than leaving the bar. */
+.hand-sizes { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 12px; }
+.hand-sizes > .btn { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+/* Give, take and pay out beside the balance (the reward structure plan's Task 17): wraps as the
+   list beside *give reward* does, and a refusal's long sentence wraps inside the bar, never cut. */
+.hand-tokens { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; }
+.hand-tokens > .nm { overflow-wrap: anywhere; min-width: 0; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
 /* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
@@ -5766,7 +6033,7 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .sent.ok { color: var(--ok); } .sent.crit { color: var(--crit); }
 .inline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 12px; border-radius: 6px; font-size: 13px; background: var(--surface-2); }
 .inline.crit { background: var(--crit-soft); } .inline.info { background: var(--accent-soft); }
-.inline input, .inline select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
+.inline input, .inline select { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
 /* The scheduled stop's form inside the next run's bar at a phone's width (Task 8): its select's
    longest choice had run it past the bar's side; it shrinks, clipped as the plan's select is. */
 #sched-form { min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; }
@@ -5776,9 +6043,9 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .fu { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; max-width: 100%; }
 .fu .unit, .box .rn .unit { margin-left: 0; font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
 .spin { display: inline-flex; align-items: stretch; }
-.field { width: 6em; border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; background: var(--surface); color: inherit; font-size: 12.5px; }
+.field { width: 6em; border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; background: var(--raised); color: inherit; font-size: 12.5px; }
 .field.pending { border-color: var(--accent); }
-.spin .stp { width: 22px; min-height: 22px; border: 1px solid var(--rule); background: var(--surface); color: var(--muted); cursor: pointer; padding: 0; font-family: var(--sans); font-size: 14px; line-height: 1; }
+.spin .stp { width: 22px; min-height: 22px; border: 1px solid var(--rule); background: var(--raised); color: var(--muted); cursor: pointer; padding: 0; font-family: var(--sans); font-size: 14px; line-height: 1; }
 .spin .stp:first-child { border-radius: 3px 0 0 3px; border-right: 0; }
 .spin .stp:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
 .spin .stp + .field { border-radius: 0; width: 5em; text-align: right; font-size: 14px; font-weight: 600; }
@@ -5891,6 +6158,20 @@ button.pill { border: 0; cursor: pointer; }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
 .pf .row { display: grid; grid-template-columns: 12px minmax(0, 10em) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); min-height: 30px; }
 .pf .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* The ask for a missing size (the reward structure's §8, item 10): a row that wraps, never cuts. */
+.pf .row.ask { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pf .row.ask .ask-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pf .row.ask .ask-n { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pf .row.ask .field { width: 6em; }
+.pf .row.ask .ask-high { color: var(--warn); }
+#ask-sizes, #change-sizes { margin-top: 8px; }
+#reward-sizes { margin-top: 8px; }
+#reward-sizes .sz-head { font-weight: 600; color: var(--ink); }
+#reward-sizes .sz { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
+#reward-sizes .sz-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz-n { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+#reward-sizes .sz-x { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz.warn .sz-name, #reward-sizes .sz.warn .sz-x { color: var(--warn); }
 #warnings .row, #dn-warnings .row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 #warnings .val, #dn-warnings .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #warnings .sub, #dn-warnings .sub { grid-column: 2; }
@@ -5899,7 +6180,7 @@ button.pill { border: 0; cursor: pointer; }
 .chk { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 #rt-train:empty { display: none; }
 #rt-shaping:empty { display: none; }
-[data-cmd="shaping"][aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+[data-cmd="shaping"][aria-pressed="true"] { background: var(--selected); border-color: var(--accent); color: var(--ink); }
 .prompt { border-radius: 6px; padding: 8px 12px; background: var(--ok-soft); border-left: 4px solid var(--ok); display: grid; gap: 6px; font-size: 13.5px; }
 .prompt.back { background: var(--warn-soft); border-left-color: var(--warn); }
 .prompt .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -5928,7 +6209,7 @@ button.pill { border: 0; cursor: pointer; }
 #amend-why { width: min(28em, 50vw); }
 body.stale .strip, body.stale .panels { filter: grayscale(1); opacity: 0.55; }
 .pill.demo { background: var(--mock); color: var(--bg); }
-.demo-screen { position: relative; border-radius: 5px; background: var(--screen); min-height: 120px; overflow: hidden; cursor: crosshair; }
+.demo-screen { position: relative; border: 1px solid var(--edge); border-radius: 5px; background: var(--screen); min-height: 120px; overflow: hidden; cursor: crosshair; }
 .demo-drawing svg { display: block; width: 100%; height: auto; }
 .demo-none { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; text-align: center; color: var(--screen-ink); font-family: var(--mono); font-size: 12px; }
 .demo-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 0 2px #ffffff; pointer-events: none; }
@@ -6609,6 +6890,9 @@ _PAGE_SCRIPT = """
   // Task 7), by the suggestion they were ticked for and each pairing's number, kept across the
   // frames that redraw the panel.
   var widened = {};
+  // What a person typed and ticked in the ask for a missing size (the reward structure's §8, item
+  // 10), by the size's name and the field, kept across the frames that redraw the pre-flight.
+  var asked = {};
   var returnFor = null;
   function el(id) { return document.getElementById(id); }
   function say(text, tone) {
@@ -8620,6 +8904,8 @@ _PAGE_SCRIPT = """
     // and focused, while it is still offered.
     var animal = id === "dn-subject" ? animalChosen() : null;
     var focused = id === "dn-subject" && node !== null && node.contains(document.activeElement);
+    // Its ticked systems too, each kept as the person left it while it is still offered (XC-356).
+    var ticks = id === "dn-systems" ? systemTicks() : {};
     if (node) { node.innerHTML = html; }
     if (chosen !== null) { choose(node, chosen); }
     // Before the hooks: `holdReward` must see a button as the sign-in leaves it.
@@ -8627,14 +8913,20 @@ _PAGE_SCRIPT = """
     // After it: a radio is served grayed on the https page until the sign-in makes it usable.
     if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
-    if (id === "preflight") { restoreAcks(); restoreStarts(); }
+    if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }
     if (id === "rt-train") { restoreWidening(); }
     if (id === "plan-sel") { preselect(); }
     if (id === "end-actions") { settleOpen(); }
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
     if (id === "drawings" || id === "drawing-values") { queueDraw(); }
-    if (id === "dn-number") { showNumber(); }
+    if (id === "dn-systems") {
+      Array.prototype.forEach.call(systemBoxes(), function (box) {
+        var name = box.getAttribute("data-system");
+        if (ticks[name] !== undefined) { box.checked = ticks[name]; }
+      });
+    }
+    if (id === "dn-number" || id === "dn-systems") { showNumber(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8675,6 +8967,20 @@ _PAGE_SCRIPT = """
   function animalChosen() {
     var radio = el("dn-subject").querySelector('input[type="radio"]:checked');
     return radio ? radio.value : "";
+  }
+  // The systems recording the session, as the dialog's ticks (XC-356): each box, whether each is
+  // ticked by its name, and those ticked, which the open sends.
+  function systemBoxes() { return el("dn-systems").querySelectorAll("[data-system]"); }
+  function systemTicks() {
+    var ticks = {};
+    Array.prototype.forEach.call(systemBoxes(), function (box) {
+      ticks[box.getAttribute("data-system")] = box.checked;
+    });
+    return ticks;
+  }
+  function systemsTicked() {
+    var ticks = systemTicks();
+    return Object.keys(ticks).filter(function (name) { return ticks[name]; });
   }
   // The radio for `value` chosen, and focused when `focus`, while it is offered; none otherwise.
   function chooseAnimal(value, focus) {
@@ -8759,6 +9065,49 @@ _PAGE_SCRIPT = """
       var value = widened[box.getAttribute("data-suggestion") + ":" + box.getAttribute("data-widen")];
       if (value !== undefined) { box.checked = value; }
     });
+  }
+  // The ask for a missing size, and the change of an added one: what was typed and ticked put back,
+  // and each warning shown as its maximum says.
+  var ASKING = "#ask-sizes [data-ask], #change-sizes [data-ask]";
+  function restoreAsked() {
+    Array.prototype.forEach.call(document.querySelectorAll(ASKING), function (row) {
+      var name = row.getAttribute("data-ask");
+      ["value", "maximum"].forEach(function (field) {
+        var typed = asked[name + "/" + field];
+        if (typed !== undefined) { row.querySelector("[data-ask-" + field + "]").value = typed; }
+      });
+      var box = row.querySelector("[data-ask-high]");
+      if (box) { box.checked = asked[name + "/high"] === true; }
+      showHigh(row);
+    });
+  }
+  // The warning on a maximum above 10 mL per reward (REW-03), shown while the maximum typed is
+  // above it; in another unit always, since the page knows no dose's volume.
+  function showHigh(row) {
+    var label = row.querySelector(".ask-high");
+    if (!label) { return; }
+    var maximum = Number(row.querySelector("[data-ask-maximum]").value);
+    label.hidden = row.getAttribute("data-unit") === "mL" && !(maximum > 10);
+  }
+  function addSize(button, detail) {
+    var row = button.closest("[data-ask]");
+    var name = row.getAttribute("data-ask");
+    var value = row.querySelector("[data-ask-value]").value.trim();
+    var maximum = row.querySelector("[data-ask-maximum]").value.trim();
+    if (value === "" || maximum === "" || !isFinite(Number(value)) || !isFinite(Number(maximum))) {
+      tell("not sent: " + name + "'s starting value and maximum are each a number of " +
+           row.getAttribute("data-unit"), "crit");
+      return;
+    }
+    if (!clearAllowed(detail, "add_size/" + name)) { return; }
+    var high = row.querySelector("[data-ask-high]");
+    var label = row.querySelector(".ask-high");
+    post({ kind: "add_size", name: name, value: Number(value), maximum: Number(maximum),
+           accept_high: Boolean(high && label && !label.hidden && high.checked) },
+      function (answer) {
+        // Saved, the pre-flight is taken again, so its item says so and the form goes.
+        if (answer.status === "sent" && betweenRuns()) { takePreflight(false); }
+      });
   }
   function restoreAcks() {
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
@@ -9149,6 +9498,9 @@ _PAGE_SCRIPT = """
     el("dn-id").hidden = !demo;
     el("dn-number-k").hidden = demo;
     el("dn-number").hidden = demo;
+    Array.prototype.forEach.call(el("dn-systems").querySelectorAll("[data-for]"), function (part) {
+      part.hidden = (part.getAttribute("data-for") === "demo") !== demo;
+    });
     var ok = el("dn-ok");
     if (!demo && noBox()) {
       ok.setAttribute("data-nobox", "1");
@@ -9340,22 +9692,28 @@ _PAGE_SCRIPT = """
     lastToggleAt = now;
     return true;
   }
+  // Every hand-reward button is held while one press is on its way: *give reward* and each size
+  // in the list beside it (the reward structure's §11), so a press is one reward, of one size.
   function holdReward() {
-    var button = el("controls").querySelector('[data-cmd="reward"]');
-    if (rewarding && button && !button.disabled) {
-      button.disabled = true;
-      button.setAttribute("data-held", "1");
-    }
+    el("controls").querySelectorAll('[data-cmd="reward"]').forEach(function (button) {
+      if (rewarding && button && !button.disabled) {
+        button.disabled = true;
+        button.setAttribute("data-held", "1");
+      }
+    });
   }
-  function reward() {
+  // `size`, the size a button in the list names, sent with the press; none for *give reward*,
+  // whose usual size the rig picks.
+  function reward(size) {
     var button = el("controls").querySelector('[data-cmd="reward"]');
     if (!button || button.disabled || rewarding) { return; }
     rewarding = true;
     holdReward();
-    post({ kind: "reward" }, null, function () {
+    post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, function () {
       rewarding = false;
-      var held = el("controls").querySelector('[data-cmd="reward"][data-held]');
-      if (held) { held.removeAttribute("data-held"); held.disabled = false; }
+      el("controls").querySelectorAll('[data-cmd="reward"][data-held]').forEach(function (held) {
+        held.removeAttribute("data-held"); held.disabled = false;
+      });
       applySignIn();
     });
   }
@@ -9612,7 +9970,8 @@ _PAGE_SCRIPT = """
       amend_to: null,
       amend_reason: "",
       accepted: acceptedWarnings(),
-      demo: demo
+      demo: demo,
+      systems: demo ? null : systemsTicked()
     };
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
@@ -9772,6 +10131,21 @@ _PAGE_SCRIPT = """
         return;
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
+      if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
+      // Hand tokens and the pay-out (the reward structure's Task 17), each held as a clear is: a
+      // double click is one press.
+      if (cmd === "tokens") {
+        if (!clearAllowed(e.detail, "tokens" + button.getAttribute("data-count"))) { return; }
+        post({ kind: "tokens", count: Number(button.getAttribute("data-count")) });
+        return;
+      }
+      if (cmd === "pay_out") {
+        if (!clearAllowed(e.detail, "pay_out")) { return; }
+        post({ kind: "pay_out" });
+        return;
+      }
+      // The ask for a missing size (the reward structure's §8, item 10): a double click is one save.
+      if (cmd === "add_size") { addSize(button, e.detail); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.
       if (cmd === "clear") {
         var clearKey = button.getAttribute("data-condition")
@@ -9881,6 +10255,9 @@ _PAGE_SCRIPT = """
       newColorRead(changed);
     }
     else if (e.target.matches("input[data-ack]")) { acked[e.target.getAttribute("data-ack")] = e.target.checked; }
+    else if (e.target.matches("input[data-ask-high]")) {
+      asked[e.target.closest("[data-ask]").getAttribute("data-ask") + "/high"] = e.target.checked;
+    }
     else if (e.target.id === "start-block") {
       picked.block = e.target.value;
       showStage();
@@ -9937,6 +10314,13 @@ _PAGE_SCRIPT = """
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
     if (edited) { refresh(edited); showBar(); }
+    // What is typed in the ask for a missing size is kept, and its warning shown as it is typed.
+    var asking = e.target && e.target.closest && e.target.closest(ASKING);
+    if (asking && e.target.matches("[data-ask-value], [data-ask-maximum]")) {
+      asked[asking.getAttribute("data-ask") + "/" +
+            (e.target.hasAttribute("data-ask-value") ? "value" : "maximum")] = e.target.value;
+      showHigh(asking);
+    }
     // What is typed in a New color panel is kept, so a frame replacing the cards keeps it.
     var typing = e.target && e.target.closest && e.target.closest("[data-newc]");
     if (typing) { newColorShow(typing); newColorRead(typing); }
@@ -10798,6 +11182,7 @@ def page(
       <span class="sub" id="dn-number-k">session number</span><div id="dn-number">{p['dn-number']}</div>
       <label class="sub" for="dn-id" id="dn-id-k" hidden>id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="a demo's own, filled for it"{off} hidden>
       <label class="sub" for="dn-given">given today, mL</label><input class="field mono" id="dn-given" inputmode="decimal" autocomplete="off" placeholder="blank when not known"{off}>
+      <span class="sub top" id="dn-systems-k">recorded by</span><div id="dn-systems" role="group" aria-labelledby="dn-systems-k">{p['dn-systems']}</div>
     </div>
     <div id="dn-warnings">{p['dn-warnings']}</div>
     <div id="dn-msg" class="sub" role="status"></div>
@@ -10846,6 +11231,7 @@ LAB_DARK_CSS = """
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #030711; --surface: #030711; --surface-2: #0B111D; --ink: #FAF8F3; --muted: #9AA4B2;
+  --raised: #0B111D; --selected: #0F1725; --card: #030711;
   --rule: #131F32; --edge: #131F32;
   --accent: #12A5A1; --accent-fg: #030711; --accent-soft: #0F1725;
   --ok: #5CBA80; --ok-soft: #0B111D; --warn: #C9A85C; --warn-soft: #0B111D;
@@ -10989,6 +11375,7 @@ html[data-theme="light"] .lane.here .behind, html[data-theme="light"] .lane.here
 i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 i.sw.seen { background: var(--accent); } i.sw.earner { background: #67B2EA; }
 i.sw.raised { background: var(--warn); }
+i.sw.uncertain { box-sizing: border-box; border: 2px solid var(--warn); }
 .foot { margin: 4px 0 0; }
 .unat { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13px; padding: 3px 0; }
 .unat .t { color: var(--muted); font-size: 12.5px; }
@@ -11161,18 +11548,6 @@ def image_source(image: bytes | None) -> str | None:
         gray = bytes(min(255, value * 255 // most) for value in gray[:width * height])
     return "data:image/png;base64," + base64.b64encode(
         _png(gray[:width * height], width, height)).decode("ascii")
-
-
-def _ml(value: float | None) -> str:
-    return "—" if value is None else f"{value:.1f}"
-
-
-def _span(seconds: float) -> str:
-    """A span for staff: `m:ss` under an hour, `h:mm:ss` past it."""
-    seconds = max(0, int(seconds))
-    hours, rest = divmod(seconds, 3600)
-    minutes, secs = divmod(rest, 60)
-    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
 def _duration(seconds: float) -> str:
@@ -11468,6 +11843,11 @@ def _water(row, unread: str = "") -> str:
               f'<span title="doses the pump raised on: charged, never counted as received">'
               f'<i class="sw raised"></i>pump raised <span class="mono">{row.pump_raised_ml:.2f}'
               f'</span> · not counted</span>')
+    # **What a stop of the program left uncertain**, apart too (the PI, 2026-12-13).
+    raised += ("" if not row.uncertain_ml else
+               f'<span title="the program stopped as these were given: charged, and not known to have '
+               f'been received"><i class="sw uncertain"></i>uncertain <span class="mono">'
+               f'{row.uncertain_ml:.2f}</span> · not counted</span>')
     if row.floor_ml:
         seen_w = min(100.0, 100.0 * row.received_seen_ml / row.floor_ml)
         earner_w = min(100.0 - seen_w, 100.0 * row.received_credited_ml / row.floor_ml)
@@ -11531,7 +11911,7 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
             <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
             {lanes}
           </div>
-          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received.</p>
+          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received. <i class="sw uncertain"></i>uncertain: the kiosk's program stopped as it was given, so it may not have been, and it is not counted either.</p>
         </section>
         <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
         <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""
@@ -11589,14 +11969,14 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "BibMalformed", "ClockRefused", "CommandRefused",
-       "ComposeRefused", "Exceeded",
-       "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
-       "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable",
-       "OtherIssuer", "Owed", "PartFailed", "Refused", "RegionRefused",
-       "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
-       "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated",
-       "Unknown", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
+    | {"BadCommand", "BadGaze", "BadQuery", "Behind", "BibMalformed", "ClockRefused",
+       "CommandRefused", "ComposeRefused", "Exceeded", "Failed", "Fault", "FrameError",
+       "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NotAllocated",
+       "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable", "OtherIssuer",
+       "Owed", "PartFailed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch",
+       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
+       "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
+       "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unread", "_Unreal"})
 
 #: An exception's class name before its message, as Python prints one (`OSError: ...`): one of

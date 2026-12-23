@@ -1520,6 +1520,71 @@ def test_the_new_session_dialog_says_when_no_box_is_named(rig):
     assert page.is_enabled("#dn-ok"), "a box named, open session is live again"
 
 
+#: The dialog's recording systems (XC-356), each `[name, ticked]`, as shown.
+_SYSTEMS = """() => Array.from(document.querySelectorAll('#dn-systems [data-system]'))
+  .filter((box) => box.offsetParent !== null).map((box) => [box.dataset.system, box.checked])"""
+
+
+def test_the_dialog_ticks_which_systems_record_the_session_and_sends_them(rig):
+    """XC-356: the rig's systems, the sync box's tick on; what a person changes stays through a frame
+    and goes with the open, and the next session's starts from the rig's ticks again. A demo has none, and
+    says how one is numbered for the data pipeline. Nothing overlaps or is cut at 1024, 1280 and 1440
+    wide, a rig with every system named."""
+    from wl_xcon import handoff
+
+    def offer(*animals, systems=handoff.SYSTEMS):
+        rig.hub.offer(idle(sync_box="wl-rig-sync0.local:8740", gaze=True,
+                           animals=(*animals, "testmonk"), systems=systems,
+                           systems_ticked=("syncbox",)))
+
+    page = rig.browser_page()
+    _sign_in(page)
+    offer("A")
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="attached")
+    _fill_open(page)
+    off = [[name, name == "syncbox"] for name in handoff.SYSTEMS]
+    assert page.evaluate(_SYSTEMS) == off
+    box = "from the sync box at wl-rig-sync0.local:8740"
+    _dialog_whole(page, box)
+    shown = page.inner_text("#dn-systems")
+    assert all(name in shown for name in handoff.SYSTEM_NAMES.values())
+    assert "waits for every one ticked" in shown and "YYYY-MM-DD_00" not in shown
+
+    page.check('#dn-systems [data-system="spikeglx"]')
+    page.uncheck('#dn-systems [data-system="syncbox"]')
+    # A frame that draws the ticks again, with one system fewer (the last).
+    offer("A", "B", systems=handoff.SYSTEMS[:-1])
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="detached")
+    page.wait_for_selector(_ANIMAL.format("B"), state="attached")
+    kept = [[name, name == "spikeglx"] for name in handoff.SYSTEMS[:-1]]
+    assert page.evaluate(_SYSTEMS) == kept, "a frame keeps the person's ticks"
+
+    page.check("#dn-demo-box")
+    assert page.evaluate(_SYSTEMS) == [] and "YYYY-MM-DD_00" in page.inner_text("#dn-systems")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_DIALOG_OVERLAPS) == [], width
+    page.uncheck("#dn-demo-box")
+    assert page.evaluate(_SYSTEMS) == kept
+
+    page.check(_ANIMAL.format("A"))
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    rig.wait_for(lambda: _opens(rig))
+    (opened,) = _opens(rig)
+    assert opened.systems == ("spikeglx",)
+    page.wait_for_selector("#dlg-new", state="hidden")
+    page.click('[data-cmd="new"]')
+    assert page.evaluate(_SYSTEMS) == kept, "kept for a retry until the session opens"
+    page.click("#dn-cancel")
+    rig.hub.offer(frame())
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="detached")
+    offer("A")
+    page.wait_for_selector('#dn-systems [data-system="bcam"]', state="attached")
+    page.click('[data-cmd="new"]')
+    assert page.evaluate(_SYSTEMS) == off, "the next session's starts from the rig's own"
+
+
 # --- Plans (engine build C2b) ----------------------------------------------------------------
 
 

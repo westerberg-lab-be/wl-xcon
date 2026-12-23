@@ -36,16 +36,16 @@ builds_on: [dws]
 
 third_party:
   - name: python
-    constraint: ">=3.11,<3.13"
+    constraint: ">=3.13"
     why: >-
-      The floor is what wl-sync and wl-xpreproc both support. **The ceiling is
-      PsychoPy's**: 2026.2.3 declares `>=3.10,<3.13`, so Python 3.13 cannot run the
-      display layer at all. That is not a preference and it reaches past this
-      package -- wl-xpreproc's CI tests 3.13 because "3.13 is what Fedora ships",
-      so a Fedora machine cannot run this project's display code, and the task
-      PC's Ubuntu 24.04 (Python 3.12) is the right choice for a second reason
-      beyond NI-DAQmx. Discovered 2026-08-31 by installing it; nothing in either
-      repository's documents said so.
+      Python 3.13 only, from 2026-12-20 (the lab owner's ruling, relayed by the
+      orchestrator session; wl-orchestrator learnings/python-version.md): the task PC
+      runs the lab's code on 3.13 in its own environment beside Ubuntu 24.04's system
+      3.12. Until then this read `>=3.11,<3.13`, the ceiling being PsychoPy's
+      (2026.2.3 declares `>=3.10,<3.13`, found 2026-08-31 by installing it); PsychoPy
+      has left the install (see `psychopy`), so nothing caps it. **nidaqmx's support
+      for Python 3.13 is UNVERIFIED** (no pin names a version); it is checked when the
+      task PC is installed.
   - name: ni-daqmx
     where: rig/task
     why: >-
@@ -67,18 +67,16 @@ third_party:
       development environments, so the Python binding is our exposure, not NI's.
 
   - name: psychopy
-    constraint: ">=2026.2"
     where: rig/task
     why: >-
-      The display engine, proposed in ADR-0002 (deferred to V1 by the PI on
-      2026-08-31) and used strictly as a library behind our own DisplayAdapter.
-      Declared only for rig/task: the kiosk has its own display path and a
-      workstation needs it only to run the suite.
-      Brings GPL-3 gravity on distribution, which ADR-0004 settled on 2026-09-05:
-      the project is Apache-2.0, and if ADR-0002 ever chooses PsychoPy the adapter
-      that imports it goes in a separate GPL-3 package behind `DisplayAdapter`.
-      It also sets a Python ceiling of 3.12 which reaches the whole project (see
-      `python`).
+      **Not part of wl-xcon's install** (the PI, 2026-12-20, "Keep as a V1-only tool";
+      ADR-0002, "Amended 2026-12-20"). The V1 rig test still compares wl-xcon's own
+      engine (wlx-display) against PsychoPy under the photodiode; PsychoPy is installed
+      separately for that comparison only, in its own Python 3.12 environment, and
+      dropped afterward. It carries no `constraint` because nothing here installs it;
+      it stays declared so `wlo stack` shows where it may appear. It is not superseded:
+      the comparison is still how V1 chooses. GPL-3 gravity (ADR-0004) therefore never
+      reaches a distributed wl-xcon: nothing imports it.
   - name: pyzmq
     why: >-
       The console runs as a separate process from taskd under all conditions, and
@@ -89,14 +87,19 @@ third_party:
       The wire format for schema-versioned feature messages (ADR-0003). Small and
       boring, which is the point: the messages are latest-wins and carry no
       structure that would repay a richer format.
+  - name: blake3
+    constraint: ">=1.0,<2"
+    why: >-
+      The checksum of each record file in a closed session's xcon/DONE, which
+      wl-xpreproc verifies with the same package. Python's hashlib has no BLAKE3.
 
 # Declared on 2026-08-31, when ADR-0003 was accepted and ADR-0002 was accepted (then
 # reopened and deferred to V1 by the PI the same day). Until then this file
 # deliberately named none of them -- asserting a toolchain nothing had accepted is
 # the fault wl-exptasks' manifest avoids by declining to name MATLAB, and `wlo stack`
 # reads third_party alone, so a premature entry puts wrong software on a real
-# machine. PsychoPy stays declared because the deferral keeps it installed until V1
-# decides (ADR-0002, "Ruling 2026-08-31"). PySide6 and PyQtGraph, declared that day
+# machine. PsychoPy stays declared, as a V1-only tool outside this install (ADR-0002,
+# "Amended 2026-12-20"; before that, the deferral kept it installed until V1 decided). PySide6 and PyQtGraph, declared that day
 # for S9a's desktop console, were removed on 2026-10-31 (XC-052): ADR-0008 made the
 # console a web application on 2026-09-19 and does not add the Qt stack.
 
@@ -178,7 +181,7 @@ learnings:
   - at: docs/pitfalls.md
     topics: [testing, mutation, checks, ci]
     what: >-
-      The controller's risk register (P1 to P50), each with its mitigation:
+      The controller's risk register (P1 to P53), each with its mitigation:
       unmeasured timing, skipped contract tests, a mutation harness whose exit
       code is not its verdict, a subset that is not the suite, a test's bound
       mutated with the code under test. wl-xeval and wl-xonline inherited
@@ -208,3 +211,9 @@ tools:
       The pytest plugin and coverage config mutate.py loads: records which
       tests started, failed and finished, so a killed suite still says what it
       had done, and maps tests to the lines they reach.
+
+  - name: record
+    at: wl_xcon/record.py
+    topics: [kiosk, timing]
+    what: >-
+      Whole-line lane reader (whole_lines, behind, line_of, unwritten).

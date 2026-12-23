@@ -97,6 +97,7 @@ import threading
 import time
 import traceback
 import uuid
+from collections import deque
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -107,6 +108,8 @@ from wl_xcon import assignment as _assignment
 from wl_xcon import bridge as _bridge
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
+from wl_xcon import dosing as _dosing
+from wl_xcon import handoff
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import kiosk as _kiosk
@@ -115,7 +118,9 @@ from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
+from wl_xcon import sizes as _sizes
 from wl_xcon import resume as _resume_mod
+from wl_xcon import rewardrules as _rules
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
@@ -138,10 +143,12 @@ from wl_xcon.library import (
     config_for_start, config_version, file_stamp, library_root, offered_configs, offered_title,
 )
 from wl_xcon.photometry import SRGB, Calibration
+from wl_xcon.task import TOKENS_MAX_BALANCE, rewards_of
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
-    Demo, RunConfig, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
+    Demo, RunConfig, RunSpec, Session, SessionSpec, bounds_record, ended_said, record_added_sizes,
+    start_rows,
 )
 from wl_xcon.welfare import OUT_OF_CAGE, Deployment, SessionClock
 from wl_xcon.welfare import Simulated as SimulatedPump
@@ -176,6 +183,21 @@ KIOSK_CODES = ("RESPONSE_TOUCH",)
 #: `identity.Hardware` is built. The flag so still refuses, naming it, rather than serving a kiosk
 #: that could run no trial (`_kiosk_devices`).
 KIOSK_WAITS_FOR = f"its camera ({_identity.HARDWARE_WAITS_FOR})"
+#: **What a kiosk on its real pump waits for** (XC-746; the PI, 2026-12-19: "Merge, real kiosk pump
+#: refuses"). The USB bridge paces a kiosk's doses by a timer: `bridge.Port.ready` counts wl-juicer's
+#: queue by its design times (`bridge.Pump.calibrated`), and it can overrun the queue's 15 doses,
+#: for which the PI held the kiosk's merge on 2026-12-14, until wl-touchtrain's protocol 2 paces each
+#: dose by the pump's witness line. Until that is built in, a kiosk session on the bridge, its real
+#: pump, is refused as it opens (`REAL_PUMP_REFUSED`, `Service._route`), before its pump is built,
+#: the box asked or anything sent to the bridge, and one found open as the service starts restarts
+#: held, its dose line never armed (`Service._restart_kiosk`). The simulated kiosk and the demo,
+#: whose pumps give nothing, are not refused. XC-746 lifts it.
+REAL_PUMP_WAITS_FOR = "wl-touchtrain's protocol 2 (witness pacing), backlog item XC-746"
+#: **The kiosk open refused on its real pump**, in the page's words (`REAL_PUMP_WAITS_FOR`).
+REAL_PUMP_REFUSED = (
+    f"a kiosk session does not open on its real pump yet: the USB bridge paces doses by a timer, "
+    f"which can overrun the juicer's queue of 15, so the real pump waits for {REAL_PUMP_WAITS_FOR}. "
+    f"Nothing was opened, and nothing was sent to the pump")
 #: **A demo kiosk animal's bounds** (`demo_kiosk_animals`; the kiosk plan's Task 13): cage-side, a
 #: reward a whole number of doses as a kiosk's is (the PI's item 12, 2026-12-06), and the daily
 #: floor, no out-of-cage ceiling. **Placeholder numbers, no protocol's**, as the simulated cage's
@@ -513,6 +535,20 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     return demos, _demos_marked(real, demo_root)
 
 
+def demo_numbered(name: str) -> bool:
+    """**A number a demo may take**: its own, `demo-…`, or the day's `00` (`_demo_number`), and a
+    folder name either way; never one a sync box gives. `wlx demo --session-id`'s check (`demo._run`),
+    the demo kiosk's (`_open_demo_kiosk`)."""
+    return (name.startswith("demo-") or _demo_number(name)) and _folder_name(name)
+
+
+def _demo_number(name: str) -> bool:
+    """**A demo's number meant for the data pipeline** (XC-356, XC-678): a session number the day's
+    `00`, which wl-xpreproc takes and the sync box never gives (`syncbox.usable`), so a demo's
+    record is never under a number a real session may get. `wlx demo --session-id`'s."""
+    return syncbox._parses(name) and name.endswith("_00")
+
+
 def _folder_name(name: str) -> bool:
     """**Welfare-critical** (fix round 1 of Task 7). Whether `name` is one folder name
     (`_NAME`, and no `..`): the one rule for a session id and an animal arriving over the
@@ -704,6 +740,41 @@ def _unasked(
     )
 
 
+def _added_rows(session) -> tuple:
+    """**The sizes people added to the session's animal's limits, to change** (`link.Preflight.
+    added`; the PI's ruling R-E, 2026-12-21): each name of `sizes.ADDED` beside its `bounds.py`,
+    in the order first added, at the value and maximum its limits hold now. None on a kiosk lane,
+    whose page asks nothing (XC-805), and none where the file cannot be read: the session's load
+    already refused one it could not (`cli._load_bounds`)."""
+    if session.spec.lane is not None or not session.spec.bounds_config:
+        return ()
+    try:
+        rows = _sizes.read_added(Path(session.spec.bounds_config).parent / _sizes.ADDED)
+    except (_sizes.Unreadable, OSError):
+        return ()
+    held = session.welfare.bounds.ceilings
+    return tuple(_link.AddedRow(name, held[name].value, held[name].maximum, held[name].unit)
+                 for name in _sizes.latest_added(rows) if name in held)
+
+
+def _size_rows(rewards, table, bounds) -> tuple:
+    """**The start page's sizes** (`link.SizeRow`; the reward structure's §5, §7 and §9, its plan's
+    Task 13): each declared size, in order, as `table` -- its first trial's, at the run's starting
+    values, the default size's own entry -- holds it, with its maximum and unit from the animal's
+    limits and, for a linked size, its own value there, which the task does not use."""
+    rows = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        ceiling = bounds.ceilings[size.name]
+        linked = size.base is not None
+        rows.append(_link.SizeRow(
+            name=size.name, ml=entry.ml, maximum=float(ceiling.maximum), unit=ceiling.unit,
+            capped=entry.capped, uncapped_ml=entry.uncapped_ml, doses=entry.doses,
+            base=size.base, multiple=None if entry.multiple is None else float(entry.multiple),
+            unused=float(ceiling.value) if linked else None))
+    return tuple(rows)
+
+
 def _unfinished(names: tuple[str, ...], broken: BaseException) -> tuple:
     """A fail for each of `names`, the pre-flight items whose check raised `broken`, said
     through `_said`, so one whose own `str()` raises is said by its type (XC-291)."""
@@ -744,6 +815,10 @@ _SERVICE_COMMANDS = (
     _link.ApproveAssignment,
     # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
     _link.AcknowledgeRestart,
+    # A person's answer to the ask for a missing size (the reward structure's §8, item 10): taken
+    # between runs by the open session (`taskd.Session._add_size`), through `Service._route`'s
+    # hand-off to it, unchanged; refused during a run, as the others here are.
+    _link.AddSize,
 )
 #: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
 #: animal's lane of a kiosk session, and a one-animal session has none.
@@ -845,6 +920,11 @@ class Service:
     `--demo-root`): where a demo opened here is written, never `root`, neither one holding the
     other. `pace_clock` and `pace_sleep` are each demo run's `pointer.Pace`'s, the wall clock a
     demo's frames wait on, so a test injects both and never sleeps (demo mode §3.5)."""
+
+    #: **What a kiosk on the USB bridge's real pump waits for** (`REAL_PUMP_WAITS_FOR`; XC-746), or
+    #: `None` where nothing does: only in the tests of the bridged kiosk (`tests/test_bridge.py`),
+    #: which keep under test the dose path the kiosk runs once protocol 2 is built in.
+    real_pump_waits_for: str | None = REAL_PUMP_WAITS_FOR
 
     def __init__(
         self,
@@ -1048,6 +1128,11 @@ class Service:
             self.stranded_demos, self.stranded_astray = _demo_folder_split(
                 _stranded.find(self.demo_root), self.demo_root)
             self.stranded.extend(self.stranded_astray)
+        #: **The sessions owed the data pipeline's two files** (XC-356; `_hand_over`), a closed one
+        #: added as it closes (`_ended`); here, every one a stop, a crash or a failed write left
+        #: without either. And the one being written, its folder and its writer.
+        self._owed: deque = deque([*handoff.owed(self.root), *handoff.owed(self.demo_root)])
+        self._handed: tuple | None = None
         #: A departure, or a stranded session's return, a console owes an answer on:
         #: kept until it is answered or another replaces it (`_unasked`).
         self.question: _link.Question | None = None
@@ -1204,25 +1289,38 @@ class Service:
         **A kiosk serving trials does not wait** (XC-687; the kiosk plan's Task 10): while its next
         boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
         its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
-        for a console as the service does.
+        for a console as the service does, and one waiting for its pump to pour no longer than the
+        pour has left (`kiosk.Kiosk.pour_left_s`; the reward structure's §12).
 
         **A kiosk found open as the service started is resumed first** (`_restart_kiosk`; the kiosk
         plan's Task 12), by a pass that finds no session and no kiosk open, before the commands it
         drains, so nothing opens beside it. **A kiosk's boundary that raises is contained**
-        (`_kiosk_fault`; XC-688): never the end of the service's loop."""
+        (`_kiosk_fault`; XC-688): never the end of the service's loop.
+
+        **With nothing open, a closed session's files for the data pipeline are written** (XC-356),
+        one slice to a pass that took no command (`_hand_over`), the passes then not waiting for a
+        console between them."""
         self._refresh_host_clock()
         if self.open_kiosks and self.kiosk is None and self.session is None:
             self._restart_kiosk(self.open_kiosks.pop(0))
+        wait = HOUSEKEEPING_S
         try:
             serving = self.kiosk is not None and self.kiosk.ready()
+            if serving:
+                wait = 0.0
+            elif self.kiosk is not None:
+                # A kiosk waiting for its pump to pour waits no longer than the pour has left (the
+                # reward structure's §12), so its trial starts as the pour ends.
+                wait = min(HOUSEKEEPING_S, self.kiosk.pour_left_s())
         except Exception as broken:  # noqa: BLE001 -- contained (XC-688), said by `_kiosk_fault`
             serving = False
             self._kiosk_fault(broken)
-        mark = self.link.idle(0.0 if serving else HOUSEKEEPING_S)
+        mark = self.link.idle(0.0 if self._handing() else wait)
         if mark:
             self._mark(mark)
-        for command in self.link.drain():
-            self._route(command)
+        commands = self.link.drain()
+        for command in commands:
+            self._routed(command)
         self.publish()
         if self.kiosk is not None:
             # A kiosk session's boundary (the kiosk plan's Task 7): no run of `_start`'s is ever
@@ -1249,6 +1347,8 @@ class Service:
                     stand_in=self.stand_in_housings).field(self.kiosk.upcoming_index()))
             return
         if self._starting is None:
+            if not commands and self._handing():
+                self._hand_over()
             return
         run, rows, by, accepted = self._starting
         self._starting = None
@@ -1263,7 +1363,7 @@ class Service:
         tasks = self._tasks()
         if self.session is not None:
             self.session.offered_tasks = tasks
-            # Schema 30 (the paradigms build's Task 7, its plan's Ruling 3): each offered file's
+            # Schema 32 (the paradigms build's Task 7, its plan's Ruling 3): each offered file's
             # declared name and title, read with the parser when the file is new or changed.
             self.session.offered_titles = self._titles(tasks)
             self.session.publish()
@@ -1303,6 +1403,9 @@ class Service:
                 kiosk_frame=self._kiosk_frame(),
                 kiosk_host=self.identity is not None and self.panel is not None
                 and not self.demo_service,
+                # Schema 30 (XC-356): the systems the New session dialog offers as ticks.
+                systems=() if self.demo_service else handoff.ordered(self.rig.systems),
+                systems_ticked=() if self.demo_service else self._systems_ticked(),
             )
         )
 
@@ -1363,6 +1466,10 @@ class Service:
                       file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
+            if self._handing():
+                # Nothing is lost: the next start finds them (`handoff.owed`; XC-356).
+                print("wlx taskd: stopped before every closed session's files for the data "
+                      "pipeline were written; the next start writes them", file=sys.stderr)
             return
         if (
             session.welfare.left_cage_wall_at is not None
@@ -1420,6 +1527,12 @@ class Service:
                 # rig session's mL (`bridge.Pump`), so such a session could give no reward.
                 self._refuse("open", command.by, "this computer serves a kiosk, through its USB "
                              "bridge, so it opens kiosk sessions alone; nothing was opened")
+                return
+            if self.bridge is not None and self.real_pump_waits_for is not None:
+                # **A kiosk on its real pump is refused until protocol 2** (XC-746; the PI,
+                # 2026-12-19: "Merge, real kiosk pump refuses"): here, before `_open` builds its
+                # pump, asks the box or writes anything, so nothing reaches the bridge.
+                self._refuse("open", command.by, REAL_PUMP_REFUSED)
                 return
             idle = self.session is None and self.kiosk is None
             kept = len(self.controls)
@@ -1492,11 +1605,15 @@ class Service:
                 # trial's pump fault is (XC-688) -- never the end of `wlx taskd`. A dose the ledger
                 # charged keeps its `charged` row (`Kiosk.manual_reward`).
                 self._kiosk_fault(broken, "manual reward")
+                cause = _kiosk._cause(broken)
+                if isinstance(broken, _dosing.Unrecorded):
+                    said = (f"was not given: {cause}. It is recorded as charged. Check the disk before "
+                            f"pressing again")
+                else:
+                    said = (f"failed ({cause}): it may not have been given, and a dose charged before "
+                            f"the fault is recorded as charged. Check the pump before pressing again")
                 self._refuse("reward", command.by, (
-                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
-                    f"failed ({_kiosk._cause(broken)}): it may not have been given, and a dose "
-                    f"charged before "
-                    f"the fault is recorded as charged. Check the pump before pressing again"))
+                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward {said}"))
         elif isinstance(command, (_link.EditAssignment, _link.ApproveAssignment)):
             self._assignment_command(command)
         elif isinstance(command, (_link.Enroll, _link.AssertAnimal, _link.EndAssertion)):
@@ -1527,10 +1644,7 @@ class Service:
         elif isinstance(command, _link.CheckRun):
             self._check(command)
         elif isinstance(command, _link.StartRun):
-            if command.config is None:
-                self._start(command)
-            else:
-                self._start_from_config(command)
+            self._start(command)
         elif isinstance(command, _link.ResumeSession):
             idle = self.session is None
             if idle and self._astray(command.session_id) is not None:
@@ -1577,16 +1691,16 @@ class Service:
         """**A start naming a config** (the paradigms design §5.8; its plan's Task 7): judged by
         the rule the pre-flight's offer is (`library.config_for_start`, `offered_configs`' rule, the
         plan's Ruling 5) and refused with one sentence **before the welfare-listed `_start` is
-        called** where the config would have been left out of the offer -- it does not load,
+        reached** where the config would have been left out of the offer -- it does not load,
         belongs to another task, names a setting the task does not declare, one this session's
-        bounds cap, or a value outside the task's range; then `_start`, unchanged, and **only if it
-        kept a run to start in this call**, that run's `RunSpec` carries the config
-        (`taskd.RunConfig`). `_start` never sees the config: the values it judges are the start's,
-        and they are the values that run.
+        bounds cap, or a value outside the task's range; then `_route` and its `_start`, both
+        unchanged, and **only if they kept a run to start in this call**, that run's `RunSpec`
+        carries the config (`taskd.RunConfig`). `_start` reads no config: the values it judges are
+        the start's, and they are the values that run.
 
         **A start `_start` would refuse whatever its config** -- no session between runs, a run
-        already starting, a task file `_task` would not accept -- is `_start`'s alone, which refuses
-        it as today: no config is read for no session or for a file that is not one. **The task is
+        already starting, a kiosk open, a task file `_task` would not accept -- is theirs alone,
+        which refuse it as today: no config is read for no session or for a file that is not one. **The task is
         loaded here as the pre-flight loads it** (`cli._load_task`; the loaded task's own name is
         authoritative, Ruling 4), so the offer and the start read one name; one that does not load
         refuses the start, saying so, rather than start a run without the config it was picked
@@ -1598,7 +1712,7 @@ class Service:
             or self._starting is not None
             or not (_folder_name(name) and name.endswith(".py") and (self.tasks / name).is_file())
         ):
-            self._start(command)
+            self._route(command)
             return
         path = self.tasks / name
         failing = f"the config {command.config!r} could not be read"
@@ -1611,7 +1725,7 @@ class Service:
             self._refuse("start", command.by,
                          _link.cut(f"{said}; no run started", _link.NOTE_LIMIT))
             return
-        self._start(command)
+        self._route(command)
         if self._starting is None:
             return
         run, *kept = self._starting
@@ -1943,8 +2057,39 @@ class Service:
             card=self._card if card is None else card,
             pump=self._pump if pump is None else pump,
             demo=demo,
+            systems=() if demo else self._systems(command.systems),
         )
         return session
+
+    def _systems_ticked(self) -> tuple[str, ...]:
+        """**Which of the rig's systems start ticked** on the New session dialog (XC-356): the rig
+        file's `systems_ticked`, of those it has, and never a simulated sync box, which records
+        nothing. **The place where the sync box's own word replaces the person's tick** (XC-740): its
+        client (`self.sync_box`) can be asked here whether the box is recording."""
+        return tuple(name for name in handoff.ordered(self.rig.systems_ticked)
+                     if name in self.rig.systems
+                     and not (name == "syncbox" and isinstance(self.sync_box, syncbox.Simulated)))
+
+    def _kiosk_systems(self) -> tuple[str, ...]:
+        """**The systems a kiosk session lists for the data pipeline** (XC-678; wl-xpreproc's kiosk
+        intake §5.4): the sync box, when the rig file ticks it and the box is real, as a rig's New
+        session dialog starts it (`_systems_ticked`); nothing else records a kiosk (the kiosk
+        design's non-goals), and a demo asks no box."""
+        return () if self.demo_service else tuple(
+            name for name in self._systems_ticked() if name == "syncbox")
+
+    def _systems(self, ticked: "tuple[str, ...] | None") -> tuple[str, ...]:
+        """**The systems a real open lists**: those it ticked, or with none said the rig's own. One
+        this rig does not have is refused, since a session listing it would wait for it forever."""
+        if ticked is None:
+            return self._systems_ticked()
+        missing = [name for name in ticked if name not in self.rig.systems]
+        if missing:
+            raise ValueError(
+                f"this rig has no {', '.join(missing)}: its rig file lists "
+                f"{', '.join(self.rig.systems) or 'no recording system'}. Reload the page and open "
+                f"again, or add it to the rig file's systems")
+        return handoff.ordered(ticked)
 
     def _session_folders(self) -> tuple[Path, ...]:
         """Every folder a session of this service is written in: `--root`, and `--demo-root` where
@@ -1976,6 +2121,7 @@ class Service:
         card: Callable[[], object],
         pump: Callable[[], object],
         demo: bool,
+        systems: "tuple[str, ...] | None" = None,
     ) -> tuple[Session, Bounds]:
         """A session for `animal`, built from its files under `--subjects` and **not
         opened**: nothing is written. Returned with the bounds it loaded, which a resume
@@ -2093,6 +2239,10 @@ class Service:
                 # drawings plan's Task 6): the stand-ins' rig draws the same panel.
                 viewports=_viewports(rig, geometry),
                 nickname=nickname.text,
+                # What the session is handed to the data pipeline with (XC-356), written as it
+                # opens; a resume's, `None`, writes nothing: `config.json` stays as it was.
+                expected_systems=systems,
+                rig_name=self.rig.name,
             ),
             card=card(),
             pump=pump(),
@@ -2112,8 +2262,9 @@ class Service:
         given a demo kiosk's mouse (`pointer_source`), its keys and its panel, a kiosk session on
         the simulators -- the card and the pump this service is refused anything but -- in the
         demo's own folder, **numbered by the demo itself, never by a box** (`command.session_id`,
-        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it; the sync box client's design §4: "a demo
-        never asks the box"), and its group and settings the open's block. Its lanes are its
+        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it, or `YYYY-MM-DD_00` as `--session-id` gives one
+        for the data pipeline, `_demo_number`; the sync box client's design §4: "a demo never asks
+        the box"), and its group and settings the open's block. Its lanes are its
         animals' demo subjects (`demo_kiosk_animals`), each playing the mouse (`_lane_session`).
 
         **Refused, with nothing written**, as `_open` refuses a kiosk: while a session or a kiosk is
@@ -2130,9 +2281,10 @@ class Service:
         elif command.deployment != Deployment.CAGE_SIDE.value:
             refused = (f"a kiosk session is cage_side, and this open's deployment is "
                        f"{command.deployment!r}")
-        elif not (command.session_id.startswith("demo-") and _folder_name(command.session_id)):
-            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, never by a "
-                       f"box, and {_printable(repr(command.session_id))} is not such a number")
+        elif not demo_numbered(command.session_id):
+            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, or "
+                       f"YYYY-MM-DD_00 for the data pipeline, a number no box gives, never by a box, "
+                       f"and {_printable(repr(command.session_id))} is not such a number")
         elif (self.root / command.session_id).exists():
             refused = f"a session {command.session_id} is already in this demo's folder"
         if refused is None:
@@ -2288,7 +2440,8 @@ class Service:
                 f"({_kiosk._cause(unwritten)}), so its restart is not acknowledged"))
 
     def _kiosk_warning(self, sentence: str) -> None:
-        """A kiosk's warning on the idle feed, as its open's are."""
+        """A warning on the idle feed: a kiosk's, as its open's are, or a session's that could not be
+        handed to the data pipeline (`_hand_over`)."""
         self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
                                            said=_link.cut(sentence, _link.NOTE_LIMIT)))
         del self.controls[: -_link.CONTROL_HISTORY]
@@ -2322,6 +2475,10 @@ class Service:
                 rig_config=self.rig_path,
                 setup_warnings=tuple(warnlist.of_display(mode, self.rig, demo=False)),
                 lane=animal, assignment=assigned,
+                # What its manifest says (XC-678): the kiosk's systems, the rig's name, and the
+                # kiosk's open as its start.
+                expected_systems=self._kiosk_systems(), rig_name=self.rig.name,
+                kiosk_opened_at=kiosk.opened_at,
             ),
             pump=kiosk.pump, link=_kiosk.Inbox(), service=True, display=self.display,
             display_setup=display_setup, words=kiosk.words(mode.frame_period),
@@ -2853,11 +3010,23 @@ class Service:
             return
         session, bounds = built
         now_bounds = bounds_record(bounds)
+        # **A size a person added in this session whose row was written and whose `config.json`
+        # was not** (the reward structure's item 10: the process killed between the two,
+        # `taskd.Session._add_size`): not a change of limits but the size added, read from its row
+        # by `_build`'s `_load_bounds`, so not counted as changed; `config.json` is repaired once
+        # the session is resumed, below. An unreadable file is `_build`'s refusal already.
+        try:
+            unrecorded = _sizes.unrecorded(
+                Path(session.spec.bounds_config).parent / _sizes.ADDED,
+                restoration.bounds_at_open["ceilings"], found.left_at)
+        except (_sizes.Unreadable, OSError):
+            unrecorded = ()
         changed = sorted(
             name
             for kind in ("ceilings", "minima")
             for name in set(restoration.bounds_at_open[kind]) | set(now_bounds[kind])
             if restoration.bounds_at_open[kind].get(name) != now_bounds[kind].get(name)
+            and not (kind == "ceilings" and name in unrecorded)
         )
         if changed:
             self._refuse(command.KIND, command.by,
@@ -2935,6 +3104,13 @@ class Service:
             # write (review fix round 1, Important 1). Through `_sentence_or`, as above.
             self._refuse(command.KIND, command.by, _sentence_or(refused, _UNRESUMED))
             return
+        if unrecorded:
+            # Repaired only once resumed, so a refused resume writes nothing. Not written, the
+            # record stays as it was, and the next resume takes the size from its row again.
+            try:
+                record_added_sizes(directory, {name: bounds.ceilings[name] for name in unrecorded})
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         session.offered_tasks = self._tasks()
         self.session = session
         # A return asked about it while it was stranded is moot now, as `_close_stranded`
@@ -3013,11 +3189,17 @@ class Service:
         one row of its `sync_box.jsonl`, and every warning on the console.
 
         **Held, not resumed** -- no boundary, no lane, no reward, and nothing else opens until its
-        End closes it -- when the box holds another session, when this service has no camera or
-        no touch panel, when its card or pump cannot be built, or when its log cannot give what it
+        End closes it -- when its pump is the USB bridge's real one, until wl-touchtrain's protocol 2
+        is built in (`REAL_PUMP_WAITS_FOR`; XC-746), when the box holds another session, when this
+        service has no camera or no touch panel, when its card or pump cannot be built, or when its log cannot give what it
         opened with. **A resume that raises** (its folder cannot be written) leaves it held
         without a row, said on the console, so its End is still asked for."""
         why = []
+        if self.bridge is not None and self.real_pump_waits_for is not None:
+            # **A kiosk on its real pump restarts held until protocol 2** (XC-746): held, it takes
+            # no trial and its bridge's dose line is never armed (`kiosk.Kiosk.bridged`).
+            why.append(f"its pump is the real one, through the USB bridge, which waits for "
+                       f"{self.real_pump_waits_for}, so it gives no dose")
         lacking = [name for name, given in (("camera", self.identity),
                                             ("touch panel", self.panel)) if given is None]
         if lacking:
@@ -3180,6 +3362,9 @@ class Service:
                 task, self.allocation, session.spec.geometry, session.spec.calibration,
                 deployment=session.spec.deployment, plan=plan, start_block=start_block,
                 frame_period=session.spec.frame_period,
+                # Its sizes, built against the animal's limits at the session's calibration (the
+                # reward structure's §10): a maximum past 15 doses fails this item.
+                bounds=session.welfare.bounds, ml_per_dose=session.ml_per_dose(),
             )
             checked = (item,)
         except Exception as broken:  # noqa: BLE001 -- see the docstring
@@ -3219,6 +3404,51 @@ class Service:
                 loaded, _preflight.starting(loaded, values),
                 session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
 
+        # **Its sizes, as its first trial's table holds them at its starting values** (the reward
+        # structure's §5, §7 and §9; its plan's Task 13): the start page's table, and each cap and
+        # each size paying no dose a warning of the run's, asked with its others. None where a
+        # size has no maximum (the `reward sizes` item asks for it) or the build refuses (the task
+        # checks item says why), and none where it raises: what raised is that item's to say.
+        declared, table = None, None
+        if loaded is not None:
+            try:
+                declared = rewards_of(loaded)
+                if not _sizes.lacking(declared, session.welfare.bounds):
+                    table = _sizes.build(
+                        declared, session.reward_settings(_preflight.starting(loaded, values),
+                                                          task=loaded),
+                        session.welfare.bounds, _rules.Pick(declared.default, _rules.DEFAULT),
+                        ml_per_dose=session.ml_per_dose())
+            except Exception:  # noqa: BLE001 -- see above
+                table = None
+        priced = ([] if table is None
+                  else warnlist.of_sizes(table, declared, session.welfare.bounds))
+        # **A kiosk lane whose largest reward and largest token exchange pass the pump's queue
+        # together** (XC-871; the PI's welfare review item 9, 2026-12-21: "Warn when it loads"): a
+        # warning of the run's, asked with its others as the lane opens, never a refusal. The
+        # exchange entry at the most the run's balance can hold (its starting maximum), the largest
+        # an exchange pays. A build that raises here is the run start's own table to refuse, so
+        # nothing is warned for it.
+        tokens = None if loaded is None else loaded.tokens
+        if (table is not None and tokens is not None and self.kiosk is not None
+                and session.spec.lane is not None):
+            try:
+                starting = _preflight.starting(loaded, values)
+                most = starting.get(TOKENS_MAX_BALANCE, tokens.max_balance)
+                if isinstance(most, float) and most.is_integer():
+                    most = int(most)
+                if isinstance(most, int) and not isinstance(most, bool) and most >= 1:
+                    priced = priced + warnlist.of_exchange_room(
+                        _sizes.build(
+                            declared, session.reward_settings(starting, task=loaded),
+                            session.welfare.bounds,
+                            _rules.Pick(declared.default, _rules.DEFAULT),
+                            ml_per_dose=session.ml_per_dose(), exchange=tokens.exchange,
+                            balances=range(most, most + 1)),
+                        _sizes.MOST_DOSES)
+            except Exception:  # noqa: BLE001 -- see above
+                pass
+
         def warned():
             try:
                 # The setup's warnings too (XC-352's C6-C8): known at the open, asked with the
@@ -3239,17 +3469,30 @@ class Service:
                     ),
                 )
             item, found = _preflight.warnings(
-                rig + warnlist.of_findings(findings + beyond + reached),
+                rig + warnlist.of_findings(findings + beyond + reached) + priced,
                 session.spec.session_kind,
                 session.accepted_keys(),
             )
             owed.extend(found)
             return item
 
+        # **The sizes its task pays that the animal's limits lack** (the reward structure's §8, item
+        # 10): an item that fails naming them, so the run does not start, and the names the page
+        # asks a person for (`link.AddSize`), in the unit this session pays in. With no task
+        # loaded, the task checks item has failed already and there is nothing to ask.
+        missing: tuple = ()
+        if loaded is not None:
+            try:
+                missing = _sizes.lacking(rewards_of(loaded), session.welfare.bounds)
+            except Exception:  # noqa: BLE001 -- the item below says what raised
+                missing = ()
         return _link.Preflight(
             task=task.name,
             items=(
                 *checked,
+                *(() if loaded is None else _contained(
+                    (_preflight.REWARD_SIZES,),
+                    lambda: _preflight.missing_sizes(loaded, session.welfare.bounds))),
                 *_contained((_preflight.WARNINGS,), warned),
                 *_contained(
                     (_preflight.STARTING_VALUES,),
@@ -3270,7 +3513,7 @@ class Service:
                 *_contained(
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
                     lambda: _preflight.unmeasured(
-                        session.pump, demo=demo,
+                        _dosing.behind(session.pump), demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
                         else self.kiosk.calibration, today=self._today(), resumed=resumed),
                 ),
@@ -3282,6 +3525,11 @@ class Service:
             plan=plan,
             plans=() if loaded is None else tuple(loaded.plans),
             start_block=start_block,
+            missing=missing,
+            missing_unit=_sizes.ML if session.ml_per_dose() is None else _sizes.DOSES,
+            added=_added_rows(session),
+            reward_sizes=None if declared is None else declared.kind,
+            sizes=() if table is None else _size_rows(declared, table, session.welfare.bounds),
             **self._start_offers(session, task, loaded, values, plan, start_block),
         ), owed
 
@@ -3487,6 +3735,8 @@ class Service:
             for found in self.stranded if not found.demo
         ]
         kiosk = self.kiosk
+        kiosk_folder = None if kiosk is None else kiosk.directory.parent
+        unclosed = self._unclosed()
         try:
             self._end_routed(command)
         except OSError as unwritten:
@@ -3529,6 +3779,87 @@ class Service:
             self.publish()
         for number, directory in closed:
             self._sync_close(number, directory)
+        # **Each session this End closed is owed its `xcon/DONE`** (XC-356), a demo's too, written on
+        # the idle passes after (`_hand_over`): here, after the record's last row, the box's answer.
+        still = self._unclosed()
+        self._owed.extend(folder for folder in unclosed if folder not in still)
+        if kiosk_folder is not None and self.kiosk is None:
+            # **A kiosk session this End closed is owed its files** (XC-678), after the box's answer
+            # in its `kiosk/sync_box.jsonl`; and so is every other kiosk session here still owed one,
+            # a closed one whose record a lane of this one mended among them (`handoff.behind`).
+            self._owed.extend(folder for folder in handoff.owed(self.root)
+                              if (folder / handoff.KIOSK).is_dir() and folder not in self._owed)
+
+    def _unclosed(self) -> list[Path]:
+        """The folder of every session here whose animal's return is not recorded: the open one's
+        and each stranded one's, a demo's too, where it is."""
+        astray = {found.session_id for found in self.stranded_astray}
+        return (
+            ([] if self.session is None else [self.session.directory.parent])
+            + [(self.demo_root if found.session_id in astray else self.root) / found.session_id
+               for found in self.stranded]
+            + [self.demo_root / found.session_id for found in self.stranded_demos])
+
+    # --- the data pipeline's two files (XC-356; `handoff`) ---------------------------
+
+    def _routed(self, command) -> None:
+        """**A command taken** (`_route`), and **a session it opened or resumed announced** to the
+        data pipeline (`_announce`; XC-356). Here, not in `_route`, which is welfare-listed: the
+        announcement changes nothing a welfare item decides. **No session is held here** across
+        `_route`: an End's collection must free the one it closes (plan decision 17).
+
+        **A start naming a config** goes by `_start_from_config`, which hands it to `_route` itself:
+        here for the same reason, so every start, with a config or without, meets `_route`'s guards
+        and then `_start`, both welfare-listed and neither knowing of configs."""
+        idle = self.session is None
+        if isinstance(command, _link.StartRun) and command.config is not None:
+            self._start_from_config(command)
+        else:
+            self._route(command)
+        if idle and self.session is not None:
+            self._announce()
+
+    def _announce(self) -> None:
+        """**`session_manifest.yaml`, as soon as a session is open here**, so the data pipeline takes
+        its folder for a session; on a resume, only where it is missing. Never a fault, and never a
+        change to the open: a file that cannot be written is said on the session's feed."""
+        folder = self.session.directory.parent
+        try:
+            handoff.write_manifest(folder)
+        except handoff.Undeclared:
+            pass
+        except handoff.NotWritten as broken:
+            self.session.say("warning", None, handoff.said(folder, broken))
+
+    def _handing(self) -> bool:
+        """Whether a session's files are owed and may be written now: only with nothing open."""
+        return (self.session is None and self.kiosk is None and not self.open_kiosks
+                and (self._handed is not None or bool(self._owed)))
+
+    def _hand_over(self) -> None:
+        """**One slice of the files owed the data pipeline** (`handoff.write`), taken by a pass that
+        found nothing open and no command waiting (`step`), so an open waits for one slice at most
+        and nothing here is reached in a run. A session that cannot be handed over is said on the
+        idle feed and left to the next start or to `wlx hand-over`; its end stands."""
+        if self._handed is None:
+            folder = self._owed.popleft()
+            self._handed = folder, handoff.write(folder, now=self.wall_now)
+        folder, writing = self._handed
+        try:
+            next(writing)
+            return
+        except (StopIteration, handoff.Undeclared, handoff.StillOpen):
+            # Written; or handed to nobody; or stranded, so its banner asks for its return first.
+            pass
+        except handoff.Behind as late:
+            # **A kiosk animal's record behind, waiting for its mend, said** (the review,
+            # 2026-12-20): every other file of the session is written.
+            self._kiosk_warning(handoff.said_behind(folder, late))
+        except handoff.NotWritten as broken:
+            self._kiosk_warning(handoff.said(folder, broken))
+        except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service
+            self._kiosk_warning(handoff.said(folder, handoff.NotWritten(_fault(broken))))
+        self._handed = None
 
     def _end_routed(self, command: _link.EndSession) -> None:
         """The End taken where its session is: a stranded demo's in the demo folder, a real

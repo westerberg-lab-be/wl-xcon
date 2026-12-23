@@ -53,7 +53,7 @@ UNSTEERED_S = 1.5
 _STARTED = re.compile(r"^wlx demo: (wlx taskd --demo|wlx serve) started \(process (\d+)\)$")
 _FOLDER = re.compile(r"^wlx demo: its folder is (.+), deleted when it ends$")
 _ADDRESS = re.compile(r"^wlx demo: the demo screen is at (http://127\.0\.0\.1:(\d+)/#demo)$")
-_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}) opened for testmonk")
+_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}|\d{4}-\d{2}-\d{2}_00) opened for testmonk")
 _WAITING = re.compile(r"^wlx demo: the run's first trial waits for the pointer")
 _LINK = re.compile(r"^wlx taskd: --link (\S+)$")
 
@@ -512,6 +512,24 @@ def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     run_start, run_end = map(json.loads, (xcon / "runs.jsonl").read_text().splitlines())
     assert run_start["layers"]["run"] == {"response_deadline": 3.0}, "--set, over the task's own"
     assert run_end["stop_kind"] == "operator"
+
+
+def test_a_kept_demo_numbered_as_a_session_is_whole_for_the_data_pipeline(wlx, tmp_path):
+    """XC-356: `--session-id YYYY-MM-DD_00`, which no sync box gives, with both files in the copy
+    `--keep` makes, whether or not the demo's service had the time to write the second: wl-xpreproc's
+    own watcher takes it in, every file verified."""
+    import _pipeline
+
+    kept = tmp_path / "kept" / "2027-01-14_00"
+    kept.parent.mkdir()
+    demo = wlx.demo(str(_popout()), "--no-browser", "--keep", str(kept), "--session-id", kept.name)
+    assert _started(demo)["session"] == kept.name
+    demo.ctrl_c()
+    assert demo.ended() == 130, demo.said()
+    assert "not ready for the data pipeline" not in demo.said()
+    pipeline = _pipeline.Pipeline(kept.parent)
+    assert pipeline.scan() == {kept.name: "ingested"} and pipeline.quarantined == {}
+    assert pipeline.landed[kept.name]["integrity"] == "verified"
 
 
 def test_keep_naming_an_existing_dir_is_refused_before_anything_starts(wlx, tmp_path):

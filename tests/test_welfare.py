@@ -53,6 +53,13 @@ def _bounds(daily_fluid: float = 250.0, **over: float) -> Bounds:
     )
 
 
+def _amended() -> Bounds:
+    """`_bounds()` with a size a person added, `reward_jackpot`, for a change of it to amend."""
+    bounds = _bounds()
+    bounds.add("reward_jackpot", 0.1, 0.5, "mL", by=Box("jake"), at=WALL_NOW)
+    return bounds
+
+
 def _home_bounds(daily_fluid: float = 250.0) -> Bounds:
     """A cage-side config (S13): the same fluid floor and **no duration ceiling**.
 
@@ -84,6 +91,39 @@ def _welfare(already: float | None = 0.0, **over: float) -> Welfare:
     )
 
 
+def _entry(welfare: Welfare, ref: str = "reward_correct"):
+    """An entry of a trial's size table paying `ref` at its value in `welfare`'s limits, as
+    built by hand (`sizes.Entry`; the reward structure's Task 6): what `Welfare.deliver` pays."""
+    from wl_xcon.sizes import Entry
+
+    ceiling = welfare.bounds.ceilings.get(ref)
+    ml = 0.15 if ceiling is None else ceiling.value
+    return Entry(size=ref, kind="animal", why="default", ml=ml, uncapped_ml=ml, exact_ml=ml,
+                 capped=False, doses=None, form="pour", groups=(), gap_s=0.0, delay_s=0.0)
+
+
+def _table(welfare: Welfare):
+    """The size table of a task declaring nothing (`task.ANIMAL_DEFAULT`), as a session builds
+    one at a trial's boundary: what `Rig.reward` pays from."""
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    return build(ANIMAL_DEFAULT, {}, welfare.bounds, Pick("reward_correct", "default"),
+                 ml_per_dose=None)
+
+
+def _dose_entry(doses: float = 1, ref: str = "reward_correct", per: float | None = None):
+    """A kiosk lane's entry paying `doses` doses of `ref` at `per` mL a dose (`ML_PER_DOSE`), built
+    by hand, so a test can hand `deliver_doses` one its table would never build."""
+    from wl_xcon.sizes import Entry
+
+    ml = doses * (ML_PER_DOSE if per is None else per)
+    return Entry(size=ref, kind="animal", why="default", ml=ml, uncapped_ml=ml, exact_ml=ml,
+                 capped=False, doses=doses, form="pour", groups=(doses,), gap_s=0.0,
+                 delay_s=0.0)
+
+
 def _chaired_welfare(already: float | None = 0.0, **over: float) -> Welfare:
     """A rig session with no head-fixation: the animal is chaired and unfixed.
 
@@ -113,7 +153,7 @@ def _home_welfare(already: float | None = 0.0) -> Welfare:
 def test_a_delivery_reaches_the_pump_and_is_accounted():
     welfare = _welfare()
 
-    delivered = welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    delivered = welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert delivered == 0.15
     assert welfare.pump.delivered == [0.15]
@@ -127,7 +167,7 @@ def test_the_days_total_carries_what_another_deployment_already_delivered():
     start-time number from the deployment that ran first is a current one."""
     welfare = _welfare(already=100.0)
 
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.total_today() == pytest.approx(100.15)
 
@@ -139,7 +179,7 @@ def test_a_delivery_is_never_refused_on_volume():
     welfare = _welfare(already=249.95)
 
     for _ in range(20):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert len(welfare.pump.delivered) == 20
     assert welfare.total_today() == pytest.approx(249.95 + 20 * 0.15)
@@ -149,7 +189,7 @@ def test_a_day_short_of_its_floor_reports_what_must_be_supplemented():
     """The whole of what the daily figure is for: the top-up after the session."""
     welfare = _welfare(already=100.0)
 
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.shortfall() == pytest.approx(149.85)
 
@@ -167,7 +207,7 @@ def test_an_unknown_prior_total_leaves_the_shortfall_unknown_and_still_pays():
     animal that is working."""
     welfare = _welfare(already=None)
 
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.pump.delivered == [0.15]
     assert welfare.total_today() is None
@@ -176,7 +216,7 @@ def test_an_unknown_prior_total_leaves_the_shortfall_unknown_and_still_pays():
 
 def test_a_human_confirming_a_figure_makes_the_day_countable_again():
     welfare = _welfare(already=None)
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     welfare.confirm_already_today(12.0, by=Box("jake"))
 
@@ -201,7 +241,7 @@ def test_the_commanded_total_is_charged_before_the_valve_opens():
     )
 
     with pytest.raises(RuntimeError):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.commanded == 0.15
 
@@ -217,7 +257,7 @@ def test_an_absent_pump_refuses_rather_than_delivering_nothing():
     )
 
     with pytest.raises(RuntimeError, match="no pump"):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
 
 def test_a_bounded_config_without_a_daily_fluid_floor_refuses_to_start():
@@ -258,7 +298,7 @@ def test_the_delivered_line_replaces_our_commanded_total_when_it_is_larger():
     """P17: the panel button reaches the pump through the board's OR gate and never
     through us, so our commanded figure is a lower bound."""
     welfare = _welfare()
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     welfare.reconcile(delivered=5.0)
 
@@ -269,7 +309,7 @@ def test_the_delivered_line_replaces_our_commanded_total_when_it_is_larger():
 def test_a_delivered_line_below_commanded_is_a_fault_and_the_larger_figure_stands():
     welfare = _welfare()
     for _ in range(10):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     welfare.reconcile(delivered=0.5)
 
@@ -281,7 +321,7 @@ def test_reconciliation_is_what_the_shortfall_is_computed_from():
     """Hand rewards count toward the day. A shortfall computed from what we commanded
     would ask for a top-up the animal has already had."""
     welfare = _welfare(already=0.0)
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
     welfare.reconcile(delivered=200.0)
 
     assert welfare.shortfall() == pytest.approx(50.0)
@@ -297,8 +337,8 @@ def test_a_delivery_records_the_wall_instant_it_was_delivered_at():
     welfare = _welfare()
     assert welfare.last_delivery_wall_at is None
 
-    welfare.deliver("reward_correct", wall_now=WALL_NOW + 5.0)
-    welfare.deliver("reward_correct", wall_now=WALL_NOW + 9.0)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW + 5.0)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW + 9.0)
 
     assert welfare.last_delivery_wall_at == WALL_NOW + 9.0
 
@@ -309,6 +349,7 @@ def test_a_rewards_instant_is_read_from_the_rigs_wall_clock():
     that the session hands it that and nothing else)."""
     welfare = _welfare()
     rig = Rig(card=Card(), wall_clock=lambda: WALL_NOW + 12.5, welfare=welfare)
+    rig.table = _table(welfare)
 
     rig.reward("reward_correct")
 
@@ -337,7 +378,7 @@ def test_a_delivery_the_pump_refused_is_charged_but_not_timed():
     )
 
     with pytest.raises(RuntimeError, match="solenoid"):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.commanded == pytest.approx(0.15)
     assert welfare.deliveries == 1
@@ -345,14 +386,16 @@ def test_a_delivery_the_pump_refused_is_charged_but_not_timed():
 
 
 def test_a_delivery_with_an_unknown_ref_is_refused_before_the_charge():
-    """**M2, fix round 1.** `bounds.value` raises `KeyError` before the charge, so an
+    """**M2, fix round 1.** An entry naming a size the limits lack is refused before the charge
+    (`Bounds.check_amount`, since the reward structure's Task 6; `bounds.value`'s `KeyError`
+    before it), so an
     unknown ref leaves nothing behind at all -- not `commanded`, not `deliveries`,
     and not `last_delivery_wall_at`. Catches the store having been moved above the
     lookup, which the scratch mutant in the fix round's report demonstrates."""
     welfare = _welfare()
 
-    with pytest.raises(KeyError):
-        welfare.deliver("no_such_reward", wall_now=WALL_NOW)
+    with pytest.raises(Exceeded, match="no maximum"):
+        welfare.deliver(_entry(welfare, "no_such_reward"), wall_now=WALL_NOW)
 
     assert welfare.commanded == 0.0
     assert welfare.deliveries == 0
@@ -827,7 +870,7 @@ def test_a_reward_volume_of_exactly_zero_is_allowed_because_it_is_visible():
     )
 
     for _ in range(20):
-        welfare.deliver("reward_correct", wall_now=WALL_NOW)
+        welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.pump.delivered == [0.0] * 20, "twenty trials, no fluid"
     # The two numbers the ruling rests on. `session_total()` is what
@@ -846,7 +889,7 @@ def test_a_cage_side_session_pays_and_counts_the_day_like_any_other():
     the duration bound, not the fluid accounting -- the daily figure is shared."""
     welfare = _home_welfare(already=100.0)
 
-    welfare.deliver("reward_correct", wall_now=WALL_NOW)
+    welfare.deliver(_entry(welfare), wall_now=WALL_NOW)
 
     assert welfare.pump.delivered == [0.15]
     assert welfare.shortfall() == pytest.approx(149.85)
@@ -1593,6 +1636,7 @@ def test_a_rewards_only_path_to_the_pump_runs_through_the_days_accounting():
     see -- which is what makes the shortfall at close a real number."""
     welfare = _welfare()
     rig = Rig(card=Card(), wall_clock=lambda: WALL_NOW, welfare=welfare)
+    rig.table = _table(welfare)
 
     rig.reward("reward_correct")
 
@@ -1612,6 +1656,7 @@ def test_a_mark_reaches_the_card_and_never_the_pump():
 def test_a_reward_past_the_days_floor_is_delivered_like_any_other():
     """No refusal path exists for volume, so there is nothing for `Rig` to swallow."""
     rig = Rig(card=Card(), wall_clock=lambda: WALL_NOW, welfare=_welfare(already=249.95))
+    rig.table = _table(rig.welfare)
 
     rig.reward("reward_correct")
 
@@ -1637,6 +1682,8 @@ def test_a_pump_fault_reaches_the_session_rather_than_being_absorbed():
             deployment=Deployment.RIG_FIXED,
         ),
     )
+
+    rig.table = _table(rig.welfare)
 
     with pytest.raises(RuntimeError, match="solenoid"):
         rig.reward("reward_correct")
@@ -1747,6 +1794,30 @@ ENTRY_POINTS = {
     ),
     "reconcile.commanded": (MAGNITUDE, lambda v: bounds_module.reconcile(v, 1.0)),
     "reconcile.delivered": (MAGNITUDE, lambda v: bounds_module.reconcile(1.0, v)),
+    # --- bounds: a size's amount, and a size a person adds (the reward structure's
+    # item 2, 2026-12-19) ------------------------------------------------------
+    "Bounds.cap.amount": (MAGNITUDE, lambda v: _bounds().cap("reward_correct", v)),
+    "Bounds.check_amount.amount": (
+        MAGNITUDE,
+        lambda v: _bounds().check_amount("reward_correct", v),
+    ),
+    "Bounds.add.value": (
+        MAGNITUDE,
+        lambda v: _bounds().add("reward_jackpot", v, 1.0, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
+    "Bounds.add.maximum": (
+        MAGNITUDE,
+        lambda v: _bounds().add("reward_jackpot", 0.1, v, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
+    # The PI's ruling R-E (2026-12-21): a size a person added, changed on the console.
+    "Bounds.amend.value": (
+        MAGNITUDE,
+        lambda v: _amended().amend("reward_jackpot", v, 1.0, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
+    "Bounds.amend.maximum": (
+        MAGNITUDE,
+        lambda v: _amended().amend("reward_jackpot", 0.1, v, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
     # --- welfare: the day's fluid -------------------------------------------
     "Welfare.already_today": (MAGNITUDE, lambda v: _welfare(already=v)),
     "Welfare.commanded": (
@@ -1896,17 +1967,17 @@ ENTRY_POINTS = {
     "lab_day.wall": (INSTANT, lambda v: welfare_module.lab_day(v)),
     "Welfare.deliver_doses.ml_per_dose": (
         MAGNITUDE,
-        lambda v: _lane().deliver_doses("reward_correct", v, WALL_NOW, dose=1,
+        lambda v: _lane().deliver_doses(_dose_entry(), v, WALL_NOW, dose=1,
                                         ledger=welfare_module.Ledger()),
     ),
     "Welfare.deliver_doses.wall_now": (
         INSTANT,
-        lambda v: _lane().deliver_doses("reward_correct", ML_PER_DOSE, v, dose=1,
+        lambda v: _lane().deliver_doses(_dose_entry(), ML_PER_DOSE, v, dose=1,
                                         ledger=welfare_module.Ledger()),
     ),
     "Welfare.deliver_doses.dose": (
         MAGNITUDE,
-        lambda v: _lane().deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=v,
+        lambda v: _lane().deliver_doses(_dose_entry(), ML_PER_DOSE, WALL_NOW, dose=v,
                                         ledger=welfare_module.Ledger()),
     ),
     "Ledger.charged.dose": (
@@ -1977,6 +2048,10 @@ NOT_ENTRY_POINTS = {
     # because nothing compares it against a limit: it is reported, not enforced. The
     # reason is what it *is*, not where it comes from.
     "Welfare.deliveries": "a count of deliveries, compared against no limit",
+    "Rig.paid": (
+        "the entries a trial's rewards paid and the wall instants they were paid at, appended "
+        "by Rig.reward after deliver checked them; compared against nothing, only counted"
+    ),
     "Reconciliation.total": "an output, computed from checked inputs",
     "Reconciliation.commanded": "an output; see above",
     "Reconciliation.delivered": "an output; see above",
@@ -2012,8 +2087,41 @@ NOT_ENTRY_POINTS = {
     "Pump.deliver.ml": "a volume leaving this module, already checked by its ceiling",
     "Simulated.deliver.ml": "as Pump.deliver",
     "Absent.deliver.ml": "as Pump.deliver; refuses unconditionally anyway",
+    # The reward structure plan's Task 12 (item 11): a simulated pump's pace, which only says how
+    # long it is still pouring (`pour`), compared against no welfare limit.
+    "Simulated.pace_s_per_dose": (
+        "seconds a simulated dose takes; refused in __post_init__ unless real and above 0 with a "
+        "volume of a dose, and compared against no limit: the pour wait's bound is pour's"
+    ),
+    "Simulated.ml_per_dose": "as Simulated.pace_s_per_dose; a simulated pump's own count of doses",
+    "Simulated.clock": "a clock, not a quantity: what the simulated pump reads its pour against",
+    "Simulated._poured_at": (
+        "when the simulated pump's last pour ends, computed from the two above; read only by "
+        "pouring_s, which answers 0.0 or more"
+    ),
     "Card.emit.code": "an event code leaving this module; dio owns its range",
+    "Bounds.add.at": (
+        "the instant a person entered a size, recorded by the caller with its row and "
+        "compared against no limit, as Welfare.deliver.wall_now"
+    ),
+    "Bounds.amend.at": (
+        "the instant a person changed a size, recorded by the caller with its row and "
+        "compared against no limit, as Bounds.add.at"
+    ),
     "Rig.mark.code": "an event code, not a welfare quantity; dio owns its range",
+    # The reward structure plan's Task 15 (the token design's §5): a `Token`'s count and its frame,
+    # passed to the run's bank, which counts them; nothing in this module compares or pays them.
+    "Rig.token.count": (
+        "a token count passed to the run's bank (tokens.Bank), which keeps it whole; it moves no "
+        "fluid and is compared against no welfare limit here"
+    ),
+    "Rig.token.frame": "the frame a token's change happened on, recorded with its row; not a quantity",
+    # The reward structure plan's Task 16 (the token design's §6, item T1): an exchange's balance is a
+    # key, never an amount. What is paid is the table's entry for it, which `deliver` checks.
+    "Rig.exchange.balance": (
+        "a token balance looked up in the trial table's exchange entries (sizes.Table.exchange); "
+        "one not a whole number, or with no entry, is refused; the entry's mL is what deliver checks"
+    ),
     # P4d-2b b1 (spec §4.1): the instant the last reward was commanded, kept once the
     # pump returns, for the console's time since the last reward. Compared against
     # nothing, so refusing a non-finite one would end a trial the animal completed
@@ -2715,7 +2823,7 @@ def test_fluid_is_restored_once():
 
 def test_fluid_is_restored_only_before_any_delivery():
     welfare = _welfare()
-    welfare.deliver("reward_correct", 1_700_000_000.0)
+    welfare.deliver(_entry(welfare), 1_700_000_000.0)
     with pytest.raises(Exceeded, match="restored once"):
         welfare.restore_fluid(1.0, None)
 
@@ -2762,7 +2870,7 @@ def test_a_kiosk_reward_is_its_dose_count_times_the_calibrated_volume():
     runs, and the ledger has it earned by the lane's animal."""
     lane, ledger = _lane(value=2), welfare_module.Ledger()
 
-    ml = lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+    ml = lane.deliver_doses(_dose_entry(2), ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
 
     assert ml == 2 * ML_PER_DOSE
     assert lane.pump.delivered == [ml] and lane.commanded == ml and lane.deliveries == 1
@@ -2776,16 +2884,17 @@ def test_a_dose_count_is_never_charged_as_ml():
     is not turned into doses either."""
     lane = _lane()
     with pytest.raises(Exceeded, match="doses"):
-        lane.deliver("reward_correct", WALL_NOW)
+        lane.deliver(_entry(lane), WALL_NOW)
     assert lane.pump.delivered == [] and lane.commanded == 0.0 and lane.deliveries == 0
 
     # A whole number of mL, so only the unit can refuse it.
     millilitres, ledger = _lane(value=1.0, maximum=2.0, unit="mL"), welfare_module.Ledger()
     with pytest.raises(Exceeded, match="is in 'mL', and a kiosk reward is a whole number of doses"):
-        millilitres.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+        millilitres.deliver_doses(_dose_entry(), ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
     assert millilitres.pump.delivered == [] and ledger.charged_ml() == 0.0
     with pytest.raises(Exceeded, match="no ceiling"):
-        _lane().deliver_doses("reward_wrong", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+        _lane().deliver_doses(_dose_entry(ref="reward_wrong"), ML_PER_DOSE, WALL_NOW, dose=1,
+                              ledger=ledger)
 
 
 @pytest.mark.parametrize("value, maximum", [(4, 3), (1.5, 3)])
@@ -2793,7 +2902,7 @@ def test_a_kiosk_reward_past_its_ceiling_or_not_whole_is_refused_before_the_char
     lane, ledger = _lane(value=value, maximum=maximum), welfare_module.Ledger()
 
     with pytest.raises(Exceeded, match="maximum" if value > maximum else "whole"):
-        lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+        lane.deliver_doses(_dose_entry(value), ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
 
     assert lane.pump.delivered == [] and lane.commanded == 0.0
     assert ledger.pending() == () and ledger.charged_ml() == 0.0
@@ -2810,7 +2919,7 @@ def test_a_kiosk_dose_is_in_the_ledger_before_the_pump_runs():
     lane, ledger = _lane(pump=Failing()), welfare_module.Ledger()
 
     with pytest.raises(RuntimeError, match="did not answer"):
-        lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+        lane.deliver_doses(_dose_entry(), ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
 
     assert lane.commanded == ML_PER_DOSE and ledger.pending() == (1,)
     assert lane.last_delivery_wall_at is None

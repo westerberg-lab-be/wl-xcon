@@ -63,6 +63,15 @@ Reward and stimulation actions **name an entry in the bounded config; they never
 magnitude.** `Reward(P.reward_small)` resolves through the subject's ceiling; a task cannot
 express `Reward(ml=5.0)` at all, because the type does not admit a number.
 
+*Revised 2026-12-19 (the PI's item 1 of [the reward structure design](2026-12-19-reward-structure-design.md), §16):
+a task names a size; a person sets its maximum.* `Reward` still takes only a name and still
+refuses a number, but a task whose reward declaration is of the kind `"task"` may now state each of
+its sizes' amounts in mL, in that one declared table, where a reviewer finds them all. Every amount,
+written by a task or computed (a linked size's base times its multiple), is held under a maximum a
+person set for that animal: capped when the trial's size table is built (`sizes.build`, through
+`bounds.Bounds.cap`), with a loud warning, and checked again at every delivery
+(`Bounds.check_amount`). Check 7 below still holds of the actions themselves.
+
 ### 2.4 Stimuli
 
 Declared in **cyclopean degrees with an optional disparity**, so a monocular task is the
