@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -1193,6 +1194,186 @@ def test_drift_s_settings_are_console_settings_recorded_as_they_change(tmp_path,
     assert not _shifts(tmp_path), "0.4° is under the warning of 0.5°"
 
 
+# --- The task's code, from the library (the plan's Task 13) --------------------------------------
+
+#: **The gaze-calibration task's code**, allocated in wl-xtasks (`tasks/gaze_calibration.py`), the
+#: next free after the pop-out's 100, and never moved: wl-xpreproc knows a calibration block by it.
+GAZE_CALIBRATION = 101
+
+
+def _library() -> str:
+    """wl-xtasks' gaze calibration. Never skipped where a checkout is required."""
+    root = Path(__file__).resolve().parents[1]
+    for held in (root / "wl-xtasks", root.parent / "wl-xtasks"):
+        path = held / "tasks" / "gaze_calibration.py"
+        if path.is_file():
+            return str(path)
+    if os.environ.get("WLX_REQUIRE_XTASKS") == "1":  # pragma: no cover -- CI's
+        pytest.fail("WLX_REQUIRE_XTASKS=1 but no wl-xtasks checkout holds tasks/gaze_calibration.py")
+    pytest.skip("no wl-xtasks checkout holding tasks/gaze_calibration.py")
+
+
+def test_the_librarys_calibration_plays_as_this_checkouts():
+    """wl-xtasks' `gaze_calibration.py` and this checkout's `tasks/calibration.py`, the engine's
+    fixture, are one block: the same trial, settings, meanings, reaction time and reward, so what
+    this suite proves of one holds for the other; only the library's declares a code and a home."""
+    from wl_xcon.cli import _load_task
+
+    theirs, ours = _load_task(Path(_library())), _load_task(Path(CALIBRATION))
+
+    assert (theirs.name, theirs.code, theirs.home) == ("gaze_calibration", GAZE_CALIBRATION,
+                                                       "calibration")
+    assert calblock.is_block(theirs)
+    declared = ("name", "title", "designed_by", "design_documents", "code", "home")
+    assert replace(theirs, **{field: getattr(ours, field) for field in declared}) == ours
+
+
+@pytest.fixture
+def _coded(tmp_path, monkeypatch):
+    """A first session whose block is the library's, then a detection run, then the dots run again
+    in the middle of a second: its card's words."""
+    asked = []
+
+    def rerun(session, where):
+        played = [row for row in _rows(tmp_path, "trials.jsonl") if row["run"] == 1]
+        if where == "drain" and len(played) == 2 and not asked:
+            asked.append(True)
+            return [EyeCommand(JAKE, "rerun")]
+        return []
+
+    session = _session_of(tmp_path, monkeypatch, _eye(), _Desk(rerun), task=_library())
+    session.run()
+    assert session.stop_kind == "completed", session.stopped_because
+    _then(session, DETECTION)
+    assert asked and any(line.get("interlude") for line in _rows(tmp_path, "trials.jsonl"))
+    return session
+
+
+def test_the_session_start_block_strobes_the_calibration_tasks_code(_coded, tmp_path):
+    """The design's §12: the session-start run's `RUN_START` and `BLOCK_START` words carry the
+    calibration task's code, 101 and not 0, and so does its start row; the task after it, which
+    declares none, strobes 0; and a rerun's dots open no block, so its code is on no second one."""
+    from wl_xcon.encode import BLOCK_START, RUN_ESCAPE
+
+    words = list(_coded.card.inner.codes)
+
+    def codes(marker: int) -> list[int]:
+        # The escape, its number, its task's code, and the checksum (`encode.words_for_block`), which
+        # tells an escape from a payload or checksum word of the same value.
+        return [words[at + 2] for at, word in enumerate(words[:-3]) if word == marker
+                and words[at + 3] == marker ^ words[at + 1] ^ words[at + 2]]
+
+    assert codes(RUN_ESCAPE) == codes(BLOCK_START) == [GAZE_CALIBRATION, 0]
+    starts = [row for row in _rows(tmp_path, "runs.jsonl") if row["event"] == "start"]
+    assert [(row["task"], row["task_code"]) for row in starts] == [
+        ("gaze_calibration", GAZE_CALIBRATION), ("fixation_detection", 0)]
+
+
+@pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
+def test_wl_preproc_reads_the_session_start_block_as_a_calibration(_coded, monkeypatch):
+    """wl-xpreproc's own decoder and assembler read the session's words with no error: the first
+    block is a calibration by its own rule (`schema.eye.is_calibration_block`, its text run here
+    since its module needs a database) with `GAZE_CALIBRATION_TASK_CODE` at the allocated number,
+    as it is asked to mirror it; the task's block is not; and the rerun's dots are inside that
+    block, bounded by 258 and 259."""
+    import ast
+    import inspect
+    from wl_xpreproc.contracts import events
+    from wl_xpreproc.events.assemble import assemble
+
+    stream = [(at * 0.001, word) for at, word in enumerate(_coded.card.inner.codes)]
+    decoded = events.decode_stream(stream)
+    read = assemble(decoded)
+    source = (Path(inspect.getfile(events)).parents[1] / "schema" / "eye.py").read_text()
+    (rule,) = [node for node in ast.parse(source).body
+               if isinstance(node, ast.FunctionDef) and node.name == "is_calibration_block"]
+    held: dict = {}
+    exec(compile(ast.Module([rule], []), "is_calibration_block", "exec"), held)
+    is_calibration = held["is_calibration_block"]
+
+    monkeypatch.setattr(events, "GAZE_CALIBRATION_TASK_CODE", GAZE_CALIBRATION)
+
+    assert read.errors == []
+    assert [is_calibration(block.task_type) for block in read.blocks] == [True, False]
+    monkeypatch.setattr(events, "GAZE_CALIBRATION_TASK_CODE", GAZE_CALIBRATION + 1)
+    assert not any(is_calibration(block.task_type) for block in read.blocks)
+    task_block = read.blocks[1]
+    (opens,), (closes,) = ([at for at, word in stream if word == code] for code in (258, 259))
+    assert task_block.start_s < opens < closes < task_block.end_s
+
+
+# --- A demo session for wl-xpreproc (`tools/calibration_session.py`) -----------------------------
+
+
+@pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
+def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(tmp_path):
+    """`tools/calibration_session.py`'s session, what wl-xpreproc tests its fit with: closed, with
+    its manifest and its `DONE`, saying it is a demo and naming no folder of this computer; the
+    library's calibration, code 101, then a task; every one of the 19 dots held. **Its words and its
+    raw samples are on one clock**: over the end of each hold, by its own words (`FIXATION_ACQUIRED`
+    and `FIXATION_END`, by wl-xpreproc's decoder), the samples, one a frame, look at the dot the hold's
+    `TARGET_POSITION` names and give the raw vector the true optics give there."""
+    import importlib.util
+    from wl_xcon import codes
+    from wl_xpreproc.contracts import events
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("calibration_session",
+                                                  root / "tools" / "calibration_session.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    out = tmp_path / "demo"
+    _library()
+
+    folder = tool.session(out, start=WALL, task=tool.calibration_task(), trials=2)
+
+    xcon = folder / "xcon"
+    assert (folder / "session_manifest.yaml").is_file() and (xcon / "DONE").is_file()
+    assert json.loads((xcon / "config.json").read_text())["demo"]["gaze"] == "simulated optics"
+    for path in xcon.iterdir():
+        assert str(root) not in path.read_text() and str(tmp_path) not in path.read_text(), path
+
+    def rows(path):
+        return [json.loads(line) for line in path.read_text().splitlines()]
+
+    starts = [row for row in rows(xcon / "runs.jsonl") if row["event"] == "start"]
+    assert [row["task_code"] for row in starts] == [GAZE_CALIBRATION, 0]
+    block = [row for row in rows(xcon / "trials.jsonl") if row["run"] == 0]
+    assert {(row["params"]["target_x"], row["params"]["target_y"]) for row in block
+            if row["outcome"] == "correct"} == set(DOTS) and len(DOTS) == 19
+
+    samples = rows(out / "samples.jsonl")
+    at = [sample["at"] for sample in samples]
+    assert at == sorted(at) and min(b - a for a, b in zip(at, at[1:])) > 0.004
+    optics = json.loads((out / "optics.json").read_text())
+    eyes = {side: simeye.Optics(**optics[side]) for side in ("left", "right")}
+    decoded = events.decode_stream([(row["at"], row["word"]) for row in rows(xcon / "words.jsonl")])
+    holds, place, since = 0, None, None
+    for event in decoded:
+        code = getattr(event, "code", None)
+        if getattr(event, "escape", None) == events.Escape.TARGET_POSITION and event.words[0] == 0:
+            place = [events.decode_dva(word) for word in event.words[1:]]
+        elif code == codes.FIXATION_ACQUIRED:
+            since = event.time_s
+        elif code == codes.FIXATION_END and since is not None:
+            # Its last 0.2 s: a hold can open while the eye is still on the dot before, where that
+            # dot lies inside this one's window, as the block's own reading allows for.
+            assert event.time_s - since > 0.19
+            held = [sample for sample in samples
+                    if event.time_s - 0.2 <= sample["at"] < event.time_s]
+            assert len(held) in (47, 48, 49), "one sample a frame through the hold"
+            for sample in held:
+                assert separation_deg(*sample["looked"], *place) < 1.5
+                for side, eye in eyes.items():
+                    seen = sample[side]
+                    raw = [a - b for a, b in zip(seen["p1"], seen["p4"])]
+                    assert raw == pytest.approx(eye.raw(*sample["looked"]), abs=0.002)
+            holds, since = holds + 1, None
+    keyed = [row for row in rows(xcon / "controls.jsonl")
+             if row["kind"] == "by_hand" and row["accepted"]]
+    assert keyed and holds == len(block) + 2 - len(keyed), "a dot accepted by key has no hold"
+
+
 # --- A live source over a real socket (the plan's Task 9) -------------------------------------
 
 
@@ -1245,7 +1426,6 @@ def test_a_calibration_over_a_real_socket(tmp_path, monkeypatch):
 
     # Four threads pass each frame's datagram on; the default 5 ms before one is let in would be
     # most of every frame.
-    monkeypatch.setattr(sys, "getswitchinterval", sys.getswitchinterval)
     was = sys.getswitchinterval()
     sys.setswitchinterval(0.0001)
     sent: list[str] = []

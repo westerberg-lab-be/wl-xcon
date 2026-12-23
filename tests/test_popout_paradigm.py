@@ -345,11 +345,13 @@ def test_wl_xtasks_index_is_current(capsys):
         return
     assert said == 0, out
     index = json.loads((root / "tasks" / "index.json").read_text(encoding="ascii"))
-    (task,) = index["tasks"]
+    # The library's other tasks are its own to list; each has a code of its own.
+    codes = [entry["taskCode"] for entry in index["tasks"]]
+    assert len(set(codes)) == len(codes)
+    (task,) = [entry for entry in index["tasks"] if entry["name"] == "popout_search"]
     assert (task["name"], task["taskCode"], task["paradigm"], task["version"]) == (
         "popout_search", 100, {"home": HOME, "alsoIn": []}, POPOUT_HASH_3)
     assert [part["name"] for part in task["parts"]] == sorted(PARTS)
     assert [(c["name"], c["settings"]) for c in task["configs"]] == [("standard", {})]
-    assert [(p["name"], p["title"]) for p in index["paradigms"]] == [
-        (HOME, "Search and attention")]
+    assert (HOME, "Search and attention") in [(p["name"], p["title"]) for p in index["paradigms"]]
     assert (index["designing"], index["retired"], index["leftOut"]) == ([], [], [])

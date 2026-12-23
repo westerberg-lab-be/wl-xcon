@@ -268,6 +268,20 @@ faces of one thing: **the map changes during a session.**
 
 ## 7. The calibration procedure
 
+**Superseded in part, 2026-12-12 (the PI), by the [eye-calibration block's
+design](2026-12-12-eye-calibration-block-design.md), built 2026-12-13.** What stands: a block at every session start, on
+a grid, its conditioning computed online, and recentering as a new mapping version. What changed:
+
+- **The block is known by its task's code**, 101, `gaze_calibration` in wl-xtasks (2026-12-23), in its `RUN_START` and
+  `BLOCK_START` words. `TaskTypeCode.CALIBRATION` was retired on 2026-12-03.
+- **Nineteen dots in direct view**, thirteen in the stereoscope (EYE-06).
+- **It does not refuse to complete.** A degenerate set of dots still makes no map; the rig says why and gives four
+  choices, and a task with no map runs on a warning a person accepts by name (EYE-05, EYE-09).
+- **Drift is measured on each task's own central fixations**, with no epoch and no code of its own (EYE-09).
+  `CALIBRATION_START` and `CALIBRATION_END` (258, 259) bound the dots run again in the middle of a task.
+
+The paragraphs below are as written on 2026-08-31.
+
 Two mechanisms, both, per S3 §7 — `wl-preproc` calls them *"complementary, not alternatives."*
 
 **Planned calibration block, at session start.** Emits `TaskTypeCode.CALIBRATION` in its

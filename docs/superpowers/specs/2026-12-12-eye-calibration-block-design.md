@@ -241,7 +241,7 @@ A tab of its own, **Eye calibration**, and the drift strip above all tabs. The a
 - **`xcon/eye_maps.jsonl`** (new): one row per version and per decision. Coefficients and shifts kept apart, kind, both scores, quality, every hold used or refused with its reason and raw reading, the tracker's name, **its speed in images a second and its optical setup** (or "not stated"), who, clock time, trial. §8's corrections and §7's choices are rows here. The next session's starting map and a resumed session's map are read from here.
 - **Every trial's line gains `mapping_version`.** `Tracked` has it (`gaze.py:266`) and nothing writes it, though EYE-12 says it is cited.
 - **Strobed codes.** Each dot already gives `TARGET_POSITION`, 256 and 257 through the framework (`eyecodes.py`). The session-start run strobes the calibration task's code in its block words. A rerun is bounded by `CALIBRATION_START` and `CALIBRATION_END` (258, 259). The 4107 and 4108 of those names in `tasks/allocation.py` are strobed by nothing and go.
-- **From wl-xtasks:** one task code in 100–255, the next free (likely 101). It needs the unmerged `paradigms` branches in both repositories; main strobes 0 for every task. Until then the block works and is recorded, and the code stays 0.
+- **From wl-xtasks:** one task code in 100–255, the next free. **Allocated 2026-12-23: 101**, `gaze_calibration` (wl-xtasks' `tasks/gaze_calibration.py`, on its branch `calibration-block`), which plays as `tasks/calibration.py` does, trial for trial. This checkout's own file is the engine's fixture and strobes 0.
 - **To ask of wl-xpreproc:**
   1. mirror the number in `GAZE_CALIBRATION_TASK_CODE`;
   2. accept trials between 258 and 259 that belong to no block of the running task;

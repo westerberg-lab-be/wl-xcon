@@ -193,8 +193,8 @@ PAUSE_HOUSEKEEPING_S = 0.5
 #: **How many signals a calibration trial reads off the mark socket before it opens** (the
 #: eye-calibration block's plan, Task 7, Review Focus 1): the calibration key's presses waiting from
 #: before the dot is up, so none counts for it, and any mark among them stamped between trials.
-#: Bounded, so a flood of presses never holds a boundary; one past it is read in the trial's frames
-#: and counts as a press would.
+#: Bounded, so a flood of presses never holds a boundary; those past it are read in the trial's
+#: frames, one a frame, and pay nothing either (`Session._backlog`).
 PRESSES_READ_OFF = 64
 
 #: **How a press of the calibration key went** (`link.BY_HAND`; the design's §3), each the sentence
@@ -213,6 +213,8 @@ PRESS_SAID = {
                "task has no hold a key accepts"),
     "between": ("the calibration key, pressed between trials before trial {index}, paid nothing: "
                 "it counts only while a dot is up, never for the next"),
+    "before": ("the calibration key, pressed before the dot of trial {index} was up and read on its "
+               "frame {frame}, paid nothing: it counts only while a dot is up"),
     "paused": ("the calibration key, pressed while paused before trial {index}, paid nothing: no "
                "dot is up in a pause"),
     "outside": "the calibration key, pressed with no run in progress, paid nothing",
@@ -229,6 +231,7 @@ def _hold_states(trial: Trial) -> frozenset:
 def _waits_by_hand(trial: Trial) -> bool:
     """Whether any state of `trial` waits on the calibration key (`task.ByHand`). Between trials."""
     return any(isinstance(edge.guard, ByHand) for state in trial.states for edge in state.go)
+
 
 #: **The rig itself, as the display process** (`actor.System`; build E's Task 9; its design §5.7 and
 #: §9 item 3, the PI's "Resume by itself" of 2026-11-20): who pauses a session whose display died --
@@ -2692,6 +2695,10 @@ class Session:
     #: The loop read the last press in a state that does not wait on the key: it paid nothing
     #: (`_by_hand`; the Task 7 review's I1).
     _unwaited: bool = field(init=False, default=False, repr=False)
+    #: **Signals still waiting from before this trial's dot** (`PRESSES_READ_OFF`): the last frame
+    #: one was read on, 0 as the trial opens with more than a boundary reads off, `None` with none.
+    #: A frame reads one, so the first frame that finds none ends it (`_stale`).
+    _backlog: "int | None" = field(init=False, default=None, repr=False)
     #: The last press this trial took in, `(frame, at)`, until the trial ends says how it went.
     _press_at: object = field(init=False, default=None, repr=False)
     #: Every warning accepted this session, by `Entry.key`: `(entry, by, at)`, in the order
@@ -5299,6 +5306,9 @@ class Session:
         if mark == _link.BY_HAND:
             self._press(frame)
             return
+        if frame is not None and self._backlog is not None:
+            # A mark among the signals from before the dot: the next is still one of them.
+            self._stale(frame)
         if self._mark_code is not None:
             self.card.emit(self._mark_code)
         self._stamps.append((mark, frame, self.wall_now(), self.paused_at is not None))
@@ -5316,6 +5326,8 @@ class Session:
                                   "paused" if self.paused_at is not None else "between"))
         elif not self._by_hand_open:
             self._presses.append((frame, at, "no_key"))
+        elif self._stale(frame):
+            self._presses.append((frame, at, "before"))
         elif self._pressed:
             self._presses.append((frame, at, "again"))
         else:
@@ -5324,6 +5336,17 @@ class Session:
             self._pressed = True
             self._unwaited = False
             self._press_at = (frame, at)
+
+    def _stale(self, frame: int) -> bool:
+        """**Whether the signal read on `frame` waited from before this trial's dot** (`_backlog`):
+        one of an unbroken run of them, one a frame, from the trial's first. A press made while they
+        are read is taken for one of them and pays nothing: the person presses again. Two
+        comparisons, and only on a signal."""
+        last = self._backlog
+        if last is None:
+            return False
+        self._backlog = frame if frame == last + 1 else None
+        return self._backlog is not None
 
     def _by_hand(self, waits: bool) -> bool:
         """**`run_trial`'s `by_hand`**: whether a press waits, taken once (`task.ByHand`). Asked
@@ -5355,7 +5378,7 @@ class Session:
             self._taken_by_hand = went == "accepted"
             self._presses.append((*self._press_at, went))
         self._by_hand_open = self._pressed = self._unwaited = False
-        self._press_at = None
+        self._press_at = self._backlog = None
 
     def _settle_stamps(self, index: int) -> None:
         """Write the stamps a frame or a boundary kept (`_stamp`): one `mark` row
@@ -12578,6 +12601,10 @@ class Session:
         at a dot. Between trials."""
         from wl_xcon import preflight as _preflight
 
+        # The checkout's copy plays only where no block has run this session (its map a carried
+        # one): the console's own task folder may hold wl-xtasks' `gaze_calibration.py`, which plays
+        # the same (`tests/test_calibration_session.py`), and which file it is cannot be told here
+        # until the rig pulls that library itself (XC-150).
         path = self._calibration_task or str(
             Path(__file__).resolve().parents[1] / "tasks" / "calibration.py")
         try:
@@ -13095,7 +13122,10 @@ class Session:
         by, path, task, given = self._aside_due
         self._aside_due = None
         name = _named(task, path)
-        self._rerun = None
+        if self._rerun is not None:
+            self._rerun = None
+            self._feed("eye", None, self.wall_now(),
+                       "the last rerun's new map, never chosen, is let go: the dots are run again")
         maps = self.eyemaps
         start = maps.current
         chooser = calblock.Chooser(
@@ -13449,6 +13479,9 @@ class Session:
                 if not signal:
                     break
                 self._stamp(signal, None)
+            else:
+                # As many as a boundary reads, and there may be more: read in its first frames.
+                self._backlog = 0
             if self._stamps or self._presses:
                 self._settle_stamps(index)
         # XC-026 §8a item 1: the start, once its words are framed and before

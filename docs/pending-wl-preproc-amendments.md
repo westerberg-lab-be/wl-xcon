@@ -26,7 +26,7 @@ of this file, "TOLD 2026-12-20".
 maps a session puts in force and the eyes it used, two new files, `eye_calibration.yaml` rewritten as the map changes,
 and `mapping_version` on every trial's line; and, with the rerun's build (its Task 11, 2026-12-13), ask 2, trials
 between 258 and 259 that belong to no block, and ask 5's `interlude` lines as built, against the conditions you gave.
-Ask 1, the calibration task's code, waits on the `paradigms` branches. The last section of this file. wl-xonline is
+Ask 1, the calibration task's code, is **101** (2026-12-23), and a demo session holding a whole block can be made. Its section is headed "OPEN — the eye maps". wl-xonline is
 told the same by message.
 
 **Opened 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** each reward a trial paid, its
@@ -2139,6 +2139,10 @@ poor result, a shift.
 
 ## The ask
 
+1. **Set `GAZE_CALIBRATION_TASK_CODE` to 101** (wl-xtasks' `gaze_calibration`, 2026-12-23). The session-start run's
+   `RUN_START` and `BLOCK_START` carry it; a rerun's dots (ask 2) open no block, so nothing there does. With it set,
+   your decoder and assembler and `is_calibration_block` read our session's first block as a calibration and its task's
+   as none (`tests/test_calibration_session.py`).
 2. **Accept trials between `CALIBRATION_START` (258) and `CALIBRATION_END` (259) that belong to no block of the
    running task** (built in the eye-calibration block's Task 11, 2026-12-13, against your conditions). A person may run
    the dots again in the middle of a task: the rig steps aside at a boundary inside the task's open block and comes
@@ -2166,6 +2170,24 @@ poor result, a shift.
    miss_deg}}, "new": {...}}`, and no new version. Neither touches an earlier `anyway`. A `use_new` is followed by a
    `map` row, the new version, net shift zero, whose holds' `trial_number`s are the rerun's interlude trials: that is
    how a rerun's map is told from the block's passes.
+
+## Two more facts, told 2026-12-23
+
+- **Read a dot's gaze from the end of its hold, not from all of it.** The block's window is wide (4°), so
+  `FIXATION_ACQUIRED` can come while the eye is still on the dot before, where that dot lies inside this one's window.
+  The rig reads the median of the hold's last 0.3 s, and refuses a hold that is not steady. **A fixation's `at` in a
+  `shift` row is the instant of the boundary after its trial**, not of the fixation: join on its `trial_number`.
+- **The calibration key's presses are `controls.jsonl` rows of kind `by_hand`**: `at`, `frame` (null between trials),
+  `accepted`, and `how`: `accepted`, or why it paid nothing (`before`, pressed before the dot was up; `between`,
+  `paused`, `not_waiting`, `no_key`, `again`, `outside`, `unread`). A dot accepted by key has no `FIXATION_ACQUIRED` of its own to
+  rely on; its trial is `correct` all the same, and its hold in `eye_maps.jsonl` says `by_hand`.
+
+**The demo session you asked for** (your `docs/pending-wl-xcon-amendments.md`, "A 9-point calibration demo"; the block
+is nineteen dots, not nine): `python3 tools/calibration_session.py OUT`, run from a wl-xcon checkout, writes a closed
+session folder with its manifest and `DONE` (animal `testmonk`, `config.json`'s `demo` with `gaze` `"simulated
+optics"`), holding a whole block, code 101, and a task run on its map; and beside it `optics.json`, each eye's true
+optics, and `samples.jsonl`, every raw sample (both reflections of each eye, 240 a second) on the clock of
+`words.jsonl`'s `at`, with where the eyes truly looked. It is all simulated, and names no person or computer.
 
 ---
 
@@ -2240,8 +2262,9 @@ hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `
 
 ## What is left with wl-preproc
 
-- **The gaze-calibration task's code**, sent when wl-xtasks allocates it (its handover asked: "Please send the code when
-  it is allocated"); until then no block is a calibration block by its code. Our XC-618.
+- **The gaze-calibration task's code: 101**, `gaze_calibration`, allocated 2026-12-23 on wl-xtasks' branch
+  `calibration-block` (its handover asked: "Please send the code when it is allocated"). Until
+  `GAZE_CALIBRATION_TASK_CODE` holds it no block is a calibration block by its code. Our XC-618.
 - **Mirroring each code wl-xtasks allocates** in `TaskTypeCode`, the pop-out search's 100 first (at wl-xtasks' second
   migration commit, the design §5.12); a code not mirrored is listed as its number meanwhile. Our XC-618.
 - **A real `runs.jsonl`** from a run of this build, which wl-preproc compares against its fixtures once our build lands

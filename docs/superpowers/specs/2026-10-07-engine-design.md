@@ -790,6 +790,12 @@ luminance waits on build F (XC-305).
    epochs inside tasks track drift [@hornof2002cleaning]. **It is its own early build (T)**, needing
    only the display and the tracker, before the first animal session; it does not wait on the
    spectroradiometer.
+   *Amended 2026-12-12, the PI (the eye-calibration block's design,
+   `2026-12-12-eye-calibration-block-design.md`, §2, §7 and §8; EYE-06, EYE-09)*: nineteen dots in direct view,
+   thirteen in the stereoscope. **"No first task without a validated map" is replaced by a warning a person
+   accepts by name**, and a poor result by four choices, each recorded. Drift is followed by each task's own
+   central fixations, not by calibration epochs inside tasks; the dots can be run again in the middle of a
+   task. Built on the rig's trial loop (`calblock.py`).
 3. **On the stereoscope, the calibration is two monocular grids** (the PI's method) [@cox2019temporal;
    @mitchell2022stimulating; @dougherty2021binocular]: the grid shown to each eye in turn; each eye's
    map fitted from its own grid; and, from the covered eye recorded during the other eye's grid, **the
@@ -797,7 +803,8 @@ luminance waits on build F (XC-305).
    [@svede2015monocular]. **No threshold: the experimenter accepts or not, and the acceptance is
    recorded** (N§R5).
 4. **wl-preproc must be able to read these calibrations** (an ask, §21): a monocular grid's eye, the
-   session-start block marked with the calibration task type, interlude recalibrations as
+   session-start block marked with the calibration task's code (101, `gaze_calibration` in wl-xtasks,
+   2026-12-23), interlude recalibrations as
    `CALIBRATION_START`/`END` epochs, and the target positions they use.
 5. **Before every session**: a quick frame-timing check and the light-sensor test
    [@plant2004selfvalidating; @bridges2020timing].
@@ -1218,7 +1225,9 @@ summary before its build merges:
    `PAUSE`/`RESUME`).
    *Engine build B, 2026-10-08*: the once-a-session acknowledgement and the refusal of a warning outside
    its session kinds are built in `Service._start` and its pre-flight's `warnings` item;
-   `preflight.gate` is unchanged, byte for byte. A fixed-head task in a chaired session is not refused
+   `preflight.gate` is unchanged, byte for byte.
+   *The eye-calibration block, 2026-12-12 (the PI)*: a run with no validated eye map is **not refused**: it is a
+   warning, accepted by name (`warnlist.of_eye_calibration`; EYE-09). A fixed-head task in a chaired session is not refused
    yet: no task can say it needs a fixed head until build C (XC-277, the plan's call 5).
    *Engine build C1, 2026-10-11*: a task that needs a fixed head (`Task.needs_fixed_head`) is refused
    in every session but a head-fixed one -- a chaired session, and a cage-side one too, failing

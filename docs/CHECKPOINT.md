@@ -25,13 +25,20 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
 
 ## Where this branch is
 **`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
-**Tasks 1 to 12 are built and reviewed; unmerged**, and it reaches `main` only after `paradigms`.
+**Tasks 1 to 13, the plan's last, are built; unmerged**, and it reaches `main` only after `paradigms`. Left: the
+whole-build review, one push, the hand sweep, the PI's yes by name.
 - **`paradigms` was merged in on 2026-12-23.** What the merge joined: a calibration dot pays from a size table of its own,
   `reward_calibration` alone, no rule and no token; a rerun's dots move no token, streak or schedule of the run they
   interrupt, live or on a resume; the calibration's missing entry is the one `reward sizes` refusal, with the line it
   starts from; and the lifted boundary and trial leave byte for byte what `paradigms`' loop leaves
   (`tests/test_play_one_trial.py`). **`link.SCHEMA` is 33.** This branch's XC-743 is XC-906.
-- **Task 13**, the calibration task's code and the specs it changed, is next, then the whole-build review.
+- **The block's task is wl-xtasks' `gaze_calibration`, code 101** (that repository's branch `calibration-block`, which
+  merges with this one; its `calibration` paradigm's title and one line are a draft for the PI). `tasks/calibration.py`
+  is the same block with no code, the engine's fixture. wl-xpreproc is to mirror 101 (XC-618), and
+  `tools/calibration_session.py` makes the demo session it asked for.
+- **45 shards no longer sweep in four hours**: the two builds together predict 4.34 h for the heaviest (50 predict 3.89;
+  the sweep weights' README), so `test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner`
+  **fails on this branch until the PI picks a count**. Every other test passes.
 
 ## Where the paradigms branch is
 **`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
@@ -51,7 +58,7 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
   it; its index is current by this branch's `wlx describe`. Then its index check is made required on its `main` (the PI,
   2026-12-06), and XC-880, XC-618 and XC-619 follow.
 - **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
-  --check`; the pop-out has 100, and 101 is free.
+  --check`; the pop-out has 100; the gaze calibration 101, on `calibration-block`.
 - **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep),
   clean CI and the PI's yes by name.
 

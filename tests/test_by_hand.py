@@ -450,3 +450,49 @@ def test_a_run_whose_bounds_cannot_pay_it_is_refused_on_every_path(tmp_path, clo
 def test_the_presses_waiting_before_a_dot_are_read_off_at_most_sixty_four():
     """Bounded, so a flood of presses never holds a boundary (`taskd.PRESSES_READ_OFF`)."""
     assert taskd.PRESSES_READ_OFF == 64
+
+
+def test_a_second_press_and_one_the_trial_ended_on_pay_nothing(tmp_path, clocks):
+    """Two presses of one frame's reach: `again` for one before the first is read, `unread` for one
+    the trial ended before reading, and `outside` for one with no run in progress; each a row,
+    none paid."""
+    link = _Keyed()
+    session = _calibrating(tmp_path, clocks, link, [_Eye()], trials=1)
+    session.phase = "running"
+    session._by_hand_open = True
+    session._press(5)
+    session._press(5)
+    session._press_ended()
+    session.phase = "between_runs"
+    session._press(None)
+
+    assert [how for _frame, _at, how in session._presses] == ["again", "unread", "outside"]
+    assert not session._taken_by_hand and not session.pump.delivered
+    assert not session._by_hand_open and not session._pressed
+
+
+@pytest.mark.parametrize("left", [0, 1, 6])
+def test_no_press_from_before_a_dot_pays_for_it_however_many_wait(tmp_path, clocks, left):
+    """**The 65th press** (Review Focus 1, the final review's must-fix): more presses waiting than a
+    boundary reads off are read in the next dot's first frames, one a frame, and pay nothing, each
+    saying it was pressed before the dot; a mark among them is stamped and does not end them; and
+    once a frame finds none, a press counts again."""
+    # One is read by the boundary's mark check, then as many as it reads off; `left` are over.
+    read_off = 1 + taskd.PRESSES_READ_OFF
+    first = [BY_HAND] * (read_off + left)
+    if left > 2:
+        first[read_off + 2] = 5
+    link = _Keyed()
+    session = _calibrating(tmp_path, clocks, link, [
+        _Eye(sends={9: [BY_HAND]}, after=tuple(first)), _Eye(sends={29: [BY_HAND]})], trials=2)
+
+    session.run()
+
+    presses = _presses(tmp_path)
+    late = [("before", frame, False) for frame in range(1, left + 1)
+            if not (left > 2 and frame == 3)]
+    assert presses == ([("accepted", 10, True)] + [("between", None, False)] * read_off + late
+                       + [("accepted", 30, True)])
+    assert session.pump.delivered == [0.075] * 2
+    marks = [row["frame"] for row in _rows(tmp_path, "controls.jsonl") if row["kind"] == "mark"]
+    assert marks == ([3] if left > 2 else [])

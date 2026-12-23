@@ -548,6 +548,23 @@ def test_keep_old_writes_a_choice_and_changes_nothing(tmp_path, monkeypatch):
     assert again.current.offsets == old.offsets
 
 
+def test_a_new_rerun_says_it_lets_the_last_ones_map_go(tmp_path, monkeypatch):
+    """The dots run again while the last rerun's new map still awaits its choice: a feed line says
+    that map is let go, once, and the old one stays in force."""
+    _count_played(monkeypatch)
+    session = _calibrated(tmp_path, monkeypatch)
+    old = session.eyemaps.current
+    said = []
+    original = Session._feed
+    monkeypatch.setattr(Session, "_feed", lambda self, kind, by, at, text, *rest, **given: (
+        said.append(text), original(self, kind, by, at, text, *rest, **given))[1])
+    session.link.hook = _asked(12, (20, EyeCommand(JAKE, "rerun")))
+    _ran(session, _task(tmp_path))
+    assert said.count("the last rerun's new map, never chosen, is let go: the dots are run "
+                      "again") == 1
+    assert session._rerun is not None and session.eyemaps.current is old
+
+
 def test_a_rerun_adds_the_six_worst_until_the_eyes_in_use_are_good(tmp_path, monkeypatch):
     """One hold per dot, then passes of the 6 worst until every eye in use is good: with 'good'
     set out of reach before the rerun and back at the pass after next, 19 + 6 + 6 dots."""

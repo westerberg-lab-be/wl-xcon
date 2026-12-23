@@ -418,7 +418,9 @@ class Newest:
     the frame's alone from then on, so stamping it in place is the one write to it, made once
     (`object.__setattr__`, since a `Sample` is frozen: a copy would be an allocation a frame
     makes). Five samples between two polls give the fifth, then `None`: the first four are never
-    shown, which is the point of "newest".
+    shown, which is the point of "newest". One published between two trials is given on the next
+    trial's first frame as that frame's, so it can be older than it says, by no more than the
+    tracker went without a newer one; the next sample, or the staleness limit, corrects it.
 
     **A source that fails is a lost signal, never an exception** in a frame: its error ends the
     thread, `error` says what it was, and `poll` gives `None` from then on, which the trial ends
@@ -439,7 +441,8 @@ class Newest:
     def __init__(self, source, facts: SourceFacts | None = None, *,
                  clock=time.perf_counter, idle_s: float | None = None) -> None:
         self.source = source
-        self.facts = facts if facts is not None else getattr(source, "facts", SourceFacts("tracker"))
+        # A source that says nothing of itself, or says `None`, is still a tracker with gaze.
+        self.facts = facts or getattr(source, "facts", None) or SourceFacts("tracker")
         #: The error that ended the thread, or `None` while it runs or was closed.
         self.error: BaseException | None = None
         #: How many samples the thread has published, and how many a frame has taken.

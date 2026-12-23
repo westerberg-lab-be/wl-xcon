@@ -1968,7 +1968,8 @@ between trials (`eyes_used.jsonl`, below).
 
 **The eye-calibration block, played by the session's own trial loop** (that design's §2, §3, §7 and
 §12; its plan's Task 8, 2026-12-13). A run of a task whose structure waits on the calibration key
-(`calblock.is_block`; `tasks/calibration.py`) is a block, not a scheduler's run: `Session._calibrate`
+(`calblock.is_block`; wl-xtasks' `gaze_calibration`, whose code, 101, its run and block strobe, and
+`tasks/calibration.py`, the same block with no code) is a block, not a scheduler's run: `Session._calibrate`
 asks `calblock.Chooser` for each dot, plays it through `_boundary` and `_play` like any trial, with
 the dot's place and window given (`calblock.places`, so the page needs no value typed), reads each
 eye's hold from the samples the trial was shown (`calblock.HoldSamples`, a ring made between

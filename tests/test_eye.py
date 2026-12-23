@@ -361,6 +361,24 @@ def test_a_source_states_its_facts_or_that_it_does_not():
                                             raw_definition="CR1 - CR4", raw_range=None)
 
 
+@pytest.mark.parametrize("said", ["none", "nothing"])
+def test_a_source_that_says_nothing_of_itself_is_still_a_tracker(said):
+    """`Newest` over a source whose `facts` is `None`, or missing: a tracker's facts, so the
+    session keeps its maps for it rather than fail at its first frame."""
+    class Quiet:
+        def poll(self, at):
+            time.sleep(0.001)
+
+    source = Quiet()
+    if said == "none":
+        source.facts = None
+    newest = Newest(source)
+    try:
+        assert newest.facts == SourceFacts("tracker")
+    finally:
+        newest.close()
+
+
 def test_a_sample_arriving_is_fresh_and_then_goes_stale():
     """Hold-last with a ceiling, which is P6's mitigation made concrete.
 
