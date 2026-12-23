@@ -107,13 +107,22 @@ def test_a_config_naming_a_reward_setting_or_a_size_is_left_out_and_refused(tmp_
     assert not (_xcon(folders) / "runs.jsonl").exists()
 
 
-def test_a_resumed_session_finds_the_last_runs_sizes_by_its_task_file(tmp_path):
+@pytest.mark.parametrize("old_row", [False, True], ids=["task_file", "a row before it"])
+def test_a_resumed_session_finds_the_last_runs_sizes_by_its_task_file(tmp_path, old_row):
     """A start row's `task` is the declared name since the paradigms build, no path, so the sizes a
-    hand reward may name after a restart come from the task at `task_file`."""
+    hand reward may name after a restart come from the task at `task_file`; a row written before it
+    has none, its `task` being the path, and gives the same sizes (the join review's m2)."""
     folders = _saver(tmp_path)
     service = _opened(folders)
     _run(service, ["right"] * 2)
     assert set(service.session.sizes_used) == {"reward_correct", "jackpot", "reward_token"}
+    if old_row:
+        runs = _xcon(folders) / "runs.jsonl"
+        rows = _jsonl(runs)
+        for row in rows:
+            if row["event"] == "start":
+                row["task"] = row.pop("task_file")
+        runs.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
     from test_start_block import _service
 
