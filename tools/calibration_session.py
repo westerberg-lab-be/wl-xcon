@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""A demo session holding a real calibration block, with the simulated eye's true optics and every
-raw sample beside it: what wl-xpreproc needs to test a fit from end to end.
+"""A demo session holding a real calibration block, a drift shift and a rerun of the dots, with the
+simulated eye's true optics, its true drift and every raw sample beside it: what wl-xpreproc needs to
+test a fit from end to end.
 
     cd <a checkout> && python3 tools/calibration_session.py OUT
 
@@ -10,8 +11,16 @@ writes, whole or refused if there is something at OUT:
                           its `DONE`. Run 0 is the session-start block, wl-xtasks' `gaze_calibration`
                           (task code 101) where a checkout holds it, all 19 dots of direct view, the
                           calibration key pressed until a first map is made; run 1 is
-                          `tasks/fixation_detection.py`, scored through the session's map
-    OUT/optics.json       the truth: each eye's optics, the noise, and P4's limit
+                          `tasks/fixation_detection.py`, scored through the session's map. In it the
+                          signal drifts twice (`DRIFT`), and the simulated person at the console
+                          answers as a person would (`Desk`): the drift warning up, the map shifted;
+                          the warning back, the dots run again in the middle of the task, and their
+                          new map chosen over the old. So `xcon/eye_maps.jsonl` ends, after the
+                          block's `map` rows, on a `shift`, a `choice` (`use_new`) and the rerun's
+                          `map`, with trials of the task on each map in force
+    OUT/optics.json       the truth: each eye's optics, the noise, P4's limit, and the drift: from
+                          sample `from_n` on, given at `at`, the raw vector is the optics' of
+                          `looked` plus `total_deg`, in both eyes, until the next entry
     OUT/samples.jsonl     every raw sample the tracker gave, one a frame: `at`, on the clock
                           `words.jsonl`'s `at` is on; its number `n`; `left` and `right`, each eye's
                           first and fourth reflections `p1` and `p4` with `valid` and `why`, a lost
@@ -44,12 +53,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from wl_xcon import codelog, handoff, simeye, simulate  # noqa: E402
+from wl_xcon.actor import Box  # noqa: E402
 from wl_xcon.bounds import Bounds, Ceiling, Floor  # noqa: E402
 from wl_xcon.calblock import is_block  # noqa: E402
 from wl_xcon.cli import _load_rig  # noqa: E402
 from wl_xcon.dio import Simulated as Card  # noqa: E402
 from wl_xcon.geometry import stand_in_housings  # noqa: E402
-from wl_xcon.link import BY_HAND, Simulated as Link  # noqa: E402
+from wl_xcon.link import BY_HAND, EyeCommand, Simulated as Link  # noqa: E402
 from wl_xcon.photometry import SRGB  # noqa: E402
 from wl_xcon.taskd import Demo, RunSpec, Session, SessionSpec  # noqa: E402
 from wl_xcon.welfare import Deployment, Simulated as Pump  # noqa: E402
@@ -70,6 +80,15 @@ LOSSES = tuple(
     simeye.EyeLoss(which, at, at + 0.025, why=why) for which, at, why in (
         ("both", 6.0, "no P1"), ("left", 13.0, "P4 lost"), ("right", 20.0, "P4 lost"),
         ("both", 27.0, "no P1"), ("left", 34.0, "no P1"), ("right", 41.0, "no P1")))
+#: **The true drift of the raw signal**, `(from, dx, dy)`: the eye's own seconds, and how far what the
+#: signal means moves then and stays moved, in degrees, in both eyes (`simeye.Realism.jumps`). Both in
+#: the task: the first is what the shift corrects; the second, after the shift, is what makes the
+#: rerun's new map better than the old. Steps, not a slow slide, so a reader knows each trial's truth.
+DRIFT = ((45.0, 0.5, -0.3), (68.0, -0.6, 0.5))
+#: **When the person at the console acts**: the drift warning up at this many boundaries running, so
+#: that most of the fixations it is measured on came after the drift; and a rerun's two maps side by
+#: side for this many, with trials of the task still on the old one.
+WARNED_FOR, COMPARED_FOR = 6, 3
 #: **Where P4 lies in each eye's image, and how far the head carries both reflections about it**, in
 #: the raw signal's units, once in `SWAY_S`: assumptions, so that P1 less P4, which a fit reads, is
 #: the optics' own and neither reflection sits at zero, which some readers take as a lost one.
@@ -100,12 +119,37 @@ class Kept(simeye.Eye):
 
 
 class Desk(Link):
-    """**The person at the rig**: the calibration key, pressed while only it can accept the dot."""
+    """**The person at the rig**: the calibration key, pressed while only it can accept the dot; and in
+    the task, the console's own eye commands (`link.EyeCommand`), sent on what its frame shows
+    (`link.EyeFrame`) and nothing else: the first standing drift warning shifts the map, the next has
+    the dots run again, and their new map is used where it misses by less in both eyes."""
 
     def __init__(self) -> None:
         super().__init__()
         self.session = None
         self._frames = 0
+        self._warned = self._compared = 0
+        self._shifted = False
+
+    def drain(self) -> list:
+        frame = None if self.session is None else self.session.eye_frame
+        act = "" if frame is None else self._act(frame)
+        if act:
+            self.queue(EyeCommand(by=Box("demo"), act=act))
+        return super().drain()
+
+    def _act(self, frame) -> str:
+        """What the person does at this boundary, one of `link.EYE_ACTS`, or `""` for nothing."""
+        self._compared = self._compared + 1 if frame.rerun == "awaiting" else 0
+        if self._compared:
+            better = (frame.new_miss_left < frame.old_miss_left
+                      and frame.new_miss_right < frame.old_miss_right)
+            return "" if self._compared < COMPARED_FOR else "use_new" if better else "keep_old"
+        self._warned = self._warned + 1 if frame.drift_warning and not frame.shift_why else 0
+        if self._warned != WARNED_FOR:
+            return ""
+        act, self._shifted = "rerun" if self._shifted else "shift", True
+        return act
 
     def mark_signal(self) -> int:
         session = self.session
@@ -147,7 +191,7 @@ class Wall:
         return self._last
 
 
-def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 3) -> Path:
+def session(out: Path, *, start: float, task: str, trials: int = 60, seed: int = 3) -> Path:
     """The whole session under `out`; returns its folder."""
     rig = _load_rig(ROOT / "tasks" / "rig.py")
     # The demos' stand-in housings: the rig's own are not measured yet (XC-056).
@@ -165,7 +209,7 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
         calibration=SRGB, demo=Demo(stand_in_housings=True, gaze=GAZE), expected_systems=())
     eye = Kept(accuracy=0.95, rt_median_s=0.2, early_rate=0.0, seed=seed, realism=simeye.Realism(
         LEFT, RIGHT, scatter_deg=SCATTER_DEG, p4_limit_deg=P4_LIMIT_DEG,
-        losses=LOSSES))
+        losses=LOSSES, jumps=DRIFT))
     wall, desk = Wall(start), Desk()
     eye.wall = wall
     out.mkdir(parents=True)
@@ -185,6 +229,12 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
                 raise SystemExit(f"calibration_session: a run stopped: {made.stopped_because}")
             if run is None and (not is_block(made._task) or made.eyemaps.current.version < 1):
                 raise SystemExit("calibration_session: the block made no map")
+        kept = [json.loads(line) for line in
+                (made.directory / "eye_maps.jsonl").read_text(encoding="utf-8").splitlines()]
+        did = [row.get("choice", row["row"]) for row in kept]
+        if did[-3:] != ["shift", "use_new", "map"]:
+            raise SystemExit(f"calibration_session: the task was to hold a shift, then a rerun's new "
+                             f"map chosen, and its maps' rows are {did}")
         made.returned_to_cage(at=made.wall_now())
         made.end()
         for _slice in handoff.write(made.directory.parent, now=wall):
@@ -195,6 +245,7 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
         "left": asdict(LEFT), "right": asdict(RIGHT), "raw": "P1 less P4, arbitrary units",
         "model": "wl_xcon.simeye.Optics.raw", "sample_noise_deg": simeye.NOISE_DEG,
         "fixation_scatter_deg": SCATTER_DEG, "p4_limit_deg": P4_LIMIT_DEG,
+        "drift": _drift([at for at, _, _ in eye.samples]),
         "p4_at": P4_AT, "head_sway": SWAY, "lost": [asdict(loss) for loss in LOSSES],
         "samples_hz": round(1 / FRAME_S, 6)}, indent=2) + "\n", encoding="utf-8")
     with open(out / "samples.jsonl", "w", encoding="utf-8") as kept:
@@ -203,6 +254,17 @@ def session(out: Path, *, start: float, task: str, trials: int = 8, seed: int = 
                                    "right": _eye(sample.right, "right", at - start),
                                    "looked": [x, y]}) + "\n")
     return made.directory.parent
+
+
+def _drift(at: list) -> list[dict]:
+    """The true drift as `optics.json` has it (`DRIFT`): the first sample each step moved, its number
+    and when it was given, the step, and all of them so far."""
+    rows, total = [], (0.0, 0.0)
+    for since, dx, dy in DRIFT:
+        n = round(since / FRAME_S)
+        total = (round(total[0] + dx, 6), round(total[1] + dy, 6))
+        rows.append({"from_n": n, "at": at[n], "moved_deg": (dx, dy), "total_deg": total})
+    return rows
 
 
 def _eye(reading, which: str, at_s: float) -> dict:

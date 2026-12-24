@@ -2191,7 +2191,10 @@ optics, and `samples.jsonl`, every raw sample (both reflections of each eye, 240
 `words.jsonl`'s `at`, with where the eyes truly looked. Since 2026-12-23 `p4` lies at a plausible place in each eye's
 image, never at zero, both reflections swaying with the head, so read P1 less P4; and a few 25 ms stretches are lost, in
 one eye or both: `valid` false, `why` `"no P1"` or `"P4 lost"`, both reflections null. It is all simulated, and names no
-person or computer.
+person or computer. **Since 2026-12-24 it also holds a drift shift and a rerun ending in `use_new`** (your ask of that
+day): the raw signal steps twice in the task, both eyes alike, and `optics.json`'s `drift` says from which sample
+(`from_n`, `at`) and by how much; from there on the raw vector is the optics' of `looked` plus `total_deg`. The first is
+corrected by a `shift`, the second by the rerun's `map`, after its `choice`; the task's trials cite each version in turn.
 
 ---
 

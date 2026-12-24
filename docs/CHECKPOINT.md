@@ -36,7 +36,7 @@ its three welfare items ("Approve all three", 2026-12-23). Left: one push, the h
 - **The block's task is wl-xtasks' `gaze_calibration`, code 101** (that repository's branch `calibration-block`, which
   merges with this one; the PI approved its `calibration` paradigm's title and one line). `tasks/calibration.py`
   is the same block with no code, the engine's fixture. wl-xpreproc is to mirror 101 (XC-618), and
-  `tools/calibration_session.py` makes the demo session it asked for.
+  `tools/calibration_session.py` makes the demo session it asked for, with a drift shift and a rerun's `use_new` in it.
 - **The sweep is 50 shards here** (the PI, 2026-12-23): 45 predicted 4.34 h for the heaviest, 50 predict 3.90 (the sweep
   weights' README). A sweep takes 50 of the organization's 60 jobs.
 - **What the review changed**: a map is in force however its pass ends; a task with no eye in use is warned of; an eye

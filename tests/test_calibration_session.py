@@ -1312,37 +1312,55 @@ def test_wl_preproc_reads_the_session_start_block_as_a_calibration(_coded, monke
 # --- A demo session for wl-xpreproc (`tools/calibration_session.py`) -----------------------------
 
 
+def _lines_of(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _drift_at(optics: dict, n: int) -> tuple[float, float]:
+    """The true drift at sample `n`, by `optics.json`'s `drift`."""
+    total = (0.0, 0.0)
+    for step in optics["drift"]:
+        if n >= step["from_n"]:
+            total = tuple(step["total_deg"])
+    return total
+
+
+@pytest.fixture(scope="module")
+def _demo(tmp_path_factory):
+    """The demo session as the tool makes it, once: the folder given it, and the session's own."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "calibration_session",
+        Path(__file__).resolve().parents[1] / "tools" / "calibration_session.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    out = tmp_path_factory.mktemp("demo") / "demo"
+    _library()
+    return out, tool.session(out, start=WALL, task=tool.calibration_task())
+
+
 @pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
-def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(tmp_path):
+def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(_demo):
     """`tools/calibration_session.py`'s session, what wl-xpreproc tests its fit with: closed, with
     its manifest and its `DONE`, saying it is a demo and naming no folder of this computer; the
     library's calibration, code 101, then a task; every one of the 19 dots held. **Its words and its
     raw samples are on one clock**: over the end of each hold, by its own words (`FIXATION_ACQUIRED`
     and `FIXATION_END`, by wl-xpreproc's decoder), the samples, one a frame, look at the dot the hold's
-    `TARGET_POSITION` names and give the raw vector the true optics give there."""
-    import importlib.util
+    `TARGET_POSITION` names and give the raw vector the true optics give there, moved by the true
+    drift that `optics.json` says was in force at that sample."""
     from wl_xcon import codes
     from wl_xpreproc.contracts import events
 
     root = Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("calibration_session",
-                                                  root / "tools" / "calibration_session.py")
-    tool = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tool)
-    out = tmp_path / "demo"
-    _library()
-
-    folder = tool.session(out, start=WALL, task=tool.calibration_task(), trials=2)
-
+    out, folder = _demo
     xcon = folder / "xcon"
     assert (folder / "session_manifest.yaml").is_file() and (xcon / "DONE").is_file()
     assert json.loads((xcon / "config.json").read_text())["demo"]["gaze"] == "simulated optics"
     for path in xcon.iterdir():
-        assert str(root) not in path.read_text() and str(tmp_path) not in path.read_text(), path
+        assert str(root) not in path.read_text() and str(out) not in path.read_text(), path
 
-    def rows(path):
-        return [json.loads(line) for line in path.read_text().splitlines()]
-
+    rows = _lines_of
     starts = [row for row in rows(xcon / "runs.jsonl") if row["event"] == "start"]
     assert [row["task_code"] for row in starts] == [GAZE_CALIBRATION, 0]
     block = [row for row in rows(xcon / "trials.jsonl") if row["run"] == 0]
@@ -1361,6 +1379,9 @@ def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(
     assert at == sorted(at) and min(b - a for a, b in zip(at, at[1:])) > 0.004
     optics = json.loads((out / "optics.json").read_text())
     eyes = {side: simeye.Optics(**optics[side]) for side in ("left", "right")}
+    assert [sample["n"] for sample in samples] == list(range(len(samples)))
+    assert len(optics["drift"]) == 2
+    assert all(step["at"] == at[step["from_n"]] for step in optics["drift"])
     decoded = events.decode_stream([(row["at"], row["word"]) for row in rows(xcon / "words.jsonl")])
     holds, place, since = 0, None, None
     for event in decoded:
@@ -1378,16 +1399,158 @@ def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(
             assert len(held) in (47, 48, 49), "one sample a frame through the hold"
             for sample in held:
                 assert separation_deg(*sample["looked"], *place) < 1.5
+                x, y = _drift_at(optics, sample["n"])
+                meant = sample["looked"][0] + x, sample["looked"][1] + y
                 for side, eye in eyes.items():
                     seen = sample[side]
                     if not seen["valid"]:
                         continue
                     raw = [a - b for a, b in zip(seen["p1"], seen["p4"])]
-                    assert raw == pytest.approx(eye.raw(*sample["looked"]), abs=0.002)
+                    # A degree is about 0.0025 of the raw signal, and the noise 0.02 of one.
+                    assert raw == pytest.approx(eye.raw(*meant), abs=0.0004)
             holds, since = holds + 1, None
     keyed = [row for row in rows(xcon / "controls.jsonl")
              if row["kind"] == "by_hand" and row["accepted"]]
-    assert keyed and holds == len(block) + 2 - len(keyed), "a dot accepted by key has no hold"
+    played = rows(xcon / "trials.jsonl")
+    assert keyed and holds == len(played) - len(keyed), "a dot accepted by key has no hold"
+
+
+@pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
+def test_the_demo_session_holds_a_shift_then_a_reruns_new_map_chosen(_demo):
+    """After the block's `map` rows the session's `eye_maps.jsonl` holds, in order, a `shift`, the
+    `choice` `use_new` and the rerun's `map`, each by the person at the console: the shift after the
+    first drift, on ten of the task's own fixations, each eye moved by minus the true drift; the
+    choice after the second, the new map missing by less in both eyes on the rerun's dots; and every
+    trial cites the map in force, the rerun's dots the old one, as do the task's until the choice."""
+    out, folder = _demo
+    kept = _lines_of(folder / "xcon" / EYE_MAPS)
+    lines = _lines_of(folder / "xcon" / "trials.jsonl")
+    drift = json.loads((out / "optics.json").read_text())["drift"]
+
+    assert [row["row"] for row in kept[-4:]] == ["map", "shift", "choice", "map"]
+    assert {row["row"] for row in kept[:-3]} == {"map"}
+    last, shift, choice, new = kept[-4:]
+    block = last["version"]
+    assert [(row["was"], row["version"]) for row in kept[-3:]] == [
+        (block, block + 1), (block + 1, block + 1), (block + 1, block + 2)]
+    assert last["by"] is None
+    assert [row["by"] for row in kept[-3:]] == [{"kind": "box", "name": "demo"}] * 3
+
+    task = [line for line in lines if line["run"] == 1 and "interlude" not in line]
+    dots = [line for line in lines if "interlude" in line]
+    numbers = [line["trial_number"] for line in dots]
+    assert {(line["params"]["target_x"], line["params"]["target_y"]) for line in dots} == set(DOTS)
+    assert numbers == list(range(numbers[0], numbers[-1] + 1)), "the dots together"
+    assert drift[0]["at"] < shift["at"] < drift[1]["at"] < choice["at"] <= new["at"]
+    assert shift["trial_number"] < numbers[0]
+    assert choice["trial_number"] == new["trial_number"] == numbers[-1]
+    for which in ("left", "right"):
+        fixed = [one["trial_number"] for one in shift[which]["fixations"]]
+        assert fixed == list(range(shift["trial_number"] - 9, shift["trial_number"] + 1))
+        assert shift[which]["offset"] == pytest.approx([-v for v in drift[0]["moved_deg"]], abs=0.2)
+        assert {hold["trial_number"] for hold in new[which]["holds"]} == set(numbers)
+        assert new[which]["offset"] == [0.0, 0.0]
+        old_miss, new_miss = (choice["scores"][one][which]["miss_deg"] for one in ("old", "new"))
+        assert new_miss < 0.5 < old_miss
+    assert choice["choice"] == "use_new"
+
+    assert {line["mapping_version"] for line in dots} == {block + 1}
+    cited = {version: [line["trial_number"] for line in task if line["mapping_version"] == version]
+             for version in (block, block + 1, block + 2)}
+    assert sum(map(len, cited.values())) == len(task)
+    assert cited[block][-1] == shift["trial_number"] and cited[block + 1][0] == cited[block][-1] + 1
+    assert cited[block + 1][-1] > numbers[-1], "the task on the old map until the choice"
+    assert cited[block + 2][0] == cited[block + 1][-1] + 1 and len(cited[block + 2]) >= 10
+
+
+@pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
+def test_the_demo_sessions_maps_read_true_after_each_change(_demo):
+    """**Each map's row, applied to the raw samples, against where the eyes truly looked**: over the
+    ends of the task's fixations, by wl-xpreproc's decoder, the median of (gaze - looked) is within
+    0.2 deg in each eye from the shift to the second drift, and on the rerun's map; and is past the
+    0.3 deg warning from each drift until its correction, so each corrects something. Within 0.2, as
+    a map fitted to one hold a dot, each 0.2 deg about it, is itself off by some of that."""
+    from statistics import median
+
+    from wl_xcon import codes
+    from wl_xcon.calibration import EyeMap
+    from wl_xpreproc.contracts import events
+
+    out, folder = _demo
+    xcon = folder / "xcon"
+    maps: dict = {}
+    for row in _lines_of(xcon / EYE_MAPS):
+        for which in ("left", "right"):
+            eye = row.get(which)
+            if row["row"] == "map":
+                maps[row["version"], which] = (EyeMap(
+                    Model(eye["kind"]), tuple(eye["x"]), tuple(eye["y"]), eye["conditioning"],
+                    eye["rms_residual_deg"], eye["n_points"]), eye["offset"])
+            elif row["row"] == "shift":
+                maps[row["version"], which] = (maps[row["was"], which][0], eye["net"])
+    lines = _lines_of(xcon / "trials.jsonl")
+    samples = _lines_of(out / "samples.jsonl")
+    steps = [step["from_n"]
+             for step in json.loads((out / "optics.json").read_text())["drift"]]
+    off: dict = {}
+    trial = -1
+    for event in events.decode_stream(
+            [(row["at"], row["word"]) for row in _lines_of(xcon / "words.jsonl")]):
+        code = getattr(event, "code", None)
+        if code == TRIAL_START:
+            trial += 1
+        line = lines[trial]
+        if code != codes.FIXATION_END or line["run"] != 1 or "interlude" in line:
+            continue
+        held = [one for one in samples if event.time_s - 0.2 <= one["at"] < event.time_s]
+        drifts = {sum(one["n"] >= step for step in steps) for one in held}
+        if len(drifts) != 1:
+            continue  # the step fell in this hold
+        for which in ("left", "right"):
+            eye_map, (dx, dy) = maps[line["mapping_version"], which]
+            misses = []
+            for one in held:
+                if one[which]["valid"]:
+                    x, y = eye_map.degrees(tuple(
+                        a - b for a, b in zip(one[which]["p1"], one[which]["p4"])))
+                    misses.append((x + dx - one["looked"][0], y + dy - one["looked"][1]))
+            off.setdefault((line["mapping_version"], *drifts, which), []).append(
+                [median(axis) for axis in zip(*misses)])
+    assert trial == len(lines) - 1
+
+    block = max(version for version, _ in maps) - 2
+    miss = {key: math.hypot(*(median(axis) for axis in zip(*each))) for key, each in off.items()}
+    assert set(miss) == {(version, drifts, which) for which in ("left", "right")
+                         for version, drifts in ((block, 0), (block, 1), (block + 1, 1),
+                                                 (block + 1, 2), (block + 2, 2))}
+    for (version, drifts, which), far in miss.items():
+        if version == block + drifts:
+            assert far < 0.2, (version, drifts, which, far)
+        else:
+            assert far > 0.3, (version, drifts, which, far)
+
+
+@pytest.mark.skipif(_read_their_map is None, reason="wl-xpreproc's decoder is not on the path")
+def test_wl_preproc_reads_the_demo_session_with_its_rerun(_demo):
+    """wl-xpreproc's own readers take the session whole: its decoder and assembler find no error, two
+    blocks, the rerun's dots inside the task's, bounded by one 258 and one 259; and its map reader
+    takes `eye_calibration.yaml`, the rerun's map, for both eyes."""
+    from wl_xcon.codes import CALIBRATION_END, CALIBRATION_START
+    from wl_xpreproc.contracts import events
+    from wl_xpreproc.events.assemble import assemble
+
+    _, folder = _demo
+    xcon = folder / "xcon"
+    stream = [(row["at"], row["word"]) for row in _lines_of(xcon / "words.jsonl")]
+    read = assemble(events.decode_stream(stream))
+    assert read.errors == [] and len(read.blocks) == 2
+    (opens,), (closes,) = ([at for at, word in stream if word == code]
+                           for code in (CALIBRATION_START, CALIBRATION_END))
+    assert read.blocks[1].start_s < opens < closes < read.blocks[1].end_s
+    theirs = _read_their_map(xcon / EYE_CALIBRATION)
+    assert theirs is not None and theirs.left is not None and theirs.right is not None
+    version = _lines_of(xcon / EYE_MAPS)[-1]["version"]
+    assert f"mapping_version: {version}\n" in (xcon / EYE_CALIBRATION).read_text()
 
 
 # --- A live source over a real socket (the plan's Task 9) -------------------------------------
