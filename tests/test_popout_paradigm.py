@@ -52,8 +52,9 @@ POPOUT_HASH_0 = "sha256:938c7ecd3c2edca68a736c75836fbc28c6d66bbe24e8a26e8eb1e403
 #: **Computed again 2026-12-13**, at the merge of `kiosk-design`: wl-xcon's review itself gained the
 #: every-task setting `fixation_settle` (the eye codes) and, in each "After each outcome" table, the
 #: outcomes `left` and `animal_changed` (the kiosk), and no other line. It was `ce580cc4...`, one
-#: value over steps 0 to 3 before the merge, as this is after it.
-POPOUT_REVIEW_0 = "sha256:538fc49fe4c19f0ff2c2b60798926ac6d695cf2bf9fc0bcde2d1f7cab5354af5"
+#: value over steps 0 to 3 before the merge, as this is after it. And 2026-12-24, for the one sentence
+#: `POPOUT_REVIEW_APPROVED`'s note names (XC-952); it was `538fc49f...`.
+POPOUT_REVIEW_0 = "sha256:a0423117e84b07cab4cd46d629105dc5db08acf56d88a718ddc3efc7922d4aaa"
 #: **The pop-out's content hash at its home** (step 3; §5.12): `content_hash(cli._load_task(path))`
 #: once it declares `home="search_and_attention"`, computed 2026-12-05 in the plan's Task 13. The
 #: only move of the migration: its home is part of what it declares (the PI's answer 13), so this is
@@ -67,11 +68,13 @@ POPOUT_HASH_3 = "sha256:1ac7ab3c54db1bb70af7286eaf690f41b7f1219b4a9ee493f34d0901
 #: `POPOUT_REVIEW_0` there; the migration's pins stand for the steps before. `POPOUT_HASH_APPROVED`
 #: is the version wl-xtasks' `tasks/index.json` gives it. **Its review's pin was computed again
 #: 2026-12-24**, at the merge of main's kiosk and eye codes, for wl-xcon's own lines alone, the ones
-#: `POPOUT_REVIEW_0`'s note names; it was `fd08f07f...`, and both hashes stayed.
+#: `POPOUT_REVIEW_0`'s note names; it was `fd08f07f...`, and both hashes stayed. And
+#: again the same day, for one sentence of wl-xcon's: a break on a catch trial steps a staircase
+#: easier (XC-952); it was `00c0e225...`, and both hashes stayed.
 POPOUT_HASH_APPROVED = "sha256:cf56a51c55954ae8f8334b10deea2ce713cd5ab585e5320f63bfc935f577a960"
 POPOUT_HASH_APPROVED_UNHOMED = (
     "sha256:fcedbe37129d2e6b704b8a96cad95b210830bf43d3925595318fad2fbb1fc266")
-POPOUT_REVIEW_APPROVED = "sha256:00c0e22515bb7c105fc9fe6367a100040c4969a7326c652e09e287a61ec6fa5a"
+POPOUT_REVIEW_APPROVED = "sha256:e07c24f94dce83f6e6bd25b59d93874eb3a43a1131d8ded9fbb44ece290c0a0a"
 #: The pop-out's home paradigm from step 3 (§5.12), `paradigms/search_and_attention.py`.
 HOME = "search_and_attention"
 #: **The parts the pop-out imports from step 1** (§5.12): its fixation point's two looks and their

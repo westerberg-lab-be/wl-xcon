@@ -123,6 +123,9 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
    2026-12-24, 13 tasks, each welfare-listed function's new code shown to the PI before its hash changes.
 2. **`popout-analysis`** with wl-xtasks' branch of that name; then wl-xeval's and wl-xonline's first builds, which are then
    renamed wl-xgameover and wl-xlivefeed (the PI, 2026-12-24); then the settings of one animal (`animal-settings-design`).
+   **`popout-scoring`**, made from it: a break on a catch trial is a failure on the rig (XC-952), and each trial's line
+   has the rig's own reaction time, `rig_rt_s` (XC-953). It merges with wl-xtasks' `tasks/index.json` written again
+   (`wlx describe`: one sentence of the pop-out's review); until then `test_wl_xtasks_index_is_current` fails.
 3. **Stage E** of the rewards (XC-872), and the Rust trial engine's Tasks 6 to 16, on `rust-engine-build`. Merging finished
    work needs no question to the PI since 2026-12-24; anything on welfare still does.
 4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
