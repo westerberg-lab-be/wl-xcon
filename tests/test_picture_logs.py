@@ -1070,3 +1070,23 @@ def test_an_old_sessions_last_rows_do_not_have_it_read_through(tmp_path):
     log = shared / "session.jsonl"
     assert len(_rows(shared)) == 3
     assert kiosk._closed_before(log, "2027-01-16") and not kiosk._closed_before(log, "2027-01-15")
+
+
+@pytest.mark.parametrize(("said", "is_"), [
+    ("9B2F0C1E-0000-4AAA-8BBB-0123456789AB\n", "9b2f0c1e-0000-4aaa-8bbb-0123456789ab"),
+    (FileNotFoundError("no such file"), None),
+], ids=["linux", "another-system"])
+def test_this_boot_is_named_as_the_kernel_says_it(monkeypatch, said, is_):
+    """The camera program writes the kernel's own boot id: ours must match it to the letter, or no
+    log would ever be known as this boot's. `None` where the system has none."""
+    asked = []
+
+    def read_text(path, *_, **__):
+        asked.append(str(path))
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert picturelog.boot_id() == is_
+    assert asked == ["/proc/sys/kernel/random/boot_id"]
