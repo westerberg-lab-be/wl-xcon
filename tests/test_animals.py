@@ -50,9 +50,9 @@ def _preproc() -> Path | None:
 
 
 #: The checkout's package folder, newest name first: wl-preproc became wl-xpreproc on 2026-12-06
-#: (its `6f39f2e`), leaving `wl_preproc/` an alias with no source files in it. The old name is
-#: read only while a checkout from before the rename is still about; it goes with the alias.
-_PACKAGES = ("wl_xpreproc", "wl_preproc")
+#: (its `6f39f2e`) and becomes wl-xsavefile next, each old name left an alias with no source files in
+#: it. An old name is read only while a checkout from before its rename is still about.
+_PACKAGES = ("wl_xsavefile", "wl_xpreproc", "wl_preproc")
 
 
 def _source(checkout: Path, *parts: str) -> Path:

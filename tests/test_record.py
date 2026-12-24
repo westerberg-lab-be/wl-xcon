@@ -49,10 +49,10 @@ def _their_folder_name() -> str | None:
     plain literal assignment raises: the constant moving is exactly what this test is
     here to notice, and it must not pass because it could not find it.
     """
-    # wl-xpreproc's name first (renamed 2026-12-06, its `6f39f2e`): what is left under
-    # `wl_preproc` there is an alias with no source files, so its folder holds no `contracts/`.
-    # The old name is for a checkout from before the rename, and goes with the alias.
-    for name in ("wl_xpreproc", "wl_preproc"):
+    # The newest name first (wl-xpreproc since 2026-12-06, its `6f39f2e`; wl-xsavefile next): what
+    # is left under an old name is an alias with no source files, so its folder holds no `contracts/`.
+    # An old name is for a checkout from before its rename, and goes with the alias.
+    for name in ("wl_xsavefile", "wl_xpreproc", "wl_preproc"):
         spec = importlib.util.find_spec(name)
         if spec is not None and spec.submodule_search_locations:
             break
