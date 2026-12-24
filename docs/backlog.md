@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-952.** XC-934 to XC-944, XC-949 and XC-950 are set aside for branches not merged yet.
+**Next free ID: XC-952.** XC-949 is set aside for a branch not merged yet.
 
 ## Brainstorms queued for the PI
 
@@ -540,6 +540,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-926** When the booth hub's lever and button first reach the rig, take a press (`task.Pressed`) only from an input the hub calls measured, and hold any reward a press earns until it has stayed measured past the hub's fault time: a cable short reads as a press for 3 to 11 ms on the hub board of 2026-12-23, and the next board is to read not measured from the first frame. "Not measured" is neither a press nor a release, and the last value is never kept; wl-sync passes both on as they are and never pays on a press itself. — 2026-12-23, [the kernel, architecture.md](design/architecture.md) — waits on: the hub's board, and the lever's route to the rig (XC-758)
 - **XC-932** Word the booth hub's two lever reasons as its board now means them: 1, no lever seen (unplugged, or its presence or return wire broken; the hub cannot tell these apart), which with no lever fitted is normal and must not warn again and again; 2, a lever plugged in whose cable, supply or sensor is faulty. — 2026-12-23, [the kernel, architecture.md](design/architecture.md), its hardware review 7 — waits on: wl-xhub's `build-1` merged
 - **XC-948** When the trial engine dies, set the card's reward line low from outside it (and the strobe and stimulation-trigger lines), at the death and again at the next open, before anything else is sent: an engine that dies in the middle of a reward pulse may leave the line high, which gives one dose and then no reward from the task or the staff button while the juicer still says ready (wl-sync's simulation). What a PCIe-6353 does with its outputs when its program dies, and whether it has a watchdog, is UNVERIFIED. Test it by killing the engine in the middle of a pulse; the reward line is on the welfare list. — 2026-12-24, wl-sync, on the Rust engine that follows [the engine's design](superpowers/specs/2026-10-07-engine-design.md) — waits on: `rust-engine-build`
+- **XC-950** Put the juicer's speaker on the rig's setup checklist: never silent, its volume knob at the same setting every session, and that setting written in the session's record, since the animal hears each dose and a louder or missing sound is a different reward. — 2026-12-24, the PI by way of wl-juicer, on [the reward output](superpowers/specs/2026-08-31-S6-io-subsystem-design.md) — waits on: the juicer's speaker existing (wl-juicer)
 
 ## Waiting on another repository
 
