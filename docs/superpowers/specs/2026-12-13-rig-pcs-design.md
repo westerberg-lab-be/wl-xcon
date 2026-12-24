@@ -31,7 +31,11 @@ Success is six PCs that:
 ## 2. Decisions (PI)
 
 1. **Custom builds**, part by part. Never Dell or another system maker (PI, 2026-12-13).
-2. **One desktop platform for all three roles**, AM5.
+2. **One desktop platform for all three roles, Intel's since 2026-12-23** (PI; AMD's AM5 before): the same processor and board as the recording PC (§5.4). The first task PC is bought and tested before the rest.
+   Why: Basler's Framegrabber SDK, for the eye cameras' capture card, does not officially support AMD (read 2026-12-23), and one spare set then serves all four PCs. The price is 8 fast cores and 16 slower ones, where the 9950X has 16 fast ones.
+   No real-time measurement of either chip was found, so the timing scripts on the first PC decide.
+   **Before the eye PC is ordered:** settle its number of cameras and reserved threads. Four eye cameras could need all 8 fast cores.
+   **Later systems get a new look (PI, 2026-12-23: "reeval for next gen in future sys").** Rig 1 is the 270K Plus. Before the training rig's and rig 2's processors and boards are bought, compare Intel's next desktop chips ("Nova Lake": new socket, reported for early 2027 with more fast cores, not confirmed by Intel on 2026-12-23) with staying on one spare set (XC-947).
 3. **Rack-mounted, in a Sliger 4U case** (2026-12-16). The rack stands beside the rig. Three PCs take 12U per rig.
 4. **Fiber links where possible**:
    - direct fiber from the task PC to the tracker;
@@ -46,7 +50,7 @@ Success is six PCs that:
 
 | Approach | Outcome |
 |---|---|
-| **One desktop platform (AM5) for all three** | **Chosen (PI)**: fewest kinds of spare, fastest single cores for the trial loop |
+| **One desktop platform for all three** | **Chosen (PI)**: fewest kinds of spare, fast single cores for the trial loop. AM5 first; Intel since 2026-12-23 |
 | Workstation for the tracker, desktop for the others | Rejected: the tracker fits a desktop board once it has no GPU |
 | Workstation for all | Rejected: slower cores, highest cost |
 | Dell systems | Rejected (PI) |
@@ -59,15 +63,17 @@ These parts are the same in all six PCs. One spare of each part marked * (§8).
 
 | Part | Model | Why, and source |
 |---|---|---|
-| CPU* | **AMD Ryzen 9 9950X**, at stock power | 16 identical Zen 5 cores, so cores can be reserved for real-time threads. Built-in graphics for the tracker's console |
-| Board* | **ASUS ProArt X870E-Creator WiFi** (PI's pick) | x8/x8 from the CPU, plus a chipset Gen4 x4 slot. Slots sit at ATX positions 2, 5 and 7. At x8/x8, M.2_2 is off, leaving three M.2 slots (M.2_1 CPU Gen5; M.2_3, M.2_4 chipset Gen4) and 4 SATA (manual C23930 p. 12 and 18). Onboard Marvell AQC113 10GbE and Intel I226-V. Remove the Wi-Fi module |
+| CPU* | **Intel Core Ultra 7 270K Plus**, at stock power (PI, 2026-12-23) | 8 fast and 16 slower cores, no Hyper-Threading: a reserved fast core has no hidden twin. Built-in graphics for the tracker's console. Reasons, limits and sources: `docs/research/2026-12-23-all-intel.md` |
+| Board* | **ASUS ProArt Z890-Creator WiFi** (PI, 2026-12-23) | The same slots as the X870E board it replaces: x8/x8 from the CPU at ATX positions 2 and 5, a chipset Gen4 x4 slot at 7. Four M.2 slots stay usable with all three slots in use (M.2_5 is then off), and 4 SATA (manual E27671). Onboard Marvell AQC113 10GbE and, by a review, Intel I226-V 2.5GbE. Remove the Wi-Fi module |
 | RAM | **2 × 16 GB** DDR5 in the tracker and camera PC; **2 × 32 GB** in the task PC | Two slots left free. A kit on ASUS's support list, at JEDEC speed, no EXPO **[call]** |
-| Cooler | **Noctua NH-D12L** | 145 mm, under the case's 153 mm. AM5. 4U-class (Noctua spec page, via the Web Archive copy of 2026-06-05; the live page refuses automated reads). **No power cap on the CPU** (PI). Noctua's rating for the 9950X is not yet read (§8) |
+| Cooler | **Noctua NH-D12L** | 145 mm, under the case's 153 mm. Fits LGA1851 (search text). 4U-class (Noctua spec page, via the Web Archive copy of 2026-06-05; the live page refuses automated reads). **No power cap on the CPU** (PI). Its rating for the 270K Plus at full power is not yet read (§8) |
 | PSU | **Seasonic FOCUS PX-1000 ATX 3.1 (v5)** | 140 × 150 × 86 mm; 80 PLUS Platinum; native 12V-2x6 cable; fully modular; 10 years (Seasonic datasheet PDF, read 2026-12-16). Fallback: FOCUS GX-1000 ATX 3.1, Gold, same size |
 | Case | **Sliger CX4170a** (4U) | 431.8 × 431.8 × 176.8 mm (D × W × H). 8 full-height slot openings. ATX PSU up to 190 mm including connectors, placed clear of the slots. Coolers up to 153 mm. Cards up to 158 mm tall including power connectors, and 375 mm long with three front fans (Sliger page and user guide v1.2, read 2026-12-16) |
 | Fiber NIC* | **NVIDIA ConnectX-6 Lx MCX631102AN-ADAT** (dual SFP28, PCIe 4.0 x8) | PI's pick over the Intel X710. Needs air over it (rated at 300 LFM at 55 °C) |
 | Optics | **25GBASE-SR** modules, OM4 multimode (PI) | The lab switch must offer 25G ports |
 | System drive | 1 TB TLC NVMe for Linux | |
+
+**Kernel, every Linux PC:** never one older than 6.12.25, nor 6.13 to 6.14.3, so not Ubuntu's 6.8, 6.11 or 6.14: faults in the I226-V driver's clock code (`igc`, PTM) can stop the lab clock's `phc2sys`. wl-time read the fixes in the kernel.org change logs of 6.12.25 and 6.14.4 (2026-12-23). Start with Ubuntu 24.04's 6.17; try 7.0 beside it, since users report dropouts of this port on 7.0.14.
 
 **Board settings, every PC:** x8/x8 on the CPU slots; Wi-Fi module removed; USB4 disabled where the BIOS allows (UNVERIFIED on this board).
 
@@ -119,7 +125,7 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 
 ### 5.4 Acquisition PC and its chassis (`rig/ephys`): Windows 11, SpikeGLX
 
-Chosen with the PI on 2026-12-23. Prices, sources and the routes compared are in `docs/research/2026-12-23-recording-pc.md`. **It is Intel, unlike the other three:** SpikeGLX's page says the PXI drivers for imec hardware do not
+Chosen with the PI on 2026-12-23. Prices, sources and the routes compared are in `docs/research/2026-12-23-recording-pc.md`. **It had to be Intel** (the other three followed on 2026-12-23): SpikeGLX's page says the PXI drivers for imec hardware do not
 work on AMD computers (read 2026-12-23).
 
 | Part | Choice |
@@ -177,18 +183,18 @@ work on AMD computers (read 2026-12-23).
 
 1. **UHBR20 under Linux.** The PI checked the card itself and found it fine (2026-12-19). What remains is the driver: a report from April 2026 had a black screen at 4K, 240 Hz, 10-bit without DSC on NVIDIA's Linux driver. Test on rig 1's task PC before buying rig 2's GPUs, and buy where a return is accepted.
 2. **The GPU's power plug against the case's height limit:** checked by the PI, fine (2026-12-19).
-3. **The cooler's rating for the 9950X:** checked by the PI on Noctua's page, fine (2026-12-19).
+3. **The cooler's rating for the 270K Plus** (250 W at full power) is UNVERIFIED: Noctua's page refuses automated reading, so a person reads it before the coolers are bought. For the 9950X the PI had checked it (2026-12-19).
 4. **The power supply's back clearance.** 140 mm of unit leaves 50 mm of the 190 mm limit for the modular plugs and cable bends. Seasonic does not publish the plug depth; check at the first build.
 5. **NIC heat:** ConnectX cards are rated for server airflow, so the case fans must move air over them.
-6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one Gen4 x4 uplink of about 7.9 GB/s (INFERRED). That is enough by arithmetic, but unmeasured.
+6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one uplink of about 15.8 GB/s (Intel's DMI 4, 8 lanes; calculated). That is enough by arithmetic, but unmeasured.
 7. **Prices are high** for GPUs, 4 TB drives and DRAM.
 
 **Questions to the makers before the order** (the PI sends them):
 - **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
-- **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating himself: "they are both fine, i checked" (2026-12-19).
+- **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating: "they are both fine, i checked" (2026-12-19). The cooler's rating is open again for the Intel chip (risk 3).
 
 **Order quantities** across the three rigs (rig 1's PCs and the spares first, then the training rig, then rig 2):
-- 10 each of CPU, board and ConnectX-6 Lx (9 + 1 spare);
+- 10 each of ConnectX-6 Lx (9 + 1 spare); 10 each of CPU and board for these three roles (9 + 1 spare, which also serves the recording PCs), the training rig's and rig 2's after XC-947;
 - 9 each of case, cooler and power supply;
 - 6 GPUs (task and camera PC per rig);
 - 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.

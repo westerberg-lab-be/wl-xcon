@@ -734,6 +734,8 @@ enforces a cap, are compared in §7.10.
 
 ### 7.2 The behavior-camera system (P9)
 
+> **Superseded, computer parts (rows C12 to C19, and §7.6):** every rig PC, the camera box included, is in [the rig PCs' design](2026-12-13-rig-pcs-design.md): Intel Core Ultra 7 270K Plus on the ASUS ProArt Z890-Creator since 2026-12-23. The rows stay as the record of 2026-09-27.
+
 | # | Role | Requirement | Candidate (maker, model) | Qty | Source, read 2026-09-27 | Price (USD) | PI's decision; status |
 |---|---|---|---|---|---|---|---|
 | C1 | Cameras | 1–2 on the face (blinks, eyelids, licking) and 1–2 on the body (hands, arms, posture); 200 fps; 8 at most | Teledyne FLIR **BFS-U3-16S2M-CS**: Sony IMX273, 1/2.9", 1440 × 1080, 226 fps, 3.45 µm, CS-mount, USB 3.1 Gen 1, 3 W maximum. Bought from Edmund as **#11-507** | 2–4 (8 max) | [Edmund #11-507](https://www.edmundoptics.com/p/bfs-u3-16s2m-cs-usb3-blackflyreg-s-monochrome-camera/40163/) (read 2026-09-28; 14 in stock); [Teledyne](https://www.teledynevisionsolutions.com/products/blackfly-s-usb3/?model=BFS-U3-16S2M-CS&vertical=machine%20vision&segment=iis) | 556.50 each (Edmund and Teledyne) | **Kept.** *Decided*. **Source: Edmund**, the same part at the same price |
