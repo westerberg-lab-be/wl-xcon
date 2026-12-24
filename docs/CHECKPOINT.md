@@ -37,8 +37,7 @@ its three welfare items ("Approve all three", 2026-12-23). Left: one push, the h
   merges with this one; the PI approved its `calibration` paradigm's title and one line). `tasks/calibration.py`
   is the same block with no code, the engine's fixture. wl-xpreproc is to mirror 101 (XC-618), and
   `tools/calibration_session.py` makes the demo session it asked for, with a drift shift and a rerun's `use_new` in it.
-- **The sweep is 50 shards here** (the PI, 2026-12-23): 45 predicted 4.34 h for the heaviest, 50 predict 3.90 (the sweep
-  weights' README). A sweep takes 50 of the organization's 60 jobs.
+- **The mutation check is cut down here** (the PI, 2026-12-24, "Only changes, full monthly"): the CI paragraph below.
 - **What the review changed**: a map is in force however its pass ends; a task with no eye in use is warned of; an eye
   refused when last judged is not carried to another day; *Repeat* keeps the holds. Before a live tracker: XC-918.
 
@@ -136,10 +135,13 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
   branch** with the review's fixes (2026-12-23), 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is
   wl-xtasks' `calibration-block`. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
-- **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 50 on `calibration-block`), skipping a
-  tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
-  (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
+- **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). **Mutation checks only
+  what changed** (the PI, 2026-12-24, "Only changes, full monthly"): a branch is swept once by hand before its merge
+  (`gh workflow run ci.yml --ref <branch>`), what it changed since it left `main` (`tools/mutation_gate.py`'s
+  `narrow`), in 16 parts, whatever shared file changed. The push to `main` that follows mutates nothing when that
+  sweep passed its tree (`tools/sweep_passed.py --push`), else its own diff in 12, as a pull request does. Everything is swept on
+  the first Saturday's night, or by hand with `-f scope=full`, in 54 parts; the other nights run the suite and the map.
+  The accepted risk: a test weakened elsewhere can go unnoticed for up to a month. One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and
   `QUICK AND FULL DISAGREE` lists; the run's summary can be wrong. Where the job-hours go: `tools/ci_usage.py`
   (`docs/measurements/github-actions/`).

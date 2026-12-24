@@ -3,9 +3,10 @@
 
 The full sweep re-runs the whole suite once per function -- twenty-nine modules and
 566 functions on 2026-09-30 -- and it grows with every module and every test. This
-selects the subset a change can actually have affected, so a push pays for what it
-touched. **The full sweep still runs nightly** (`.github/workflows/ci.yml`), and
-that is not decoration: see "What this can miss", below.
+selects the subset a change can actually have affected, so a push, and a branch's one
+sweep before its merge, pay for what they touched. **The full sweep runs once a month**
+(the PI, 2026-12-24, "Only changes, full monthly"; `.github/workflows/ci.yml`), and that is
+not decoration: see "What this can miss", below.
 
 **`--shard K/N` cuts by function, not by module (PI, 2026-09-30).** The selected
 modules' functions are one list -- modules by name, each module's functions in
@@ -16,7 +17,7 @@ module was kept whole and the modules balanced by function count, which left
 `serve` (60 functions) alone on one machine for 2h42m of a push's gate (run
 36737681413, read 2026-09-30) however many machines there were. See `shard_plan`.
 
-**The nightly cuts by time (`--by-time`, since 2026-12-02; XC-500).** Equal counts
+**A sweep cuts by time (`--by-time`, since 2026-12-02; XC-500).** Equal counts
 stopped being equal work: build E's sweep 46424030115 gave shard 4 (57 `check`
 functions) 10.0 map-runs of mutants and shard 18 (57 functions) 0.3, and its next,
 46622835141, cancelled shard 4 at six hours twice. Each function now weighs what its
@@ -26,8 +27,7 @@ shard's share. Every by-time shard builds its map, whatever its count, unless it
 the run's (`run`). Since 2026-12-20 a weight is in *restored-suite runs*: a mutant's
 seconds over its own shard's restored suite, since a shard given the run's map builds none
 to divide by (XC-629). Re-weighed then from sweep 50622833657, whose shard 18 hit six hours
-(XC-754), the nightly became 42 shards (the PI, 2026-12-21), 45 with the rewards build's
-untimed functions and 50 with the eye-calibration block's (the PI, both 2026-12-23).
+(XC-754). The full sweep is cut into 54 parts and a branch's sweep into 16 since 2026-12-24.
 
 **A new module cannot silently escape the gate.** Every file in `wl_xcon/`
 must appear in `RETURNS` or in `EXEMPT` with a reason, and this script fails if one
@@ -40,18 +40,22 @@ a list that is wrong.
 `--changed-only` each selected module is cut to the functions whose lines the push's diff
 touched, read with `ast` on both sides of the diff, and, for a changed test file, those its
 touched tests reached by the map and those the map does not list (`narrow`); where that cannot
-be said, the whole module, as before. The branch's full
-sweep before its merge, and the nightly, check the rest.
+be said, the whole module, as before. **A branch's sweep before its merge selects the same
+way since 2026-12-24**, from where it left `main` (`--changed-only --base <merge-base>
+--by-time --map`). The monthly full sweep checks the rest.
 
 **What this can miss, stated rather than implied.** Mutation coverage is a property of
 a module *and* the tests that cover it. Selecting on changed files catches the two
 common cases -- the module changed, or its own test file changed -- and misses one:
 deleting or weakening a test in `test_a.py` that happened to be the only thing
-covering a function in `b.py`. Nothing in a diff makes that visible, so the nightly
-full sweep is what catches it. Anything structural (`conftest.py` and the shared
-test helpers beside it, `mutate.py` and its progress plugin, `pyproject.toml`, `tasks/`) escalates to a full
-sweep here rather than being reasoned about, because those change what every test
-sees.
+covering a function in `b.py`. Nothing in a diff makes that visible, so the monthly
+full sweep is what catches it, up to a month late (the PI accepted that, 2026-12-24). The
+same holds for a changed line outside every function (XC-632), and for a test edited on a
+branch until it no longer reaches a function: the branch's map is of its own tip, and says
+what the test reaches now. Anything structural (`conftest.py` and the shared test helpers
+beside it, `mutate.py` and its progress plugin, `pyproject.toml`, `tasks/`) changes what
+every test sees: without `--changed-only` it escalates to every module, and with it the
+gate names each such file and leaves it to the monthly sweep.
 
 **One map and one restored suite a job** (CI-time design §4.2 and §4.5; the PI's Q2,
 "In this build", 2026-11-21). A job of at least `MAP_FROM` functions first runs
@@ -69,17 +73,19 @@ baseline and restored suite (`run`).
 
 **A map built once, not once a job** (the PI's CI savings of 2026-12-07, "Reuse a nightly
 coverage map"). The workflow builds the map in one job, `mutation-map`, on the commit and
-neighbor heads a nightly or a hand dispatch sweeps, and keeps it in the Actions cache; the
+neighbor heads a night or a hand dispatch names, and keeps it in the Actions cache; the
 job's shards and every later push read it there. So a job is given a map, and builds none:
 
 - **`--map PATH`**: the map of this run's own commit (`mutation-map`'s). Read and, when its
   tree hashes as this one, its run is the job's baseline, as the job's own map's was: the
-  modules take `--map`, then one restored suite. No map is built.
+  modules take `--map`, then one restored suite. No map is built. With `--changed-only` it
+  also says what is selected, so a shard that cannot read it fails (`main`): it would cut
+  another list than its siblings, and a function could fall in no shard.
 - **`--reuse-map PATH`**: a map of some other tree (a push reads `main`'s, or its branch's
   last sweep's). The job runs its own plain baseline first (`mutate.py --adopt-map`), which
   writes the map's selections under this tree's hash, then the modules with `--map`, then
   one restored suite. A `--map` whose tree is not this one is treated so too.
-- **Neither, or a file that cannot be read** (no map in the cache yet, an evicted one, a
+- **Neither, or otherwise a file that cannot be read** (no map in the cache yet, an evicted one, a
   failed restore): exactly the job before this, building its own map from `MAP_FROM`
   functions and running each module bare below it (`_way`).
 
@@ -296,18 +302,17 @@ def undeclared() -> set[str]:
 def select(changed: list[str], *, changed_only: bool = False) -> tuple[list[str], str]:
     """(modules to mutate, why). Pure, so the reasoning is testable.
 
-    `changed_only=True` is what `--changed-only` passes -- a push or pull request.
-    A full sweep is now roughly six hours (2026-09-27; see docs/CHECKPOINT.md's CI
-    row), so a push runs only what its own diff can have affected and **never
-    escalates at all** (the controller's ruling, 2026-09-27, on the PI's intent:
-    "the full check nightly only"); the sharded nightly `--all` sweep covers every
+    `changed_only=True` is what `--changed-only` passes -- a push, a pull request, or a
+    branch's sweep before its merge (since 2026-12-24). Each runs only what its own diff can
+    have affected and **never escalates at all** (the controller's ruling, 2026-09-27; the
+    PI, 2026-12-24, "Only changes, full monthly"); the monthly `--all` sweep covers every
     escalation case instead.
 
     There are exactly two ways below that this function would otherwise escalate
     to every module -- a GLOBAL path, and a `tasks/` path, since reference tasks
     are inputs to many tests just as a GLOBAL file changes what every test sees --
     and `changed_only` is checked in both, not in one and forgotten in the other.
-    Each says, when it would have escalated, that it did not and that the nightly
+    The reason names each such file, and says that it did not escalate and that the monthly
     sweep covers it, so the log does not read like a full check that happened to
     select nothing. **Not escalating adds nothing; it never removes anything**: the
     modules the change touched directly, and their own test files, are still swept
@@ -324,20 +329,17 @@ def select(changed: list[str], *, changed_only: bool = False) -> tuple[list[str]
     # (fix of 2026-09-28; until then a shared path returned an empty selection early,
     # so a push touching `conftest.py` and `serve.py` swept neither).
     not_escalated = ""
-    if any(path in GLOBAL for path in changed):
-        hit = next(path for path in changed if path in GLOBAL)
-        if not changed_only:
-            return sorted(RETURNS), f"{hit} changed; it alters what every test sees"
-        not_escalated = (
-            f"{hit} changed; --changed-only does not escalate on it -- "
-            f"the nightly full sweep covers it"
-        )
-    elif any(path.startswith("tasks/") for path in changed):
-        if not changed_only:
+    shared = [path for path in changed if path in GLOBAL]
+    tasks = [path for path in changed if path.startswith("tasks/")]
+    if not changed_only:
+        if shared:
+            return sorted(RETURNS), f"{shared[0]} changed; it alters what every test sees"
+        if tasks:
             return sorted(RETURNS), "tasks/ changed; reference tasks are inputs to many tests"
+    elif shared or tasks:
         not_escalated = (
-            "tasks/ changed; --changed-only does not escalate on it -- "
-            "the nightly full sweep covers it"
+            f"{', '.join(shared + tasks)} changed; --changed-only does not escalate on it -- "
+            f"the monthly full sweep covers it"
         )
 
     chosen: set[str] = set()
@@ -349,7 +351,7 @@ def select(changed: list[str], *, changed_only: bool = False) -> tuple[list[str]
         elif path.startswith("tests/test_") and path.endswith(".py"):
             # `tests/test_gaze.py` covers `wl_xcon/gaze.py`. A test file with
             # no module of that name -- `test_reference_tasks.py` -- selects nothing,
-            # and the nightly is what covers the gap that leaves.
+            # and the monthly full sweep is what covers the gap that leaves.
             stem = Path(path).stem[len("test_") :]
             if stem in RETURNS:
                 chosen.add(stem)
@@ -810,7 +812,7 @@ def touched_functions(old: str | None, new: str, hunks: list[Hunk]) -> list[str]
     only say which lines moved. Both sides, so a change that only deletes lines inside a
     function still names it, which the new file's numbering alone cannot place. A line
     outside every function -- an import, a constant, a class attribute -- names none: the
-    branch's full sweep before its merge is what covers it (the PI, 2026-12-07). `new` that
+    monthly full sweep is what covers it (XC-632). `new` that
     does not parse raises `SyntaxError`; `old` that does not parse adds nothing."""
     names = {
         name
@@ -930,11 +932,12 @@ def narrow(
     reached (`touched_tests`, `reached`), so a test weakened or deleted on a push still has
     the functions it guarded mutated, as the module rule did before; with them, every function
     of the module the map does not list (added since the map's tree, so a weakened test may
-    have been its only cover). A test this change adds, absent from the file before it, reaches
-    nothing here: a new test can only catch more. **The whole module, as before**, wherever
+    have been its only cover). A test this change adds, absent from the file before it, adds
+    nothing here, even where the map knows it (a branch's own map does): a new test can only
+    catch more. **The whole module, as before**, wherever
     this cannot say: no map; a touched test the file had before this change but the map does
-    not know (added on the branch since the map's tree, by an earlier push: what it reached
-    is unknown; the review's I1); a test-file change it cannot pin to named tests; a file git
+    not know (added on the branch since the map's tree, by an earlier push, or deleted before
+    it, as in a branch's own map: what it reached is unknown; the review's I1); a test-file change it cannot pin to named tests; a file git
     cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it
     would have); or a source or test file that moved (`moved`, `moved_files`'s, `None` when git
     could not say, which takes every module whole: the review's Minor 4)."""
@@ -966,8 +969,9 @@ def narrow(
             else:
                 touched = touched_tests(*sides)
                 # A test the file had before this change that the map does not know was added
-                # since the map's tree -- on this branch, by an earlier push -- so what it
-                # reached is unknown, and a change to it is the whole module (review I1).
+                # since the map's tree (on this branch, by an earlier push) or deleted before
+                # it (a branch's own map), so what it reached is unknown, and a change to it is
+                # the whole module (review I1).
                 # Only once `touched` is known: it is `None` when a side does not parse, and
                 # then this parse would raise.
                 before = set() if touched is None else {
@@ -977,11 +981,11 @@ def narrow(
                     whole = f"{tests} changed outside any test it could name"
                 elif unknown:
                     whole = (
-                        f"{tests}: {', '.join(unknown)} changed, and the map, from before it, "
-                        f"cannot say what it reached"
+                        f"{tests}: {', '.join(unknown)} changed, and the map does not know "
+                        f"it, so it cannot say what it reached"
                     )
                 else:
-                    names |= reached(suite_map, module, tests, touched)
+                    names |= reached(suite_map, module, tests, touched & before)
                     # And every function the map does not list: added since its tree, so a
                     # weakened test may have been its only cover (review I1).
                     mapped = suite_map.functions.get(f"{PACKAGE}/{module}.py", {})
@@ -1003,7 +1007,7 @@ def narrow(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--all", action="store_true", help="every module (the nightly, and workflow_dispatch)"
+        "--all", action="store_true", help="every module (the full sweep)"
     )
     parser.add_argument("--base", help="git ref to diff against")
     parser.add_argument(
@@ -1012,8 +1016,8 @@ def main() -> int:
         help=(
             "only modules whose own source or test file changed, cut to the functions "
             "the change touched or its changed tests reached (narrow); never escalates on "
-            "GLOBAL (pushes and pull requests -- the nightly --all sweep covers the "
-            "rest)"
+            "GLOBAL (pushes, pull requests and a branch's sweep -- the monthly --all sweep "
+            "covers the rest)"
         ),
     )
     parser.add_argument(
@@ -1031,7 +1035,7 @@ def main() -> int:
         action="store_true",
         help=(
             "with --shard: chunks of near-equal measured time, not count (SWEEP_WEIGHTS; "
-            "the nightly), each building its map"
+            "the sweeps), each building its map unless given one"
         ),
     )
     maps = parser.add_mutually_exclusive_group()
@@ -1040,7 +1044,8 @@ def main() -> int:
         metavar="PATH",
         help=(
             "this run's own map (the workflow's mutation-map job): when its tree is this one "
-            "its run is the job's baseline and no map is built; an unreadable one is ignored"
+            "its run is the job's baseline and no map is built; an unreadable one is ignored, "
+            "or refused with --changed-only, whose selection it decides"
         ),
     )
     maps.add_argument(
@@ -1089,7 +1094,13 @@ def main() -> int:
         named = args.map if args.map is not None else args.reuse_map
         try:
             suite_map = _load_mutate().read_map(Path(named)) if named is not None else None
-        except SystemExit:
+        except SystemExit as refused:
+            if args.map is not None:
+                # The map decides what each module is cut to, so a shard without it would cut
+                # another list than the shards that have it, and a function could land in none.
+                print(f"NO MAP: {refused}\n--changed-only --map needs this run's map: every shard must cut one list.")
+                print("\nMUTATION GATE FAILED: no map")
+                return 1
             suite_map = None
         narrowed, lines = narrow(modules, changed, args.base, suite_map, moved_files(args.base))
         print("  each module's functions (only those the change touched, or its changed tests reached):")
@@ -1098,8 +1109,8 @@ def main() -> int:
         modules = [module for module in modules if module in narrowed]
 
     # --shard is literal: it cuts the functions of whatever `modules` already is,
-    # never re-expanding it. `ci.yml` pairs it with `--all` (the nightly) and with
-    # `--changed-only` (a push); a small selection cut twelve ways is mostly empty
+    # never re-expanding it. `ci.yml` pairs it with `--all` (the full sweep) and with
+    # `--changed-only` (a push, a branch's sweep); a small selection cut twelve ways is mostly empty
     # shards, and an empty shard passes at once.
     plan: list[tuple[str, list[str] | None]] = [(module, narrowed[module]) for module in modules]
     if args.shard and modules:
@@ -1151,7 +1162,7 @@ def main() -> int:
         plan = chosen
 
     if not modules:
-        print("  nothing this change could have affected; the nightly sweep covers the rest")
+        print("  nothing this change could have affected; the monthly full sweep covers the rest")
         return 0
     map_from = 1 if args.by_time else MAP_FROM
     given = given_map(args.map, args.reuse_map)

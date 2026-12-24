@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import datetime
 import functools
 import importlib.util
+import json
 import os
 import random
 import re
@@ -163,16 +165,16 @@ def test_the_returns_flag_matches_what_the_module_needs():
 # number of machines can go under.
 # ---------------------------------------------------------------------------
 
-#: The real selection, sharded, is what the nightly matrix actually runs -- these
+#: The real selection, sharded, is what the full sweep's matrix actually runs -- these
 #: tests use it rather than a synthetic list so "every function lands in one shard"
 #: means the functions a sweep would really mutate.
 _MODULES = sorted(gate.RETURNS)
 
-#: Every count CI or a person could plausibly ask for -- a push runs 12, the nightly
-#: 24 from 2026-10-22, 36 from 2026-11-09, 42 from 2026-12-21, 45 and then 50 on 2026-12-23 -- then one past the
+#: Every count CI or a person could plausibly ask for -- a push runs 12, a branch's sweep 16,
+#: the full sweep 54 (24 from 2026-10-22, 36, 42, 45 and 50 before it) -- then one past the
 #: work itself (the package held 566 functions on 2026-09-30, 964 on 2026-10-22, 1474 on
 #: 2026-11-08).
-_COUNTS = [*range(1, 13), 24, 36, 42, 45, 50, 100, 1000]
+_COUNTS = [*range(1, 13), 16, 24, 36, 42, 45, 50, 54, 100, 1000]
 
 
 @functools.cache
@@ -342,7 +344,7 @@ def test_a_module_is_cut_between_shards_and_each_part_listed_under_it():
 
 
 # ---------------------------------------------------------------------------
-# --by-time (XC-500, 2026-12-02): the nightly's chunks hold near-equal measured time,
+# --by-time (XC-500, 2026-12-02): a sweep's chunks hold near-equal measured time,
 # not near-equal counts, because 57 `check` functions weighed thirty times 57 others
 # ---------------------------------------------------------------------------
 
@@ -362,7 +364,7 @@ def test_by_time_every_function_lands_in_exactly_one_shard_in_order(n):
     assert [target for shard in shards for target in shard] == _targets()
 
 
-@pytest.mark.parametrize("n", [12, 50, 100])
+@pytest.mark.parametrize("n", [12, 54, 100])
 def test_by_time_each_shard_is_within_one_functions_weight_of_its_share(n):
     """What the cut is for: no shard holds more than its share and one function's weight,
     where by count `check`'s shards held thirty times what others did."""
@@ -515,7 +517,7 @@ def test_a_good_shard_value_parses_to_k_and_n():
 
 
 # ---------------------------------------------------------------------------
-# --changed-only: pushes and PRs never escalate on GLOBAL; the nightly covers it
+# --changed-only: pushes, PRs and a branch's sweep never escalate; the monthly sweep covers it
 # ---------------------------------------------------------------------------
 
 
@@ -523,7 +525,7 @@ def test_changed_only_does_not_escalate_on_a_global_change_and_says_so():
     modules, why = gate.select(["pyproject.toml"], changed_only=True)
     assert modules == [], "a GLOBAL path must not blow up a push's sweep"
     assert "does not escalate" in why
-    assert "nightly" in why
+    assert "monthly full sweep" in why
 
 
 def test_changed_only_still_selects_the_changed_module_when_nothing_global_moved():
@@ -544,11 +546,11 @@ def test_changed_only_does_not_escalate_on_a_tasks_change_and_says_so():
     at all, and `tasks/` is the other path in `select()` that normally does --
     reference tasks are inputs to many tests, same as a GLOBAL file changing what
     every test sees. Treated identically to GLOBAL: select nothing extra, and say
-    that escalating would have selected everything and that the nightly covers it."""
+    that escalating would have selected everything and that the monthly sweep covers it."""
     modules, why = gate.select(["tasks/visual_search.py"], changed_only=True)
     assert modules == [], "tasks/ must not blow up a push's sweep under --changed-only"
     assert "does not escalate" in why
-    assert "nightly" in why
+    assert "monthly full sweep" in why
 
 
 @pytest.mark.parametrize(
@@ -568,7 +570,19 @@ def test_changed_only_still_sweeps_the_modules_a_push_changed_beside_a_shared_fi
     )
     assert modules == ["gaze", "serve"]
     assert "does not escalate" in why
-    assert "nightly" in why
+    assert "monthly full sweep" in why
+
+
+def test_changed_only_names_every_shared_file_that_changed():
+    """The log is where a reader learns what this sweep left to the monthly one, so it names
+    each shared file, not the first."""
+    _, why = gate.select(
+        ["pyproject.toml", "tasks/calibration.py", "wl_xcon/gaze.py", "tests/conftest.py"],
+        changed_only=True,
+    )
+    for shared in ("pyproject.toml", "tests/conftest.py", "tasks/calibration.py"):
+        assert shared in why, why
+    assert "wl_xcon/gaze.py" not in why
 
 
 def test_every_escalation_path_in_select_is_covered_by_changed_only():
@@ -583,7 +597,7 @@ def test_every_escalation_path_in_select_is_covered_by_changed_only():
         modules, why = gate.select(changed, changed_only=True)
         assert modules == []
         assert "does not escalate" in why
-        assert "nightly" in why
+        assert "monthly full sweep" in why
 
 
 # ---------------------------------------------------------------------------
@@ -596,8 +610,7 @@ def test_shard_combined_with_changed_only_slices_only_the_smaller_selection():
     partitions the functions of whatever modules were already selected, never
     re-expanding them back to the full `RETURNS` set. The push job pairs
     `--changed-only` with `--shard` (XC-141), so a merge push's selection is cut
-    across twelve machines by function, as the nightly's is across thirty-six
-    (twelve until 2026-10-22, twenty-four until 2026-11-09)."""
+    across twelve machines by function, as a branch's sweep is across sixteen."""
     modules, _ = gate.select(
         ["wl_xcon/dio.py", "wl_xcon/eye.py"], changed_only=True
     )
@@ -1037,7 +1050,7 @@ def test_a_given_map_runs_through_mutate_every_function_once_under_its_selection
 
 
 @pytest.mark.parametrize(
-    ("n", "by_time"), [(12, False), (42, True), (42, False)], ids=["push", "nightly", "by-count-42"]
+    ("n", "by_time"), [(12, False), (54, True), (54, False)], ids=["push", "full", "by-count-54"]
 )
 def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once(
     monkeypatch, n, by_time
@@ -1050,9 +1063,9 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
     `MAP_FROM` functions builds one map, every mutant under it is handed that map's
     selection, and the shard runs one restored suite; a call without a map brackets
     its part with one baseline and one restored suite, as before. Twelve is a push's
-    count and thirty-six the nightly's since 2026-11-09 (twenty-four from
-    2026-10-22); `test_each_mutation_job_runs_...` holds the workflow to both. The
-    nightly cuts by time (`--by-time`), so every one of its shards builds its map."""
+    count and 54 the full sweep's; `test_a_push_runs_every_part_...` and
+    `test_a_full_sweep_by_hand_...` hold the workflow to both. The full sweep cuts by
+    time (`--by-time`), so every one of its shards builds its map when given none."""
     spec = importlib.util.spec_from_file_location(
         "wlx_mutate_for_gate_test", gate.ROOT / "tools" / "mutate.py"
     )
@@ -1134,64 +1147,262 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
 
 
 # ---------------------------------------------------------------------------
-# The workflow's two matrices (PI, 2026-10-22, "Both": the nightly 24 shards, a
-# push still 12; 2026-11-09, "36 jobs, re-run first": the nightly 36; 2026-12-21, "42 parts":
-# the nightly 42; 2026-12-23, "45 parts", then 50 the same day). A matrix and its own `--shard K/N` are written apart, so they
-# can disagree, and the cheap way is silent: twelve jobs of `K/24` sweep half the
-# functions in a run that reads green.
+# The workflow's parts. A push's matrix and its own `--shard K/N` are written apart, so they can
+# disagree, and the cheap way is silent: twelve jobs of `K/24` sweep half the functions in a run
+# that reads green. A sweep's come from one step of `nightly-plan`, run here as a runner would.
 # ---------------------------------------------------------------------------
 
 _WORKFLOW = gate.ROOT / ".github" / "workflows" / "ci.yml"
 _SHARD = "${{ matrix.shard }}"
 
 
-def _gate_shards(job: str) -> list[tuple[int, int]]:
-    """`job`'s matrix as the `(K, N)` each of its entries hands the gate, read the
-    way a runner would: the YAML parsed, `${{ matrix.shard }}` replaced by the
-    entry, the command split by `shlex`, and its `--shard` parsed by the gate's own
-    `parse_shard`. The step's name, which is what a log shows, must say the same."""
-    import yaml  # the `contract` extra, which every CI job installs
-
-    spec = yaml.safe_load(_WORKFLOW.read_text())["jobs"][job]
-    steps = [step for step in spec["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
-    assert len(steps) == 1, steps
-    (command,) = [
-        line for line in steps[0]["run"].splitlines() if "tools/mutation_gate.py" in line
-    ]
-    shards = []
-    for k in spec["strategy"]["matrix"]["shard"]:
-        argv = shlex.split(command.replace(_SHARD, str(k)))
-        k_n = gate.parse_shard(argv[argv.index("--shard") + 1])
-        assert f"{_SHARD}/{k_n[1]})" in steps[0]["name"], steps[0]["name"]
-        shards.append(k_n)
-    return shards
+def _gate_step(job: str) -> tuple[dict, str]:
+    """`job`'s one step that runs the gate, and the one line of it that does."""
+    (step,) = [s for s in _jobs()[job]["steps"] if "tools/mutation_gate.py" in s.get("run", "")]
+    (line,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
+    return step, line
 
 
-@pytest.mark.parametrize(
-    ("job", "n"), [("mutation", 12), ("mutation-full", 50)], ids=["push", "nightly"]
-)
-def test_each_mutation_job_runs_every_shard_of_its_own_count_once(job, n):
-    """Each K from 1 to N once, every job of a matrix naming the same N, and that N
-    the PI's: 50 for the nightly, whose twelve outgrew GitHub's 360-minute job
-    limit (2, 8 and 7 of 12 shards cancelled on 2026-10-20, 21 and 22), whose
-    twenty-four did too (4 of 24 on the pop-out build's sweep, run 42527410991;
-    the PI, 2026-11-09: "36 jobs, re-run first"), and whose thirty-six did too (shard
-    18 of sweep 50622833657; the PI, 2026-12-21: "42 parts"; 2026-12-23, for the rewards build's untimed
-    functions: "45 parts", and 50 that day for the eye-calibration block's), and 12 for a push ("Push
-    runs stay at 12")."""
-    assert _gate_shards(job) == [(k, n) for k in range(1, n + 1)]
+def _planned(text: str, plan: dict[str, str]) -> str:
+    """`text` with each `${{ needs.nightly-plan.outputs.X }}` replaced, as GitHub does, by the
+    `scope` step's output that the job's `outputs:` names for X."""
+    outputs = _jobs()["nightly-plan"]["outputs"]
+
+    def value(found):
+        assert outputs[found[1]] == f"${{{{ steps.scope.outputs.{found[1]} }}}}", found[1]
+        return plan[found[1]]
+
+    return re.sub(r"\$\{\{ needs\.nightly-plan\.outputs\.(\w+) \}\}", value, text)
 
 
-@pytest.mark.parametrize(("job", "by_time"), [("mutation", False), ("mutation-full", True)])
-def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
-    """`--by-time` on the nightly alone, whose shard 4 outgrew six hours by count; a
-    push's twelve jobs keep the count cut, unchanged."""
-    import yaml
+def _sweep_argvs(plan: dict[str, str]) -> list[list[str]]:
+    """The arguments each part of the sweep `plan` describes hands the gate: the matrix read
+    from the plan's list, as `fromJSON` does, and the command split by `shlex`."""
+    step, line = _gate_step("mutation-full")
+    matrix = _jobs()["mutation-full"]["strategy"]["matrix"]
+    assert matrix == {"shard": "${{ fromJSON(needs.nightly-plan.outputs.shards) }}"}
+    argvs = []
+    for k in json.loads(plan["shards"]):
+        argv = shlex.split(_planned(line, plan).replace(_SHARD, str(k)))
+        assert argv[:2] == ["python", "tools/mutation_gate.py"] and "${{" not in " ".join(argv)
+        shard = argv[argv.index("--shard") + 1]
+        assert f"shard {shard})" in _planned(step["name"], plan).replace(_SHARD, str(k))
+        argvs.append(argv[2:])
+    return argvs
 
-    spec = yaml.safe_load(_WORKFLOW.read_text())["jobs"][job]
-    (step,) = [step for step in spec["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
-    (command,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
-    assert ("--by-time" in shlex.split(command.replace(_SHARD, "1"))) is by_time
+
+def _shards(argvs: list[list[str]]) -> list[tuple[int, int]]:
+    return [gate.parse_shard(argv[argv.index("--shard") + 1]) for argv in argvs]
+
+
+#: The night's own time, from the cron line: the plan asks for the date that long ago.
+def _due_minutes() -> int:
+    (cron,) = _workflow()[True]["schedule"]  # YAML 1.1 reads the key `on` as true
+    minute, hour, *every = cron["cron"].split()
+    assert every == ["*", "*", "*"], "one line, every night"
+    return int(hour) * 60 + int(minute)
+
+
+def _scope(
+    tmp_path: Path, event: str, scope: str = "", due: str = "", cwd: Path | None = None
+) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+    """The plan's `scope` step, run by bash as a runner would, and what it wrote as outputs;
+    `date` answers `due` to the one question the step may ask, and fails any other."""
+    step = _step(_jobs()["nightly-plan"], id="scope")
+    assert step["env"] == {"EVENT": "${{ github.event_name }}", "SCOPE": "${{ inputs.scope }}"}
+    assert "${{" not in step["run"]
+    bin_dir = tmp_path / "scope-bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "date"
+    fake.write_text(
+        f"#!/bin/sh\n[ \"$*\" = \"-u -d {_due_minutes()} minutes ago +%u %d\" ] || exit 9\n"
+        '[ -n "$DUE" ] || exit 9\necho "$DUE"\n'
+    )
+    fake.chmod(0o755)
+    output = tmp_path / "scope-output"
+    output.write_text("")
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "DUE": due,
+           "GITHUB_OUTPUT": str(output), "EVENT": event, "SCOPE": scope}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, cwd=cwd or gate.ROOT,
+                          capture_output=True, text=True, timeout=30)
+    return done, dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+@pytest.fixture
+def full_plan(tmp_path) -> dict[str, str]:
+    done, plan = _scope(tmp_path, "workflow_dispatch", "full")
+    assert done.returncode == 0, done.stderr
+    return plan
+
+
+def test_a_push_runs_every_part_of_its_twelve_once():
+    """Each K from 1 to 12 once, against the one N ("Push runs stay at 12"), cut by count."""
+    step, line = _gate_step("mutation")
+    argvs = [shlex.split(line.replace(_SHARD, str(k)))
+             for k in _jobs()["mutation"]["strategy"]["matrix"]["shard"]]
+    assert _shards(argvs) == [(k, 12) for k in range(1, 13)]
+    assert f"{_SHARD}/12)" in step["name"]
+    assert not any("--by-time" in argv for argv in argvs)
+
+
+def test_a_full_sweep_by_hand_takes_every_function_in_54_parts(full_plan):
+    """54 since 2026-12-24: 50, the PI's of the day before, predicted its heaviest part past the
+    4 h bound held below."""
+    assert full_plan["sweep"] == "true" and full_plan["kind"] == "full"
+    argvs = _sweep_argvs(full_plan)
+    assert _shards(argvs) == [(k, 54) for k in range(1, 55)]
+    for argv in argvs:
+        assert "--all" in argv and "--by-time" in argv
+        assert "--changed-only" not in argv and "--base" not in argv
+
+
+def test_a_branchs_dispatch_takes_its_changes_since_main_in_16_parts_from_one_base(tmp_path):
+    """The PI, 2026-12-24: "Only changes". The base is the merge-base with `origin/main`, one
+    SHA the plan resolves and every part is handed, though `origin/main` moves meanwhile."""
+    repo = Path(_scratch_repo(tmp_path)["git_root"])
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    fork = git("rev-parse", "origin/main")
+    tip = git("rev-parse", "HEAD")
+    git("checkout", "-q", "main")
+    git("commit", "-q", "--allow-empty", "-m", "main moves on")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "--detach", tip)
+
+    done, plan = _scope(tmp_path, "workflow_dispatch", "branch", cwd=repo)
+
+    assert done.returncode == 0, done.stderr
+    assert plan["sweep"] == "true" and plan["kind"] == "branch"
+    argvs = _sweep_argvs(plan)
+    assert _shards(argvs) == [(k, 16) for k in range(1, 17)]
+    for argv in argvs:
+        assert argv[argv.index("--base") + 1] == fork
+        assert "--changed-only" in argv and "--by-time" in argv and "--all" not in argv
+
+
+def test_a_branch_dispatch_on_main_fails_and_names_the_full_sweep(tmp_path):
+    """Nothing to diff: a green run there would read as a sweep that checked something."""
+    repo = Path(_scratch_repo(tmp_path)["git_root"])
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+
+    done, plan = _scope(tmp_path, "workflow_dispatch", "branch", cwd=repo)
+
+    assert done.returncode != 0 and plan == {}
+    assert "already on main" in done.stdout and "scope: full" in done.stdout
+
+
+@pytest.mark.parametrize("scope", ["", "everything"])
+def test_a_dispatch_of_no_known_scope_fails(tmp_path, scope):
+    done, plan = _scope(tmp_path, "workflow_dispatch", scope)
+    assert done.returncode != 0 and plan == {}
+
+
+def test_a_dispatch_offers_branch_first_and_full():
+    scope = _workflow()[True]["workflow_dispatch"]["inputs"]["scope"]
+    assert scope["type"] == "choice" and scope["options"] == ["branch", "full"]
+    assert scope["default"] == "branch"
+
+
+@pytest.mark.parametrize("year", [2027, 2028])
+def test_only_the_first_saturdays_night_sweeps_however_late_github_starts_it(tmp_path, year):
+    """The PI, 2026-12-24: "full monthly". Every night of a year, started on time and started
+    23 h 20 min late (as the night due 2026-12-02 was): the sweep is the first Saturday's and no
+    other's, and it is the full one. Every other night plans no sweep."""
+    asked = re.search(r"-d '(\d+) minutes ago'", _step(_jobs()["nightly-plan"], id="scope")["run"])
+    answers: dict[str, bool] = {}
+    swept = {0: [], 1400: []}
+    day = datetime.datetime(year, 1, 1)
+    while day.year == year:
+        for late, nights in swept.items():
+            started = day + datetime.timedelta(minutes=_due_minutes() + late)
+            due = (started - datetime.timedelta(minutes=int(asked[1]))).strftime("%u %d")
+            if due not in answers:
+                done, plan = _scope(tmp_path, "schedule", due=due)
+                assert done.returncode == 0, done.stderr
+                assert plan["sweep"] in ("true", "false")
+                assert plan["kind"] == "full" and plan["select"] == "--all"
+                answers[due] = plan["sweep"] == "true"
+            if answers[due]:
+                nights.append(day.date())
+        day += datetime.timedelta(days=1)
+
+    first_saturdays = []
+    for month in range(1, 13):
+        first = datetime.date(year, month, 1)
+        first_saturdays.append(first + datetime.timedelta(days=(5 - first.weekday()) % 7))
+    assert swept[0] == first_saturdays
+    assert swept[1400] == first_saturdays
+
+
+def test_a_night_whose_date_cannot_be_read_fails_the_plan(tmp_path):
+    """Never a quiet "not Saturday": the month's one full sweep would go missing in green."""
+    done, plan = _scope(tmp_path, "schedule", due="")
+    assert done.returncode != 0 and plan == {}
+    if sys.platform == "linux":  # GNU `date`, as on the runner; BSD's has no such `-d`
+        ago = f"{_due_minutes()} minutes ago"
+        said = subprocess.run(["date", "-u", "-d", ago, "+%s"], capture_output=True, text=True, check=True)
+        wanted = datetime.datetime.now().timestamp() - 60 * _due_minutes()
+        assert abs(int(said.stdout) - wanted) < 60
+
+
+def test_every_changed_function_lands_in_exactly_one_of_a_branchs_16_parts(
+    tmp_path, monkeypatch, capsys
+):
+    """The path, not the piece: the command the workflow gives each part, through `main`, on a
+    branch that changed 40 functions of two modules, read under the run's own map. Laid end to
+    end the parts are those 40, in order, and the unchanged ones are in none."""
+    env = _push_repo(tmp_path, monkeypatch)
+    repo = env["repo"]
+    monkeypatch.setattr(gate, "RETURNS", {"mod": "None", "other": "None"})
+    old = {m: [f"{m}_{i}" for i in range(30)] for m in ("mod", "other")}
+
+    def text(module, changed=()):
+        return "".join(f"def {n}():\n    return {int(n in changed)}\n\n\n" for n in old[module])
+
+    env["push"]({f"wl_xcon/{m}.py": text(m) for m in old})
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=repo, check=True)
+    changed = {m: old[m][3:23] for m in old}
+    env["push"]({f"wl_xcon/{m}.py": text(m, changed[m]) for m in old} | {"pyproject.toml": "# x\n"})
+    record = gate._load_mutate().read_map(env["map"])
+    (repo / ".mutation-map").mkdir()
+    record._replace(tree=gate._load_mutate().tree_hash(repo)).save(repo / _MAP_PATH)
+    monkeypatch.chdir(repo)
+    done, plan = _scope(tmp_path, "workflow_dispatch", "branch", cwd=repo)
+    assert done.returncode == 0, done.stderr
+
+    # One function thirty times another's weight, so the cut is by time and not by count.
+    monkeypatch.setattr(gate, "load_weights", lambda: {"mod.mod_5": 30.0, "other.other_4": 1.0})
+    monkeypatch.setattr(gate, "SWEEP_WEIGHTS", repo / "weights.json")  # named in the log
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_recorder_at(commands, repo)))
+    for argv in _sweep_argvs(plan):
+        monkeypatch.setattr(sys, "argv", ["mutation_gate.py", *argv])
+        assert gate.main() == 0, argv
+    out = capsys.readouterr().out
+    assert "pyproject.toml changed; --changed-only does not escalate on it" in out
+
+    ran = [(Path(c[-1]).stem, name) for c in commands if "--all" in c
+           for name in c[c.index("--only") + 1].split(",")]
+    assert ran == [(m, name) for m in sorted(changed) for name in changed[m]]
+    assert not any("--build-map" in c or "--adopt-map" in c for c in commands)
+
+
+def test_a_branchs_part_without_the_runs_map_fails_rather_than_cut_another_list(
+    tmp_path, monkeypatch, capsys
+):
+    """The map says what a changed test reaches, so a part whose restore missed would select
+    whole modules and cut a longer list: its piece of that is not the piece its siblings left
+    it. A push's `--reuse-map` keeps its way, one the workflow never pairs with a branch."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE.replace("assert mod.a() == 1", "assert mod.a()")})
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_no_subprocess))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--changed-only", "--base", "main",
+                                      "--shard", "1/16", "--by-time", "--map", str(tmp_path / "none")])
+    assert gate.main() == 1
+    assert "MUTATION GATE FAILED: no map" in capsys.readouterr().out
 
 
 #: A job's time, in the model `tools/sweep_weights.py` reads off each closed job of sweep
@@ -1200,9 +1411,8 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 #: runs) times its restored suite's seconds. `_JOB_FIXED_S` is the largest of those 35 jobs'
 #: fixed part, 80.3 s (shard 31), rounded up to 10 s; `_SLOWEST_RESTORED_S` the slowest of
 #: their restored suites, 1829.9 s (shard 7), rounded up. At 36 shards these weights
-#: predicted 4.64 h; the PI chose 42 (2026-12-21, "42 parts"). With the
-#: rewards build's estimates 42 predicted 4.07 h; the PI chose 45 (2026-12-23, "45 parts"). With the
-#: eye-calibration block's 45 predicted 4.34 h; the PI chose 50 (2026-12-23).
+#: predicted 4.64 h, and the count has grown with the tree since (the weights' README): 54 from
+#: 2026-12-24.
 _JOB_FIXED_S = 90
 _SLOWEST_RESTORED_S = 1830
 #: GitHub cancels a job at six hours; the cut is held two under it, for a slower runner
@@ -1211,12 +1421,12 @@ _SLOWEST_RESTORED_S = 1830
 _LONGEST_SHARD_S = 4 * 3600
 
 
-def test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner():
+def test_the_full_sweeps_heaviest_part_is_predicted_under_four_hours_on_the_slowest_runner(full_plan):
     """The committed cut -- the workflow's own shard count, the committed weights and
     estimates -- puts no shard near GitHub's six hours on the slowest runner seen. A shard
-    count lowered, or weights retaken that leave 50 shards too few, fails here before a
-    nightly runs six hours to say so."""
-    (n,) = {n for _, n in _gate_shards("mutation-full")}
+    count lowered, or a tree that has outgrown it, fails here before a sweep runs six hours
+    to say so."""
+    (n,) = {n for _, n in _shards(_sweep_argvs(full_plan))}
     each = dict(zip(_targets(), gate.target_weights(_targets(), _weights())))
     heaviest = max(
         sum(each[target] for target in _functions_of(
@@ -1241,16 +1451,15 @@ _NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xpreproc", "xtasks": "westerberg-
 _KEY = ".mutation-full-passed"
 
 
-def _jobs() -> dict:
+@functools.cache
+def _workflow() -> dict:
     import yaml  # the `contract` extra, which every CI job installs
 
-    return yaml.safe_load(_WORKFLOW.read_text())["jobs"]
-
-
-def _workflow() -> dict:
-    import yaml
-
     return yaml.safe_load(_WORKFLOW.read_text())
+
+
+def _jobs() -> dict:
+    return _workflow()["jobs"]
 
 
 def _step(job: dict, **match) -> dict:
@@ -1272,16 +1481,12 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_sweep_runs_all_50_at_once_and_a_push_all_12():
-    """The PI, 2026-12-08, asked in the UI when the organization moved to GitHub Team (60
-    concurrent jobs against Free's 20): "Sweep 36, push 12"; on 2026-12-21 the sweep became
-    42 ("42 parts") and on 2026-12-23 45 ("45 parts"), then 50, all at once. Until 2026-12-08 the sweep ran 8 at a
-    time and a push 4 (the PI's cap of 2026-11-21, kept on 2026-12-06 at Free's 20). Each
-    cap is the job's whole matrix, so every shard starts at once, and no higher: a cap
-    above the matrix would read as a choice no one made."""
+def test_every_part_starts_at_once_and_under_the_organizations_60(full_plan):
+    """GitHub Team runs 60 jobs at once across the organization (2026-12-08). The sweep's cap is
+    the full sweep's whole matrix, and a push's its own."""
     jobs = _jobs()
     full, push = jobs["mutation-full"]["strategy"], jobs["mutation"]["strategy"]
-    assert full["max-parallel"] == 50 == len(full["matrix"]["shard"])
+    assert full["max-parallel"] == len(json.loads(full_plan["shards"])) == 54 < 60
     assert push["max-parallel"] == 12 == len(push["matrix"]["shard"])
 
 
@@ -1306,7 +1511,7 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
     for name in _NEIGHBORS:
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
-    assert "mutation-full-passed-${{ steps.tree.outputs.tree }}-" in key_line
+    assert "mutation-$KIND-passed-${{ steps.tree.outputs.tree }}-" in key_line
     assert "$preproc" in key_line and "$xtasks" in key_line
     assert plan["outputs"]["key"] == "${{ steps.pins.outputs.key }}"
 
@@ -1317,14 +1522,15 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
         assert checkout["with"]["ref"] == f"${{{{ needs.nightly-plan.outputs.{name} }}}}"
 
 
-def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
+def _run_pins(tmp_path, heads: dict[str, str], kind: str = "full") -> tuple[subprocess.CompletedProcess, str]:
     """The `pins` step's script, run by bash as a runner would (`bash -e`), with
     `${{ steps.tree.outputs.tree }}` filled in, `heads["xtasks"]` (if any) as the
     SHA the `xtasks` step resolved, in its `XTASKS` env, and a stand-in `git`
     that answers `ls-remote` for wl-xpreproc's main with `heads["preproc"]` (if
     any), and nothing for any other URL."""
     step = _step(_jobs()["nightly-plan"], id="pins")
-    assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}"}, step["env"]
+    assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}",
+                           "KIND": "${{ steps.scope.outputs.kind }}"}, step["env"]
     script = step["run"]
     script = script.replace("${{ steps.tree.outputs.tree }}", "a" * 40)
     assert "${{" not in script, script
@@ -1345,7 +1551,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     output = tmp_path / "github_output"
     output.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "GITHUB_OUTPUT": str(output), "XTASKS": heads.get("xtasks", "")}
+           "GITHUB_OUTPUT": str(output), "XTASKS": heads.get("xtasks", ""), "KIND": kind}
     done = subprocess.run(
         ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30
     )
@@ -1365,6 +1571,12 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
         f"key=mutation-full-passed-{'a' * 40}-{preproc}-{xtasks}",
     ]
 
+    branch = tmp_path / "branch"
+    branch.mkdir()
+    done, written = _run_pins(branch, {"preproc": preproc, "xtasks": xtasks}, "branch")
+    assert done.returncode == 0, done.stderr
+    assert written.splitlines()[-1] == f"key=mutation-branch-passed-{'a' * 40}-{preproc}-{xtasks}"
+
     for heads in (
         {"preproc": preproc},
         {"preproc": preproc, "xtasks": "main"},
@@ -1377,12 +1589,11 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
         assert written == "", heads
 
 
-def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
-    """Looked up on `schedule` alone, so a hand dispatch always sweeps; and an
-    error in the lookup is not a failed plan (`continue-on-error`) but an empty
-    `hit`, which is not `'true'`, so the sweep runs. The key is the tree of the
-    checked-out commit, not its SHA (2026-12-06), so a merge equal to a swept
-    branch tip counts."""
+def test_the_monthly_sweeps_skip_is_looked_up_on_that_night_only_and_fails_closed():
+    """Looked up on the night that would sweep, never on a dispatch, which always sweeps; an
+    error in the look-up is not a failed plan (`continue-on-error`) but an empty `hit`, which
+    is not `'true'`, so the sweep runs. The key is the checked-out commit's tree, not its SHA
+    (2026-12-06). The window reaches last month's first Saturday, 35 days back at most."""
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     assert "github.event_name == 'schedule'" in plan["if"]
@@ -1392,23 +1603,68 @@ def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     assert "git rev-parse 'HEAD^{tree}'" in tree["run"]
     passed = _step(plan, id="passed")
     assert passed["continue-on-error"] is True
-    assert passed["if"] == "github.event_name == 'schedule'"
+    assert passed["if"] == "github.event_name == 'schedule' && steps.scope.outputs.sweep == 'true'"
     assert passed["env"]["GH_TOKEN"] == "${{ github.token }}"
-    assert "tools/sweep_passed.py" in passed["run"]
-    assert "steps.tree.outputs.tree" in passed["run"]
+    call = re.search(r"tools/sweep_passed\.py (.*?)\)\"", passed["run"])[1]
+    assert "steps.tree.outputs.tree" in call and "--push" not in call
+    assert int(call.split()[-1]) == 36
     assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.hit }}"
+    # The plan and each part of a sweep diff against `origin/main`'s history.
+    for name in ("nightly-plan", "mutation-full"):
+        (own,) = [s for s in jobs[name]["steps"] if s.get("uses", "").startswith("actions/checkout")
+                  and "repository" not in s.get("with", {})]
+        assert own["with"]["fetch-depth"] == 0, name
 
-    full = jobs["mutation-full"]
-    assert "needs.nightly-plan.outputs.hit != 'true'" in full["if"]
-    assert "github.event_name == 'schedule'" in full["if"]
-    assert "github.event_name == 'workflow_dispatch'" in full["if"]
+
+def _push_lookup(tmp_path, monkeypatch, answer: str) -> str:
+    """What the push gate's look-up step writes to `GITHUB_OUTPUT` when `tools/sweep_passed.py`,
+    stood in for, does `answer`; the step must exit 0 either way."""
+    step = _step(_jobs()["mutation"], id="passed")
+    script = step["run"].replace("${{ github.repository }}", "o/r").replace(
+        "${{ github.event.before }}", "b" * 40)
+    assert "${{" not in script
+    bin_dir = tmp_path / "lookup-bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "python3"
+    tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=gate.ROOT, capture_output=True,
+                          text=True, check=True).stdout.strip()
+    fake.write_text(
+        f'#!/bin/sh\n[ "$*" = "tools/sweep_passed.py --push o/r {tree} {"b" * 40}" ] || exit 9\n{answer}\n')
+    fake.chmod(0o755)
+    output = tmp_path / "lookup-output"
+    output.write_text("")
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+           "GITHUB_OUTPUT": str(output)}
+    done = subprocess.run(["bash", "-e", "-c", script], env=env, cwd=gate.ROOT,
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return output.read_text()
+
+
+def test_a_push_a_sweep_already_judged_mutates_nothing_and_any_doubt_sweeps(tmp_path, monkeypatch):
+    """Since 2026-12-24: a merge's push judged again what its branch's sweep had, and hit
+    GitHub's six hours doing it. The look-up is the first step after the checkout it needs, on
+    a push alone; only the word `true` from a look-up that exited 0 skips the rest, and every
+    later step asks the same question, so none runs half a job."""
+    push = _jobs()["mutation"]
+    assert push["permissions"] == {"actions": "read", "contents": "read"}
+    checkout, look, *rest = push["steps"]
+    assert checkout["with"] == {"fetch-depth": 0} and "if" not in checkout
+    assert look["id"] == "passed" and look["if"] == "github.event_name == 'push'"
+    assert look["continue-on-error"] is True
+    assert look["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert rest and all(step.get("if") == "steps.passed.outputs.hit != 'true'" for step in rest)
+
+    assert _push_lookup(tmp_path, monkeypatch, "echo true") == "hit=true\n"
+    for doubt in ("exit 0", "exit 1", "echo true; exit 1", "echo maybe"):
+        assert _push_lookup(tmp_path, monkeypatch, doubt) == "", doubt
 
 
 def test_the_pass_is_named_only_after_every_shard_of_a_scheduled_or_dispatched_sweep():
     """A name for a partial sweep would skip the next night on a tree nobody fully
     checked. The job needs every shard (`mutation-full`'s result), runs for a
-    dispatch as well as a night (a branch's pre-merge sweep is what the nightly
-    after its merge finds), and is named by the key the lookup searches for."""
+    dispatch as well as a night, and is named by the plan's key, which says whether it was a
+    full sweep or a branch's (`test_the_pins_step_...`)."""
     jobs = _jobs()
     saved = jobs["mutation-full-passed"]
     assert saved["needs"] == ["nightly-plan", "mutation-full"]
@@ -1422,7 +1678,7 @@ def test_the_pass_is_named_only_after_every_shard_of_a_scheduled_or_dispatched_s
 def test_pushes_cancel_their_predecessors_and_sweeps_are_never_cancelled():
     """The PI's decision of 2026-12-06: a new push cancels the branch's older run,
     but a scheduled or dispatched sweep waits instead (an event-name group keeps a
-    push out of a dispatch's group, and false keeps the next nightly from killing
+    push out of a dispatch's group, and false keeps the next night from killing
     the last)."""
     concurrency = _workflow()["concurrency"]
     assert concurrency["group"] == (
@@ -1471,22 +1727,26 @@ _RUNS = [
 @pytest.mark.parametrize("event, ref, runs", _RUNS)
 def test_a_branchs_push_runs_no_mutation_and_main_and_pull_requests_do(event, ref, runs):
     """The PI, 2026-12-08: a push to any branch but `main` runs the tests alone; a push to
-    `main`, a pull request, the nightly and a hand dispatch keep their mutation (the last
-    two in `mutation-full`)."""
+    `main` and a pull request keep their mutation; the monthly sweep and a hand dispatch have
+    theirs in `mutation-full`."""
     assert _when(_jobs()["mutation"]["if"], event, ref) is runs
 
 
-@pytest.mark.parametrize("event, ref", [
-    ("schedule", "refs/heads/main"),
-    ("workflow_dispatch", "refs/heads/ci-savings-2"),
+@pytest.mark.parametrize("event, sweep, hit, runs", [
+    ("schedule", "true", "", True),
+    ("schedule", "true", "true", False),
+    ("schedule", "false", "", False),
+    ("workflow_dispatch", "true", "", True),
+    ("push", "true", "", False),
 ])
-def test_the_nightly_and_a_hand_dispatch_still_sweep(event, ref):
-    """The pre-merge sweep is a branch's hand dispatch: with the push gate gone from its
-    pushes, it and the nightly are what mutate a branch, so neither may lose its sweep."""
-    jobs = _jobs()
-    assert _when(jobs["mutation-full"]["if"].replace(
-        " && needs.nightly-plan.outputs.hit != 'true'", ""), event, ref)
-    assert "if" not in jobs["test"]
+def test_the_sweep_runs_when_the_plan_says_so_and_no_pass_was_found(event, sweep, hit, runs):
+    """What the plan decided is what runs: a night with no sweep planned starts no part, and an
+    empty `hit` (no pass, or a look-up that failed) does not stop one."""
+    condition = _jobs()["mutation-full"]["if"]
+    for name, value in (("sweep", sweep), ("hit", hit)):
+        assert condition.count(f"needs.nightly-plan.outputs.{name}") == 1
+        condition = condition.replace(f"needs.nightly-plan.outputs.{name}", f"'{value}'")
+    assert _when(condition, event, "refs/heads/main") is runs
 
 
 def test_the_if_reader_refuses_what_it_cannot_read():
@@ -1501,10 +1761,7 @@ _MAP_KEY = (
 )
 
 
-def _gate_argv(job: dict) -> list[str]:
-    (step,) = [step for step in job["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
-    (line,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
-    return shlex.split(line.replace(_SHARD, "1"))
+
 
 
 def test_the_map_is_built_once_a_sweep_kept_by_tree_and_read_by_every_shard():
@@ -1548,7 +1805,7 @@ def test_the_map_is_built_once_a_sweep_kept_by_tree_and_read_by_every_shard():
     assert restore["with"] == {"path": _MAP_PATH, "key": _MAP_KEY}
     steps = full["steps"]
     assert steps.index(restore) == len(steps) - 2
-    argv = _gate_argv(full)
+    argv = shlex.split(_gate_step("mutation-full")[1])
     assert argv[argv.index("--map") + 1] == _MAP_PATH and "--reuse-map" not in argv
 
 
@@ -1570,7 +1827,7 @@ def test_a_push_reads_the_newest_map_by_prefix_and_runs_its_own_baseline_under_i
     assert restore["with"]["key"] not in saved and _MAP_KEY.startswith("mutation-map-")
     steps = push["steps"]
     assert steps.index(restore) == len(steps) - 2
-    argv = _gate_argv(push)
+    argv = shlex.split(_gate_step("mutation")[1])
     assert argv[argv.index("--reuse-map") + 1] == _MAP_PATH and "--map" not in argv
     assert "--changed-only" in argv
 
@@ -2070,7 +2327,7 @@ def test_a_later_push_changing_a_test_the_map_does_not_know_mutates_the_whole_mo
     plan, why = _narrowed(env, base=first)
 
     assert plan == {"mod": None}, why
-    assert "test_new changed, and the map, from before it, cannot say what it reached" in why[0], why
+    assert "test_new changed, and the map does not know it, so it cannot say what it reached" in why[0], why
 
 
 def test_a_test_new_in_this_push_alone_still_adds_nothing(tmp_path, monkeypatch):
@@ -2082,6 +2339,42 @@ def test_a_test_new_in_this_push_alone_still_adds_nothing(tmp_path, monkeypatch)
     plan, why = _narrowed(env)
 
     assert plan == {}, why
+
+
+def _own_map(env, tests: tuple[str, ...], reach: dict[str, tuple[int, ...]]) -> None:
+    """The map replaced by one of the branch's own tip, as `mutation-map` builds in its sweep."""
+    record = gate._load_mutate().read_map(env["map"])
+    record._replace(
+        tests=tests, took=(0.1,) * len(tests), functions={"wl_xcon/mod.py": reach}, started=len(tests)
+    ).save(env["map"])
+
+
+def test_a_new_test_adds_nothing_even_where_the_branchs_own_map_knows_it(tmp_path, monkeypatch):
+    """A branch's sweep reads its own tip's map, which holds the tests the branch added; each
+    would otherwise bring in everything it reaches, changed or not."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE + "\n\ndef test_new():\n    assert mod.c()\n"})
+    _own_map(env, ("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+                   "tests/test_mod.py::TestC::test_c", "tests/test_mod.py::test_new"),
+             {"a": (0,), "b": (1,), "c": (2, 3), "ab": (2,)})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {}, why
+
+
+def test_a_deleted_test_takes_the_whole_module_under_the_branchs_own_map(tmp_path, monkeypatch):
+    """The tip's map cannot say what a deleted test reached, so its module is swept whole."""
+    env = _push_repo(tmp_path, monkeypatch)
+    before = _TESTS_BEFORE + "\n\ndef test_gone():\n    assert mod.c()\n"
+    first = env["push"]({"tests/test_mod.py": before})
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE})
+    _own_map(env, ("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+                   "tests/test_mod.py::TestC::test_c"), {"a": (0,), "b": (1,), "c": (2,), "ab": (2,)})
+
+    plan, why = _narrowed(env, base=first)
+
+    assert plan == {"mod": None}, why
 
 
 def test_a_changed_test_file_also_mutates_every_function_the_map_does_not_list(

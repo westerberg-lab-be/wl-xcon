@@ -102,6 +102,10 @@ heaviest (shard 8, 9 `check` functions, 7.48 runs) on the slowest runner seen, o
 49 predict 4.02 h. **The PI chose 50** (2026-12-23): 3.90 h (shard 7, 37 `check` functions, 6.63
 runs), the smallest count under the bound; 51 predict 3.99 h.
 
+**54 parts since 2026-12-24.** With the kiosk's picture logs and the clock reader joined, the tree weighs 313.65 (3517
+functions), and 50 parts predict 4.14 h for the heaviest (7.09 runs); 54 predict 3.77 h (6.37 runs). The full sweep is
+monthly from that day; a branch's sweep cuts its own changes into 16 by the same weights.
+
 ## The cut these give
 
 A job takes its fixed part plus (1 + its mutants' restored-suite runs) times its restored
@@ -120,8 +124,8 @@ suite seen, 1829.9 s (shard 7), rounded up to 1830 s. Everything below is a **pr
   6.48 (shard 13, 37 `check` functions), predicted 90 + (1 + 6.48) x 1830 = 13 778 s,
   **3.83 h**, on the slowest restored suite seen.
 - `tests/test_mutation_gate.py`'s
-  `test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner`
+  `test_the_full_sweeps_heaviest_part_is_predicted_under_four_hours_on_the_slowest_runner`
   holds the committed cut, at the workflow's own count, to 4 h, two under GitHub's six.
 - **The probe changes these times.** It shortens most catches, unevenly (the CI time
-  revision 2 design, §5.5), so the weights are taken again from the first weekly sweep
+  revision 2 design, §5.5), so the weights are taken again from the first full sweep
   under it (XC-844).

@@ -4,65 +4,35 @@ on:
   push:
   pull_request:
   schedule:
-    # The full sweep, nightly, sharded fifty ways by function (twelve until
-    # 2026-10-22, twenty-four until 2026-11-09, thirty-six until 2026-12-21, forty-two
-    # until 2026-12-23), cut by time
-    # since 2026-12-02, across the `mutation-full` matrix below. Not decoration: the
-    # per-push gate (`mutation`, below) selects on changed files and never
-    # escalates on GLOBAL, which cannot see a test deleted from `test_a.py` that
-    # was the only thing covering a function in `b.py`. Nothing in a diff makes
-    # that visible, and this is what catches it.
+    # Every night the suite and `main`'s coverage map; on the first Saturday of the month, the full
+    # mutation sweep too (the PI, 2026-12-24: "Only changes, full monthly"). `nightly-plan` picks the
+    # Saturday, by this line's own time. The full sweep is what sees a test deleted from
+    # `test_a.py` that was the only thing covering a function in `b.py`: nothing in a diff shows it.
     - cron: "17 3 * * *"
   workflow_dispatch:
-    # The "run the full sweep now" button: the same sharded full sweep the nightly
-    # runs, on demand, for before a big merge -- see docs/CHECKPOINT.md's CI row for
-    # the alternative when fifty parallel Actions jobs are not available (a local
-    # sweep run as parallel lanes in separate `git archive` copies of the tree; the
-    # harness mutates files in place, so separate copies are what let the lanes run
-    # at once). A dispatch runs as many jobs at once as the nightly does, all 50 since
-    # 2026-12-23 (same job, `mutation-full`), and it never looks up a quiet night (`nightly-plan`): a hand
-    # dispatch always sweeps.
+    # A branch's one sweep before its merge: `gh workflow run ci.yml --ref <branch>`. The full sweep
+    # by hand: add `-f scope=full`. Neither looks for an earlier pass; a dispatch always sweeps.
+    inputs:
+      scope:
+        description: "What to mutate: only what this branch changed since it left main, or everything"
+        type: choice
+        options: [branch, full]
+        default: branch
 
-# **Superseded pushes are cancelled, sweeps never are** (the PI, 2026-12-06: "cap the
-# sweep first"). The organization was then on GitHub's free plan, which runs at most 20
-# jobs at once across ALL its repositories; on 2026-12-06 20 were in progress, 19 of them
-# wl-xcon's, so every other repository's runs starved behind them. Two halves: the
-# sweep took at most 8 slots (`max-parallel` on `mutation-full`, below), and a new
-# push or pull-request commit cancels the older run of the same ref.
+# **Superseded pushes are cancelled, sweeps never are** (the PI, 2026-12-06). The group is
+# workflow + ref + event name, so a push can never cancel its branch's `workflow_dispatch` sweep,
+# and `schedule` and `workflow_dispatch` have groups of their own.
 #
-# **On the Team plan since 2026-12-08.** The organization moved to GitHub Team
-# (`gh api orgs/westerberg-lab-be` reads plan `team`, 2026-12-08). GitHub's limits page
-# gives a standard GitHub-hosted runner "Total concurrent jobs" of 20 on Free and 60 on
-# Team ("Job concurrency limits for GitHub-hosted runners", docs.github.com/en/actions/
-# reference/limits, read 2026-12-08). The PI chose "Sweep 36, push 12" that day, asked
-# in the UI: the sweep runs all 36 shards at once and a push's gate its 12. On 2026-12-21
-# the sweep became 42 shards and on 2026-12-23 45, then 50, all at once (the PI, "42 parts",
-# "45 parts", 50 shards; `mutation-full` below says why): a sweep and a branch's push take 51 of
-# the 60; a sweep and a push to `main`'s 3 tests and 12 mutation jobs ask for 65, 5 more than
-# there are. The cancelling half above stands.
+# **The organization's limit is 60 jobs at once**, across all its repositories (GitHub Team since
+# 2026-12-08; "Total concurrent jobs", docs.github.com/en/actions/reference/limits, read that day).
+# A branch's sweep takes 16 and the monthly full sweep 54 (`mutation-full`), a push to `main` 12 and
+# its test job, a branch's push its test job. A full sweep beside a push to `main` asks for 67; on
+# 2026-12-06, at the free plan's 20, jobs past the limit waited. UNVERIFIED on the Team plan.
 #
-# The group is workflow + ref + event name. The event name is what keeps the rest safe:
-# a push to a branch has its own group, so it can never cancel that branch's
-# `workflow_dispatch` sweep, and `schedule` and `workflow_dispatch` have groups of
-# their own. `cancel-in-progress` is true for `push` and `pull_request` only: a sweep
-# takes hours even 50 at once (its heaviest shard is predicted at 3.90 h, `mutation-full`
-# below; at 8 at a time it was about 11 h, an estimate, the CI-time design §7, not
-# measured), and a nightly that cancelled its predecessor would cancel it forever.
-#
-# **Queued runs and the sweep.** GitHub's docs (Control the concurrency of workflows
-# and jobs, docs.github.com, read 2026-12-06): "there can be at most one running job or
-# workflow in a concurrency group at any time", "at most one job or workflow run can be
-# `pending`", and "any existing `pending` job or workflow in the same concurrency group
-# will be canceled and the new queued job or workflow will take its place". So a
-# nightly that fires while the last still runs waits, and a third replaces the waiting
-# one: kept on purpose, the newest night sweeps the newest tree, as since 2026-11-21.
-# The same holds for hand dispatches of one ref: a second dispatch waits for the first,
-# a third replaces the second. A dispatch is not held by a nightly (different event,
-# different group), so a nightly and a dispatch can ask for 50 + 50 of the sweep's jobs,
-# and with a push's 12 that is 112, more than the Team plan's 60. The limits page does not
-# say what becomes of jobs past it ("Unless otherwise stated, the expected behavior when a
-# limit is reached is that the workflow/job will get cancelled", read 2026-12-08); on
-# 2026-12-06, at Free's 20, the jobs past it waited. UNVERIFIED on the Team plan.
+# **Queued runs.** "there can be at most one running job or workflow in a concurrency group at any
+# time", "at most one job or workflow run can be `pending`", and a newer one takes the pending one's
+# place (Control the concurrency of workflows and jobs, docs.github.com, read 2026-12-06). So a
+# second dispatch of one ref waits for the first, and a third replaces the second.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
@@ -124,7 +94,7 @@ concurrency:
 # git-ls-remote(1), read 2026-12-03) falls back to `refs/heads/main`; any other failure
 # fails the step, so a network error never quietly tests main in a branch's place. The
 # step prints which it used. A run on our `main` therefore reads wl-xtasks' `main`, as
-# before. The nightly's plan resolves once and every shard checks out that one SHA.
+# before. `nightly-plan` resolves once and every part of a sweep checks out that one SHA.
 #
 # Every job installs `console` (pyzmq, msgpack) as well as `dev,contract` -- on
 # every Python `test` runs, and on the single Python (3.13) the mutation jobs pin and the matrix now runs.
@@ -259,84 +229,31 @@ jobs:
     # reports safety it does not provide, which for a checker whose whole job is
     # refusing bad tasks would be worse than having no checker (pitfalls P15).
     #
-    # **Push and pull_request only, and `--changed-only` since 2026-09-27** (PI,
-    # "both"). The full sweep had grown to 25 modules, about 420 functions, and
-    # roughly six hours on a CI runner -- the b1 push (run `36309285075`) was still
-    # running past four hours -- against GitHub's own default job timeout of 360
-    # minutes (6 hours) when `timeout-minutes` is not set on a job, which none here
-    # had (GitHub Actions documentation, read 2026-09-27). `--changed-only` selects
-    # only the modules a push's own diff can have affected and **never escalates on
-    # a GLOBAL path**: a change to `pyproject.toml` or `tests/conftest.py` used to
-    # blow a push up to the full sweep, which is exactly how b1's push approached
-    # the six-hour ceiling. `tools/mutation_gate.py` prints, in that case, that it is
-    # not escalating and that the sharded nightly (`mutation-full`, below) covers
-    # the GLOBAL change instead -- so this job's log does not read like a full check
-    # that happened to select nothing.
+    # **A push to `main` and a pull request only**, never a branch's own push (the PI, 2026-12-08:
+    # "No mutation on branch pushes"); a branch is swept once by hand before its merge
+    # (`mutation-full`). In 12 parts, all at once (the PI: "push 12").
     #
-    # It still refuses to run at all if a module in `wl_xcon/` appears in
-    # neither `RETURNS` nor `EXEMPT` (`tools/mutation_gate.py`'s `undeclared()`) --
-    # that guard runs before `--changed-only` or `--shard` are even looked at, so no
-    # mode can skip it. It is the real fix from 2026-09-05, since the hand-maintained
-    # list this replaced had silently omitted `bounds` (the welfare-critical module),
-    # `scheduler` and `findings` while CHECKPOINT described "a mutation gate over
-    # every module".
+    # **Only what the diff changed** (`--changed-only`): the functions whose lines it touched and
+    # those its changed tests reached, a whole module where the gate cannot pin a change to
+    # functions (`narrow` in `tools/mutation_gate.py`). A shared file (`GLOBAL`, `tasks/`) never
+    # escalates it; the gate names the file and leaves it to the monthly full sweep. It still
+    # refuses to run if a module in `wl_xcon/` is in neither `RETURNS` nor `EXEMPT`.
     #
-    # **Sharded since 2026-09-29** (XC-141), the `--shard K/N` split the nightly
-    # uses, applied to whatever `--changed-only` selected. **Twelve ways and by
-    # function since 2026-10-01** (the PI's call of 2026-09-30): `serve` alone held
-    # a shard for 2h42m in run 36737681413. **Still twelve** when the nightly went
-    # to twenty-four on 2026-10-22 (the PI: "Push runs stay at 12"; see
-    # `mutation-full`). A merge push diffs against the
-    # previous `main`, so a long branch's whole range is its changed set.
-    # b2a's merge (run `36497082927`) selected eight modules and ran into the
-    # 360-minute limit in one job, and was cancelled with 200 caught and none
-    # survived, after the branch's sharded full sweep had already passed on the
-    # same code. A small selection leaves most shards empty, and an empty shard
-    # passes at once (`mutation gate: 0 module(s)`, or `shard K/12 is empty`).
+    # **A push whose changes a sweep already judged mutates nothing** (since 2026-12-24). A merge's
+    # diff is its whole branch, which the branch's own sweep has just judged, and judging it again
+    # ran large merges into GitHub's 360-minute limit. So each part first looks for a full sweep that
+    # passed this push's tree, or a branch's sweep that did from a tip already holding the `main`
+    # this push replaced (`tools/sweep_passed.py --push`, which says why the neighbors' heads are
+    # not compared). `actions: read` is for that look-up alone.
     #
-    # **Four at once since 2026-11-21** (the CI-time build; the PI: the check "is holding
-    # up other repos on occasion"). `max-parallel` sets "the maximum number of jobs that
-    # can run simultaneously when using a `matrix` job strategy"; without it "GitHub
-    # will maximize the number of jobs run in parallel depending on runner
-    # availability" (GitHub's matrix how-to and workflow syntax, read 2026-11-21). It
-    # saves no runner-hours, only the share of the account's runners a push takes at
-    # once; a big merge push whose twelve shards are all full could take three waves.
-    # **Twelve at once since 2026-12-08** (the PI, on the Team plan's 60 jobs: "Sweep 36,
-    # push 12"; the plan's limit is cited at `concurrency` above): a push's shards start
-    # together, in one wave.
-    # A push's shard is often under `MAP_FROM` functions (`tools/mutation_gate.py`), and
-    # then each module it touches runs its own baseline and restored suite as before.
-    #
-    # **A push borrows the newest map, since 2026-12-07** (the PI's CI savings: "Reuse a
-    # nightly coverage map"). The `Restore the newest coverage map` step below reads the
-    # newest `mutation-map-*` entry from the Actions cache -- this branch's own (its last
-    # hand-dispatched sweep's) if it has one, else `main`'s, which the nightly's
-    # `mutation-map` job keeps -- and the gate's `--reuse-map` runs this push's own plain
-    # baseline, then every mutant's mapped tests first, then one restored suite, whatever
-    # the shard's count. A map from an older tree only picks which tests run first; a
-    # survivor of them runs the full suite (`tools/mutate.py`'s docstring). No map found
-    # (the first night has not run, or it was evicted) is the job as before.
-    #
-    # **A push mutates the functions it changed, since 2026-12-07** (the PI's CI savings).
-    # Of each module `--changed-only` selects, the gate mutates the functions whose lines
-    # this push's diff touched (read with `ast`, both sides of the diff), and, for a changed
-    # test file, those its touched tests reached by the map and those the map does not list;
-    # the whole module where it cannot pin a change to functions, a touched test the map
-    # does not know included (`narrow` in `tools/mutation_gate.py`). The shards
-    # cut that list. The escalation rules are untouched: a GLOBAL or `tasks/` path still
-    # adds nothing on a push, an undiffable base still sweeps every module whole, and
-    # the branch's one full sweep before its merge, and the nightly, check the rest.
-    #
-    # **No mutation on a branch's pushes, since 2026-12-08** (the PI, asked that day: "No
-    # mutation on branch pushes"; with it, "Land CI savings 2 next" and "Fewer pushes from
-    # me"). A push to any branch but `main` runs the `test` job alone. That branch's
-    # mutants are swept in its one hand-dispatched full sweep before its merge
-    # (`workflow_dispatch`, `mutation-full`) and, once merged, by the push to `main` below
-    # and the nightly. This job still runs on a push to `main` (a merge, which diffs
-    # against the `main` before it) and on a pull request (against its base). A branch with
-    # a pull request open still mutates on each of its pushes, as a `pull_request` run.
+    # **It borrows the newest map** (`--reuse-map`, the `Restore` step below): the map only picks
+    # which tests run first, after this push's own plain baseline. With no map, the job builds one
+    # from `MAP_FROM` functions, or runs each module's own baseline.
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     strategy:
       fail-fast: false
       max-parallel: 12
@@ -348,15 +265,31 @@ jobs:
           # The gate diffs against the previous commit or the PR base, so the
           # shallow default clone is not enough.
           fetch-depth: 0
+      - name: Look up a sweep that already judged what this push changed
+        # Every later step runs unless this finds one; an error leaves `hit` empty, and the part
+        # sweeps. The job's comment has the rule, `tools/sweep_passed.py` the reasons.
+        id: passed
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if hit="$(python3 tools/sweep_passed.py --push "${{ github.repository }}" "$(git rev-parse 'HEAD^{tree}')" "${{ github.event.before }}")" && [ "$hit" = true ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "Already judged by that sweep: nothing to mutate."
+          fi
       - uses: actions/setup-python@v7
+        if: steps.passed.outputs.hit != 'true'
         with:
           python-version: "3.13"
       - name: Check out wl-preproc inside the workspace
+        if: steps.passed.outputs.hit != 'true'
         uses: actions/checkout@v7
         with:
           repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
       - name: Resolve wl-xtasks's ref (the branch named like ours, else main)
+        if: steps.passed.outputs.hit != 'true'
         id: xtasks
         env:
           BRANCH: ${{ github.head_ref || github.ref_name }}
@@ -386,12 +319,14 @@ jobs:
           echo "wl-xtasks: $sha, its $used"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Check out wl-xtasks at the resolved ref inside the workspace
+        if: steps.passed.outputs.hit != 'true'
         uses: actions/checkout@v7
         with:
           repository: westerberg-lab-be/wl-xtasks
           ref: ${{ steps.xtasks.outputs.sha }}
           path: wl-xtasks
       - name: Install wl-sync at wl-preproc's own pin
+        if: steps.passed.outputs.hit != 'true'
         # wl-preproc's contract readers import wl_sync at module level (since
         # 2026-08), and we deliberately do not install wl-preproc's own
         # dependencies. So install that one at the commit wl-preproc's pyproject
@@ -414,8 +349,10 @@ jobs:
           PY
           )"
           pip install "$req"
-      - run: pip install -e ".[dev,contract,console,signin]"
+      - if: steps.passed.outputs.hit != 'true'
+        run: pip install -e ".[dev,contract,console,signin]"
       - name: Build the display workspace
+        if: steps.passed.outputs.hit != 'true'
         # Build E: `shm` is gated (tools/mutation_gate.py's RETURNS), and its tests need the built
         # `display/` binaries, so every sweep builds them and requires those tests
         # (`WLX_REQUIRE_DISPLAY: protocol` below), as the `test` job does: a shm mutant must meet
@@ -431,6 +368,7 @@ jobs:
           cd display
           cargo build --release --locked
       - name: Restore the newest coverage map
+        if: steps.passed.outputs.hit != 'true'
         # GitHub's docs (Dependency caching reference, docs.github.com, read 2026-12-07):
         # "Workflow runs can restore caches created in either the current branch or the
         # default branch (usually `main`)"; a pull request's run "can also restore caches
@@ -450,6 +388,7 @@ jobs:
           key: mutation-map-newest
           restore-keys: mutation-map-
       - name: Mutation gate (changed modules only, function shard ${{ matrix.shard }}/12)
+        if: steps.passed.outputs.hit != 'true'
         # WLX_REQUIRE_PREPROC applies to every sweep now, not just the two that named
         # it: each job runs the whole suite as its baseline (its own plain run under a
         # reused map; with none, the map's run under coverage from `MAP_FROM` functions
@@ -460,28 +399,10 @@ jobs:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
-        # **A push sweeps only its own change** (the PI, 2026-12-06: "Pushes sweep only their
-        # own change"). The base is the push's `github.event.before`, the branch's tip before
-        # this push, so a push of three commits selects the three commits' files, not the whole
-        # branch's range since `main`; and `--changed-only` diffs `base...HEAD`, from the
-        # merge-base of the two, so a force push whose `before` is still in the repository
-        # but no longer an ancestor diffs from where the histories parted. That was already
-        # how this step read before 2026-12-06; the comment and `tests/test_mutation_gate.py`
-        # now say so. The escalations are the gate's own, untouched here (a deleted test, a
-        # file under neither RETURNS nor EXEMPT, the undeclared-module refusal); a GLOBAL
-        # path and `tasks/` do not escalate on a push, as above. What a push does not
-        # re-check, the branch's one full sweep before its merge (a `workflow_dispatch`,
-        # which `nightly-plan` then remembers by tree) and the nightly catch. A pull
-        # request compares with its base branch, as before. Since 2026-12-08 the only pushes
-        # that reach this step are to `main` (the job's `if:`), whose `before` is the `main`
-        # a merge replaced, so a merge push sweeps what it merged; the rest of this still
-        # reads true of them.
-        # A new branch's first push carries an all-zero `before`, and a force-push can
-        # carry one that is no longer in history. The gate cannot diff against either
-        # and, rightly, will not guess: it sweeps everything, in one job, for hours.
-        # So hand it `origin/main` instead -- what the branch will be merged into; the
-        # gate's `...` diff then starts at the merge-base with it -- and let it diff for
-        # real (2026-09-27).
+        # **A push is compared with the `main` it replaced** (`github.event.before`), a pull
+        # request with its base branch; the gate diffs from the merge-base of the two. An all-zero
+        # `before`, or one no longer in history, falls back to `origin/main`: against either, the
+        # gate would rightly not guess and would sweep everything.
         run: |
           if [ -n "${{ github.base_ref }}" ]; then
             base="origin/${{ github.base_ref }}"
@@ -494,57 +415,35 @@ jobs:
           python tools/mutation_gate.py --changed-only --base "$base" --shard ${{ matrix.shard }}/12 --reuse-map .mutation-map/map.json
 
   nightly-plan:
-    # What the full sweep (`mutation-full`) will check, decided once, before any shard
-    # starts (the CI-time build, 2026-11-21).
+    # What a scheduled or hand-dispatched run checks, decided once, before any part starts.
     #
-    # **The pins.** Each shard used to check out wl-preproc's and wl-xtasks' `main` as it
-    # stood when that shard started. Under the cap of 8 (until 2026-12-08) the last of the
-    # 36 started hours after the first, and at 50 at once a shard can still wait for a free
-    # runner, so one run could sweep against several neighbor trees, and a
-    # pass would name none of them. So both are read once, with `git ls-remote` (both
-    # repositories are public, so it needs no token: see the checkout notes at the top;
-    # Git is on `ubuntu-latest`, Ubuntu 24.04, per actions/runner-images' readme, read
-    # 2026-11-21): wl-xtasks by the `xtasks` step every job that checks it out runs (its
-    # branch named like ours, else its main; on `schedule`, our `main`, so its main;
-    # 2026-12-03), wl-preproc's `main` by `pins`, which takes the first's SHA and refuses
-    # either if it is not 40 hex characters -- an empty answer, two lines, an error page --
-    # so no shard checks out a guess. Every
-    # shard then checks out those exact SHAs (`actions/checkout@v7`'s `ref` is "the
-    # branch, tag or SHA to checkout", its `action.yml`, read 2026-11-21). A failed
-    # `pins` fails this job, and `mutation-full`, which needs it, is then skipped ("If a
-    # job fails or is skipped, all jobs that need it are skipped", workflow syntax,
-    # `needs`, read 2026-11-21): the run reads red, never a green that swept nothing.
+    # **What is swept** (the `scope` step; the PI, 2026-12-24, "Only changes, full monthly"). A
+    # night sweeps nothing, except the first Saturday's, which sweeps everything. A dispatch sweeps
+    # what its branch changed since it left `main` (`scope: branch`), from the merge-base with
+    # `origin/main`, resolved here once so every part diffs from one commit; or everything
+    # (`scope: full`). On `main` a `branch` dispatch has nothing to compare and fails, saying so.
     #
-    # **The skip (Q3, the PI 2026-11-21: "All three unchanged"; by tree since 2026-12-06,
-    # "Nightly only if main changed").** A night is skipped only when a full sweep has
-    # already passed this exact tree of our `main` with the same wl-xtasks and wl-preproc
-    # heads. The key names all three: the TREE of the commit the run checked out
-    # (`git rev-parse HEAD^{tree}`; on `schedule` that is "Last commit on default branch",
-    # events that trigger workflows, read 2026-11-21), and the two pins. A tree, not a
-    # commit SHA: a merge commit whose files equal a branch tip that a hand dispatch
-    # already swept names the same tree, so the night after such a merge sweeps nothing
-    # twice. That holds only when the merge changed nothing the branch had not already
-    # swept: if `main` moved after the branch last took it in, the merge's tree differs
-    # from the tip's and the nightly sweeps it.
+    # The Saturday is decided here and not in cron, which runs a line naming both a day of the month
+    # and a day of the week on either (POSIX crontab; recalled, UNVERIFIED for GitHub, whose page
+    # does not say). It is read from the time the night was due, 03:17 UTC, not the time it runs:
+    # GitHub starts these hours late ("can be delayed during periods of high loads", events that
+    # trigger workflows, read 2026-12-24), and the night due 2026-12-02 was created at 02:37 on
+    # 2026-12-03 (the Actions API, read 2026-12-24). So the step asks for the date 197 minutes
+    # (3 h 17 min) ago; a change to the cron line changes it too. GitHub also drops some scheduled
+    # runs under load (same page): a month whose Saturday never ran is swept by hand, `scope: full`.
     #
-    # **Where passes are found.** `mutation-full-passed` (below) is named by the key and
-    # runs after every shard of a scheduled OR dispatched sweep succeeded. `passed` asks
-    # the Actions API for it (`tools/sweep_passed.py`: runs of this workflow, schedule and
-    # dispatch, in the last 7 days, whose job of that name succeeded; `actions: read`, the
-    # job's token). A dispatch on a branch lives in that branch's cache scope, which the
-    # default branch cannot read, so a cache could not carry a branch's pass to the
-    # nightly; the API reads across refs. The lookup runs on `schedule` only, so a hand
-    # dispatch always sweeps. Floating pip dependencies are not in the key (the design
-    # §8 accepts it: a dispatch, and the next change to `main`, cover them).
+    # **The pins.** Both neighbors are read once, wl-xtasks by the `xtasks` step and wl-preproc's
+    # `main` by `pins`, and every part checks out those SHAs. Anything but 40 hex characters fails
+    # this job, and what needs it is then skipped: the run reads red, never a green that swept
+    # nothing.
     #
-    # **It fails closed.** Any error in the lookup (the API, a rate limit, a bad name)
-    # exits non-zero and writes no output (`continue-on-error: true` keeps that from
-    # failing the plan), leaving `hit` empty -- "If an output evaluates to an empty
-    # string, the output is not set" (workflow syntax, job outputs) -- and
-    # `mutation-full` runs on anything but the string `'true'`. That the API reports a
-    # job's evaluated `name:` (which carries the key) is UNVERIFIED until the first
-    # passing sweep after this change; until then a lookup finds nothing and every night
-    # sweeps, as before.
+    # **The skip.** The monthly sweep is skipped when a full sweep already passed this exact tree
+    # with these neighbor heads in the last 36 days (`tools/sweep_passed.py`): first Saturdays are 28
+    # or 35 days apart, so last month's is always inside. It reads the Actions API (`actions: read`),
+    # where a job's evaluated `name:` carries the key (seen in run 51481926874, read 2026-12-24),
+    # and never counts a branch's sweep. It asks by tree, so a merge equal to a swept tip counts.
+    # Floating pip dependencies are not in the key; the nightly `test` job meets those. A dispatch
+    # never looks: it always sweeps. Any error leaves `hit` empty, and the sweep runs.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
@@ -556,6 +455,11 @@ jobs:
       key: ${{ steps.pins.outputs.key }}
       hit: ${{ steps.passed.outputs.hit }}
       tree: ${{ steps.tree.outputs.tree }}
+      sweep: ${{ steps.scope.outputs.sweep }}
+      kind: ${{ steps.scope.outputs.kind }}
+      select: ${{ steps.scope.outputs.select }}
+      parts: ${{ steps.scope.outputs.parts }}
+      shards: ${{ steps.scope.outputs.shards }}
     steps:
       - name: Resolve wl-xtasks's ref (the branch named like ours, else main)
         id: xtasks
@@ -587,13 +491,51 @@ jobs:
           echo "wl-xtasks: $sha, its $used"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
+        with:
+          # The merge-base with `origin/main` needs the history.
+          fetch-depth: 0
       - name: Name this run's tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Decide what this run sweeps, and in how many parts
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          sweep=true kind=full parts=54 select=--all
+          if [ "$EVENT" = schedule ]; then
+            due="$(date -u -d '197 minutes ago' '+%u %d')"
+            case "$due" in
+              "6 0"[1-7]) echo "The first Saturday of the month (UTC): the full sweep." ;;
+              *) sweep=false; echo "Not the first Saturday of the month (UTC): the tests and the map run, no sweep." ;;
+            esac
+          elif [ "$SCOPE" = branch ]; then
+            base="$(git merge-base origin/main HEAD)"
+            if [ "$base" = "$(git rev-parse HEAD)" ]; then
+              echo "::error::Nothing to compare: this commit is already on main, so a sweep of its changes would check nothing. Dispatch with scope: full to sweep everything."
+              exit 1
+            fi
+            kind=branch parts=16 select="--changed-only --base $base"
+            echo "This branch's changes since $base, in $parts parts."
+          elif [ "$SCOPE" = full ]; then
+            echo "The full sweep, by hand, in $parts parts."
+          else
+            echo "::error::scope is '$SCOPE', not branch or full"
+            exit 1
+          fi
+          {
+            echo "sweep=$sweep"
+            echo "kind=$kind"
+            echo "parts=$parts"
+            echo "select=$select"
+            echo "shards=[$(seq 1 "$parts" | paste -sd, -)]"
+          } >> "$GITHUB_OUTPUT"
       - name: Pin wl-xpreproc's main and the resolved wl-xtasks for every shard
         id: pins
         env:
           XTASKS: ${{ steps.xtasks.outputs.sha }}
+          KIND: ${{ steps.scope.outputs.kind }}
         run: |
           preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main | cut -f1)"
           xtasks="$XTASKS"
@@ -608,47 +550,36 @@ jobs:
           {
             echo "preproc=$preproc"
             echo "xtasks=$xtasks"
-            echo "key=mutation-full-passed-${{ steps.tree.outputs.tree }}-$preproc-$xtasks"
+            echo "key=mutation-$KIND-passed-${{ steps.tree.outputs.tree }}-$preproc-$xtasks"
           } >> "$GITHUB_OUTPUT"
-      - name: Look up a full pass of this tree and these two heads (schedule only)
+      - name: Look up a full pass of this tree and these two heads (the monthly sweep only)
         id: passed
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && steps.scope.outputs.sweep == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if hit="$(python3 tools/sweep_passed.py "${{ github.repository }}" "${{ steps.tree.outputs.tree }}" "${{ steps.pins.outputs.preproc }}" "${{ steps.pins.outputs.xtasks }}")" && [ "$hit" = true ]; then
+          if hit="$(python3 tools/sweep_passed.py "${{ github.repository }}" "${{ steps.tree.outputs.tree }}" "${{ steps.pins.outputs.preproc }}" "${{ steps.pins.outputs.xtasks }}" 36)" && [ "$hit" = true ]; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
           fi
 
   mutation-map:
-    # **The coverage map, built once a run** (the PI's CI savings of 2026-12-07: "Reuse a
-    # nightly coverage map"). Each of the sweep's 36 shards used to build its own: the
-    # whole suite under coverage, 1336-2428 s a shard in sweep 45458320469 (CHECKPOINT),
-    # the same tree 36 times. This job builds it once, on the commit and the neighbor
-    # heads `nightly-plan` pinned, and keeps it in the Actions cache under
-    # `mutation-map-<tree>-<preproc>-<xtasks>`: every shard reads it exactly by that key,
-    # and its run is their baseline, as their own map's run was (the gate's `--map`);
-    # every push reads the newest one by prefix and runs its own baseline under it (the
-    # `mutation` job above, `--reuse-map`).
+    # **The coverage map, built once a run** (the PI's CI savings of 2026-12-07), on the commit and
+    # the neighbor heads `nightly-plan` pinned, and kept in the Actions cache under
+    # `mutation-map-<tree>-<preproc>-<xtasks>`: every part of a sweep reads it exactly by that key,
+    # and its run is their baseline (the gate's `--map`); every push reads the newest one by prefix
+    # and runs its own baseline under it (the `mutation` job above, `--reuse-map`).
     #
-    # **Where it is kept.** A nightly writes `main`'s scope, which every branch and pull
-    # request can read; a hand dispatch writes its branch's, which that branch's later
-    # pushes read first. `schedule` and `workflow_dispatch` are among the triggers that
-    # "can create or overwrite caches in the default branch's scope" when run on it, and
-    # "You cannot change the contents of an existing cache" (Dependency caching reference,
-    # docs.github.com, read 2026-12-07), so a key once saved is that tree's map; a second
-    # save of it fails, which `actions/cache/save` only warns of. Entries "not been
-    # accessed in over 7 days" are removed, and the repository's limit is 10 GB by
-    # default (same page). An exact-key lookup first (`lookup-only`, cited at
-    # `nightly-plan`'s history) skips the build when this key is already kept: a quiet
-    # night, or a dispatch of `main`'s own tree.
+    # **Where it is kept.** A night writes `main`'s scope, which every branch and pull request can
+    # read; a hand dispatch writes its branch's. "You cannot change the contents of an existing
+    # cache", entries "not been accessed in over 7 days" are removed, and the repository's limit is
+    # 10 GB by default (Dependency caching reference, docs.github.com, read 2026-12-07). The
+    # exact-key look-up first (`lookup-only`) skips the build when this tree's map is already kept.
     #
-    # **It runs on a skipped night too** (`hit`): the sweep may have been a branch's
-    # dispatch, whose map is in that branch's scope, and the pushes after the merge need
-    # one in `main`'s. A failed build fails this job and skips the sweep, as a failed map
-    # build failed every shard before (a suite red under coverage is red). A failed save
-    # is only a warning; the shards then find no map and each builds its own, as before.
+    # **It runs every night**, sweep or none: a branch's dispatch keeps its map in that branch's
+    # scope, and the pushes to `main` need one in `main`'s. A failed build fails this job and skips
+    # the sweep. A failed save is only a warning; a full sweep's parts then each build their own
+    # map, and a branch's fail (`mutation-full`'s restore step says why).
     needs: nightly-plan
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -738,183 +669,51 @@ jobs:
           key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
 
   mutation-full:
-    # The full sweep -- every module in RETURNS, nothing left out by a diff -- split
-    # fifty ways so no single job reaches the six-hour default that made this
-    # job necessary (see the `mutation` job's comment for the measurement and the
-    # GitHub docs citation). Nightly (`schedule`), and on demand
-    # (`workflow_dispatch`) before a big merge, so a branch does not have to wait
-    # for 03:17 UTC to get the check `--changed-only` cannot give it -- including a
-    # GLOBAL change, which the `mutation` job now explicitly does not cover.
-    # `fail-fast: false` so one red shard does not cancel, and hide, the other
-    # forty-nine's results.
+    # The sweep `nightly-plan` decided on, in one of two sizes (the PI, 2026-12-24: "Only changes,
+    # full monthly"):
     #
-    # **By function since 2026-09-30, twelve ways then** (PI; six ways by whole
-    # module before): `serve` alone held a shard for 2h42m in run 36737681413. Each
-    # shard is `tools/mutation_gate.py --shard K/50`'s K-th of fifty
-    # contiguous chunks of every selected function (modules by name, then
-    # `mutate.py --all`'s own order), the chunks differing in size by at most one,
-    # so a module can be cut between two shards; each runs `mutate.py --all --only
-    # <its part>` per module it touches. Deterministic, so the same K always names
-    # the same functions regardless of which runner computes it.
+    # - **a branch's**, a hand dispatch before its merge, `scope: branch` (the default): the
+    #   functions the branch changed or whose tests it changed since it left `main`, in 16 parts
+    #   (`--changed-only --base <merge-base>`, `narrow` in `tools/mutation_gate.py`). A shared file
+    #   (`GLOBAL`, `tasks/`) or a paired wl-xtasks branch never makes it a full one; the gate prints
+    #   which shared files changed. What it cannot see waits for the monthly sweep: the PI accepted
+    #   that a test weakened elsewhere can go unnoticed for up to a month.
+    # - **the full one** (`--all`), monthly, or a hand dispatch with `scope: full`: every function of
+    #   every module in `RETURNS`, in 54 parts.
     #
-    # **Twenty-four ways since 2026-10-22, twelve before.** At twelve the sweep
-    # outgrew the limit: 964 functions, 80-81 a shard, and every mutant a whole suite
-    # of about four minutes (run 39749961790's shard 4: its unmutated runs,
-    # baselines and restores, 232-237 s; its first five mutants 225-235 s). The
-    # nightlies of 2026-10-20, 21 and 22 (runs 39395156378, 39571238638,
-    # 39749961790) had 2, 8 and 7 of their 12 shards cancelled at six hours; that
-    # shard 4 stopped at 77 of its 81, all caught. The PI chose "Both"
-    # (2026-10-22): "Split the nightly into 24 shards of ~40 functions, about 3 hours
-    # each, well inside the limit and with room for growth. No change to what a
-    # verdict means. Push runs stay at 12." -- and with it XC-313, a mutant's suite
-    # stopped at its third failure (`tools/mutate.py`'s `MUTANT_MAXFAIL`), which
-    # costs the logs each caught mutant's total failed count. His three hours is an
-    # estimate; the first twenty-four-shard nightly is its measurement, and whether
-    # its 27 jobs queue (XC-407). `tests/test_mutation_gate.py` reads this file and
-    # holds each job's matrix to its own `--shard K/N`.
+    # The job keeps its name for both, since the tools that read its logs go by it.
     #
-    # **Thirty-six ways since 2026-11-09.** The pop-out search build's sweep (run
-    # 42527410991: 1474 functions, 61-62 a shard, each mutant a suite of up to ten
-    # minutes) had 4 of its 24 shards cancelled at six hours, about 23 functions
-    # unjudged, 1443 caught and none surviving. The PI chose "36 jobs, re-run first"
-    # (2026-11-09): about two-thirds the work a shard. Push runs stay at 12.
+    # **How it is cut.** Part K of N is the K-th contiguous piece of the selected functions, cut at
+    # equal weight (`--by-time`), a weight being what the function's mutant took in a past full
+    # sweep's log (`docs/measurements/github-actions/2026-12-20-sweep-weights/`, whose README has the
+    # method, the estimates and every count since). GitHub cancels a job at 360 minutes when
+    # `timeout-minutes` is not set, so `tests/test_mutation_gate.py` holds the full sweep's heaviest
+    # part under a predicted 4 h: 50 parts predict 4.14 h on this tree, 54 predict 3.77 h. A part
+    # that strays far from the weight its log prints is the sign to weigh again.
     #
-    # **Forty-two ways since 2026-12-21.** Sweep 50622833657 cancelled shard 18 at six
-    # hours, 30 of its 257 functions unjudged, and six of its 35 closed shards ran past
-    # four hours (14 533-16 646 s, measured). Weighed again from it (below), 36 shards
-    # predicted the heaviest at 4.64 h, and even an exact split at 4.13 h. The PI chose
-    # "42 parts" (2026-12-21), to revisit downward once the probe lands (the CI time
-    # revision 2 design, §5). Push runs stay at 12.
+    # **What a part runs.** `mutation-map`'s one map, its run being the part's baseline; each
+    # mutant's likely tests first, a catch confirmed on the unbroken code; the full suite for the
+    # rest; one restored suite at the end (`tools/mutate.py`'s docstring has the guarantee). An
+    # empty part passes at once. `fail-fast: false` so one red part does not hide the others.
     #
-    # **Forty-five ways since 2026-12-23.** The rewards build brought 207 functions no sweep
-    # had timed. With an estimate for each (the weights' README), 42 shards predicted the
-    # heaviest at 4.07 h; the PI chose "45 parts", 3.91 h, and
-    # 3.97 h with the paradigms build's 134 functions, estimated too.
-    #
-    # **Fifty ways, later the same day.** The eye-calibration block brought 288 more, and 45
-    # shards predicted the heaviest at 4.34 h, over the 4 h bound. The PI chose 50: 3.90 h.
-    #
-    # **Likely tests first, since 2026-11-21** (the CI-time build). Each shard holds
-    # well over `MAP_FROM = 15` functions, so `tools/mutation_gate.py` first builds a
-    # map: the whole suite once under coverage, each function's lines tied to the
-    # tests that ran them (`tools/mutate.py --build-map`). A mutant then runs those
-    # tests first. A catch there is confirmed by running the same tests on the unbroken
-    # code (Q1, the PI: "Confirm each catch"), so a test that fails on its own is never
-    # read as a catch: a quick catch fails with the mutant and passes without it, in the
-    # same selected order. Every other outcome runs today's full suite, with today's
-    # verdicts. That is the whole guarantee. A leaky test, whose catch the full order
-    # masks, can make a quick catch where the full suite would read SURVIVED; the full
-    # suite would not flag that test either. The PI accepted it (2026-11-22, "Accept,
-    # and look for leaks"): each mutant that does run the full suite has its selected
-    # tests' results compared across the two runs, and one that disagrees is listed
-    # under `QUICK AND FULL DISAGREE`, never changing a verdict (XC-556 reads it). A
-    # selected run is stopped at its tests' share of the map's run, never under 300 s,
-    # and the full run at the whole limit. The map's run is the job's one unbroken
-    # baseline, and one restored suite runs at the end (Q2, "In this build"), where each
-    # module the shard touched used to run both. The verdict column is unchanged; a tag says where each verdict
-    # came from, and a closing tally gives each kind's count and seconds.
-    #
-    # **Eight at once since 2026-11-21** (the PI: the check "is holding up other repos
-    # on occasion"; `max-parallel` cited at `mutation` above). It caps the share of the
-    # account's runners a sweep takes, at the cost of wall time; it applies to the hand
-    # dispatch too, which is the same job. The estimates, each the CI-time design's §7
-    # and none of them measured: about 85 runner-hours a sweep with the map, against
-    # about 153 before, and about 11 h of wall time under the cap. The first nightly
-    # under this build measures all of them, and the map's log line prints its own time.
-    # The limit that matters is the organization's: the checkouts name
-    # `westerberg-lab-be`, so these jobs count against that organization's plan, and the
-    # "holding up other repos" share is the one its repositories have together. Under
-    # GitHub Free that was 20 jobs; a hand dispatch is in a group of its own (`concurrency`
-    # at the top), so one during a nightly ran 8 + 8 of these jobs, and a push's
-    # `mutation` up to 4 more: 20, Free's whole limit (the design §5). Left so: putting a
-    # dispatch in the nightly's group trades a merge's wait for runner share, which is the
-    # PI's call.
-    #
-    # **All at once since 2026-12-08** (the PI, asked in the UI that day: "Sweep 36,
-    # push 12"), when the organization moved to GitHub Team, 60 concurrent jobs (cited at
-    # `concurrency` at the top); all 50 since 2026-12-23 (the PI). A sweep's
-    # wall time is then about its slowest shard, predicted at 3.90 h (the cut, below), plus
-    # the map job before it. A sweep alone takes 50 of the 60, so other repositories keep
-    # 10 while it runs; with a branch's push (1 test job) 51; with a push to `main` (3 test
-    # jobs, up to 12 mutation) it asks for up to 65, and a nightly and a dispatch together for
-    # 100, both more than the 60.
-    #
-    # **Cut by time since 2026-12-02** (`--by-time`; XC-500). Equal counts were not equal
-    # work: a `check` mutant selects about 2100 tests, so build E's sweep 46424030115 gave
-    # shard 4 (57 `check` functions) 10.0 map-runs of mutants and shard 18 (57 functions)
-    # 0.3. The same work also takes up to 1.8 times as long on one of GitHub's runners as
-    # on another: the map, the same suite in every job, took 1373-2453 s across the 36
-    # jobs of each of build E's sweeps 46424030115 and 46622835141, in the same three
-    # bands before and after `tools/mutate.py` began sampling a suite's memory. Shard 4
-    # took 5 h 12 m on a 1607 s runner, and the next sweep's two 2103 s and 2425 s runners
-    # cancelled it at six hours, short of its 57 functions. A job takes about 150 s plus
-    # (1.53 + its mutants' map-runs) times its map's seconds, the 1.53 being its map and
-    # its restored suite: within about 2% for every job of both sweeps that ran to its end
-    # (their job times are kept beside the weights). Each function now
-    # weighs what its mutant took in a full sweep's logs (`SWEEP_WEIGHTS` in
-    # `tools/mutation_gate.py`, written by `tools/sweep_weights.py`), and the same
-    # contiguous order is cut at equal weight. Every by-time shard built its map, whatever
-    # its count, until the run's one map (below). The cut prints its own weight, so each
-    # nightly measures the prediction; a shard that strays far from it is the sign to weigh
-    # again.
-    #
-    # **Weighed again 2026-12-06**, from sweep 47513514864 (`drawings`), whose shard 15
-    # hit six hours as the sweep before it had: the first weights had never timed
-    # `drawings` and weighed its 51 functions at the median of every weight, 0.0086
-    # map-runs each, where those reached took 0.11-0.68. The 59 functions that shard never
-    # timed are estimated (`estimates.json` beside the weights; its README gives the rule).
-    # The cut: 2.49-3.14 map-runs a shard, 7 to 171 functions, the heaviest predicted at
-    # 3.69 h on the slowest runner seen (a 2813 s map). `tests/test_mutation_gate.py`
-    # holds that prediction under 4 h, which 36 shards meet and 24 would not (4.61 h).
-    #
-    # **Weighed again 2026-12-20**, from sweep 50622833657, whose shard 18 hit six hours
-    # cut by the 2026-12-06 weights, which lacked 643 of the tree's 2847 functions (XC-754).
-    # The unit is now the *restored-suite run*: a mutant's seconds over its own shard's
-    # restored suite, since a shard given the run's map builds none to divide by (XC-629).
-    # Shard 18 printed no restored suite: its 227 judged mutants are divided by the median
-    # of the other 35 (1398.7 s), and its 30 unjudged functions estimated
-    # (`docs/measurements/github-actions/2026-12-20-sweep-weights/`, its README). A job
-    # takes its fixed part (54-80 s in those 35) plus (1 + its mutants' restored-suite runs)
-    # times its restored suite (1108-1830 s). The cut at 42: 5.69-6.48 restored-suite runs a
-    # shard, the heaviest predicted at 90 + 7.48 x 1830 s = 3.83 h on the slowest restored
-    # suite seen. At 45 with the 2026-12-23 estimates: 6.65 at most, 90 + 7.65 x 1830 s =
-    # 3.91 h, and 3.97 h with the paradigms build's. At 50, with the eye-calibration block's
-    # too: 6.63 at most, 90 + 7.63 x 1830 s = 3.90 h. `tests/test_mutation_gate.py` holds it
-    # under 4 h. The probe changes these times again; XC-844 weighs again under it.
-    #
-    # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
-    # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
-    # so `hit` is empty and the sweep runs. Its two neighbor checkouts take the plan's
-    # pinned SHAs, so all 50 shards sweep one tree.
-    #
-    # **The run's one map, since 2026-12-07** (`mutation-map`, above). Each shard restores
-    # it by its exact key and hands it to the gate (`--map`): its tree is this shard's, so
-    # its run is the shard's baseline, as the shard's own map's run was, and no shard builds
-    # one. A shard that finds none (a failed save, an eviction) builds its own, as before;
-    # one whose map is of another tree runs its own baseline first (`--reuse-map`'s way).
-    # So a shard spends about one map-run less than the "1.53" above says: its restored
-    # suite, about 0.53, is the unmutated run left (an estimate from that formula, not yet
-    # measured; the first sweep under this measures it, `docs/measurements/github-actions/
-    # 2026-12-07-ci-savings-2/`).
+    # **All parts at once.** `max-parallel` is the full sweep's 54, under the organization's 60
+    # (`concurrency` above), which leaves the other repositories 6 while it runs, once a month; a
+    # branch's sweep takes 16.
     needs: [nightly-plan, mutation-map]
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.nightly-plan.outputs.hit != 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.nightly-plan.outputs.sweep == 'true' && needs.nightly-plan.outputs.hit != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # All at once since 2026-12-08 (the PI, "Sweep 36, push 12", on the Team plan's 60
-      # concurrent jobs); 42 from 2026-12-21, 50 since 2026-12-23 (the PI; 45 for part of that
-      # day). Before: 8 (the PI, 2026-11-21; kept on 2026-12-06, when 20 jobs were
-      # in progress org-wide, 19 of them wl-xcon's, on GitHub Free's limit of 20; 9587726c
-      # raised it to 12 in error); see `concurrency` above.
-      max-parallel: 50
+      max-parallel: 54
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-                13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
-                25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
-                37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-                49, 50]
+        # `[1, ..., parts]`, from the plan: "You can use the output from one job to define matrices
+        # for multiple jobs" (run job variations, docs.github.com, read 2026-12-24).
+        shard: ${{ fromJSON(needs.nightly-plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # A branch's sweep diffs against the plan's base, so the shallow default is not enough.
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -971,37 +770,30 @@ jobs:
           cargo build --release --locked
       - name: Restore this run's coverage map (mutation-map)
         # By its exact key, in this run's branch or `main` (the push job's restore step cites
-        # the lookup); a miss leaves no file and the shard builds its own map.
+        # the lookup). On a miss a full sweep's part builds its own map; a branch's part fails,
+        # since the map decides what is swept and every part must cut the same list.
         uses: actions/cache/restore@v6
         continue-on-error: true
         with:
           path: .mutation-map/map.json
           key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
-      - name: Mutation gate (by time, function shard ${{ matrix.shard }}/50)
+      - name: Mutation gate (${{ needs.nightly-plan.outputs.kind }} sweep, by time, function shard ${{ matrix.shard }}/${{ needs.nightly-plan.outputs.parts }})
         env:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
-        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/50 --by-time --map .mutation-map/map.json
+        run: python tools/mutation_gate.py ${{ needs.nightly-plan.outputs.select }} --shard ${{ matrix.shard }}/${{ needs.nightly-plan.outputs.parts }} --by-time --map .mutation-map/map.json
 
   mutation-full-passed:
-    # Names, by its own `name:`, the tree and the two heads a sweep fully passed, and runs
-    # only then (scheduled or dispatched, since 2026-12-06): `nightly-plan` finds it through
-    # the Actions API (`tools/sweep_passed.py`). A name for a partial sweep would skip the
-    # next night on a tree nobody fully checked. `needs` both jobs (the key is the plan's
-    # output); with no status function in `if`, GitHub applies `success()` as well ("A
-    # default status check of `success()` is applied unless you include one of these
-    # functions", expressions, read 2026-11-21), so a failed, cancelled or skipped
-    # `mutation-full` -- a skipped night included -- skips this job too. That a matrix
-    # job's `result` is `success` only when every one of its jobs succeeded is not
-    # stated on the docs pages read (UNVERIFIED as documentation; `needs.<job_id>.result`
-    # is one of `success`, `failure`, `cancelled` or `skipped`, contexts, read
-    # 2026-11-21).
-    #
-    # A dispatch's pass counts too, so a branch swept before its merge is not swept again
-    # the night after it, when the merge's tree equals the swept tip's (`nightly-plan`).
-    # The job saves nothing now (a cache could not cross refs), so it cannot fail a green
-    # sweep; the cost of its absence is that the next quiet night sweeps anyway.
+    # Names, by its own `name:`, what a sweep passed (`tools/sweep_passed.py` reads it through the
+    # Actions API): `mutation-full-passed-<tree>-<preproc>-<xtasks>` for a full sweep,
+    # `mutation-branch-passed-...` for a branch's. The two differ so a branch's sweep, which judged
+    # only what the branch changed, can never let the monthly full sweep be skipped. It runs only
+    # when every part succeeded: with no status function in `if`, GitHub applies `success()` as well
+    # ("A default status check of `success()` is applied unless you include one of these
+    # functions", expressions, read 2026-11-21), so a failed, cancelled or skipped `mutation-full`
+    # skips this job too. That a matrix job's `result` is `success` only when every one of its jobs
+    # succeeded is UNVERIFIED as documentation.
     needs: [nightly-plan, mutation-full]
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.mutation-full.result == 'success'
     name: ${{ needs.nightly-plan.outputs.key }}
