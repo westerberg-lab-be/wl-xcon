@@ -912,3 +912,34 @@ def test_dots_out_of_the_trackers_reach_are_not_asked_again_that_session(
 
     assert asked, "no dot was asked again at all"
     assert not asked & unreached
+
+
+def test_a_poor_result_that_waits_is_on_the_console_before_the_first_wait(tmp_path, monkeypatch):
+    """A person can only choose what the console shows: the frame saying the result waits goes out
+    before the block's first wait, and the last one of a block that ended says it is over."""
+    poor, _state = _poor_hook("anyway")
+    waited = []
+
+    def hook(session, where):
+        block = session._block
+        if where == "idle" and block is not None and block.awaiting:
+            waited.append(session.link.published[-1].eye.awaiting)
+        return poor(session, where)
+
+    session = _session_of(tmp_path, monkeypatch, _wide(), _Desk(hook))
+    session.run()
+    assert waited and waited[0] == "choice"
+    assert session.stop_kind == "completed", session.stopped_because
+
+
+def test_the_consoles_log_says_who_calibrated_and_who_turned_the_correction(tmp_path, monkeypatch):
+    """`EyeFrame.log`, newest first: the block's own map, then a person's switch in a task."""
+    session = _calibrated(tmp_path, monkeypatch, None)
+    (row,) = session.eye_frame.log
+    assert (row.what, row.by, row.was) == ("calibrated", "the block", 0)
+    assert row.now == session.eyemaps.current.version and row.trial is not None
+
+    session._drift_switch(False, JAKE)
+    newest = session.eye_frame.log[0]
+    assert (newest.what, newest.by) == ("automatic off", str(JAKE))
+    assert newest.was == newest.now == session.eyemaps.current.version
