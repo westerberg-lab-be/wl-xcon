@@ -110,7 +110,9 @@ APART_S = 3 * _picturelog.WORK_S
 
 
 class NotWritten(Exception):
-    """A file was not written, in words a person can act on."""
+    """A file was not written, in words a person can act on. `kind` is how the console says it."""
+
+    kind = "warning"
 
 
 class Undeclared(NotWritten):
@@ -119,6 +121,12 @@ class Undeclared(NotWritten):
 
 class StillOpen(NotWritten):
     """The session is not closed, so its record is not whole."""
+
+
+class Busy(NotWritten):
+    """Another process is handing the session over (`_alone`), so this one has nothing to do."""
+
+    kind = "note"
 
 
 class Behind(NotWritten):
@@ -533,7 +541,7 @@ def _alone(folder: Path) -> Iterator[None]:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as refused:
             if refused.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
-                raise NotWritten(
+                raise Busy(
                     "another program is writing its files at this moment, wlx taskd or a wlx "
                     "hand-over, so this one left it alone") from None
         yield
@@ -611,9 +619,22 @@ def _why(broken: BaseException) -> str:
 
 def said(session_dir: Path, broken: NotWritten) -> str:
     """The whole sentence a console shows: what is wrong, what still stands, and what to do."""
+    if isinstance(broken, Busy):
+        return (f"Session {Path(session_dir).name} is recorded, and another program is handing it to "
+                f"the data pipeline: the copying a wlx taskd before this one began, or a wlx "
+                f"hand-over. This one left it alone. If it has no {KIOSK}/{DONE} after "
+                f"{APART_S / 60:g} minutes, {_without_logs(session_dir)}")
     return (f"Session {Path(session_dir).name} is recorded, but the data pipeline cannot take it in "
             f"yet: {broken}. Put that right, then run wlx hand-over {session_dir}; wlx taskd also "
             f"tries again when it next starts")
+
+
+def _without_logs(session_dir: Path) -> str:
+    """What a person does where the pictures' disk never answers. **Before `wlx taskd` starts**: with its
+    `--kiosk-pictures` it begins the same copying again, and that holds the session's lock."""
+    return (f"restart the computer, and before wlx taskd is started again run this, without "
+            f"--kiosk-pictures, to hand it over without the logs not yet copied: "
+            f"wlx hand-over {session_dir}")
 
 
 def said_behind(session_dir: Path, late: Behind) -> str:
@@ -626,6 +647,8 @@ def said_behind(session_dir: Path, late: Behind) -> str:
 
 # --- a closed kiosk session, by a process of its own (XC-933) ---------------------------------------
 
+#: The kind of its sentence about records behind, which `Apart` keeps for its end.
+_BEHIND = "behind"
 #: What that process runs.
 _APART = "import sys\nfrom wl_xcon import handoff\nraise SystemExit(handoff.apart(sys.argv[1:]))\n"
 
@@ -655,6 +678,13 @@ class Apart:
         self.began = time.monotonic()
         #: Whether the console was told that it is past its time (`APART_S`).
         self.late = False
+        #: **Whether a kiosk session has ended since**, whose lanes may have made whole a record this
+        #: process found behind: the folder is then looked at again once it has ended
+        #: (`service.Service._apart_heard`).
+        self.again = False
+        #: What it said of the records it found behind, or `None`: held until it has ended, since a
+        #: lane may have mended them.
+        self.behind: str | None = None
         # Its sentences, in a file, which never fills and stops it as a pipe no one reads would.
         self._told = tempfile.TemporaryFile()
         self._read = 0
@@ -670,12 +700,18 @@ class Apart:
 
     def heard(self) -> tuple[bool, list[tuple[str, str]]]:
         """Whether it has ended, and what it has said since it was last asked, each with its kind,
-        `note` or `warning`; and once, that it is past its time."""
+        `note` or `warning`; and once, that it is past its time. What it said of records behind is
+        kept in `behind`."""
         ended = self.process.poll()
         text = os.pread(self._told.fileno(), 1 << 20, self._read)
         text = text[:text.rfind(b"\n") + 1]
         self._read += len(text)
-        said = [tuple(json.loads(line)) for line in text.splitlines()]
+        said = []
+        for kind, sentence in map(json.loads, text.splitlines()):
+            if kind == _BEHIND:
+                self.behind = sentence
+            else:
+                said.append((kind, sentence))
         if ended is not None:
             self._told.close()
             if ended:
@@ -684,9 +720,8 @@ class Apart:
             self.late = True
             said.append(("warning", (
                 f"Kiosk session {self.folder.name} is recorded, but the copying of its camera's logs "
-                f"has not finished in {APART_S / 60:g} minutes: the disk that holds them may not be "
-                f"answering. It is left to go on, and holds nothing up. If it ends without finishing, "
-                f"the next start of wlx taskd tries again, or wlx hand-over {self.folder}")))
+                f"has not finished in {APART_S / 60:g} minutes: their disk may not be answering. Only "
+                f"the data pipeline waits for it. If it never ends, {_without_logs(self.folder)}")))
         return ended is not None, said
 
 
@@ -711,9 +746,9 @@ def apart(argv: list[str]) -> int:
     except (Undeclared, StillOpen):
         pass
     except Behind as late:
-        say("warning", said_behind(folder, late))
+        say(_BEHIND, said_behind(folder, late))
     except NotWritten as broken:
-        say("warning", said(folder, broken))
+        say(broken.kind, said(folder, broken))
     return 0
 
 

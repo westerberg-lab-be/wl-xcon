@@ -1,6 +1,6 @@
 """**The kiosk camera's logs of its pictures, copied into a kiosk session's folder** (XC-933; the
 kiosk design §5.4b): wl-xarcade's `kiosk-camera` writes one a run, `<folder>/<UTC day>/<run>.csv`
-(its `docs/picture-log-note.md`, format 1, read at `e8e21db`), and wl-xpreproc joins each picture in
+(its `docs/picture-log-note.md`, format 1, read at `840d79f`), and wl-xpreproc joins each picture in
 it to the edge its exposure made on the recorder. The pictures themselves stay out.
 
 **After the close and before `kiosk/DONE`** (`file`, called by `handoff.write_kiosk`, which holds the
@@ -50,6 +50,8 @@ SPARE = 1 << 30
 MARGIN_S = 60.0
 #: How much of a file's beginning and end is read for its start and stop lines.
 _ENDS = 1 << 16
+#: How many logs one row names.
+_NAMED = 3
 _DAY_S = 86400.0
 
 _DAY = re.compile(r"\d{4}-\d\d-\d\d")
@@ -196,26 +198,31 @@ def _found(folder: Path, began: float, ended: float, boot: str | None, work: _Wo
             else:
                 logs.append(folder / day / name)
                 past = at < began - _DAY_S
+    shut: list[str] = []
     for path in others if boot is not None else ():
         if work.over(SEARCH_S):
             said("not every log was looked at for a run under a wrong date: it took longer than the "
                  "time allowed")
             break
-        if _boot_of(path) == boot:
-            logs.append(path)
+        try:
+            if _boot_of(path) == boot:
+                logs.append(path)
+        except OSError as broken:
+            shut.append(f"{_shown(path.stem)} ({_why(broken)})")
+    if shut:
+        more = f" and {len(shut) - _NAMED} more" if len(shut) > _NAMED else ""
+        said(f"these logs named under another date could not be opened, so whether their runs were in "
+             f"the session is not known: {', '.join(shut[:_NAMED])}{more}")
     return logs
 
 
 def _boot_of(path: Path) -> object:
-    """The boot a log's first line names, or `None`."""
+    """The boot a log's first line names, or `None`. Raises `OSError`."""
+    handle = _opened(path)
     try:
-        handle = _opened(path)
-        try:
-            return _ends(handle, min(os.fstat(handle).st_size, _ENDS))[0].get("boot_id")
-        finally:
-            os.close(handle)
-    except OSError:
-        return None
+        return _ends(handle, min(os.fstat(handle).st_size, _ENDS))[0].get("boot_id")
+    finally:
+        os.close(handle)
 
 
 def _placed(path: Path, now: Callable[[], float], boot: str | None) -> _Run:
@@ -354,7 +361,8 @@ def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
     wrong, a sentence for the console. A folder that was not given (`None`), or that cannot be read,
     is one row naming no run. **After a close a stop cut short**: half copies are cleared, a run
     copied already is left, and one that was not is tried again, with a second row only if that
-    comes out otherwise."""
+    comes out otherwise. **Where what earlier rows say of the folder no longer holds** (it was not
+    given then, and now was), a row with neither a run nor a problem says so (`_holding`)."""
     # Imported here: a rig hands its sessions over with no kiosk.
     from wl_xcon.kiosk import SessionLog
 
@@ -364,7 +372,7 @@ def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
     held = {row.get("run"): row for row in rows if row.get("kind") == ROW}
 
     def write(**found) -> None:
-        last = held.get(found.get("run"))
+        last = held.get(found["run"]) if "run" in found else None
         if (last is not None and last.get("file") is None and found.get("file") is None
                 and last.get("problem") == found.get("problem")):
             return
@@ -377,19 +385,25 @@ def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
             wrong.append(f"a row of its session log could not be written ({_why(broken)})")
 
     asides: list[str] = []
+    holding = _holding(rows)
     try:
         _cleared(shared / PICTURES)
     except OSError as broken:
         asides.append(f"what a stop left in the copies' folder could not be cleared ({_why(broken)})")
     if folder is None:
-        write(problem=UNSET)
+        if UNSET not in holding:
+            write(problem=UNSET)
     else:
         try:
             _filed(shared, Path(folder), rows, held, now, write, asides.append, wrong.append)
         except Exception as broken:  # noqa: BLE001 -- said in the row, never the `DONE`'s end
             asides.append(f"the pictures folder could not be read ({_why(broken)})")
+        if not holding <= set(asides):
+            write()
+            holding = set()
     for aside in asides:
-        write(problem=aside)
+        if aside not in holding:
+            write(problem=aside)
     try:
         _synced(log.path)  # The `DONE` lists it, and must not outlast its rows in a power cut.
     except OSError as broken:
@@ -401,6 +415,19 @@ def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
     return (f"Kiosk session {shared.parent.name} is recorded, but not every log of its camera's "
             f"pictures is with it: {wrong[0]}{more}. Its session log names each. They are looked "
             f"for in {_shown(str(folder))}")
+
+
+def _holding(rows: list[dict]) -> set:
+    """What the session log's rows of the folder, those with no run, say was wrong with it: each since
+    the last such row that has no problem."""
+    holding: set = set()
+    for row in rows:
+        if row.get("kind") == ROW and row.get("run") is None:
+            if row.get("problem") is None:
+                holding.clear()
+            else:
+                holding.add(row["problem"])
+    return holding
 
 
 def _cleared(copies: Path) -> None:

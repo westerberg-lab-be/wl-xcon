@@ -223,8 +223,29 @@ def test_a_folder_given_only_the_second_time_is_looked_in(tmp_path):
     folder, shared = tmp_path / "pictures", _closed(tmp_path)
     run = _put(folder, _sample("stopped"), WALL)
     _file(shared, None)
-    _file(shared, folder)
-    assert _runs(shared) == [None, run]
+    for _try in range(2):
+        assert _file(shared, folder) == []
+        assert _runs(shared) == [None, run, None], "each said once"
+    unset, _copied, cleared = _rows(shared)
+    assert unset["problem"] == picturelog.UNSET
+    assert set(cleared) == FIELDS and cleared["problem"] is None, "what the first says holds no more"
+    assert picturelog._holding(_rows(shared)) == set()
+
+
+def test_what_is_wrong_with_the_folder_is_said_again_only_as_it_changes(tmp_path, monkeypatch):
+    folder, shared = tmp_path / "pictures", _closed(tmp_path)
+    asides = []
+    monkeypatch.setattr(picturelog, "_days", lambda _folder, said: [said(aside) for aside in asides] and [])
+    for now, more in ((["a", "b"], ["a", "b"]), (["b", "a"], []), (["a", "b", "c"], ["c"]),
+                      (["b"], [None, "b"]), (["b"], []), ([], [None]), ([], [])):
+        asides[:], before = now, len(_rows(shared))
+        assert len(_file(shared, folder)) == (1 if now else 0)
+        assert [row["problem"] for row in _rows(shared)[before:]] == more, now
+        assert picturelog._holding(_rows(shared)) == set(now)
+    _file(shared, None)
+    _file(shared, None)
+    assert picturelog._holding(_rows(shared)) == {picturelog.UNSET}
+    assert [row["problem"] for row in _rows(shared)].count(picturelog.UNSET) == 1
 
 
 # --- one writer, in a process of its own -----------------------------------------------------------
@@ -248,7 +269,6 @@ def test_a_session_another_program_is_writing_is_left_alone_by_every_other(tmp_p
         assert cli.main([*given, *more]) == 1
         assert "another program is writing its files" in capsys.readouterr().err
     _settled(serving)
-    assert any("another program is writing its files" in said for said in _warned(serving))
     assert _held(folder) == before
     for _slice in writing:
         pass
@@ -317,7 +337,7 @@ def test_a_pictures_disk_that_never_answers_holds_up_no_open_and_no_start(tmp_pa
         assert not serving._handing(), "nothing to do but wait, so the passes wait for a console"
         serving._owed.clear()
         assert os.getsid(hung.process.pid) != os.getsid(0), "a Ctrl-C at the terminal is not its"
-        assert os.getpriority(os.PRIO_PROCESS, hung.process.pid) == 19
+        assert os.getpriority(os.PRIO_PROCESS, hung.process.pid) >= 19, "more where the tests themselves run at one"
         assert not [said for said in _warned(serving) if "has not finished" in said]
         monkeypatch.setattr(handoff, "APART_S", 0.0)
         for _pass in range(5):
@@ -342,6 +362,150 @@ def test_a_pictures_disk_that_never_answers_holds_up_no_open_and_no_start(tmp_pa
     _written(folder, serving.kiosk_pictures)
     assert _runs(folder / "kiosk") == [run]
     _marked(folder / "kiosk")
+
+
+#: As `HUNG`, until the file its folder's `go` appears; then the session is handed over as it would be.
+HELD = ("import sys, time\nfrom pathlib import Path\nfrom wl_xcon import handoff\n"
+        "real = handoff._picturelog.file\n"
+        "def slow(*given):\n"
+        "    print('[\"note\", \"holding\"]', flush=True)\n"
+        "    while not Path(sys.argv[2], 'go').exists():\n        time.sleep(0.01)\n"
+        "    return real(*given)\n"
+        "handoff._picturelog.file = slow\nraise SystemExit(handoff.apart(sys.argv[1:]))\n")
+
+
+@pytest.mark.parametrize("ends", ["before the End", "after the End"])
+def test_an_animal_mended_while_its_sessions_logs_are_copied_gets_its_marker(tmp_path, monkeypatch, ends):
+    """Session 1 closes with cd02's record behind; session 2 opens before session 1's copying has ended,
+    and its lane mends cd02. The End of session 2 is the last thing anybody does."""
+    serving, page, folder = _session(tmp_path)
+    with handing.Disk(monkeypatch).full(
+            lambda path, text: path.name == "trials.jsonl" and path.parent.parent.name == "cd02"):
+        handing._works(page, serving, 2)
+        handing._ended(serving, page)
+    monkeypatch.setattr(handoff, "_APART", HELD)
+    _until(serving, lambda: "holding" in _warned(serving, "note"))
+    (copying,) = serving._apart
+    go = serving.kiosk_pictures / "go"
+
+    later = handing.KIOSK.replace("-01-14_", "-01-15_")
+    serving.wall_clock = lambda: WALL + 1200
+    handing.kiosk_demo._open(serving, page, session_id=later, enrolled=("ab01", "cd02", "ef03"),
+                             roster=("ab01", "cd02", "ef03"))
+    handing._works(page, serving, 2)
+    marker = folder / "cd02" / "xcon" / "DONE"
+    if ends == "before the End":
+        go.touch()
+        copying.process.wait(60)
+        assert (folder / "kiosk" / "DONE").exists() and not marker.exists()
+    handing._ended(serving, page)
+    go.touch()
+    _settled(serving)
+
+    assert marker.exists() and handoff.owed(folder.parent) == []
+    assert not [said for said in _warned(serving) if "waits for its next kiosk lane" in said], (
+        "that lane has been")
+    outcomes = _pipeline.Pipeline(folder.parent).scan_paths()
+    assert set(outcomes.values()) == {"ingested"}
+
+
+#: The first log copied; the second's disk stops answering in mid-copy.
+STUCK = ("import sys, time\nfrom pathlib import Path\nfrom wl_xcon import handoff\n"
+         "copied = handoff._picturelog._copied\n"
+         "def stuck(run, folder, *rest):\n"
+         "    if not list(folder.glob('*.csv')):\n        return copied(run, folder, *rest)\n"
+         "    (folder / f'.{run.path.name}.1.tmp').write_bytes(b'half')\n"
+         "    print('[\"note\", \"holding\"]', flush=True)\n    time.sleep(600)\n"
+         "handoff._picturelog._copied = stuck\nraise SystemExit(handoff.apart(sys.argv[1:]))\n")
+
+
+def test_what_the_console_says_to_do_where_the_disk_never_answers_hands_the_session_over(
+        tmp_path, monkeypatch, capsys):
+    """Restart the computer, then `wlx hand-over` without `--kiosk-pictures`, before `wlx taskd`: a
+    `wlx taskd` started first with that flag begins the same copying, which holds the session."""
+    serving, page, folder = _session(tmp_path)
+    runs = [_put(serving.kiosk_pictures, _sample("lost"), WALL + 60 * which, f"000{which}")
+            for which in range(2)]
+    monkeypatch.setattr(handoff, "_APART", STUCK)
+    handing._ended(serving, page)
+    handing._aged(folder)
+
+    def killed(process):
+        os.kill(process.pid, signal.SIGKILL)
+        process.wait()
+
+    def holding(told) -> bool:
+        return ("note", "holding") in told
+    _until(serving, lambda: "holding" in _warned(serving, "note"))
+    (hung,) = serving._apart
+    monkeypatch.setattr(handoff, "APART_S", 0.0)
+    serving.step()
+    (said,) = [said for said in _warned(serving) if "has not finished" in said]
+    words = ("restart the computer", "before wlx taskd is started again", "without --kiosk-pictures",
+             "wlx hand-over /")
+    assert [said.index(one) for one in words] == sorted(said.index(one) for one in words)
+    killed(hung.process)  # As the computer's restart ends it.
+
+    again = handoff.Apart(folder, serving.kiosk_pictures, lambda: WALL + 700)
+    try:
+        told = []
+        while not holding(told):
+            told += again.heard()[1]
+            assert again.process.poll() is None
+            time.sleep(0.01)
+        handing._aged(folder)
+        assert cli.main(["hand-over", str(folder)]) == 1, "so: before wlx taskd"
+        assert "another program is writing its files" in capsys.readouterr().err
+    finally:
+        killed(again.process)
+    assert not (folder / "kiosk" / "DONE").exists()
+
+    handing._aged(folder)
+    assert cli.main(["hand-over", str(folder)]) == 0
+    shared = folder / "kiosk"
+    assert [(row["run"], row["problem"]) for row in _rows(shared)] == [
+        (runs[0], None), (None, picturelog.UNSET)]
+    assert [path.name for path in (shared / "pictures").iterdir()] == [f"{runs[0]}.csv"]
+    _marked(shared)
+    assert handoff.owed(folder.parent) == [], "a wlx taskd started now begins no copying"
+
+
+def test_a_start_beside_the_copying_an_earlier_one_began_says_that_and_asks_for_nothing(tmp_path):
+    """It finishes by itself: a note, not a warning to put anything right."""
+    serving, page, folder = _session(tmp_path)
+    run = _put(serving.kiosk_pictures, _sample("stopped"), WALL)
+    handing._ended(serving, page)
+    writing = handoff.write(folder, now=lambda: WALL + 9000, pictures=serving.kiosk_pictures)
+    next(writing)
+    _settled(serving)
+    serving.kiosk_pictures = None  # And the same where the service hands it over itself.
+    serving._owed.append(folder)
+    _settled(serving)
+    notes = [said for said in _warned(serving, "note") if "another program is handing it" in said]
+    assert len(notes) == 2 and notes[0] == notes[1]
+    assert not [said for said in _warned(serving) if folder.name in said]
+    assert "Put that right" not in notes[0] and "This one left it alone" in notes[0]
+    assert "after 15 minutes" in notes[0] and "without --kiosk-pictures" in notes[0]
+    for _slice in writing:
+        pass
+    assert _runs(folder / "kiosk") == [run]
+
+
+@pytest.mark.parametrize("broken", [handoff.Busy("busy"), None])
+def test_what_to_do_is_never_cut_off_the_consoles_sentence(broken, monkeypatch):
+    folder = Path("/srv/wl-xcon/kiosk-sessions/a-long-name-for-the-kiosks-disk/2027-01-14_00")
+    if broken is not None:
+        said = handoff.said(folder, broken)
+    else:
+        monkeypatch.setattr(handoff, "_APART", "import time\ntime.sleep(600)")
+        waiting = handoff.Apart(folder, folder, time.time)
+        waiting.began -= handoff.APART_S
+        try:
+            ((_kind, said),) = waiting.heard()[1]
+        finally:
+            waiting.process.kill()
+            waiting.process.wait()
+    assert len(said) <= link.NOTE_LIMIT and said.endswith(str(folder))
 
 
 @pytest.mark.parametrize("how", ["stopped", "never started", "said nonsense"])
@@ -565,6 +729,27 @@ def test_the_search_leaves_time_to_copy_and_says_what_it_did_not_look_at(tmp_pat
     assert "not every day's folder was looked in" in said and _runs(again) == [runs[0], None]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+@pytest.mark.parametrize("shut", [1, 5])
+def test_a_log_under_a_wrong_date_that_cannot_be_opened_is_said(tmp_path, monkeypatch, shut):
+    """Whether its run was in the session is not known, so its row is the folder's, naming it."""
+    folder, shared = tmp_path / "pictures", _closed(tmp_path)
+    mono = time.clock_gettime(time.CLOCK_MONOTONIC)
+    run = _put(folder, _sample("stopped"), WALL, mono=mono - 200)
+    names = [_put(folder, _sample("stopped"), WALL + (9 - which) * 86400, f"000{which}", mono=mono - 200)
+             for which in range(shut)]
+    for path in folder.glob("*/*-000?.csv"):
+        path.chmod(0)
+    monkeypatch.setattr(picturelog, "boot_id", lambda: BOOT)
+    (said,) = _file(shared, folder)
+    copied, unknown = _rows(shared)
+    assert (copied["run"], copied["problem"], unknown["run"]) == (run, None, None)
+    assert "not known" in unknown["problem"] and unknown["problem"] in said
+    assert "Permission denied" in unknown["problem"]
+    assert [name in unknown["problem"] for name in names] == [which < 3 for which in range(shut)]
+    assert ("and 2 more" in unknown["problem"]) is (shut == 5)
+
+
 @pytest.mark.parametrize("why", ["going", "an earlier boot", "a later run"])
 def test_still_going_says_there_is_no_stop_line_and_no_end_is_guessed(tmp_path, monkeypatch, why):
     """As agreed with wl-xpreproc, also for a run that is known to have ended: `stop` stays null."""
@@ -577,6 +762,56 @@ def test_still_going_says_there_is_no_stop_line_and_no_end_is_guessed(tmp_path, 
     row = _rows(shared)[0]
     assert (row["run"], row["still_going"], row["stop"]) == (run, True, None) and row["file"]
     assert all(row["stop"] and row["still_going"] is False for row in _rows(shared)[1:])
+
+
+def _renewed(folder: Path, at: float, *, day_long: bool = False) -> list[str]:
+    """The camera program's own change of run with nobody there (`renewed/`): the old run's name and
+    the new one's, the old one ending 4 s after `at`; and, `day_long`, begun 24 h before that."""
+    old = _put(folder, _sample("renewed"), at, "0001")
+    new = _put(folder, _sample("renewed", 1), at + 5, "0002")
+    if day_long:
+        (path,) = folder.glob(f"*/{old}.csv")
+        first, rest = path.read_bytes().split(b"\n", 1)
+        path.unlink()
+        start = json.loads(first[2:])
+        old = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(at - 86400)) + "-0001"
+        start["start"].update(run=old, utc_ns=start["start"]["utc_ns"] - 86400 * 10**9,
+                              mono_ns=start["start"]["mono_ns"] - 86400 * 10**9)
+        day = folder / time.strftime("%Y-%m-%d", time.gmtime(at - 86400))
+        day.mkdir(exist_ok=True)
+        (day / f"{old}.csv").write_bytes(b"# " + json.dumps(start).encode() + b"\n" + rest)
+    return [old, new]
+
+
+@pytest.mark.parametrize("day_long", [False, True])
+def test_the_cameras_daily_change_of_run_in_a_session_is_two_logs_and_no_warning(tmp_path, day_long):
+    """wl-xarcade's camera ends a run 24 h old once nobody is there, and starts another (its 840d79f)."""
+    serving, page, folder = _session(tmp_path)
+    runs = _renewed(serving.kiosk_pictures, WALL + 60, day_long=day_long)
+    handing._ended(serving, page)
+    _settled(serving)
+    shared = folder / "kiosk"
+    old, new = _rows(shared)
+    assert [old["run"], new["run"]] == runs
+    assert not [said for said in _warned(serving) if folder.name in said]
+    for row in (old, new):
+        assert (row["problem"], row["still_going"], row["format"]) == (None, False, 1)
+        assert (shared / row["file"]).read_bytes() == _sample_of_folder(serving.kiosk_pictures, row["run"])
+    assert b'"why":"a run long enough, and nobody there"' in (shared / old["file"]).read_bytes()
+    assert old["stop"]["mono_ns"] < new["start"]["mono_ns"]
+    assert (old["start"]["utc_ns"] < (WALL - 80000) * 1e9) is day_long
+    _marked(shared)
+
+
+@pytest.mark.parametrize("at, taken", [(WALL - 4 * 3600, [1]), (WALL + 3595, [0, 1]), (WALL + 4 * 3600, [0])])
+def test_a_change_of_run_outside_the_session_leaves_the_one_run_that_was_in_it(tmp_path, at, taken):
+    """The new run going on still through a session after the change, or the old one through one before."""
+    folder, shared = tmp_path / "pictures", _closed(tmp_path)
+    runs = _renewed(folder, at, day_long=True)
+    (path,) = folder.glob(f"*/{runs[1]}.csv")
+    path.write_bytes(path.read_bytes().rpartition(b"# ")[0])  # It has not stopped.
+    assert _file(shared, folder) == []
+    assert _runs(shared) == [runs[which] for which in taken]
 
 
 def test_a_run_with_no_picture_is_copied(tmp_path):

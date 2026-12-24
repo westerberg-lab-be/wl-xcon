@@ -3802,6 +3802,9 @@ class Service:
             theirs = [*self._owed, *(apart.folder for apart in self._apart)]
             self._owed.extend(folder for folder in handoff.owed(self.root)
                               if (folder / handoff.KIOSK).is_dir() and folder not in theirs)
+            for apart in self._apart:
+                # It may have read an animal's record before a lane of this kiosk mended it.
+                apart.again = True
 
     def _unclosed(self) -> list[Path]:
         """The folder of every session here whose animal's return is not recorded: the open one's
@@ -3853,7 +3856,9 @@ class Service:
 
     def _apart_heard(self) -> None:
         """**What the processes handing kiosk sessions over have said since**, on the idle feed
-        (`handoff.Apart.heard`), which never waits for them. One that has ended is let go."""
+        (`handoff.Apart.heard`), which never waits for them. One that has ended is let go, and **its
+        session owed again where a kiosk has ended since it began**: an animal's record it found
+        behind may be whole now. Nothing is written twice (`handoff.write`)."""
         for apart in list(self._apart):
             try:
                 ended, told = apart.heard()
@@ -3864,6 +3869,10 @@ class Service:
                 self._kiosk_warning(sentence, kind)
             if ended:
                 self._apart.remove(apart)
+                if apart.again:
+                    self._owed.append(apart.folder)
+                elif apart.behind is not None:
+                    self._kiosk_warning(apart.behind)
 
     def _hand_over(self) -> None:
         """**One slice of the files owed the data pipeline** (`handoff.write`), taken by a pass that
@@ -3895,7 +3904,7 @@ class Service:
             # 2026-12-20): every other file of the session is written.
             self._kiosk_warning(handoff.said_behind(folder, late))
         except handoff.NotWritten as broken:
-            self._kiosk_warning(handoff.said(folder, broken))
+            self._kiosk_warning(handoff.said(folder, broken), broken.kind)
         except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service
             self._kiosk_warning(handoff.said(folder, handoff.NotWritten(_fault(broken))))
         self._handed = None
