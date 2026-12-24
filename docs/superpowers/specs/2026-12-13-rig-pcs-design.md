@@ -35,6 +35,7 @@ Success is six PCs that:
    Why: Basler's Framegrabber SDK, for the eye cameras' capture card, does not officially support AMD (read 2026-12-23), and one spare set then serves all four PCs. The price is 8 fast cores and 16 slower ones, where the 9950X has 16 fast ones.
    No real-time measurement of either chip was found, so the timing scripts on the first PC decide.
    **Before the eye PC is ordered:** settle its number of cameras and reserved threads. Four eye cameras could need all 8 fast cores.
+   **Later systems get a new look (PI, 2026-12-23: "reeval for next gen in future sys").** Rig 1 is the 270K Plus. Before the training rig's and rig 2's processors and boards are bought, compare Intel's next desktop chips ("Nova Lake": new socket, reported for early 2027 with more fast cores, not confirmed by Intel on 2026-12-23) with staying on one spare set (XC-947).
 3. **Rack-mounted, in a Sliger 4U case** (2026-12-16). The rack stands beside the rig. Three PCs take 12U per rig.
 4. **Fiber links where possible**:
    - direct fiber from the task PC to the tracker;
@@ -185,15 +186,15 @@ work on AMD computers (read 2026-12-23).
 3. **The cooler's rating for the 270K Plus** (250 W at full power) is UNVERIFIED: Noctua's page refuses automated reading, so a person reads it before the coolers are bought. For the 9950X the PI had checked it (2026-12-19).
 4. **The power supply's back clearance.** 140 mm of unit leaves 50 mm of the 190 mm limit for the modular plugs and cable bends. Seasonic does not publish the plug depth; check at the first build.
 5. **NIC heat:** ConnectX cards are rated for server airflow, so the case fans must move air over them.
-6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one Gen4 x4 uplink of about 7.9 GB/s (INFERRED). That is enough by arithmetic, but unmeasured.
+6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one uplink of about 15.8 GB/s (Intel's DMI 4, 8 lanes; calculated). That is enough by arithmetic, but unmeasured.
 7. **Prices are high** for GPUs, 4 TB drives and DRAM.
 
 **Questions to the makers before the order** (the PI sends them):
 - **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
-- **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating himself: "they are both fine, i checked" (2026-12-19).
+- **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating: "they are both fine, i checked" (2026-12-19). The cooler's rating is open again for the Intel chip (risk 3).
 
 **Order quantities** across the three rigs (rig 1's PCs and the spares first, then the training rig, then rig 2):
-- 10 each of CPU, board and ConnectX-6 Lx (9 + 1 spare);
+- 10 each of ConnectX-6 Lx (9 + 1 spare); 10 each of CPU and board for these three roles (9 + 1 spare, which also serves the recording PCs), the training rig's and rig 2's after XC-947;
 - 9 each of case, cooler and power supply;
 - 6 GPUs (task and camera PC per rig);
 - 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.
