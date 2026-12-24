@@ -885,3 +885,30 @@ def test_a_second_block_ends_good(tmp_path, monkeypatch, stopped):
     session.run(RunSpec(task=CALIBRATION, trials=1000, seed=2, values={}))
     assert session.stop_kind == "completed" and session.eye_frame.used == "both"
     assert {session.eyemaps.quality(which) for which in EYES} == {"good"}
+
+
+#: Where this eye loses its fourth reflection: short of the outer dots, at 10.8 and 15.3 deg.
+_REACH_DEG = 9.0
+
+
+@pytest.mark.parametrize("again", ["block", "rerun"])
+def test_dots_out_of_the_trackers_reach_are_not_asked_again_that_session(
+        tmp_path, monkeypatch, again):
+    """§2: a dot a block found out of the tracker's reach is set aside for the rest of the
+    session's calibrations, in a second block and in a rerun in the middle of a task."""
+    _count_played(monkeypatch)
+    eye = _eye(seed=3, p4_limit_deg=_REACH_DEG)
+    session = _calibrated(tmp_path, monkeypatch, _asked(12), eye=eye)
+    first = {_place(line) for line in _lines(tmp_path, 0)}
+    unreached = {dot for dot, why in session._set_aside.items() if why == calblock.OUT_OF_REACH}
+    assert unreached and unreached < first, "the first block found none out of reach"
+
+    if again == "block":
+        session.run(RunSpec(task=CALIBRATION, trials=1000, seed=2, values={}))
+        asked = {_place(line) for line in _lines(tmp_path, 1)}
+    else:
+        _ran(session, _task(tmp_path))
+        asked = {_place(line) for line in _aside(_lines(tmp_path, 1))}
+
+    assert asked, "no dot was asked again at all"
+    assert not asked & unreached
