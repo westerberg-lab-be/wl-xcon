@@ -25,7 +25,7 @@ from test_play_one_trial import SID, WALL, clocks  # noqa: F401 -- a fixture
 from test_rerun import (
     _aside, _asked, _calibrated, _count_played, _lines, _ran, _task, _theirs, _wide, _Worlds,
 )
-from wl_xcon import calblock, simeye, welfare
+from wl_xcon import calblock, simeye, taskd, welfare
 from wl_xcon.bounds import Ceiling
 from wl_xcon.calibration import Model
 from wl_xcon.eyemaps import EYE_MAPS
@@ -943,3 +943,29 @@ def test_the_consoles_log_says_who_calibrated_and_who_turned_the_correction(tmp_
     newest = session.eye_frame.log[0]
     assert (newest.what, newest.by) == ("automatic off", str(JAKE))
     assert newest.was == newest.now == session.eyemaps.current.version
+
+
+def test_the_console_hears_of_every_boundary_of_a_block(tmp_path, monkeypatch):
+    """One frame at the least before each dot, naming the trial that comes next."""
+    session = _session_of(tmp_path, monkeypatch, _wide(), _Desk())
+    session.run()
+    dots = len(_lines(tmp_path, 0))
+    assert dots >= 19
+    assert {frame.trial_index for frame in session.link.published} >= set(range(dots + 1))
+
+
+@pytest.mark.parametrize("command, said", [
+    (dict(act="skip", dot=(5.0, -5.0)), "calibration dot (5°, -5°): skip"),
+    (dict(act="repeat", dot=(0.0, 2.5)), "calibration dot (0°, 2.5°): repeat"),
+    (dict(act="kind", eye="left", kind="affine"), "the left eye's map: affine"),
+    (dict(act="kind", eye="right", kind=""), "the right eye's map: the better kind"),
+    (dict(act="choose", choice="anyway"), "a poor calibration result: anyway"),
+    (dict(act="end"), "the calibration block: end now and use this map"),
+], ids=["skip", "repeat", "kind", "better-kind", "choose", "end"])
+def test_a_persons_say_in_a_block_is_said_in_words(command, said):
+    assert taskd._eye_said(SimpleNamespace(**command)) == said
+
+
+def test_a_maps_score_is_said_with_its_miss_where_it_has_one():
+    assert taskd._scored(SimpleNamespace(quality="fair", miss_deg=0.804)) == "fair, off by 0.80°"
+    assert taskd._scored(SimpleNamespace(quality="none", miss_deg=float("nan"))) == "none"

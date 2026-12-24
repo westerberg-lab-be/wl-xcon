@@ -44,6 +44,33 @@ SETTINGS = Settings()
 
 
 # ---------------------------------------------------------------------------
+# The end of a circle and of a pass, asked by themselves and first: with either doing nothing,
+# `Chooser.next` never returns, so any test that plays a block would hang and say nothing.
+# ---------------------------------------------------------------------------
+
+
+def test_a_circle_with_no_map_goes_around_again_and_with_one_the_passes_begin():
+    chooser = Chooser(DOTS, SETTINGS, 1, "first", UNMAPPED)
+    chooser._queue = []
+    chooser._end_of_circle()
+    assert chooser._rough and chooser._queue == [CENTER, *CIRCLE]
+    chooser._mapped, chooser._queue = True, []
+    chooser._end_of_circle()
+    assert not chooser._rough and chooser._queue[0] == CENTER
+    assert sorted(chooser._queue) == sorted(DOTS)
+
+
+def test_a_pass_ends_in_the_next_ones_dots_or_in_the_end_of_the_block():
+    chooser = Chooser(DOTS, SETTINGS, 1, "usual", MAPPED)
+    chooser._queue = []
+    chooser._end_of_pass()
+    assert chooser.passes == 1 and not chooser.ended and sorted(chooser._queue) == sorted(DOTS)
+    chooser._skipped, chooser._queue = set(DOTS), []
+    chooser._end_of_pass()
+    assert chooser.passes == 2 and chooser.ended == calblock.ALL_DONE
+
+
+# ---------------------------------------------------------------------------
 # Judging a hold
 # ---------------------------------------------------------------------------
 
