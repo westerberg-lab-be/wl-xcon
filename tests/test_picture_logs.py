@@ -52,6 +52,15 @@ def _put(folder: Path, text: bytes, at: float, mark: str = "00aa", *, mono: floa
     return run
 
 
+def _long_on(monkeypatch) -> float:
+    """This computer's running clock, set as if it had been on for ten days: a log hours old then has a
+    time after its start, on a computer just started too, as CI's are."""
+    real, ahead = time.clock_gettime, 10 * 86400
+    monkeypatch.setattr(time, "clock_gettime",
+                        lambda which: real(which) + (ahead if which == time.CLOCK_MONOTONIC else 0))
+    return time.clock_gettime(time.CLOCK_MONOTONIC)
+
+
 def _closed(tmp_path, began=WALL, ended=WALL + 3600) -> Path:
     """A closed kiosk session's `kiosk/`, its log alone."""
     shared = tmp_path / "2027-01-15_01" / "kiosk"
@@ -673,7 +682,7 @@ def test_a_run_of_this_boot_is_placed_by_the_running_clock_and_no_other_is(tmp_p
     """This computer's date was five hours behind as the run began: its running clock says it was in the
     session, where that clock is this boot's; of another boot, only UTC can say."""
     folder, shared = tmp_path / "pictures", _closed(tmp_path)
-    mono = time.clock_gettime(time.CLOCK_MONOTONIC)
+    mono = _long_on(monkeypatch)
     # The close is 100 s ago on the session's clock; the run started 200 s ago, named 5 h early.
     run = _put(folder, _sample("stopped"), WALL - 5 * 3600, mono=mono - 200)
     monkeypatch.setattr(picturelog, "boot_id", lambda: "another")
@@ -688,7 +697,7 @@ def test_a_run_of_this_boot_is_placed_by_the_running_clock_and_no_other_is(tmp_p
 def test_a_run_of_this_boot_under_a_wrong_date_gets_its_row(tmp_path, monkeypatch, off):
     """The date days ahead, days behind with a run named later between, or 1970, as it started."""
     folder, shared = tmp_path / "pictures", _closed(tmp_path)
-    mono = time.clock_gettime(time.CLOCK_MONOTONIC)
+    mono = _long_on(monkeypatch)
     _put(folder, _sample("lost").replace(BOOT.encode(), b"an earlier boot"), WALL - 2 * 86400, "0001")
     _put(folder, _sample("lost").replace(BOOT.encode(), b"an earlier boot"), WALL + 9 * 86400, "0002")
     run = _put(folder, _sample("stopped"), 3600.0 if off is None else WALL + off, "0003",
@@ -701,7 +710,7 @@ def test_a_run_of_this_boot_under_a_wrong_date_gets_its_row(tmp_path, monkeypatc
 
 def test_the_search_leaves_time_to_copy_and_says_what_it_did_not_look_at(tmp_path, monkeypatch):
     folder, shared = tmp_path / "pictures", _closed(tmp_path)
-    mono = time.clock_gettime(time.CLOCK_MONOTONIC)
+    mono = _long_on(monkeypatch)
     runs = [_put(folder, _sample("stopped"), WALL - days * 86400, f"000{days}", mono=mono - ago)
             for days, ago in ((0, 200), (5, 9000), (6, 9100), (7, 9200))]
     clock = [0.0]
@@ -734,7 +743,7 @@ def test_the_search_leaves_time_to_copy_and_says_what_it_did_not_look_at(tmp_pat
 def test_a_log_under_a_wrong_date_that_cannot_be_opened_is_said(tmp_path, monkeypatch, shut):
     """Whether its run was in the session is not known, so its row is the folder's, naming it."""
     folder, shared = tmp_path / "pictures", _closed(tmp_path)
-    mono = time.clock_gettime(time.CLOCK_MONOTONIC)
+    mono = _long_on(monkeypatch)
     run = _put(folder, _sample("stopped"), WALL, mono=mono - 200)
     names = [_put(folder, _sample("stopped"), WALL + (9 - which) * 86400, f"000{which}", mono=mono - 200)
              for which in range(shut)]
