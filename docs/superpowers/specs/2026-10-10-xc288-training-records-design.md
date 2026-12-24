@@ -425,7 +425,8 @@ reaction time is defined**, from which event to which, so one column means one t
 *Engine build C1, 2026-10-11*: a reaction time is declared by states, from entering one to leaving it
 for named places (`ReactionTime`), and a choice as the objects offered and the act that chooses one
 (`Choice`), or `NO_CHOICE` for a task that offers none, an unset choice being refused like an unset
-meaning; both are checked at load (TRN-11). Recording them in each trial is build C7's.
+meaning; both are checked at load (TRN-11). Recording them in each trial is build C7's. *2026-12-24*: the
+reaction time is recorded, on the trial's line as `rig_rt_s` (the PI, 2026-12-06; XC-953); the object chosen is not.
 
 ### 4.4 Identities that hold for years
 

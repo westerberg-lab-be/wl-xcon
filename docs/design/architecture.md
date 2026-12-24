@@ -1494,7 +1494,10 @@ at random each trial and from what (`Task.draws`, which a block type may replace
 `Block.draws`; since engine build C3), what each of its
 settings means (XC-288 §4.1: clear-cut with a direction, expected with
 a direction and a note, or not a difficulty setting; and whether the setting is a criterion or a
-stimulus), what it offers to choose (or `NO_CHOICE`) and how its reaction time is defined (§4.3),
+stimulus), what it offers to choose (or `NO_CHOICE`) and how its reaction time is defined (§4.3;
+the rig's own online estimate of it is each trial line's `rig_rt_s`, no key where the trial had
+none: two frame numbers the loop stores as it takes the edge, `Result.reaction`, turned into
+seconds between trials, unmeasured; `SessionRecord.trial` says what it runs from and to; XC-953),
 and whether it needs a fixed head. The common settings' meanings are declared once, in
 `wl_xcon/declarations.py`'s shared list, which a task overrides only with a note saying why; the
 bounded settings' are a table there, outside `bounds.py`. `check.check_task` refuses a task that

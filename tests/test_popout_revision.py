@@ -193,6 +193,18 @@ def test_at_go_delay_0_the_array_and_the_go_are_one_frame_and_rt_runs_from_it(ta
     assert (timed.state, timed.to) == ("go", ("flight",))
     assert "the frame the fixation point takes its act look" in timed.note
     assert eye.begun["flight"] > go, "the reaction time is the frames from the go to the flight"
+    # **The rig's own, on the trial's line as `rig_rt_s`** (XC-953): the frames between the strobes
+    # of its go and of its saccade's onset, wl-xeval's `go_code` and `rig_onset_code`.
+    at, strobed = [0], {}
+    effects = Recorded()
+    effects.mark = lambda code: strobed.setdefault(code, at[0])
+    again = popout._Eye([LOOK, ("go", 48, ODD_ONE)], start=(6.0, 6.0))
+    values = {**popout._values(task), "go_delay": 0.0}
+    seen = run_trial(task.trial, popout._Seen(again, task.trial, values), FRAME, values=values,
+                     effects=effects, each_frame=lambda frame: at.__setitem__(0, frame),
+                     timed=timed)
+    assert seen.reaction == (strobed[GO_CUE], strobed[SACCADE_ONSET])
+    assert seen.reaction == (go - 1, eye.begun["flight"] - 1), "the go shows on the frame after"
 
     # The eye leaving on the frame after the go is the answer, never early.
     world = Scripted(at_frame={SaccadeTo("search.target"): go + 4},

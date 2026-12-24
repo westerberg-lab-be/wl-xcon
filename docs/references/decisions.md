@@ -1896,6 +1896,11 @@ The expectations and defaults of the base analyses wl-xeval runs on each session
 - **Where:** wl-xtasks' `tasks/popout_search.py` (`SET_SIZE`, the task's own `set_size` in the ring's place; Crowd a single condition with no staircase; `crowd_step` and `crowd_floor` removed) and `parts/ring.py`'s comment, and `tasks/popout_search/analysis.toml` (the `staircase` block's `variables` only Fade-in's `distractor_fraction`), on wl-xtasks' branch `popout-analysis` (9435f6e, the start of 6 in a53bd3b); TSK-74 and TSK-75, which describe Crowd's staircase as first built. [`tests/test_popout_search.py`](../../tests/test_popout_search.py) holds the task as approved, on wl-xcon's branch of the same name, `popout-analysis`, which CI pairs with it.
 - **Basis:** PI decision. No published source was opened.
 
+### BAS-07 — Each trial's line carries the rig's own reaction time, `rig_rt_s`, so a live panel can show it
+- **Decided:** 2026-12-06, the PI, asked in the UI on wl-xeval's Task 13: live reaction times come from the rig's own scoring, and the rig writes its own on each trial's line. The name and what it runs from and to are the builder's (XC-953, 2026-12-24): the name is wl-xeval's for the same interval, and the interval is the one each task declares (`ReactionTime`), in the pop-out search from the go to the eye leaving the fixation window.
+- **Where:** [`wl_xcon/record.py`](../../wl_xcon/record.py) (`SessionRecord.trial`, what it is and is not); [`wl_xcon/run.py`](../../wl_xcon/run.py) (`Result.reaction`, `rig_rt_s`); [pending-wl-xonline-amendments.md](../pending-wl-xonline-amendments.md); [pending-wl-preproc-amendments.md](../pending-wl-preproc-amendments.md).
+- **Basis:** PI decision. It is an online estimate counted in frames, unmeasured; the reaction time an analysis reports stays the offline one (wl-xeval's `reaction_times`; BAS-03 compares the two). No published source was opened.
+
 ## Other
 
 ### OTH-01 — Where the cone-fundamental tables come from: bundle the CIE's CSVs as separate CC BY-SA 4.0 files with attribution and the metadata's sha256

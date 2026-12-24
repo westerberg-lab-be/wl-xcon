@@ -65,7 +65,8 @@ LEFT_OUT: dict[str, frozenset | None] = {
     "warnings.jsonl": None,
     # Every line's eye map since the eye-calibration block's Task 8, null in these sessions, which
     # have no gaze to map.
-    "trials.jsonl": frozenset({"mapping_version"}),
+    # And the rig's own reaction time, on the lines that have one (XC-953; `tests/test_rig_rt.py`).
+    "trials.jsonl": frozenset({"mapping_version", "rig_rt_s"}),
 }
 
 

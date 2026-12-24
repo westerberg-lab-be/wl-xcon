@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from wl_xcon.eye import SourceFacts
-from wl_xcon.run import Result, run_trial
+from wl_xcon.run import Result, rig_rt_s, run_trial
 from wl_xcon.simeye import Eye
 from wl_xcon.task import (
     After,
@@ -477,6 +477,7 @@ def simulate(
     # `levels` imports this module for `Tally`, so a module-level import would cycle.
     from wl_xcon.levels import Position
 
+    timed = trial.reaction_time if isinstance(trial, Task) else None
     trial = _structure(trial)
     tally = Tally()
     prepare(subject, trial, frame_period, values or {})
@@ -489,7 +490,8 @@ def simulate(
             # Its windows follow the target's place (`task.Array.place`), drawn each trial.
             prepare(subject, trial, frame_period, {**these, **fell})
         result: Result = run_trial(
-            trial, subject, frame_period, values={**these, **fell}, effects=effects
+            trial, subject, frame_period, values={**these, **fell}, effects=effects,
+            timed=timed,
         )
         tally.add(result)
         if record is not None:
@@ -507,5 +509,6 @@ def simulate(
                 last_reward_at=None,
                 placed=result.placed,
                 object_windows=tuple(w for w in trial.windows if isinstance(w, ObjectWindows)),
+                rig_rt_s=rig_rt_s(result, frame_period),
             )
     return tally.census()
