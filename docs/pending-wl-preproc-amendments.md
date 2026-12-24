@@ -2430,3 +2430,10 @@ the n-th strobe of each times the n-th such change.
   **In a run nothing asks wl-clock**, so from two minutes after the last reading a run's pairs are all of this kind.
 - **An `open` and a `close` always ask afresh.** `read_at` is when the program that gave the row's state was asked,
   so after a wl-clock that gave no answer it is later than the row's `at` by up to its 2.5 s limit.
+- **An `open` row is written at once and completed a little later**, so that no Stop or reward waits on a program:
+  first with the kernel's state (or none's) and, where wl-clock is installed, `verdict` `unknown`, `reason` "wl-clock
+  had not answered when this row was written" and the others null; then, at a boundary soon after the program answers,
+  **that same row is replaced** by one with the reading, its other keys unchanged. There is one `open` row for each
+  process at every moment, before its pairs. A process killed, or a session closed, before the answer keeps the first
+  form. The file is replaced whole (`.clock.jsonl.<pid>.tmp`, renamed), so a copy taken of an open session may hold
+  either form, and a power cut can leave that temporary file, as `config.json`'s.

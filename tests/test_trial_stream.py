@@ -76,6 +76,15 @@ needs_xtasks = pytest.mark.skipif(
 # --- Helpers -------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def steady(monkeypatch):
+    """`hostclock`'s steady clock held, so an open's reading, taken on a thread of its own, is dated
+    alike in every run."""
+    from wl_xcon import hostclock
+
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
+
+
 class _StopAt(Simulated):
     """A person's stop, queued at drain `stop`: `stop - 1` trials, one drain a boundary."""
 
@@ -226,7 +235,7 @@ def test_the_line_on_the_wire_is_the_line_in_the_file(tmp_path, readers):
 
 
 @needs_xtasks
-def test_the_record_is_byte_identical_with_the_stream_on_or_off(tmp_path, readers):
+def test_the_record_is_byte_identical_with_the_stream_on_or_off(tmp_path, readers, steady):
     """Global Constraints, "the record does not move": one seed, three runs -- `Off`; a stream
     nobody reads; a stream whose (keyed) reader connects and never reads, `hwm=1`. Every file of
     the record folder is byte-identical across the three (the host clock is held, so
@@ -279,7 +288,7 @@ def test_no_trial_waits_on_a_subscriber_that_never_reads(tmp_path, readers):
 
 
 @needs_xtasks
-def test_a_broken_socket_never_reaches_the_trial_loop(tmp_path, monkeypatch):
+def test_a_broken_socket_never_reaches_the_trial_loop(steady, tmp_path, monkeypatch):
     """Every send raises `zmq.ZMQError`: the session runs to its trial count, each offer is
     counted `failed`, and its record is the `Off` run's, byte for byte."""
     keys = _keys(tmp_path)

@@ -2468,7 +2468,9 @@ warning**; a `pair` never runs a subprocess, so no Stop or manual reward during 
 waits on one. **Where wl-time's `wl-clock` is installed it is asked
 first** (XC-930, 2026-12-23), at those same three and never by a pair, bounded by
 `hostclock.WL_CLOCK_TIMEOUT_S`, so the longest of them is `hostclock.LONGEST_WAIT_S` (3.5 s by
-the limits, not measured), outside any run; a row then carries its verdict, reason, state,
+the limits, not measured). **No command waits on one while a session is open**: the `open` row is
+written at once with what the kernel says, and its reading, taken on a thread of its own, is put in
+that same row at the first boundary after it comes (`hostclock.Opening`); only a `close` waits. A row then carries its verdict, reason, state,
 offset and bound too, an `open` or a `close` its whole report, and **the open's warning goes by
 its verdict**; where it is not installed nothing differs.
 **A pair takes chrony's latest reading, held** (or wl-clock's; the whole-build review's I1,

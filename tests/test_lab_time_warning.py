@@ -42,7 +42,8 @@ from wl_xcon import hostclock, link, service as service_module, warnlist
 from wl_xcon.cli import main
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.hostclock import Reading
-from wl_xcon.link import CheckRun, Idle, ManualReward, ResumeSession, Telemetry
+from wl_xcon.link import (CheckRun, Idle, ManualReward, ResumeSession, Simulated, Stop,
+                          Telemetry)
 from wl_xcon.service import Service
 
 #: The PI's sentence, which every one of the warning's sentences ends with (spec §4).
@@ -50,6 +51,10 @@ SYNC_BOX = ("If the sync box fails, the eye tracker and cameras cannot be placed
             "session's clock")
 #: The session the service tests open.
 SESSION = "2027-01-14_01"
+
+
+#: The entry point itself, kept from the suite's fixture.
+_FOR_ROW = hostclock.for_row
 
 
 def _unknown() -> Reading:
@@ -497,3 +502,62 @@ def test_a_manual_reward_beside_a_pre_flight_never_waits_for_chrony(tmp_path, mo
     assert given == pytest.approx(0.05), "the reward was given"
     assert waited == [], "the pass waited for chrony"
     assert answered == [WALL + 61.0], "chrony read once, in the background, not again meanwhile"
+
+
+class _StopsARun(Simulated):
+    """A person's Stop, sent at the first boundary of a run once `armed`."""
+
+    armed, drains = False, 0
+
+    def drain(self) -> list:
+        if self.armed:
+            self.drains += 1
+            if self.drains == 3:
+                self.queue(Stop(by=BY))
+        return super().drain()
+
+
+@pytest.mark.parametrize("how", ["open", "resume"])
+def test_a_stop_and_a_reward_never_wait_for_a_wl_clock_that_hangs(tmp_path, monkeypatch, how):
+    """XC-930: a wl-clock that hangs as a session opens, or is resumed. The open or the resume
+    returns, a hand reward is given and a run is stopped, all **while the program still hangs** --
+    shown by the program's own event, which nothing has set, never by a time."""
+    folders = _folders(tmp_path)
+    link = _StopsARun()
+    if how == "resume":
+        _step(_made(folders), _open())
+    service = _made(folders, link=link)
+    inside, release, answered = threading.Event(), threading.Event(), []
+
+    def hangs(read_at, program):
+        inside.set()
+        release.wait(20.0)
+        answered.append(read_at)
+        return Reading("wl-clock", None, None, None, read_at,
+                       hostclock.Judged("unknown", hostclock.NO_ANSWER))
+
+    monkeypatch.delenv(hostclock.ENV)
+    monkeypatch.setattr(hostclock, "for_row", _FOR_ROW)
+    monkeypatch.setattr(hostclock, "installed", lambda: "/opt/wl-clock")
+    monkeypatch.setattr(hostclock, "wl_clock", hangs)
+    monkeypatch.setattr(hostclock, "chrony", lambda at: Reading("chrony", True, 0.0, 1e-3, at))
+    try:
+        frame = _step(service, _open() if how == "open"
+                      else ResumeSession(by=BY, session_id=SESSION))
+        assert isinstance(frame, Telemetry) and inside.wait(5.0)
+        _step(service, ManualReward(by=BY))
+        assert service.session.welfare.session_total() == pytest.approx(0.05)
+        link.armed = True
+        stopped = _step(service, _start())
+        assert (stopped.phase, stopped.stop_kind) == ("between_runs", "operator")
+        assert answered == [] and not release.is_set(), "nothing waited for the program"
+        rows = _jsonl(folders[2] / SESSION / "xcon" / hostclock.CLOCK)
+        assert rows[-1]["kind"] == "open" and rows[-1]["sync"]["reason"] == hostclock.NOT_YET
+    finally:
+        release.set()
+    assert service.session._opening._read.wait(5.0)
+    _step(service)
+    rows = _jsonl(folders[2] / SESSION / "xcon" / hostclock.CLOCK)
+    assert [row["process"] for row in rows] == ([0] if how == "open" else [0, 1])
+    assert (rows[-1]["sync"]["source"], rows[-1]["sync"]["reason"]) == (
+        "chrony", hostclock.NO_ANSWER)

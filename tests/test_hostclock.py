@@ -673,11 +673,19 @@ def test_a_pair_carries_the_held_judgment_and_never_an_old_one(monkeypatch):
     assert hostclock.for_row("pair", T).judged == UNASKED
 
 
+def _rows(directory, process, *kinds):
+    """An `open` row, its reading waited for and put in, then one of each of `kinds`."""
+    clocks = {"wall_now": lambda: T, "host_time": lambda: T}
+    opening = hostclock.Opening(directory, process, opened=T, **clocks)
+    assert opening._read.wait(5.0) and opening.settle()
+    for kind in kinds:
+        hostclock.write_row(directory, kind, process, **clocks)
+
+
 @pytest.mark.real_host_clock
 def test_the_rows_that_carry_the_whole_report(tmp_path, monkeypatch):
     WithWlClock(monkeypatch, asked(reason="a <b> of 3"))
-    for kind in ("open", "pair", "close"):
-        hostclock.write_row(tmp_path, kind, 0, wall_now=lambda: T, host_time=lambda: T)
+    _rows(tmp_path, 0, "pair", "close")
     rows = [json.loads(line)["sync"] for line in (tmp_path / hostclock.CLOCK).read_text()
             .splitlines()]
     assert [row.get("wl_clock_report", "left out") for row in rows] == [
@@ -686,8 +694,7 @@ def test_the_rows_that_carry_the_whole_report(tmp_path, monkeypatch):
 
     monkeypatch.setattr(hostclock, "installed", lambda: None)
     monkeypatch.setattr(hostclock, "_held", None)
-    for kind in ("open", "pair"):
-        hostclock.write_row(tmp_path, kind, 1, wall_now=lambda: T, host_time=lambda: T)
+    _rows(tmp_path, 1, "pair")
     for line in (tmp_path / hostclock.CLOCK).read_text().splitlines()[3:]:
         assert list(json.loads(line)["sync"]) == [
             "source", "synchronized", "offset", "error", "read_at"], "not installed: left out"

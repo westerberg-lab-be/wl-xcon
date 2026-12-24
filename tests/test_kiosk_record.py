@@ -25,6 +25,7 @@ the same root, box and apparatus.
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -107,6 +108,48 @@ def test_the_kiosk_folder_holds_the_shared_files_and_each_animal_its_own(tmp_pat
         assert rows and {row["subject"] for row in rows} == {animal}
         numbers += [row["trial_number"] for row in _jsonl(folder / "trial_starts.jsonl")]
     assert sorted(numbers) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("how", ["open", "restart"])
+def test_a_kiosk_never_waits_for_its_open_rows_reading(tmp_path, monkeypatch, how):
+    """XC-930: a clock program that hangs as a kiosk opens, or is restarted at `wlx taskd`'s start.
+    Its trials run and pay while it hangs, shown by the program's event; its reading is put in the
+    one `open` row at a boundary after it comes, and the close follows it."""
+    cage = None
+    if how == "restart":
+        cage, first = _opened(tmp_path)
+        _lanes(first, cage, *ANIMALS)
+    inside, release, answered = threading.Event(), threading.Event(), []
+
+    def hangs(kind, read_at):
+        if kind == "open":
+            inside.set()
+            release.wait(20.0)
+            answered.append(kind)
+        return hostclock.Reading("chrony", True, None, 1e-3, read_at)
+
+    monkeypatch.setattr(hostclock, "for_row", hangs)
+    try:
+        if how == "restart":
+            service, _ = _restarted(cage)
+        else:
+            cage, service = _opened(tmp_path)
+        _lanes(service, cage, *ANIMALS)
+        assert inside.wait(5.0)
+        _earn(service, "ab01")
+        assert answered == [], "nothing waited for the program"
+        clock = cage.sessions / FIRST / "kiosk" / hostclock.CLOCK
+        assert (_jsonl(clock)[-1]["kind"], _jsonl(clock)[-1]["sync"]["source"]) == ("open", "none")
+        opening = service.kiosk._opening
+    finally:
+        release.set()
+    assert opening._read.wait(5.0)
+    service.kiosk._lab_time()
+    assert _jsonl(clock)[-1]["sync"]["source"] == "chrony" and service.kiosk._opening is None
+    _step(service, _end(returned=None))
+    kinds = [(row["kind"], row["process"]) for row in _jsonl(clock) if row["kind"] != "pair"]
+    assert kinds == ([("open", 0), ("close", 0)] if how == "open"
+                     else [("open", 0), ("open", 1), ("close", 1)])
 
 
 # --- gap rows ----------------------------------------------------------------------------------------

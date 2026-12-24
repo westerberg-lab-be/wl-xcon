@@ -2087,6 +2087,8 @@ class Kiosk:
         #: each outage is said once (`_lab_time`).
         self._process: int | None = None
         self._last_clock_row_at: float | None = None
+        #: Its `open` clock row while its reading is awaited (`hostclock.Opening`; `_settle_open`).
+        self._opening: hostclock.Opening | None = None
         self._words_unwritten = False
         self._clock_unwritten = False
         #: **What the kiosk page was last built from** (`frame`; the plan's Task 18).
@@ -2662,9 +2664,24 @@ class Kiosk:
         if self._process is None:
             return
         self._flush_words()
+        self._settle_open()
         last = self._last_clock_row_at
         if last is None or self.wall() - last >= hostclock.PAIR_EVERY_S:
             self._clock_row("pair")
+
+    def _settle_open(self) -> None:
+        """The `open` clock row's reading put in its row once it has come, never waiting for it (as
+        `taskd.Session._settle_open`; XC-930)."""
+        if self._opening is None:
+            return
+        try:
+            if self._opening.settle():
+                self._opening = None
+        except OSError as failed:
+            self._opening = None
+            self._warn(f"what the clock program said as kiosk session {self.session_id} opened could "
+                       f"not be written to its clock log ({hostclock.CLOCK}; {_cause(failed)}); its "
+                       f"open row stands without it, and the kiosk goes on")
 
     def _flush_words(self) -> None:
         """The word log's new rows written (`codelog.Timed.flush`). **A failed write never stops the
@@ -2692,9 +2709,16 @@ class Kiosk:
         if self._process is None:
             return
         try:
-            self._last_clock_row_at = hostclock.write_row(
-                self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
-                opened=opened)
+            if kind == "open":
+                self._opening = hostclock.Opening(self.directory, self._process, wall_now=self.wall,
+                                                  host_time=time.time, opened=opened)
+                self._last_clock_row_at = self._opening.at
+            else:
+                self._last_clock_row_at = hostclock.write_row(
+                    self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
+                    opening=self._opening if kind == "close" else None)
+                if kind == "close":
+                    self._opening = None
         except OSError as failed:
             self._last_clock_row_at = self.wall()
             if not self._clock_unwritten:

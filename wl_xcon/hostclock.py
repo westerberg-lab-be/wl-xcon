@@ -22,8 +22,10 @@ word log (`next_process`); `taskd.Session` decides when (its `open`, `resume`, `
 
 **Two entry points name the order**, so that no Stop or reward in a run ever waits on a
 subprocess (the plan's Global Constraints): `for_row("pair", ...)` never runs wl-clock or chrony, and
-only the open, the close and the warning do, outside any run. **The longest one of those can wait** is
-`WL_CLOCK_TIMEOUT_S + CHRONY_TIMEOUT_S`, wl-clock hanging and then chrony (`LONGEST_WAIT_S`).
+only the open, the close and the warning do. **The longest one of those takes** is
+`WL_CLOCK_TIMEOUT_S + CHRONY_TIMEOUT_S`, wl-clock hanging and then chrony (`LONGEST_WAIT_S`), and
+**while a session is open no command waits on one**: an open's reading is taken on a thread of its own
+(`Opening`), as `wlx taskd`'s for the warning is; only a close, which nothing follows, waits.
 Callers use them as `hostclock.for_row(...)` and
 `hostclock.for_warning(...)`, never imported by name, so the suite's fixture can replace them.
 
@@ -114,6 +116,9 @@ STATES = ("locked", "holdover", "free-run")
 #: time, and a pair that read the kernel.
 NO_ANSWER = "wl-clock gave no answer"
 NOT_ASKED = "wl-clock was not asked at this moment"
+#: And an open's row until its reading comes (`Opening`): what stays where the process was killed, or
+#: its session closed, before that.
+NOT_YET = "wl-clock had not answered when this row was written"
 
 #: The environment variable whose value `"unread"` makes both entry points return `unread`.
 ENV = "WLX_HOST_CLOCK"
@@ -613,39 +618,136 @@ def for_warning(read_at: float) -> Reading:
 _LOCK = threading.Lock()
 
 
+def _moment(wall_now: Callable[[], float], host_time: Callable[[], float]) -> tuple:
+    """`(a1, host, a2)`: the anchored clock, the host's and the anchored clock again."""
+    a1 = wall_now()
+    host = host_time()
+    return a1, host, wall_now()
+
+
+def _line(kind: str, process: int, moment: tuple, sync: Reading, opened: float | None) -> str:
+    """One row of `clock.jsonl`, its newline included; the whole report on all but a pair's."""
+    a1, host, a2 = moment
+    row = {"kind": kind, "process": process, "at": (a1 + a2) / 2, "host": host, "spread": a2 - a1,
+           "sync": sync.as_row(whole=kind != "pair")}
+    if opened is not None:
+        row["opened"] = opened
+    return json.dumps(row) + "\n"
+
+
+class Opening:
+    """**A process's `open` row, its reading taken off the command path** (XC-930; the PI, 2026-11-25:
+    a Stop or a manual reward is never noticeably delayed by background checking).
+
+    Made as the process opens: `at`, `host` and `opened` are read then, and the row is appended at
+    once, **whole and readable, its clock's state what can be read without waiting** -- the kernel's,
+    judged `NOT_YET` where wl-clock is installed, its report null. The reading an open asks for
+    (`for_row("open", ...)`) is taken on a thread of its own, which writes nothing. `settle`, at the
+    session's boundaries, **puts the same row with that reading in the first one's place**: never a
+    second row, never another order. So a process killed, or closed, before the reading came keeps
+    the first row. An `OSError` from the first write is the caller's, as `write_row`'s is, and
+    nothing is then asked."""
+
+    def __init__(self, directory: Path, process: int, *, wall_now: Callable[[], float],
+                 host_time: Callable[[], float], opened: float) -> None:
+        self.path = Path(directory) / CLOCK
+        self._about = (process, _moment(wall_now, host_time), opened)
+        a1, _, a2 = self._about[1]
+        self.at = (a1 + a2) / 2
+        self._reading: Reading | None = None
+        self._read = threading.Event()
+        self._first = _line("open", process, self._about[1], _unwaited(a2), opened)
+        with _LOCK:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            codelog.append_lines(self.path, self._first)
+        asked_at = _monotonic()
+
+        def read() -> None:
+            try:
+                self._reading = for_row("open", a2 + (_monotonic() - asked_at))
+            finally:
+                self._read.set()
+
+        threading.Thread(target=read, name="wlx open's host clock", daemon=True).start()
+
+    def settle(self) -> bool:
+        """Put the row with its reading in the first one's place, once the reading is there: True
+        when nothing is left to do, False while it is awaited, **never waiting for it**. The file is
+        replaced whole (`_replace`), so a crash leaves one row or the other. Raises the
+        disk's `OSError`, the first row then left as it is."""
+        if not self._read.is_set():
+            return False
+        with _LOCK:
+            if self._reading is not None and self._first is not None:
+                process, moment, opened = self._about
+                first, self._first = self._first.encode("utf-8"), None
+                held = self.path.read_bytes()
+                start = held.rfind(first)
+                if start >= 0:
+                    settled = _line("open", process, moment, self._reading, opened).encode("utf-8")
+                    _replace(self.path, held[:start] + settled + held[start + len(first):])
+        return True
+
+
+def _replace(path: Path, held: bytes) -> None:
+    """`path` written whole with `held`, through a temporary file renamed over it: `record._replace`,
+    in bytes, since a torn line may not be UTF-8, and under its temporary's name, which
+    `handoff.LEFTOVER` knows."""
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(temporary, "wb") as out:
+            out.write(held)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _unwaited(read_at: float) -> Reading:
+    """What can be said of the clock with no program run: the kernel's state, its offset None, or
+    none's; judged `NOT_YET` where wl-clock is installed."""
+    if suppressed():
+        return unread(read_at)
+    judged = Judged("unknown", NOT_YET) if installed() is not None else None
+    reading = kernel(read_at)
+    return _with(reading if _known(reading) else unread(read_at), judged)
+
+
 def write_row(directory: Path, kind: str, process: int, *, wall_now: Callable[[], float],
-              host_time: Callable[[], float], opened: float | None = None) -> float:
-    """Append one row of `kind` for process `process` to `directory / CLOCK`, and return its
-    `at` (spec §3.3).
+              host_time: Callable[[], float], opening: Opening | None = None) -> float:
+    """Append one row of `kind`, a `"pair"` or a `"close"` (an `"open"` is `Opening`'s), for process
+    `process` to `directory / CLOCK`, and return its `at` (spec §3.3).
 
     **`at` and `host` are read as one moment**: `a1 = wall_now(); host = host_time(); a2 =
     wall_now()`, then `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is
     recorded so wl-preproc can weight each row, and no precision is claimed for one. The host
     clock's state is read after, `for_row(kind, read_at=a2)`: wl-clock where it is
-    installed, then chrony, `LONGEST_WAIT_S` at most, for an `"open"` or a `"close"`, whose rows carry
-    wl-clock's whole report too; for a `"pair"`, the held reading while fresh, else the kernel, never
+    installed, then chrony, `LONGEST_WAIT_S` at most, for a `"close"`, whose row carries wl-clock's
+    whole report too; for a `"pair"`, the held reading while fresh, else the kernel, never
     a subprocess.
 
     `wall_now` is the session's anchored clock (`Session.wall_now`), `host_time` the host's own
-    (`Session.host_time`, `time.time`). An `"open"` row is given `opened`, that process's
-    `session opened` or `session resumed` note's `now`, the join wl-preproc asked for (its W2),
-    and no other row is. A write that fails raises `OSError` to the caller, which says so and goes
+    (`Session.host_time`, `time.time`). An `"open"` row alone has `opened`, that process's
+    `session opened` or `session resumed` note's `now`, the join wl-preproc asked for (its W2).
+    **`opening`, the process's open still awaited, is settled just before a close's row is written**,
+    after that row's own reading, which gives the open's the same time to come and waits no longer
+    for it. A write that fails raises `OSError` to the caller, which says so and goes
     on (`Session._write_clock_row`).
     """
-    a1 = wall_now()
-    host = host_time()
-    a2 = wall_now()
-    sync = for_row(kind, read_at=a2)
-    at = (a1 + a2) / 2
-    row = {"kind": kind, "process": process, "at": at, "host": host, "spread": a2 - a1,
-           "sync": sync.as_row(whole=kind != "pair")}
-    if opened is not None:
-        row["opened"] = opened
+    moment = _moment(wall_now, host_time)
+    line = _line(kind, process, moment, for_row(kind, read_at=moment[2]), None)
+    if opening is not None:
+        try:
+            opening.settle()
+        except OSError:                       # the open's first row stands, and this one is tried
+            pass
     directory = Path(directory)
     with _LOCK:
         directory.mkdir(parents=True, exist_ok=True)
-        codelog.append_lines(directory / CLOCK, json.dumps(row) + "\n")
-    return at
+        codelog.append_lines(directory / CLOCK, line)
+    return (moment[0] + moment[2]) / 2
 
 
 #: The bytes `next_process` reads at a time from a file's end: an engineering default, not a

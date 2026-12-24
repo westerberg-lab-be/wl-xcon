@@ -2470,6 +2470,9 @@ class Session:
     #: A write of `clock.jsonl` failed and the changes feed has said so; cleared by the next
     #: that succeeds (`_clock_row`), so each outage is said once.
     _clock_unwritten: bool = field(init=False, default=False, repr=False)
+    #: **This process's `open` row while its reading is awaited** (`hostclock.Opening`; XC-930): None
+    #: before `open` or `resume`, and once a boundary has settled it (`_settle_open`).
+    _opening: hostclock.Opening | None = field(init=False, default=None, repr=False)
     #: Held while a clock row is written, so `wlx run`'s waiter thread (`await_return`) never
     #: writes a pair beside the main thread's `close`, nor after it. A pair never waits on it.
     _clock_lock: threading.Lock = field(
@@ -2744,8 +2747,8 @@ class Session:
         # write, so with no process number it writes neither (`_flush_words`, `_pair`,
         # `_clock_row`).
         self._process = 0 if self.spec.lane is None else None
-        # **Its `open` row** (spec §3.3), after the note and the record's open, so a chronyc that
-        # hangs, or a wl-clock (bounded by `hostclock.LONGEST_WAIT_S`), holds up neither.
+        # **Its `open` row** (spec §3.3), after the note and the record's open. Its reading is taken
+        # on a thread of its own (`hostclock.Opening`), so no Stop or reward waits on a program.
         self._clock_row("open", opened=self.opened_wall_at)
         if self.service:
             self.phase = "between_runs"
@@ -10098,11 +10101,31 @@ class Session:
 
     def _lab_time(self) -> None:
         """Lab time's step at a boundary (lab-time spec §3.5): the words sent since the last
-        boundary written to `xcon/words.jsonl`, then a clock `pair` when one is due (`_pair`).
+        boundary written to `xcon/words.jsonl`, then the `open` row's reading put in its row once it
+        has come (`_settle_open`), then a clock `pair` when one is due (`_pair`).
         Nothing before `open` or `resume` gives the process its number. Never called in a
         trial's frames."""
         self._flush_words()
+        self._settle_open()
         self._pair()
+
+    def _settle_open(self) -> None:
+        """**The `open` row's reading put in its row, once it has come** (`hostclock.Opening`;
+        XC-930): never waiting for it, nor for `_clock_lock`, as `_pair`. One that cannot be written
+        leaves the row as it was first written, said once."""
+        if self._opening is None or not self._clock_lock.acquire(blocking=False):
+            return
+        try:
+            if self._opening is not None and self._opening.settle():
+                self._opening = None
+        except OSError as failed:
+            self._opening = None
+            self._feed("warning", None, self.wall_now(),
+                       f"what the clock program said as the session opened could not be written to "
+                       f"the clock log ({hostclock.CLOCK}; {type(failed).__name__}: {failed}); its "
+                       f"open row stands without it, and the session goes on")
+        finally:
+            self._clock_lock.release()
 
     def _pair(self) -> None:
         """**A `pair` row, when `hostclock.PAIR_EVERY_S` has passed** on the anchored clock since
@@ -10143,10 +10166,19 @@ class Session:
         on the changes feed, as a `warning`, until a write succeeds again, and the next pair is
         due `PAIR_EVERY_S` after the try. The row itself is lost; its absence is the record."""
         try:
-            self._last_clock_row_at = hostclock.write_row(
-                self.directory, kind, self._process,
-                wall_now=self.wall_now, host_time=self.host_time, opened=opened,
-            )
+            if kind == "open":
+                self._opening = hostclock.Opening(
+                    self.directory, self._process, wall_now=self.wall_now,
+                    host_time=self.host_time, opened=opened)
+                self._last_clock_row_at = self._opening.at
+            else:
+                self._last_clock_row_at = hostclock.write_row(
+                    self.directory, kind, self._process, wall_now=self.wall_now,
+                    host_time=self.host_time,
+                    opening=self._opening if kind == "close" else None)
+                if kind == "close":
+                    # Nothing is put in the log after its `close`: the folder may be handed over.
+                    self._opening = None
         except OSError as failed:
             self._last_clock_row_at = self.wall_now()
             if not self._clock_unwritten:
