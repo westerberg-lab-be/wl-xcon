@@ -205,6 +205,13 @@ def _clocks(monkeypatch) -> None:
 
     monkeypatch.setattr(hostclock, "for_row", read)
     monkeypatch.setattr(hostclock, "for_warning", read)
+    # An open's reading comes on a thread of its own and its row is then replaced: the same reading at
+    # once and later, so that when it came changes nothing.
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
+    monkeypatch.setattr(hostclock, "_unwaited", read)
+    opening = hostclock.Opening
+    monkeypatch.setattr(hostclock, "Opening", lambda *args, **given: opening(
+        *args, **{**given, "host_time": lambda: WALL}))
     write = hostclock.write_row
     monkeypatch.setattr(hostclock, "write_row", lambda *args, **given: write(
         *args, **{**given, "host_time": lambda: WALL}))

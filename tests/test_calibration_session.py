@@ -1734,6 +1734,10 @@ def test_gaze_telemetry_lost_changes_no_record(tmp_path, monkeypatch):
     file, every row, all but the host's own clocks (`_HOST_CLOCKS`) -- and ends the same way."""
     import shutil
 
+    from wl_xcon import hostclock
+
+    # An open's reading is dated by this clock, on a thread of its own.
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
     kept = _Desk()
     first = _session_of(tmp_path, monkeypatch, _eye(), kept)
     first.run()
