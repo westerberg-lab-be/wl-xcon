@@ -74,7 +74,7 @@ from wl_xcon.web import (
     NO_MARK_ENDPOINT,
     PLAIN_RUN,
     PLAIN_RUN_LABEL,
-    REWARD_ONLY_PAUSED,
+    REWARD_UNAVAILABLE,
     RUN_TRIALS,
     SIGN_IN_FIRST,
     KEYS_RECHECK_MS,
@@ -91,8 +91,8 @@ from wl_xcon.web import (
     DEMO_STRANDED,
     GAZE_EVERY_MS,
     NO_GAZE,
-    NO_REFERENCE,
-    REFERENCE,
+    NO_TEST_MONKEY,
+    TEST_MONKEY,
     demo_keys,
 )
 
@@ -1275,8 +1275,9 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     assert 'method: "POST"' in _SCRIPT
     assert "var headers = { \"Content-Type\": \"application/json\" };" in _SCRIPT
     radios = re.findall(r'<input type="radio"[^>]*>', document)
-    # Six tabs since the console settings build's Task 10 added Training (its design's §8).
-    assert len(radios) == 6
+    # Six tabs since the console settings build's Task 10 added Training (its design's §8), and
+    # seven since the eye-calibration block's Task 12 added Eye calibration, shown only with gaze.
+    assert len(radios) == 7
 
 
 def test_the_script_does_only_what_spec_4_3_and_5_2_ask():
@@ -1307,9 +1308,11 @@ def test_the_script_does_only_what_spec_4_3_and_5_2_ask():
     # drawing and its key list (demo mode's Task 9), each rendered by `wlx serve` too
     # (`demoscreen.render`, `web.demo_keys`) and sent as its own event, `drawn`. The boxes' own
     # fragment is parsed into a `<template>` and patched in box by box (the console interface
-    # rework's Task 6, `patchCards`): the first `html`.
+    # rework's Task 6, `patchCards`): the first `html`. And the calibration's settings, a fragment
+    # held while a person types in it and shown as the typing leaves (the eye-calibration block's
+    # Task 12): `heldEyeSettings`, as `heldMoments` is.
     assert re.findall(r"\.innerHTML\s*\+?=\s*([^;]+);", _SCRIPT) == [
-        "html", "html", "heldMoments", "payload.keys", "payload.svg"]
+        "html", "html", "heldMoments", "payload.keys", "payload.svg", "heldEyeSettings"]
     patch = _SCRIPT.split("  function patchCards(id, html) {", 1)[1].split("\n  }\n", 1)[0]
     assert 'var made = document.createElement("template");' in patch
     assert "made.innerHTML = html;" in patch
@@ -1381,9 +1384,10 @@ def test_the_controls_offer_pause_mark_and_stop_while_running():
     assert '<button type="button" class="btn" data-cmd="pause">pause (P)</button>' in controls
     assert '<button type="button" class="btn" data-cmd="mark">mark (M)</button>' in controls
     assert '<button type="button" class="btn danger" data-cmd="stop">stop run</button>' in controls
-    # Every control but the manual reward, which waits for a pause (Task 13).
-    assert controls.count(" disabled") == 1
-    assert 'data-cmd="reward" disabled' in controls
+    # Every control, the manual reward among them: since the PI's ruling R-A (2026-12-21) it is
+    # given during a run, paused or not.
+    assert controls.count(" disabled") == 0
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 def test_a_paused_session_offers_resume_and_says_since_when_in_its_pill():
@@ -1785,26 +1789,30 @@ def test_the_script_pins_the_box_only_write_guard():
 # --- P4d-2b b2a, amended 2026-09-28 (PI): a manual reward during a pause -------------
 
 
-def test_during_a_run_the_reward_button_is_live_only_while_paused_and_greyed_otherwise():
-    """PI, 2026-09-28: a manual reward during a pause. During a run the button works only
-    while the session is paused (`paused_at`), and otherwise says why: greyed with its
-    reason while trials run, with the §2 sentence away from the box, and gone once a
-    `wlx run` session has ended. One button and no key: a click is one command. Outside a
-    run, in a `wlx taskd` session, it is live too (PI, 2026-09-29): see
+def test_during_a_run_the_reward_button_is_live_paused_or_not_and_greyed_otherwise():
+    """PI, 2026-09-28: a manual reward during a pause; the PI's ruling R-A (2026-12-21): any time,
+    except while the pump still pours, which the rig refuses with its sentence. During a run the
+    button works paused or not; greyed with its reason where the rig gives none (a frame of no
+    phase, before a run), with the §2 sentence away from the box, and gone once a `wlx
+    run` session has ended. One button and no key: a click is one command. Outside a run, in a
+    `wlx taskd` session, it is live too (PI, 2026-09-29): see
     `test_outside_a_run_the_hand_reward_and_mark_are_live_with_what_the_last_press_did`."""
     at = 1_700_000_030.0
     paused = _controls(paused_at=at)
     running = _controls()
+    awaiting = _controls(phase="")
     lan = fragments(frame(paused_at=at), view(on_box=False, can_write=False))["controls"]
     ended = fragments(frame(**STATES["returned"], paused_at=at), view())["controls"]
 
     assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in paused
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in running
     assert (
         f'<button type="button" class="btn" data-cmd="reward" disabled '
-        f'title="{REWARD_ONLY_PAUSED}">give reward</button>'
-    ) in running
-    assert REWARD_ONLY_PAUSED == (
-        "a manual reward is given only while the session is paused: pause first"
+        f'title="{REWARD_UNAVAILABLE}">give reward</button>'
+    ) in awaiting
+    assert REWARD_UNAVAILABLE == (
+        "a manual reward is given while a session is open: during a run, or in a wlx taskd "
+        "session between runs or while the return is awaited"
     )
     assert re.search(r'data-cmd="reward" disabled title="[^"]+">give reward', lan)
     assert CONTROLS_AT_THE_BOX in lan
@@ -1839,7 +1847,8 @@ def test_while_paused_the_controls_show_the_fluid_total_and_what_the_last_press_
         in controls
     )
     assert "last refused: the session is &lt;not&gt; paused" in controls
-    assert "fluid session" not in _controls(), "said beside the live button alone"
+    assert "fluid session" in _controls(), "said beside the live button, running too (R-A)"
+    assert "fluid session" not in _controls(phase=""), "said beside the live button alone"
 
 
 def test_the_scripts_top_level_names_are_each_declared_once():
@@ -1939,11 +1948,32 @@ def test_the_page_uses_the_lab_navy():
     assert token(dark_root, "--hair") in (None, "#8894a6")
     near = [(name, said) for name, rgb, said in _css_colors(_CSS)
             if name != "--screen" and all(abs(a - b) <= 12 for a, b in zip(rgb, (3, 7, 17)))
-            and rgb != (3, 7, 17)]
+            and rgb != (3, 7, 17) and rgb != (11, 17, 29)]  # (11, 17, 29), `#0b111d`: the lab's raised step
     assert near == []
     assert "050c19" not in _CSS.lower() and "5 12 25" not in _CSS
     assert any(rgb == (3, 7, 17) and said.startswith("rgb") for name, rgb, said in _css_colors(_CSS)
                if name in ("--edge", "--shadow"))
+
+
+def test_the_dark_surfaces_are_the_labs_table_and_the_retired_hexes_are_gone():
+    """The PI's ask of 2026-12-13 (XC-594): dark mode stands on the lab's surface table
+    (`wl-style` BRAND.md §2): frame and navy `#030711`, raised `#0b111d`, selected `#0f1725`,
+    hairline `#131f32` for the rules and edges. The page's old surfaces, `#112037` and `#152743`,
+    and the retired navies, `#050c19` and `#0d1b33`, appear nowhere in the CSS the page serves."""
+    dark = _CSS.partition("@media (prefers-color-scheme: dark)")[2].partition(":root {")[2].partition("}")[0]
+
+    def token(name):
+        found = re.search(r"(?:^|[\s;])" + re.escape(name) + r":\s*([^;]+);", dark)
+        return found.group(1).strip() if found else None
+
+    assert {name: token(name) for name in ("--bg", "--surface", "--card", "--raised", "--selected",
+                                            "--rule", "--edge")} == {
+        "--bg": "#030711", "--surface": "#030711", "--card": "#030711", "--raised": "#0b111d",
+        "--selected": "#0f1725", "--rule": "#131f32", "--edge": "#131f32"}
+    assert token("--surface-2") == "#0b111d"
+    served = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True) + _CSS
+    for retired in ("#112037", "#152743", "#050c19", "#0d1b33", "5 12 25", "13 27 51"):
+        assert retired not in served.lower(), retired
 
 
 def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_answer():
@@ -1955,10 +1985,15 @@ def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_an
     page lost is *unknown*, never *not delivered*, with the fluid total to check first."""
     assert "if (!button || button.disabled || rewarding) { return; }" in _SCRIPT
     assert "rewarding = true;" in _SCRIPT
-    assert 'post({ kind: "reward" }, null, function () {' in _SCRIPT
+    # The size a button of the list beside it names, none for *give reward* (the reward
+    # structure's §11): every hand-reward button held together, and released together.
+    assert ('post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, '
+            'function () {') in _SCRIPT
     assert 'if (id === "controls") { holdReward(); }' in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"]').forEach""" in _SCRIPT
     assert "if (rewarding && button && !button.disabled) {" in _SCRIPT
-    assert """el("controls").querySelector('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert 'if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }' in _SCRIPT
     # `done` runs on the answer and on the failure alike, outside the answer's handler (the
     # console interface rework's whole-build review, M4).
     assert "} finally { done(); }" in _SCRIPT
@@ -2466,15 +2501,16 @@ def test_the_idle_control_bar_shows_a_refused_open_or_stranded_return():
 def test_the_phases_the_page_lights_the_reward_in_are_the_ones_the_rig_gives_it_in():
     """The b3a-2 final review, m3: `taskd.OUTSIDE_A_RUN` decides in which phases outside a
     run the rig gives a hand reward, and `web._hand_reward_now` repeats it. The page must
-    light the button in exactly those phases -- and during a run only while paused."""
+    light the button in exactly those phases -- and during a run, paused or not (R-A)."""
     from wl_xcon.taskd import OUTSIDE_A_RUN
     from wl_xcon.web import _hand_reward_now
 
     phases = ("", "running", "between_runs", "awaiting_return", "closed")
     lit = {phase for phase in phases if _hand_reward_now(frame(service=True, phase=phase))}
 
-    assert lit == set(OUTSIDE_A_RUN)
-    assert not any(_hand_reward_now(frame(service=False, phase=phase)) for phase in phases)
+    assert lit == {*OUTSIDE_A_RUN, "running"}
+    assert {phase for phase in phases
+            if _hand_reward_now(frame(service=False, phase=phase))} == {"running"}
     assert _hand_reward_now(frame(service=True, phase="running", paused_at=1_700_000_030.0))
 
 
@@ -2519,13 +2555,13 @@ def test_the_control_bar_offers_the_task_the_trials_and_the_preflight_as_the_moc
     assert document.index('id="pf-panel"') < document.index('id="setup"')
 
 
-def test_a_run_going_in_a_wlx_taskd_session_gives_no_hand_reward_until_xc_157():
-    """XC-157: during a trial the rig refuses a manual reward, so the page greys the
-    button with the reason -- a `wlx taskd` session's being a service is not enough."""
+def test_a_run_going_in_a_wlx_taskd_session_lights_the_hand_reward():
+    """The PI's ruling R-A (2026-12-21): during a run the rig gives a hand reward at the boundary
+    its press is drained at, paused or not, so the page lights the button while trials run; giving
+    it *in* the frame it reaches the rig stays XC-157's."""
     controls = fragments(frame(service=True, phase="running", paused_at=None), view())["controls"]
 
-    assert re.search(r'data-cmd="reward" disabled title="[^"]+"', controls)
-    assert html.escape(REWARD_ONLY_PAUSED) in controls
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 HOSTILE = 'x"><b>'
@@ -2727,15 +2763,15 @@ def test_the_animal_is_named_by_its_id_and_nickname_wherever_the_page_names_it()
     demo = replace(_named_idle().stranded[0], demo_folder=True, why="a demo is never resumed")
     banner = fragments(_named_idle(stranded=(demo,)), view())["banners"]
     assert f"demo session 2027-01-13_01 of {ZIGGY_SHOWN} left its cage at" in banner
-    # A demo service's dialog offers `REFERENCE` alone, chosen and fixed, sent by its folder and
+    # A demo service's dialog offers `testmonk` alone, chosen and fixed, sent by its folder and
     # named by it too, as the dialog's demo line names the test monkey (the review, M1).
     assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE"), attrs=" checked disabled")
-    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("REFERENCE", "Ref"),))
+        ("testmonk", "testmonk"), attrs=" checked disabled")
+    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("testmonk", "Ref"),))
     assert fragments(reference, view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE (Ref)"), attrs=" checked disabled")
-    on_demo = fragments(frame(subject="REFERENCE", nickname=None, demo=True), view())["head-id"]
-    assert '<span class="k">Animal</span><span class="v">REFERENCE</span>' in on_demo
+        ("testmonk", "testmonk (Ref)"), attrs=" checked disabled")
+    on_demo = fragments(frame(subject="testmonk", nickname=None, demo=True), view())["head-id"]
+    assert '<span class="k">Animal</span><span class="v">testmonk</span>' in on_demo
     document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
     assert ('<span class="sub top" id="dn-subject-k">animal</span><div class="picks" '
             'id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">') in document
@@ -2839,9 +2875,14 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert 'id="dn-subject-k">animal</span>' in document and 'aria-labelledby="dn-subject-k"' in document
     for field, label in (
         ("dn-deployment", "deployment"), ("dn-view", "setup"),
-        ("dn-left", "←cage at"), ("dn-id", "id"), ("dn-given", "given today, mL"),
+        ("dn-left", "←cage at"), ("dn-given", "given today, mL"),
     ):
         assert f'<label class="sub" for="{field}">{label}</label>' in document, field
+    # The number is the sync box's (XC-460): a demo's own id alone is typed, its row hidden until
+    # a demo is chosen, and a real session's line says where its number comes from.
+    assert '<label class="sub" for="dn-id" id="dn-id-k" hidden>id</label>' in document
+    assert re.search(r'<input[^>]*id="dn-id"[^>]* hidden>', document)
+    assert '<span class="sub" id="dn-number-k">session number</span><div id="dn-number">' in document
     assert (
         '<select id="dn-deployment" required><option value="">choose the deployment</option>'
         '<option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>'
@@ -2851,6 +2892,60 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert " value=" not in left and "now" not in left
     assert '<button class="btn primary" id="dn-ok" type="button">open session</button>' in document
     assert "<title>xcon console</title>" in document and "expcontroller" not in document
+
+
+def test_the_new_session_dialog_says_which_sync_box_numbers_the_session():
+    """XC-460 (the sync box client's design §6): where the id field was, the dialog says where a real
+    session's number comes from, the box the idle frame names; with none named it says no session
+    can open, marked for the script, which disables *open session* but for a demo; a demo service's
+    dialog says nothing of a box, every number there its own."""
+    named = fragments(idle(sync_box="wl-rig-sync0.local:8740"), view())["dn-number"]
+    assert named == ('<span data-sync-box="wl-rig-sync0.local:8740">from the sync box at '
+                     '<span class="mono">wl-rig-sync0.local:8740</span></span>')
+    assert fragments(idle(sync_box="simulated"), view())["dn-number"] == (
+        '<span data-sync-box="simulated">from the simulated sync box</span>')
+    none = fragments(idle(sync_box="none"), view())["dn-number"]
+    assert none == (
+        '<span class="nm" data-sync-box="none">This rig names no sync box, so no session can open '
+        'here</span>')
+    assert web.NO_SYNC_BOX == "This rig names no sync box, so no session can open here"
+    assert fragments(idle(demo=True, sync_box="none"), view())["dn-number"] == ""
+    assert fragments(frame(), view())["dn-number"] == ""
+    evil = fragments(idle(sync_box="<b>&:1"), view())["dn-number"]
+    assert "<b>" not in evil and "&lt;b&gt;&amp;:1" in evil
+
+
+def test_the_dialogs_script_sends_no_number_but_a_demos_and_none_with_no_box():
+    """XC-460: the script shows the number's line or, for a demo, its id; sends `""` for a real
+    session; and with no box named disables *open session* (kept so through a sign-in, which would
+    otherwise enable it) and refuses to send any but a demo."""
+    shown = _function("showNumber")
+    for line in ('var demo = demoService() || demoTicked();', 'el("dn-id-k").hidden = !demo;',
+                 'el("dn-id").hidden = !demo;', 'el("dn-number-k").hidden = demo;',
+                 'el("dn-number").hidden = demo;', 'if (!demo && noBox()) {',
+                 'ok.setAttribute("data-nobox", "1");', "ok.disabled = true;",
+                 'ok.removeAttribute("data-nobox");',
+                 "ok.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;"):
+        assert line in shown, line
+    assert ("""return Boolean(el("dn-number").querySelector('[data-sync-box="none"]'));"""
+            in _function("noBox"))
+    sent = _function("openSession")
+    assert ('if (!demo && noBox()) { el("dn-msg").textContent = "not sent: " + '
+            'el("dn-number").textContent; return; }') in sent
+    assert sent.index("noBox()") < sent.index("post(")
+    assert "showNumber();" in _function("restoreDemoBox") and "showNumber();" in _function("openNew")
+    assert 'if (id === "dn-number" || id === "dn-systems") { showNumber(); }' in _function("swap")
+
+
+def test_a_new_sessions_departure_question_names_no_session_but_the_new_one():
+    """XC-460: a real open's far departure is asked before the box gives its number, so its question
+    names no session (`""`), and the banner says it is for the new session."""
+    asked = Question("departure", "", 1.0, "far", ("confirm", "amend"))
+    banner = fragments(idle(question=asked), view())["banners"]
+    assert "(new session)" in banner and "(session )" not in banner
+    assert 'data-mark="departure" data-session=""' in banner
+    named = Question("return", "2027-01-14_01", 1.0, "far", ("confirm", "re-type"))
+    assert "(session 2027-01-14_01)" in fragments(frame(question=named), view())["banners"]
 
 
 def test_end_session_asks_first_and_takes_the_return_now_or_later():
@@ -2937,7 +3032,7 @@ def test_a_frame_keeps_the_option_chosen_in_a_select():
     assert swap.index("var chosen") < swap.index("node.innerHTML = html;") < swap.index(
         "choose(node, chosen);"
     )
-    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); }' in swap
+    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }' in swap
     assert "if (option.value === value) { select.value = value; }" in _function("choose")
     # The dialog's animals, radios since the rig readings review's I1: the one chosen kept, and its
     # focus, once the sign-in has made the served radios usable again.
@@ -2999,7 +3094,7 @@ def test_a_new_session_is_sent_with_every_field_the_dialog_asks_as_typed():
     body = _function("openSession")
 
     for field in (
-        'session_id: el("dn-id").value.trim(),',
+        'session_id: demo ? el("dn-id").value.trim() : "",',
         "animal: animalChosen(),",
         'deployment: el("dn-deployment").value,',
         'view: el("dn-view").value,',
@@ -3037,8 +3132,10 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
     assert (
         "var shown = el(\"end-actions\").querySelector('[data-cmd=\"end\"][data-session]');"
     ) in settle
-    assert 'if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }' in settle
-    guard = settle.index('!== pendingOpen) { return; }')
+    # A real open sent no number (XC-460): the session the box numbered, whichever, is its own.
+    assert ('if (!shown || (pendingOpen !== "" && shown.getAttribute("data-session") !== '
+            'pendingOpen)) { return; }') in settle
+    guard = settle.index('pendingOpen)) { return; }')
     for cleared in ('el("dn-left").value = "";', 'el("dn-id").value = "";', 'el("dn-given").value = "";',
                     "radio.checked = radio.defaultChecked;", "pendingOpen = null;"):
         assert cleared in settle and settle.index(cleared) > guard, cleared
@@ -3295,11 +3392,12 @@ def test_gate_leaves_the_boxs_own_reason_alone_and_greys_the_rest_by_mode():
 
 
 def test_on_the_https_page_a_control_greyed_for_its_own_reason_never_carries_data_signin():
-    controls = fragments(frame(), _https_view())["controls"]
+    controls = fragments(frame(phase=""), _https_view())["controls"]
     reward = re.search(r"<button[^>]*data-cmd=\"reward\"[^>]*>", controls).group(0)
-    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", controls).group(0)
+    running = fragments(frame(), _https_view())["controls"]
+    pause = re.search(r"<button[^>]*data-cmd=\"pause\"[^>]*>", running).group(0)
 
-    assert REWARD_ONLY_PAUSED in reward and "data-signin" not in reward
+    assert REWARD_UNAVAILABLE in reward and "data-signin" not in reward
     assert "data-signin" in pause and " disabled" in pause
     # Nothing on the https page says controls work only at the rig PC.
     assert CONTROLS_AT_THE_BOX not in controls
@@ -3413,13 +3511,13 @@ def test_every_renewal_is_the_one_in_flight_so_a_token_is_never_presented_twice(
 
 def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     applied = _script_between("  function applySignIn() {", "  function startSignIn() {")
-    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked")) '
-            '{ return; }') in applied
+    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||\n'
+            '          node.hasAttribute("data-nobox")) { return; }') in applied
     assert applied.index("data-held") < applied.index("node.disabled")
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
     # The held button is released through `applySignIn`, which disables it if signed out.
-    released = _script_between("  function reward() {", "  // P4d-2b b3a-2 (spec §6.2): a run")
+    released = _script_between("  function reward(size) {", "  // P4d-2b b3a-2 (spec §6.2): a run")
     assert released.index("held.disabled = false;") < released.index("applySignIn();")
     # A press's end makes every box current through `settle`, which ends with the sign-in's gray.
     assert "settle();" in _script_between("  function release() {", "  // The boxes as the page")
@@ -4639,9 +4737,9 @@ def test_the_lock_holds_the_level_exactly_not_as_shown():
 
 # --- A demo (demo mode §4.1-§4.3, §4.6; its plan's Task 9) ------------------------------------
 
-#: The demo service's `REFERENCE` alone, and a rig offering it beside a real animal.
-_REF_ONLY = ("REFERENCE",)
-_RIG_ANIMALS = ("A", "REFERENCE")
+#: The demo service's `testmonk` alone, and a rig offering it beside a real animal.
+_REF_ONLY = ("testmonk",)
+_RIG_ANIMALS = ("A", "testmonk")
 
 
 def _tag(frame_) -> str:
@@ -4765,19 +4863,19 @@ def test_the_key_list_names_each_input_b_and_the_limits():
 
 
 def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
-    """§4.1: a demo service's New session dialog offers `REFERENCE` alone, chosen -- whatever else
+    """§4.1: a demo service's New session dialog offers `testmonk` alone, chosen -- whatever else
     its frame lists -- says every session there is a demo, and its script fills *←cage at* with
     the clock's time and the id with `demo-YYYYMMDD-HHMMSS`, both editable, and sends `demo`
     (the browser's own test plays it)."""
-    parts = fragments(idle(demo=True, gaze=True, animals=("A", "REFERENCE")), view())
+    parts = fragments(idle(demo=True, gaze=True, animals=("A", "testmonk")), view())
 
-    assert parts["dn-subject"] == _picks(("REFERENCE", "REFERENCE"), attrs=" checked disabled")
+    assert parts["dn-subject"] == _picks(("testmonk", "testmonk"), attrs=" checked disabled")
     assert 'data-demo-service="1"' in parts["dn-demo"]
-    assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
+    assert "every session here is a demo, for testmonk alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]
     empty = fragments(idle(demo=True, animals=()), view())["dn-subject"]
-    assert empty == '<span class="nm">no REFERENCE folder under <span class="flag">--subjects</span></span>'
-    assert REFERENCE == service.REFERENCE
+    assert empty == '<span class="nm">no testmonk folder under <span class="flag">--subjects</span></span>'
+    assert TEST_MONKEY == service.TEST_MONKEY
     fill = _script_between("  function fillDemo() {", "  function unfillDemo() {")
     assert 'var left = two(now.getHours()) + ":" + two(now.getMinutes());' in fill
     assert ('var id = "demo-" + now.getFullYear() + two(now.getMonth() + 1) + two(now.getDate()) '
@@ -4785,8 +4883,8 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     assert "two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds());" in fill
     opened = _script_between("  function openNew() {", "  function openSession() {")
     assert "if (demoService() || demoTicked()) { fillDemo(); }" in opened
-    assert "demo: demoService() || demoTicked()" in _script_between(
-        "  function openSession() {", "  function acceptedWarnings() {")
+    sent = _script_between("  function openSession() {", "  function acceptedWarnings() {")
+    assert "var demo = demoService() || demoTicked();" in sent and "demo: demo" in sent
     # The dialog holds the choice above its fields; a session's frame shows none.
     document = page(parts, stale_after_s=30.0, nonce="n", can_write=True)
     assert document.index('<div id="dn-demo">') < document.index('id="dn-subject"')
@@ -4795,7 +4893,7 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
 
 def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
     """The rig readings review's fixes (the PI's "i hate unpolished elements"): a line breaks after
-    a hyphen, so the dialog's note read "no REFERENCE folder under --" over "subjects". Each flag in
+    a hyphen, so the dialog's note read "no testmonk folder under --" over "subjects". Each flag in
     the dialog's notes is held in a span that never wraps (`_flagged`, the browser test measures
     it), and the rest of the note is escaped as every text."""
     from wl_xcon.web import _CSS, _flagged
@@ -4810,30 +4908,30 @@ def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
 def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why():
     """§4.1 and the PI's folder answer (2026-11-14): a rig service's dialog has a **demo** box,
     offered only where its idle frame says `gaze` (a gaze endpoint and a `--demo-root`) and offers
-    `REFERENCE`; grayed otherwise, saying why where it is grayed and in its title: no REFERENCE,
-    no gaze, or both. Ticked, the script locks the subject to `REFERENCE` (read from the box) and
+    `testmonk`; grayed otherwise, saying why where it is grayed and in its title: no testmonk,
+    no gaze, or both. Ticked, the script locks the subject to `testmonk` (read from the box) and
     fills the departure and id as a demo service does. A viewer who cannot write sees it grayed as
     every control, and the https page's waits for the sign-in."""
     def box(frame_, view_=None):
         return fragments(frame_, view_ or view())["dn-demo"]
 
     offered = box(idle(gaze=True, animals=_RIG_ANIMALS))
-    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-reference="REFERENCE">',
+    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-test-monkey="testmonk">',
                      offered)
     assert "demo-why" not in offered
     cases = {
         (False, _RIG_ANIMALS): NO_GAZE,
-        (True, ("A",)): NO_REFERENCE,
-        (False, ("A",)): f"{NO_GAZE}; {NO_REFERENCE}",
+        (True, ("A",)): NO_TEST_MONKEY,
+        (False, ("A",)): f"{NO_GAZE}; {NO_TEST_MONKEY}",
     }
     for (gaze, animals), why in cases.items():
         grayed = box(idle(gaze=gaze, animals=animals))
-        assert re.search(r'id="dn-demo-box" data-reference="REFERENCE" disabled title="'
+        assert re.search(r'id="dn-demo-box" data-test-monkey="testmonk" disabled title="'
                          + re.escape(html.escape(why, quote=True)) + '">', grayed), why
         kept = html.escape(why).replace("--subjects", '<span class="flag">--subjects</span>').replace(
             "--demo-root", '<span class="flag">--demo-root</span>')
         assert f'<span class="sub" id="dn-demo-why">{kept}</span>' in grayed, why
-    assert NO_REFERENCE == "no REFERENCE folder under --subjects"
+    assert NO_TEST_MONKEY == "no testmonk folder under --subjects"
     assert NO_GAZE == "this rig names no gaze endpoint or no --demo-root"
     lan = box(idle(gaze=True, animals=_RIG_ANIMALS), view(can_write=False))
     assert re.search(r'id="dn-demo-box"[^>]* disabled title="[^"]+">', lan)
@@ -4841,16 +4939,16 @@ def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why()
     assert re.search(r'id="dn-demo-box"[^>]* disabled data-signin title=', https)
     # The rig's dialog keeps its animals, none chosen, the demo box beside them.
     rigs = fragments(idle(gaze=True, animals=_RIG_ANIMALS), view())["dn-subject"]
-    assert rigs == _picks(("A", "a"), ("REFERENCE", "REFERENCE")) and "checked" not in rigs
+    assert rigs == _picks(("A", "a"), ("testmonk", "testmonk")) and "checked" not in rigs
     changed = _script_between('    else if (e.target.id === "dn-demo-box") {',
                               '    else if (e.target.id === "task-sel") {')
     assert "if (demoBoxed) { fillDemo(); } else { unfillDemo(); }" in changed
     assert "lockSubject(demoBoxed);" in changed
     lock = _script_between("  function lockSubject(locked) {", "  function restoreDemoBox() {")
-    assert 'chooseAnimal(box.getAttribute("data-reference"), false);' in lock
+    assert 'chooseAnimal(box.getAttribute("data-test-monkey"), false);' in lock
     assert "radio.disabled = true;" in lock and 'radio.setAttribute("data-demo-locked", "1");' in lock
     # Unlocked, only the radios the lock disabled are the person's again: a demo service's
-    # `REFERENCE` is served disabled and stays so.
+    # `testmonk` is served disabled and stays so.
     assert 'if (!radio.hasAttribute("data-demo-locked")) { return; }' in lock
 
 
@@ -4859,7 +4957,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
     page says so in a banner of its own, offers *end session…* and no resume, keeps *new session*
     live beside it, and grays the demo box saying why. A stranded session under `--root`, a demo
     service's own demo among them, still holds up every open, as before."""
-    demo = Stranded("demo-20261114-101200", "REFERENCE", 1_700_000_000.0, False,
+    demo = Stranded("demo-20261114-101200", "testmonk", 1_700_000_000.0, False,
                     "a demo is never resumed, only ended: record its return with End session",
                     demo_folder=True)
     parts = fragments(idle(gaze=True, animals=_RIG_ANIMALS, stranded=(demo,)), view())
@@ -4890,7 +4988,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
 
 #: An open as the New session dialog sends it, from the box's page.
 _OPEN = {
-    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "12:00", "delivered_today": None, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [],
@@ -6610,3 +6708,487 @@ def test_a_groups_rest_line_names_its_shares_and_sums_them_as_the_draw_reads_the
     assert unescape(web._rest(over).split(">", 1)[1].rsplit("<", 1)[0]) == web._rest_said(110)
     assert web._rest([ParamRow("catch_hold", "s", 0.0, 5.0, 1.5, False)]) == ""
     assert web._rest([]) == ""
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def _kiosk_frame(tmp_path, *, busy: bool = False, **over):
+    """A real kiosk service's published frame (the kiosk plan's Task 18), ab01 at the kiosk; when
+    `busy`, its identity taking staff word with enrollment on, ab01's lane running and a proposal
+    for cd02 waiting, so every control the page has is drawn."""
+    import _cage
+    from test_kiosk_open import _block, _kiosk_open, _service
+    from test_service import _step
+
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                 _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)],
+                      [_cage.arrive(5.0, "ab01")],
+                      staff=[_cage.enrolling(1.0)] if busy else ())
+    service = _service(cage)
+    if busy:
+        service.identity = cage.asserted
+    _step(service, _kiosk_open(kiosk=_block(**over)))
+    if busy:
+        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                           by=_cage.STAFF))
+    for second in (5.0, 6.0) if busy else (5.0,):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        sent = _step(service)
+    return sent
+
+
+def test_the_page_a_frame_is_shown_on_is_the_kiosks_while_one_is_open(tmp_path):
+    """`/` serves the console, the kiosk's open form on a service that can open one with none open,
+    and the kiosk's page while one is open; a frame from a run is the console's."""
+    sent = _kiosk_frame(tmp_path)
+    assert web.page_kind(sent) == "kiosk"
+    assert web.page_kind(idle()) == "console"
+    assert web.page_kind(replace(idle(), kiosk_host=True)) == "kiosk-open"
+    assert web.page_kind(frame()) == "console"
+    parts = web.kiosk_fragments(sent, view())
+    assert set(parts) == set(web.KIOSK_FRAGMENT_IDS)
+    assert set(web.kiosk_fragments(replace(idle(), kiosk_host=True), view())) == set(
+        web.KIOSK_OPEN_FRAGMENT_IDS)
+
+
+def test_a_kiosk_held_after_a_restart_is_bordered_as_a_fault(tmp_path):
+    """**The Task 18 review, M6**: a kiosk held after a restart has stopped trials no less than a
+    fault's pause: the page's state says faulted, which draws its red border; a running one does
+    not."""
+    sent = _kiosk_frame(tmp_path)
+    assert 'data-faulted="0"' in web._kiosk_state(sent)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held="its record could not be read"))
+    assert 'data-faulted="1"' in web._kiosk_state(held)
+    # And from the first paint (the Task 18 re-review's minor 4).
+    def body(frame):
+        page = web.kiosk_page(web.kiosk_fragments(frame, view()), frame, view(), nonce="n",
+                              stale_after_s=5.0)
+        return page.split("<body", 1)[1].split(">", 1)[0]
+
+    assert 'class="kiosk faulted"' in body(held) and 'class="kiosk"' in body(sent)
+
+
+def test_a_refusal_on_the_kiosk_page_names_its_command_in_words():
+    """**The Task 18 re-review's minor 2**: "refused · assignment edit", never its code name."""
+    refused = link.Refused(name="edit_assignment", by=None, why="cd02's assignment is not changed: why")
+    said = web._kiosk_said(replace(idle(), refusals=(refused,)), ("cd02",))
+    assert "refused · assignment edit" in said and "edit_assignment" not in said
+
+
+def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
+    """**The Task 18 review, I4**: a real dash for an ASCII one, no exception's class name, a capital
+    first -- but an animal's ID, small by rule, kept as it is."""
+    assert web._prose("the pump faulted -- OSError: [Errno 5] gone") == "The pump faulted — [Errno 5] gone"
+    assert web._prose("refused (IdentityAbsent: no stream)") == "Refused (no stream)"
+    assert web._prose("note: Box Op said so") == "Note: Box Op said so"
+    assert web._prose("ab01's lane stopped", ("ab01",)) == "ab01's lane stopped"
+    assert web._prose("run wlx taskd --display, then--go") == "Run wlx taskd --display, then—go"
+    assert web._prose("refused: Refused: a stage") == "Refused: a stage"
+    assert web._prose("zmq.error.ZMQError: gone") == "Gone"
+    assert web._prose("touch_task.py passes its checks") == "touch_task.py passes its checks"
+    assert web._prose("ab01's lane stopped") == "Ab01's lane stopped"
+    assert web._duration(2) == "2 s" and web._duration(428) == "7 min 08 s"
+    assert web._duration(3780) == "1 h 03 min"
+
+
+def test_every_exception_class_wl_xcon_defines_is_one_a_sentence_for_staff_never_names():
+    """**The Task 18 re-review, R2**: `web._prose` strips a class name it knows by name, since `wlx
+    serve` does not import every module that raises one; every class wl-xcon defines is known."""
+    import importlib
+    import pkgutil
+
+    import wl_xcon
+
+    for found in pkgutil.iter_modules(wl_xcon.__path__):
+        try:
+            importlib.import_module(f"wl_xcon.{found.name}")
+        except Exception:  # noqa: BLE001 -- a module needing hardware or a missing extra
+            continue
+
+    def every(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from every(sub)
+
+    defined = {cls.__name__ for cls in every(BaseException) if cls.__module__.startswith("wl_xcon")}
+    assert len(defined) > 30
+    assert defined - web._EXCEPTION_NAMES == set()
+    for name in sorted(defined):
+        assert web._prose(f"it stopped ({name}: the reason)") == "It stopped (the reason)", name
+
+
+def test_a_camera_frame_is_shown_as_a_png_of_its_own_size():
+    """The camera's frame, an 8-bit binary PGM, is made a PNG of its width and height whose rows
+    are its bytes; a PNG or a JPEG is shown as it is; anything else, or a PGM shorter than its
+    header says, is no image."""
+    import base64
+    import struct
+    import zlib
+
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    def decoded(shown: str) -> tuple[tuple[int, int], bytes]:
+        assert shown.startswith("data:image/png;base64,")
+        png = base64.b64decode(shown.split(",", 1)[1])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        length = struct.unpack(">I", png[33:37])[0]
+        return struct.unpack(">II", png[16:24]), zlib.decompress(png[41:41 + length])
+
+    size, rows = decoded(web.image_source(SYNTHETIC_FRAME))
+    assert size == (16, 16) and rows == (b"\x00" + bytes([128]) * 16) * 16
+    pgm = b"P5\n# a comment\n3 2\n255\n" + bytes([0, 50, 100, 150, 200, 250])
+    assert decoded(web.image_source(pgm)) == ((3, 2), b"\x00\x00\x32\x64\x00\x96\xc8\xfa")
+    assert web.image_source(b"\xff\xd8\xff\xe0jpeg").startswith("data:image/jpeg;base64,")
+    assert web.image_source(b"GIF89a") is None
+    assert web.image_source(b"P5\n4 4\n255\n" + b"\x00" * 15) is None
+    assert web.image_source(None) is None
+
+
+def test_the_kiosk_page_declares_utf8_first_and_is_served_dark(tmp_path):
+    """Safari (the PI's browser): `<meta charset="utf-8">` is the head's first element; the page is
+    served dark and the kept theme is applied before paint, by the head's script."""
+    sent = _kiosk_frame(tmp_path)
+    body = web.kiosk_page(web.kiosk_fragments(sent, view()), sent, view(), nonce="n0nce",
+                          stale_after_s=30.0)
+    assert re.search(r"<head>\s*<meta charset=\"utf-8\">", body)
+    assert '<html lang="en" data-theme="dark">' in body
+    head = body.split("</head>")[0]
+    assert head.index('<meta charset="utf-8">') < head.index(web.THEME_HEAD) < head.index("<style>")
+    assert web.THEME_SWITCH in body
+
+
+def test_the_kiosk_pages_dark_surfaces_are_the_labs_exactly():
+    """The lab's dark surfaces (BRAND.md §2): #030711 ground and panels, #0B111D raised, #0F1725
+    selected, #131F32 hairlines, teal #12A5A1; none of the console's old dark blues, no retired
+    navy, no opacity or tint over the navy; and the console's own OS-following dark block is not
+    in the kiosk page's CSS, which follows its switch."""
+    css = web.LAB_DARK_CSS + web._KIOSK_CSS
+    for hex_ in ("#030711", "#0B111D", "#0F1725", "#131F32", "#12A5A1"):
+        assert hex_ in web.LAB_DARK_CSS, hex_
+    assert "--bg: #030711; --surface: #030711; --surface-2: #0B111D" in web.LAB_DARK_CSS
+    assert "--raised: #0B111D; --selected: #0F1725; --card: #030711;" in web.LAB_DARK_CSS
+    # Every color token the console's light scheme sets is set again here: one left out keeps its
+    # paper value in the dark, as `--card` did when main added it (the settings boxes stood on
+    # #F2F0E9 under paper text).
+    light = web._CSS.partition(":root {")[2].partition("}")[0]
+    dark = web.LAB_DARK_CSS.partition('html[data-theme="dark"] {')[2].partition("}")[0]
+    colored = {name for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", light)
+               if re.search(r"#[0-9a-fA-F]{3,8}\b|rgb", value)}
+    assert colored - set(re.findall(r"(--[\w-]+):", dark)) == set()
+    for gone in ("#112037", "#152743", "#050C19", "#0D1B33", "navy", "rgba(", "opacity: 0"):
+        assert gone.lower() not in css.lower(), gone
+    assert "prefers-color-scheme" not in web._CSS_LIGHT
+    assert re.search(r"\.topbar\.paused \{\s*background: #B3261E;", web._KIOSK_CSS)
+    assert re.search(r"\.topbar \.resume b \{[^}]*font-size: 24px", web._KIOSK_CSS)
+
+
+def test_a_pump_retry_wait_above_15_minutes_is_warned_in_the_kiosks_settings(tmp_path):
+    """The PI, 2026-12-10, "Warn above 15 min": the kiosk's settings say so beside a wait above
+    900 s, and not beside 900 s itself."""
+    sent = _kiosk_frame(tmp_path / "long", pump_retry_s=960.0)
+    assert "above 15 min" in web.kiosk_fragments(sent, view())["k-now"]
+    sent = _kiosk_frame(tmp_path / "short", pump_retry_s=900.0)
+    assert "above 15 min" not in web.kiosk_fragments(sent, view())["k-now"]
+
+
+def test_a_page_off_the_box_greys_every_kiosk_control(tmp_path):
+    """Off the box's own page (`View.can_write` false), every button and field the kiosk page draws
+    is disabled but the theme switch and the close button, which send nothing."""
+    sent = _kiosk_frame(tmp_path, busy=True)
+    body = "".join(web.kiosk_fragments(sent, view()).values())
+    for drawn in ('data-act="pause"', 'data-act="stop"', 'data-k="enroll"', 'data-k="assert"',
+                  'data-k="approve"', 'data-k="edit"', "data-ack=", 'data-k="reward"'):
+        assert drawn in body, drawn
+    body = "".join(web.kiosk_fragments(sent, replace(view(), can_write=False)).values())
+    controls = re.findall(r"<(?:button|input|select)\b[^>]*>", body)
+    live = [c for c in controls if not re.search(r"\sdisabled[\s>]", c)
+            and 'id="mode"' not in c and 'id="close"' not in c and 'class="tabradio"' not in c]
+    assert live == []
+
+
+# --- The eye calibration (the eye-calibration block's Task 12; its design §10 and §13) -----------
+
+
+#: An instant on the session's anchored clock, the frames' own.
+WALL_AT = frame().wall_at
+
+
+def _eye_frame(**over):
+    """An eye frame between trials, no block: both maps good, both eyes used, map 7."""
+    from wl_xcon.link import EyeFrame
+
+    fields = dict(version=7, shift_left=(0.75, -0.27), shift_right=(0.68, -0.31),
+                  quality_left="good", quality_right="good", used="both", awaiting="",
+                  drift_used=(0.3, -0.12), drift_left=(0.32, -0.1), drift_right=(0.28, -0.14),
+                  drift_count=10, drift_over=10, drift_measured=True, calibrated_at=WALL_AT,
+                  settings=(("warn_deg", 0.3),))
+    fields.update(over)
+    return EyeFrame(**fields)
+
+
+def test_the_set_aside_words_are_the_blocks():
+    """The page names a dot set aside by `calblock`'s own words, which it does not import."""
+    from wl_xcon import calblock
+    from wl_xcon import web
+
+    assert (web._OUT_OF_REACH, web._NEVER_HELD) == (calblock.OUT_OF_REACH, calblock.NEVER_HELD)
+
+
+def test_a_session_without_gaze_has_no_eye_calibration():
+    """No gaze, no eye frame: the drift strip, the tab and its settings are empty, so the page
+    shows none of them (`.drift-strip:empty`, `#eye-tab:empty`)."""
+    parts = fragments(frame(), view())
+    assert parts["drift"] == parts["eye-tab"] == parts["eye-settings"] == ""
+
+
+def test_a_fair_eye_reads_as_used():
+    """The design's §10, as corrected: a fair eye is used. With the left map good and the right
+    fair, the right eye's card says it is used beside its word, and the tasks are said to use both,
+    averaged -- on the tab, in the block and out of it, and on the drift strip."""
+    from html.parser import HTMLParser
+
+    for eye in (_eye_frame(quality_right="fair"),
+                _eye_frame(quality_right="fair", dots=_dots(), current=(0.0, 0.0))):
+        parts = fragments(frame(eye=eye), view())
+        right = parts["eye-tab"].split('data-eye="right"', 1)[1].split("</section>", 1)[0]
+        assert '<span class="pill warn">fair</span>' in right and ">used</span>" in right
+        assert "both, averaged" in parts["eye-tab"]
+        assert "both, averaged" in parts["drift"]
+
+        class Words(HTMLParser):
+            said = []
+
+            def handle_data(self, data):
+                self.said.append(data)
+
+        Words().feed(parts["eye-tab"])
+        assert "not used" not in " ".join(Words.said)
+
+
+def _dots():
+    from wl_xcon.link import EyeDot
+
+    return (EyeDot(0.0, 0.0, 5, 5, 5, "done"), EyeDot(5.0, 0.0, 2, 3, 5, ""),
+            EyeDot(-14.0, 10.0, 0, 0, 5, "out of the tracker's reach"))
+
+
+def test_the_shift_button_is_gray_with_its_reason_under_three_fixations():
+    """The design's §8: a shift needs three central fixations since the last change. With two,
+    drift's own reason (`drift.Drift.why_not`) grays *Shift the map now* and stands under it, in
+    words a person reads without hovering; with three the button can be pressed and says nothing."""
+    from wl_xcon.drift import Drift
+
+    drift = Drift()
+    for number in (1, 2):
+        drift.seen(number, WALL_AT, (0.0, 0.0), 0.5, (0.2, 0.1), (0.2, 0.1), (0.2, 0.1))
+    why = drift.why_not()
+    assert why == "only 2 central fixations since the last change, and a shift needs 3"
+    strip = fragments(frame(eye=_eye_frame(shift_why=why, drift_count=2)), view())["drift"]
+    button = re.search(r'<button[^>]*id="shift-now"[^>]*>', strip).group(0)
+    assert " disabled" in button and f'title="{why}"' in button
+    assert f'<span class="sub why" id="shift-why">{why}</span>' in strip
+
+    drift.seen(3, WALL_AT, (0.0, 0.0), 0.5, (0.2, 0.1), (0.2, 0.1), (0.2, 0.1))
+    assert drift.why_not() == ""
+    strip = fragments(frame(eye=_eye_frame(shift_why="")), view())["drift"]
+    button = re.search(r'<button[^>]*id="shift-now"[^>]*>', strip).group(0)
+    assert "disabled" not in button and 'id="shift-why"' not in strip
+
+
+def test_between_runs_the_rerun_and_the_switch_are_gray_and_say_why():
+    """The design's §8: "between runs they are gray and say why". `taskd` refuses every `eye`
+    command outside a run, so *Shift the map now*, *Rerun the dots* (on the strip and in the tab) and
+    the automatic switch are gray, each titled with the reason, and one sentence under them says it;
+    in a run the rerun and the switch can be pressed."""
+    from wl_xcon import web
+
+    said = web.EYE_IDLE_SAID
+    for phase in ("between_runs", "awaiting_return"):
+        parts = fragments(frame(phase=phase, eye=_eye_frame(
+            shift_why="no run is in progress, and a shift is made only in one")), view())
+        strip, tab = parts["drift"], parts["eye-tab"]
+        for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', strip),
+                      re.search(r'<button[^>]*data-act="rerun"[^>]*>', tab),
+                      re.search(r'<button[^>]*data-act="automatic"[^>]*>', strip)):
+            assert " disabled" in found.group(0) and f'title="{said}"' in found.group(0), phase
+        assert f'<span class="sub why" id="shift-why">{said}</span>' in strip
+        assert f'<span class="sub why">{said}</span>' in tab
+    parts = fragments(frame(eye=_eye_frame()), view())
+    for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["drift"]),
+                  re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["eye-tab"]),
+                  re.search(r'<button[^>]*data-act="automatic"[^>]*>', parts["drift"])):
+        assert "disabled" not in found.group(0)
+    assert said not in parts["drift"] + parts["eye-tab"]
+
+
+def test_each_dot_counts_the_eye_with_fewer_good_holds_and_skipped_dots_are_counted():
+    """The design's §2 and §10: a dot's count on screen is that of the eye with fewer good holds,
+    up to what it needs; and *This block* says how many dots were skipped, apart from those set
+    aside."""
+    from wl_xcon.link import EyeDot
+
+    dots = (EyeDot(0.0, 0.0, 5, 5, 5, "done"), EyeDot(5.0, 0.0, 4, 2, 5, ""),
+            EyeDot(-5.0, 0.0, 1, 3, 5, ""), EyeDot(0.0, 5.0, 2, 0, 5, "skipped"),
+            EyeDot(0.0, -5.0, 0, 1, 5, "skipped"),
+            EyeDot(10.0, 10.0, 0, 0, 5, "out of the tracker's reach"))
+    tab = fragments(frame(eye=_eye_frame(dots=dots, current=(5.0, 0.0), set_aside=1)),
+                    view())["eye-tab"]
+    assert "1 of 6 dots done · 8 of 30 holds" in tab
+    assert "now · 2 of 5" in tab
+    assert re.search(r'<text class="count"[^>]*>1</text>', tab)
+    assert "<dt>skipped</dt><dd>2</dd><dt>set aside</dt><dd>1</dd>" in tab
+
+
+#: **The design's §13, row by row** (`docs/superpowers/specs/2026-12-12-eye-calibration-block-
+#: design.md`), as the page must name each and its start, written out here from the section and not
+#: read from `web.EYE_SETTING_ROWS`, so a row dropped there is a row missing here.
+SECTION_13 = (
+    ("Hold on a dot", "0.6 s"), ("Good holds per dot", "5"),
+    ("Calibration reward", "half the correct-trial reward"),
+    ("Dot size / luminance", "0.3° / 40 cd/m²"), ("Window / first dot's window", "4° / 8°"),
+    ("Time to look at the dot", "4 s"), ("Tracker-loss tolerance, this task", "2 s"),
+    ("Reading taken from the last", "0.3 s"), ("Least valid share", "half"),
+    ("Steadiness limit", "0.5°"), ("Plausible gaze", "25°"),
+    ("Tries before out of reach / never held", "3 / 10"), ("Early stop", "on, 2, 0.1°"),
+    ("Good / fair limits", "0.5° / 1°"),
+    ("Eye return delay / difference average", "0.05 s / 0.1 s"),
+    ("Drift warning; fixations used", "0.3°; 10"), ("Central means within; least hold", "1°; 0.3 s"),
+    ("Automatic correction", "off; acts at the warning limit"),
+    ("Suggest a rerun at a total of", "1°"),
+    ("Rerun holds per dot; dots per extra pass", "1; 6"),
+)
+
+
+def test_every_setting_of_the_block_is_on_the_page():
+    """The design's §13 (the PI, 2026-11-07: every number a console setting): each row by its name
+    and its start; every field of the block's settings and drift's in a box or a switch, at the
+    value the frame says it stands at; and the calibration task's own, and its reward, boxes that
+    send as any task setting does while its dots run, gray with why before."""
+    import dataclasses
+    from html import unescape
+
+    from wl_xcon import calblock, drift
+    from wl_xcon.link import ParamRow
+    from wl_xcon.web import EYE_TASK_LATER
+
+    held = tuple((item.name, getattr(settings, item.name))
+                 for settings in (calblock.Settings(), drift.Settings())
+                 for item in dataclasses.fields(settings))
+    page = unescape(fragments(frame(eye=_eye_frame(settings=held)), view())["eye-settings"])
+    for name, start in SECTION_13:
+        row = page.split(f'<span class="elab">{name}</span>', 1)
+        assert len(row) == 2, name
+        assert f'<span class="sub start">start {start}</span>' in row[1].split('class="erow"', 1)[0]
+    for name, value in held:
+        if isinstance(value, bool):
+            assert re.search(rf'role="switch" aria-checked="{str(value).lower()}" data-cmd="eye" '
+                             rf'data-act="(automatic|set)"( data-name="{name}")?', page), name
+        else:
+            assert f'data-eye-set="{name}" value="{value:g}"' in page, name
+    for name in ("cal_hold", "reward_calibration", "target_size", "target_luminance",
+                 "fix_acquisition", "lost_for"):
+        box = re.search(rf'<input[^>]*data-task-set="{name}"[^>]*>', page).group(0)
+        assert f'disabled title="{EYE_TASK_LATER}"' in box, name
+    running = frame(eye=_eye_frame(settings=held),
+                    params=(ParamRow("cal_hold", "s", 0.0, 10.0, 0.8, False),
+                            ParamRow("reward_calibration", "mL", 0.0, 0.4, 0.07, True)))
+    page = fragments(running, view())["eye-settings"]
+    for name, value in (("cal_hold", "0.8"), ("reward_calibration", "0.07")):
+        box = re.search(rf'<input[^>]*data-task-set="{name}"[^>]*>', page).group(0)
+        assert "disabled" not in box and f'value="{value}"' in box
+
+
+# --- what the kiosk sweep found unpinned (run 49119030463) ------------------------------------------
+
+
+def test_each_lanes_state_is_a_pill_in_its_row_in_the_aside_and_at_the_kiosk(tmp_path):
+    """**`web._pill`**: ab01, at the kiosk with its lane running, is a `running` pill in the ok tone
+    in its row of the animals' table, in the aside's lanes and beside who is at the kiosk; cd02,
+    enrolled and not yet seen, a neutral `no lane` pill."""
+    parts = web.kiosk_fragments(_kiosk_frame(tmp_path, busy=True), view())
+    running = '<span class="pill ok">running</span>'
+    no_lane = '<span class="pill neutral">no lane</span>'
+    for part in ("k-animals", "k-aside"):
+        assert running in parts[part] and no_lane in parts[part], part
+    assert running in parts["k-now"]
+
+
+def test_the_camera_image_is_shown_or_said_to_be_absent(tmp_path):
+    """**`web._image_box`**: with no frame from the camera yet, the camera's panel and the aside each
+    say so and show no image; given one, each shows it as a PNG of its own, labelled with who is at
+    the kiosk."""
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    sent = _kiosk_frame(tmp_path, busy=True)
+    k = sent.kiosk_frame
+    assert k.at_kiosk.animal == "ab01" and k.at_kiosk.image is None
+    parts = web.kiosk_fragments(sent, view())
+    for part in ("k-now", "k-aside"):
+        assert 'role="img" aria-label="no camera image"' in parts[part], part
+        assert "data-camera" not in parts[part], part
+    shown = replace(sent, kiosk_frame=replace(k, at_kiosk=replace(k.at_kiosk, image=SYNTHETIC_FRAME)))
+    parts = web.kiosk_fragments(shown, view())
+    source = web.image_source(SYNTHETIC_FRAME)
+    assert (f'<div class="cam"><img src="{source}" alt="ab01 confirmed · camera image" '
+            f'data-camera=""></div>') in parts["k-now"]
+    assert (f'<div class="cam small"><img src="{source}" alt="ab01 · camera image" '
+            f'data-camera=""></div>') in parts["k-aside"]
+    assert "no camera image" not in parts["k-now"] + parts["k-aside"]
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("its record could not be read", "Its record could not be read."),
+    ("its record could not be read.", "Its record could not be read."),
+    ("was its record read?", "Was its record read?"),
+])
+def test_a_kiosk_banners_sentence_ends_with_one_mark(tmp_path, said, shown):
+    """**`web._sentence`**: a sentence from the service is ended with a full stop where it has no
+    mark of its own, and never given a second."""
+    sent = _kiosk_frame(tmp_path)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held=said))
+    banners = web.kiosk_fragments(held, view())["k-banners"]
+    assert f'<span class="prose">{shown}</span>' in banners
+
+
+def _open_page(shown) -> str:
+    return web.kiosk_page(web.kiosk_fragments(shown, view()), shown, view(), nonce="n",
+                          stale_after_s=5.0)
+
+
+def test_the_kiosk_open_form_has_a_box_for_each_setting_at_its_start():
+    """**`web._open_form` and `web._setting_box`**: with no kiosk open on a kiosk host, the page is the
+    open form, its animals enrolled but the test monkey, one box for each kiosk setting in
+    `SETTING_FORMS`' order, each holding the setting's start in the unit its box shows (a box in MiB
+    holds bytes; a placeholder left blank)."""
+    from wl_xcon.kiosk import SETTING_FORMS, Settings
+
+    page = _open_page(replace(idle(), kiosk_host=True,
+                              animals=("ab01", service.TEST_MONKEY, "cd02")))
+    assert '<section class="panel glass openform" id="k-open"' in page
+    assert re.findall(r'class="box kbox" data-setting="(\w+)"', page) == list(SETTING_FORMS)
+    shown = {name: re.search(rf'data-open="{name}"[^>]*\svalue="([^"]*)"', page).group(1)
+             for name in SETTING_FORMS}
+    start = Settings()
+    assert shown == {"threshold": f"{start.threshold:g}", "grace_s": f"{start.grace_s:g}",
+                     "manual_doses": f"{start.manual_doses:g}", "finger_mm": "",
+                     "pump_retry_s": f"{start.pump_retry_s:g}", "frames": f"{start.frames:g}",
+                     "frame_bytes": f"{start.frame_bytes / 2**20:g}"}
+    assert 'id="ko-enrolled"' in page and 'value="ab01 cd02"' in page
+    assert f'<span class="lbl">{SETTING_FORMS["pump_retry_s"].label}</span>' in page
+
+
+def test_the_kiosk_open_asks_every_warning_but_the_chaired_sessions_head_free_one():
+    """**`web._open_warnings`**: the open form asks each warning the idle frame lists, by its code,
+    but the head-free one, which a cage-side session is never asked; with that one alone, it says
+    there is nothing to accept."""
+    head_free = WarningRow(HEAD_FREE, "the head is free", SESSION_KINDS, None, None)
+    other = WarningRow("default calibration", "the sRGB standard's", SESSION_KINDS, None, None)
+    both = replace(idle(), kiosk_host=True, warnings=(head_free, other))
+    asked = web.kiosk_fragments(both, view())["k-openwarn"]
+    assert asked.startswith('<div class="pf kopen">') and "default calibration" in asked
+    assert HEAD_FREE not in asked
+    assert f'<div id="k-openwarn" class="frag">{asked}</div>' in _open_page(both)
+    alone = replace(idle(), kiosk_host=True, warnings=(head_free,))
+    assert (web.kiosk_fragments(alone, view())["k-openwarn"]
+            == '<span class="nm">no warnings to accept</span>')

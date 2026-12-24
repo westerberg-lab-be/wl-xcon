@@ -1,0 +1,46 @@
+[
+  {
+    "scenario": "newest-answering",
+    "frames": 2400,
+    "median_ns": 2458,
+    "p99_ns": 12417,
+    "max_ns": 323416,
+    "over_1ms": 0,
+    "gc_collections": 0,
+    "taken": 2183,
+    "published": 110334
+  },
+  {
+    "scenario": "newest-silent",
+    "frames": 2400,
+    "median_ns": 1125,
+    "p99_ns": 2541,
+    "max_ns": 157542,
+    "over_1ms": 0,
+    "gc_collections": 0,
+    "taken": 0,
+    "published": 0
+  },
+  {
+    "scenario": "newest-blocked",
+    "frames": 2400,
+    "median_ns": 1375,
+    "p99_ns": 2750,
+    "max_ns": 159667,
+    "over_1ms": 0,
+    "gc_collections": 0,
+    "taken": 0,
+    "published": 0
+  },
+  {
+    "scenario": "direct-silent",
+    "frames": 2400,
+    "median_ns": 2352750,
+    "p99_ns": 3569291,
+    "max_ns": 12842042,
+    "over_1ms": 2400,
+    "gc_collections": 0,
+    "taken": null,
+    "published": null
+  }
+]

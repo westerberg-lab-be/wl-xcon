@@ -32,8 +32,10 @@ from enum import Enum
 
 from wl_xcon.photometry import ColorSet, ColorSetLight
 from wl_xcon.task import (
-    BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED, HARDER,
-    NEITHER, NOT_DIFFICULTY, STIMULUS, Meaning, Reward, Task, Unchanged, actions_of,
+    BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED,
+    FIXATION_SETTLE, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS, TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_LOOK, TOKENS_MAX_BALANCE, Meaning, Reward, Size, Task,
+    Unchanged, actions_of, rewards_of,
 )
 
 #: Where a resolved meaning came from: the shared list, the task's own declaration of a setting only
@@ -103,18 +105,86 @@ BOUNDED: dict[str, Meaning] = {
     "reward_correct": Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "what a correct trial pays, a consequence: it changes what the animal works for, not how "
         "hard a trial is; a larger reward can keep an animal working, and sate it sooner")),
+    # **The calibration's own reward** (the eye-calibration block's design §11; EYE-11, the PI:
+    # "it stays put"): its own number, never moved by a change to `reward_correct`.
+    "reward_calibration": Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "what a calibration hold, or a person's press of the calibration key, pays: a consequence, "
+        "its own number, which a change to the correct-trial reward never moves")),
     "out_of_cage": Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "the welfare limit on time out of the home cage, a session limit: it bounds the session, "
         "not a trial")),
 }
 
+#: **The meaning of a size a task declares that `BOUNDED` does not name** (XC-451; the reward
+#: structure design's §21): a consequence, as `reward_correct`'s is.
+SIZE = Meaning(NOT_DIFFICULTY, NEITHER, note=(
+    "a reward size the task declares, a consequence: it changes what the animal works for, not "
+    "how hard a trial is"))
+
+#: **The meaning of every reward setting** (`is_reward_setting`; the design's §6, §7 and §21): a
+#: size's multiple, amount, form, groups, gap or delay, or a rule's N, K, T or list -- a
+#: consequence, changing which size a trial pays or how it is paid, never how hard a trial is.
+REWARD_SETTING = Meaning(NOT_DIFFICULTY, NEITHER, note=(
+    "a reward setting: it changes which size a trial pays or how, a consequence, not how hard a "
+    "trial is"))
+
+#: **The reward settings' namespace** (the reward structure plan's call 1): `reward:<size>:<field>`
+#: and `reward:rule:<rule>:<field>`, the token ones `reward:tokens:<field>`. The colon keeps them
+#: from a task's own settings, and `check.check_task` refuses a task setting named in it.
+REWARD_PREFIX = "reward:"
+
+
+def is_reward_setting(name: object) -> bool:
+    """**Whether `name` is a reward setting's** (the plan's call 1): the one test of the
+    namespace. A reward setting is changed by a person between trials, like a bounded setting,
+    and never drawn, factored, staircased, carried by a preset, reverted or handed back (the
+    design's §6, REW-11 extended)."""
+    return isinstance(name, str) and name.startswith(REWARD_PREFIX)
+
+
+def declared_sizes(task: Task) -> tuple[str, ...]:
+    """The names of the sizes `task` declares (`task.rewards_of`), in their order, each once;
+    `reward_correct` alone for a task declaring none. What is no `Size` is passed over, refused at
+    load (`check`'s `bad-rewards`)."""
+    sizes = rewards_of(task).sizes
+    named = (size.name for size in (sizes if isinstance(sizes, (list, tuple)) else ())
+             if isinstance(size, Size) and isinstance(size.name, str))
+    return tuple(dict.fromkeys(named))
+
+
+def bounded_names(task: Task) -> frozenset[str]:
+    """**Every name nothing but a person and the subject's bounds may give a number** (the C3
+    refusals, widened by the reward structure plan's Task 2): the bounded settings (`BOUNDED`),
+    the sizes `task` declares and the entries it rewards through. With `is_reward_setting`, what
+    no condition, factor, draw, staircase, pool or task's version gives."""
+    return frozenset(BOUNDED) | frozenset(declared_sizes(task)) | frozenset(rewarded_through(task))
+
+
+def bounded_meanings(task: Task) -> dict[str, Meaning]:
+    """**Each size's meaning `task`'s content carries**, by name, sorted: of each entry it rewards
+    through and, where it declares its rewards, each size it declares (a rule may pay one no
+    `Reward` names) -- `BOUNDED`'s for one it names, else `SIZE` for a size it declares. An entry
+    neither is left out, and `check.check_task` refuses it (`undeclared-size`). A task declaring
+    nothing carries what it did before the declaration existed."""
+    declared = set(declared_sizes(task))
+    named = set(rewarded_through(task))
+    if task.rewards is not None:
+        named |= declared
+    found: dict[str, Meaning] = {}
+    for name in sorted(named):
+        if name in BOUNDED:
+            found[name] = BOUNDED[name]
+        elif name in declared:
+            found[name] = SIZE
+    return found
+
 
 #: **The meanings of every task's own settings** (`task.EVERY_TASKS`, the screen between trials;
-#: DISP-35, the PI, 2026-11-21): the builder's, not the shared list's, which the PI confirmed item by
-#: item. What the screen shows between trials is no difficulty setting and neither a criterion nor a
+#: DISP-35, the PI, 2026-11-21; and the settle before `FIXATION_ACQUIRED`, EYE-31): the builder's,
+#: not the shared list's, which the PI confirmed item by item. What the screen shows between trials is no difficulty setting and neither a criterion nor a
 #: trial's stimulus: nothing is scored on it and no trial is shown on it. **No part of a task's
-#: content** (`content`): every task carries them alike, so they would move every hash and say
-#: nothing of the task.
+#: content** (`content`): the framework gives them, alike on every task that carries them, so they
+#: would move every hash and say nothing of the task.
 EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     BETWEEN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "what the screen shows between trials, with nothing on it: no trial is shown or scored on "
@@ -122,6 +192,22 @@ EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     BETWEEN_TRIALS_GRAY: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "the luminance of the gray the screen shows between trials when it shows one: no trial is "
         "shown or scored on it")),
+    # The settle before FIXATION_ACQUIRED (EYE-31): when a code is strobed, never what is scored.
+    FIXATION_SETTLE: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "how long a fixation hold runs before FIXATION_ACQUIRED is strobed: it moves a code in the "
+        "record, never what the animal sees or how a trial is scored")),
+    # The token settings (the token design's §7): the bank's, never a trial's scoring.
+    TOKENS_MAX_BALANCE: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "the most tokens the run's balance holds: it limits a count, never what a trial shows or "
+        "how it is scored")),
+    TOKENS_DEBT_WARN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "after how many trials at or below zero the console warns: a warning, never what a trial "
+        "shows or how it is scored")),
+    # The row of tokens' look (the token design's §8; the controller's ruling F18): how the count
+    # is drawn, never what a trial asks or how it is scored.
+    **{name: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "how the row of tokens looks on the screen: it draws the bank's count, never what a trial "
+        "asks of the animal or how it is scored")) for name in TOKENS_LOOK},
 }
 
 
@@ -300,12 +386,12 @@ def color_sets(value: object) -> dict[str, ColorSet]:
 def content(task: Task) -> dict:
     """What `task` declares, as `canonical` writes it (XC-288 §4.4), under the content's `FORMAT`:
     the task object -- its structures, default, reaction time, choice, own meanings and whether it
-    needs a fixed head -- every setting's meaning as resolved, since a shared meaning is part of
-    what a task declares, and the meaning of each bounded setting it rewards through, which its
-    review report shows beside the hash. Not its file, its path, or its between-trial Python
-    (call 11), and **not its declared identity** (`IDENTITY`), each reset to its default first,
-    which `canonical` then leaves out as it leaves out every field at its default; its `home`
-    stays in (the paradigms design §5.3)."""
+    needs a fixed head, its reward and token declarations -- every setting's meaning as resolved,
+    since a shared meaning is part of what a task declares, and the meaning of each size it rewards
+    through or declares (`bounded_meanings`), which its review report shows beside the hash. Not
+    its file, its path, or its between-trial Python (call 11), and **not its declared identity**
+    (`IDENTITY`), each reset to its default first, which `canonical` then leaves out as it leaves
+    out every field at its default; its `home` stays in (the paradigms design §5.3)."""
     defaults = {spec.name: spec.default for spec in dataclasses.fields(task)
                 if spec.name in IDENTITY}
     return {
@@ -314,9 +400,7 @@ def content(task: Task) -> dict:
         # Every task's own settings' meanings are no part of it (`EVERY_TASKS_MEANINGS`).
         "meanings": canonical({name: meaning for name, (meaning, source) in resolved(task).items()
                                if source != EVERY_TASK}),
-        "bounded": canonical(
-            {ref: BOUNDED[ref] for ref in rewarded_through(task) if ref in BOUNDED}
-        ),
+        "bounded": canonical(bounded_meanings(task)),
     }
 
 

@@ -453,7 +453,7 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
     session.run()
 
     frames = [frame for frame in link.published if frame.display is not None]
-    assert SCHEMA == 27 and all(frame.schema == 27 for frame in link.published)
+    assert SCHEMA == 33 and all(frame.schema == 33 for frame in link.published)
     after_first = [frame for frame in frames if frame.trial_index == 1]
     assert after_first, [frame.trial_index for frame in frames]
     row = after_first[0].display
@@ -1103,10 +1103,13 @@ def test_the_load_check_holds_the_screen_between_trials_to_what_it_holds_a_backg
 # ---------------------------------------------------------------------------
 
 #: The reference tasks' content hashes before every task carried the screen between trials (build
-#: E's Task 7, ba54e7f8): a task that declares nothing keeps its hash.
+#: E's Task 7, ba54e7f8): a task that declares nothing keeps its hash. `calibration`'s is its own
+#: since the eye-calibration block's Task 7 (2026-12-13) gave it its key, its reward entry and its
+#: starts, and its merge with the reward structure (2026-12-23) its declaration of that entry as a
+#: size; it was `sha256:8e62dd2c...cf3d8068c`, then `sha256:a2c3c8cf...39a6a223f`.
 HASHES_BEFORE = {
     "adaptive_detection": "sha256:6292bc68ce117b20aba2e3fda852ef3493ea3116ff7e89aba71386508a468ab5",
-    "calibration": "sha256:8e62dd2ca84b4633c2a587e205c8c86ef8afb5afe6553a8b0172dd0cf3d8068c",
+    "calibration": "sha256:52c7a26e709a4a5c03e2a3866c16c3ebd868a73a3f4887909407fdf9becec823",
     "fixation_detection":
         "sha256:6a464d9c89f9d0227f68ab788f7e5857a1f8f751b38efbf5cdffad9089e76878",
     "visual_search": "sha256:f639465d5567be3cf37c616f0cb25da3b984274043756aaf4f046079acb3d827",
@@ -1127,7 +1130,10 @@ def test_every_task_carries_the_screen_between_trials_and_keeps_its_hash():
 
     for name, before in HASHES_BEFORE.items():
         loaded = _load_task(Path("tasks") / f"{name}.py")
-        what, gray = loaded.params[-2:]
+        # Then, on a task that fixates (each reference task does), the settle before
+        # FIXATION_ACQUIRED (EYE-31), every task's own too.
+        what, gray, settle = loaded.params[-3:]
+        assert settle.name == task_mod.FIXATION_SETTLE
         assert (what.name, what.choices, what.start) == (
             "between_trials", ("background", "gray"), "background")
         assert (gray.name, gray.unit, gray.low, gray.high, gray.start) == (

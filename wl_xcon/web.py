@@ -41,6 +41,7 @@ posted to `/gaze` by the script; and the New session dialog's demo choice (`_dn_
 
 from __future__ import annotations
 
+import builtins
 import html
 import dataclasses
 import json
@@ -54,13 +55,15 @@ from importlib import resources
 from pathlib import PurePath
 
 from wl_xcon import animals as _names
+from wl_xcon import handoff
 from wl_xcon import health as _health
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
 from wl_xcon.link import (
-    RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, ParamRow, Question, Telemetry,
+    KIOSK_ITSELF, RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, ParamRow, Question,
+    Telemetry,
 )
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
@@ -180,10 +183,17 @@ FRAGMENT_IDS = (
     "end",
     "demo-under",
     "dn-demo",
+    "dn-number",
     "dn-subject",
+    "dn-systems",
     "dn-warnings",
     "drawings",
     "drawing-values",
+    # The eye calibration (the eye-calibration block's Task 12): the drift strip above every tab,
+    # the Eye calibration tab, and its settings.
+    "drift",
+    "eye-tab",
+    "eye-settings",
 )
 
 # --- a demo (demo mode §4; its plan's Task 9) ---------------------------------------------------
@@ -193,13 +203,13 @@ FRAGMENT_IDS = (
 #: page reports at most once an animation frame while the pointer moves, and at least this often
 #: while it is still, one report in flight at a time.
 
-#: **The test monkey's folder**, a demo's one animal: `service.REFERENCE`, which this module does
-#: not import (`tests/test_web.py` holds the two equal).
-REFERENCE = "REFERENCE"
+#: **The test monkey's folder and animal ID**, a demo's one animal: `service.TEST_MONKEY`, which
+#: this module does not import (`tests/test_web.py` holds the two equal).
+TEST_MONKEY = "testmonk"
 
 #: **Why the live rig's demo box is grayed** (the PI, 2026-11-14: a demo is offered on a rig only
-#: where its idle frame says `gaze`): no `REFERENCE` to open one for, or nowhere for one to run.
-NO_REFERENCE = "no REFERENCE folder under --subjects"
+#: where its idle frame says `gaze`): no `testmonk` to open one for, or nowhere for one to run.
+NO_TEST_MONKEY = "no testmonk folder under --subjects"
 NO_GAZE = "this rig names no gaze endpoint or no --demo-root"
 #: And while a demo in the rig's demo folder is stranded: the service opens no other demo (XC-504).
 DEMO_STRANDED = "a demo's return is not recorded: end it from its Stranded banner first"
@@ -295,11 +305,12 @@ NO_MARK_ENDPOINT = (
     "this console was started without the session's mark endpoint: give wlx serve "
     "--link PUB,REP,MARK, as wlx run was given it"
 )
-#: Why *give reward* is greyed while a run's trials run: during a run the rig gives a
-#: manual reward only while it is paused (PI, 2026-09-28); outside a run, in a `wlx
-#: taskd` session, it gives one between runs and while the return is awaited (PI,
-#: 2026-09-29, spec §6.0; `taskd.Session._manual_reward`).
-REWARD_ONLY_PAUSED = "a manual reward is given only while the session is paused: pause first"
+#: Why *give reward* is greyed when the rig gives none: it gives one any time a session is open
+#: -- during a run, paused or not (the PI's ruling R-A, 2026-12-21), and in a `wlx taskd` session
+#: between runs and while the return is awaited (PI, 2026-09-29, spec §6.0) -- and none after a
+#: `wlx run` session's run (XC-184) or once a session has closed (`taskd.Session._manual_reward`).
+REWARD_UNAVAILABLE = ("a manual reward is given while a session is open: during a run, or in a "
+                      "wlx taskd session between runs or while the return is awaited")
 #: **The most changes Apply all sends as one act** (the console interface rework's Task 6): a
 #: refused act writes a refusal per change, and a frame keeps only the last
 #: `link.REFUSAL_HISTORY` (50) of them, so an act of more could lose some boxes' own reasons. Below
@@ -390,7 +401,7 @@ _FLAG = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
 def _flagged(text: str) -> str:
     """`text` escaped, each command-line flag in it kept on one line (`<span class="flag">`, never
     wrapped): a line breaks after a hyphen, and the New session dialog's notes read
-    "no REFERENCE folder under --" over "subjects" (the rig readings review's fixes, the PI's
+    "no testmonk folder under --" over "subjects" (the rig readings review's fixes, the PI's
     "i hate unpolished elements"). The one way the dialog's notes reach it."""
     return _FLAG.sub(lambda flag: f'<span class="flag">{flag.group(0)}</span>', _e(text))
 
@@ -402,13 +413,13 @@ def _animal(folder: str, frame: Telemetry | Idle) -> str:
     (`Telemetry.nickname`), for the session's animal, the one `folder` a session's frame is asked
     about; an idle frame's for each animal it offers (`Idle.nicknames`), and a folder it gives none
     for is named by its ID. An idle frame's folder whose ID another offered folder gives is named
-    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2), and the test monkey
-    `REFERENCE` by its folder's spelling, as the dialog's demo line names it (the review, M1)."""
+    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2). The test monkey,
+    `testmonk`, is named by its ID as any animal is, its folder's own spelling (XC-639)."""
     if isinstance(frame, Idle):
         nickname, offered = dict(frame.nicknames).get(folder), frame.animals
     else:
         nickname, offered = frame.nickname, ()
-    return _e(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
+    return _e(_names.shown(folder, nickname, offered))
 
 
 def _num(value: object) -> str:
@@ -611,7 +622,30 @@ def _fluid(frame: Telemetry, view: View) -> str:
         tone = "ok" if frame.fluid_today_ml >= frame.floor_ml else ""
         bar = (_pct(frame.fluid_today_ml, frame.floor_ml), tone)
     rows = [_supplement(frame), _reward_line(frame, view), _back_to_cage(frame)]
-    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows))
+    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows) + _sizes_label(frame))
+
+
+def _sizes_label(frame: Telemetry) -> str:
+    """**Whose reward sizes the session pays, beside the fluid figures, all session** (the reward
+    structure's §5 and §9; its plan's Task 13): "the animal's" or "set by the task", and once a
+    person's change to a task's own amount has applied, "set by the task, changed from trial N"
+    in the warnings' color (`Telemetry.reward_sizes`, `task_amounts_changed_from`). Its words
+    wrap, never cut (the polish rule). **Between runs, the run about to start's**: where a
+    pre-flight has checked a task, its declaration's kind (`Preflight.reward_sizes`), so the header
+    and the start page agree before the run as during it."""
+    kind = frame.reward_sizes
+    checked = frame.preflight
+    if frame.phase != "running" and checked is not None and checked.reward_sizes is not None:
+        kind = checked.reward_sizes
+    if kind == "task":
+        changed = frame.task_amounts_changed_from
+        said = ("set by the task" if changed is None
+                else f"set by the task, changed from trial {changed}")
+        tone = "" if changed is None else " warn"
+    else:
+        said, tone = "the animal's", ""
+    return (f'<div class="rsz"><span class="k">reward sizes</span> '
+            f'<span class="v{tone}">{_e(said)}</span></div>')
 
 
 def _supplement(frame: Telemetry) -> tuple:
@@ -1117,14 +1151,14 @@ def _animal_choices(frame: Idle | None, view: View) -> str:
     subject had silently become the first animal once the last session closed); the page's script
     keeps the one chosen across a frame's re-render, as it keeps a select's (decision 11).
 
-    A demo service offers `REFERENCE` alone, checked and disabled, since a demo there is for it
-    alone (demo mode §4.1); with no `REFERENCE` folder, and with no idle frame, a line says why
+    A demo service offers `testmonk` alone, checked and disabled, since a demo there is for it
+    alone (demo mode §4.1); with no `testmonk` folder, and with no idle frame, a line says why
     there is none to choose."""
     if frame is None:
         return f'<span class="nm">{_flagged("no animal offered")}</span>'
     if frame.demo:
-        names = tuple(name for name in frame.animals if name == REFERENCE)
-        none, attrs = NO_REFERENCE, " checked disabled"
+        names = tuple(name for name in frame.animals if name == TEST_MONKEY)
+        none, attrs = NO_TEST_MONKEY, " checked disabled"
     else:
         names, none, attrs = frame.animals, "no animal offered", _gate(view)
     if not names:
@@ -1251,7 +1285,124 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="sub">for {task} · {plan} · a fail blocks the run; each unknown starts it '
         "only on your acknowledgement, by name, written into runs.jsonl</div>"
         f'<div class="pf" data-task="{task}">{rows}</div>'
+        + _sizes_table(frame.preflight, frame.subject)
+        + _ask_sizes(frame.preflight, view)
+        + _change_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
+    )
+
+
+def _amount(value: float, unit: str) -> str:
+    """An amount in its unit as the start page says it: mL to two places, doses whole."""
+    return f"{value:.2f} mL" if unit == "mL" else f"{value:g} {unit}"
+
+
+def _sizes_table(preflight, subject: str) -> str:
+    """**Whose reward sizes the run pays, and each one, before it starts** (the reward structure's
+    §5, §7 and §9; its plan's Task 13): "Reward sizes: the animal's (from <animal>'s limits)" or
+    "Reward sizes: set by the task" (`Preflight.reward_sizes`), then each size its first trial's
+    table holds (`Preflight.sizes`): its amount, its maximum and any cap -- a capped size, and one
+    paying no dose, in the warnings' color -- and a linked size's base and multiple, its own value
+    in the limits marked unused. **On a chair rig** (the session pays in mL, `missing_unit`), one
+    line saying its rewards are in mL until the Rust engine (the plan's Call 3). Nothing where the
+    task did not load; the label alone where its table could not be built, the task checks or
+    `reward sizes` item saying why. Its words wrap, never cut (the polish rule)."""
+    if preflight.reward_sizes is None:
+        return ""
+    label = ("Reward sizes: set by the task" if preflight.reward_sizes == "task"
+             else f"Reward sizes: the animal's (from {subject}'s limits)")
+    parts = [f'<div class="sub sz-head">{_e(label)}</div>']
+    if preflight.missing_unit == "mL":
+        parts.append('<div class="sub">on this chair rig its rewards are in mL until the Rust '
+                     "trial engine: no whole doses and no 15-dose limit yet, every maximum still "
+                     "held (the reward structure's Call 3)</div>")
+    for row in preflight.sizes:
+        paid = (_amount(row.ml, "mL") if row.doses is None
+                else f"{row.doses} dose{'' if row.doses == 1 else 's'} · {_amount(row.ml, 'mL')}")
+        notes = []
+        if row.capped:
+            notes.append(f"capped: asked {_amount(row.uncapped_ml, 'mL')}")
+        if row.doses == 0:
+            notes.append("pays nothing: less than one dose")
+        if row.base is not None:
+            linked = f"{row.multiple:g} × {row.base}"
+            if row.unused is not None:
+                linked += f"; its own {_amount(row.unused, row.unit)} in the limits is unused"
+            notes.append(linked)
+        tone = " warn" if row.capped or row.doses == 0 else ""
+        parts.append(
+            f'<div class="sz{tone}"><span class="sz-name">{_e(row.name)}</span>'
+            f'<span class="sz-n">{_e(paid)}</span>'
+            f'<span class="sz-n">maximum {_e(_amount(row.maximum, row.unit))}</span>'
+            + (f'<span class="sz-x">{_e(" · ".join(notes))}</span>' if notes else "")
+            + "</div>")
+    return '<div class="pf" id="reward-sizes">' + "".join(parts) + "</div>"
+
+
+def _ask_sizes(preflight, view: View) -> str:
+    """**The ask for a missing size** (the reward structure's §8, item 10; the PI, 2026-12-19, "Any
+    signed-in person, warn high"): for each size the run's task pays that the animal's limits lack
+    (`Preflight.missing`), its starting value and maximum in the session's unit, and *save*, which
+    sends a `link.AddSize` as the person signed in; the rig checks it (`sizes.ask`) and saves it
+    with their name, or refuses it. A maximum above 10 mL per reward shows the warning and its box,
+    which the person ticks to accept it (the page's script shows it as the maximum is typed; in a
+    unit other than mL it is always shown, the page knowing no dose's volume). None where every
+    size has a maximum. The rig's console alone asks: the kiosk page's form is XC-805."""
+    if not preflight.missing:
+        return ""
+    unit = _e(preflight.missing_unit)
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(name)}" data-unit="{unit}">'
+        f'<span class="ask-name">{_e(name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" data-ask-value aria-label="{_e(name)}: starting value in {unit}"'
+        f"{_gate(view)}> {unit}</label>"
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'data-ask-maximum aria-label="{_e(name)}: maximum in {unit}"{_gate(view)}> {unit}</label>'
+        f'<label class="chk ask-high"{"" if unit != "mL" else " hidden"}><input type="checkbox" '
+        f'data-ask-high aria-label="{_e(name)}: accept a maximum above 10 mL"{_gate(view)}> '
+        "above 10 mL per reward, the runaway bound (REW-03): accept the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save</button>'
+        "</div>"
+        for name in preflight.missing)
+    return (
+        '<div class="pf" id="ask-sizes"><div class="sub">the task pays '
+        + ("a size" if len(preflight.missing) == 1 else "sizes")
+        + " this animal's limits lack: enter each one's starting value and maximum, saved beside "
+        "its bounds.py with your name; the run starts once each has one</div>"
+        + rows + "</div>"
+    )
+
+
+def _change_sizes(preflight, view: View) -> str:
+    """**A size a person added, changed where it was added** (the PI's ruling R-E, 2026-12-21:
+    "done on the console"): for each size people added to the animal's limits
+    (`Preflight.added`), its starting value and maximum as the limits hold them now, in its unit,
+    and *save change*, which sends the same `link.AddSize` the ask does; the rig checks it
+    (`sizes.ask`), writes a new row with the person's name and when, and changes the limits, or
+    refuses it. The warning on a maximum above 10 mL is the ask's. None where none was added."""
+    if not preflight.added:
+        return ""
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(row.name)}" data-unit="{_e(row.unit)}">'
+        f'<span class="ask-name">{_e(row.name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" value="{row.value:g}" data-ask-value aria-label="{_e(row.name)}: starting '
+        f'value in {_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'value="{row.maximum:g}" data-ask-maximum aria-label="{_e(row.name)}: maximum in '
+        f'{_e(row.unit)}"{_gate(view)}> {_e(row.unit)}</label>'
+        f'<label class="chk ask-high"{"" if row.unit != "mL" or row.maximum > 10 else " hidden"}>'
+        f'<input type="checkbox" data-ask-high aria-label="{_e(row.name)}: accept a maximum '
+        f'above 10 mL"{_gate(view)}> above 10 mL per reward, the runaway bound (REW-03): accept '
+        "the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save change'
+        "</button></div>"
+        for row in preflight.added)
+    return (
+        '<div class="pf" id="change-sizes"><div class="sub">sizes added to this animal\'s limits: '
+        "change one's starting value or maximum here, saved beside its bounds.py with your name, "
+        "the earlier entry kept</div>" + rows + "</div>"
     )
 
 
@@ -1397,24 +1548,106 @@ def _accepted(frame: Telemetry) -> dict:
 
 
 def _hand_reward_now(frame: Telemetry) -> bool:
-    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): a run
-    held paused (PI, 2026-09-28), or a `wlx taskd` session between runs or awaiting its
-    animal's return (PI, 2026-09-29, spec §6.0). During a trial it waits on XC-157, and
-    after a `wlx run` session's run on XC-184."""
-    return frame.paused_at is not None or (
+    """Whether the rig gives a manual reward now (`taskd.Session._manual_reward`): during a
+    run, paused or not (the PI's ruling R-A, 2026-12-21: "Any time, except pump still
+    pouring"; a press during a trial is given at its end, and one while the pump's own pause
+    holds the session is refused by the rig with its sentence), or a `wlx taskd` session
+    between runs or awaiting its animal's return (PI, 2026-09-29, spec §6.0). After a `wlx
+    run` session's run it waits on XC-184."""
+    return frame.phase == "running" or (
         frame.service and frame.phase in ("between_runs", "awaiting_return")
     )
 
 
 def _reward_button(frame: Telemetry, view: View) -> str:
     """The manual reward's button (PI, 2026-09-28 and 2026-09-29): live whenever the rig
-    gives one (`_hand_reward_now`), and greyed with `REWARD_ONLY_PAUSED` while a run's
-    trials run, and with the §2 sentence away from the box. **One button and no key**:
+    gives one (`_hand_reward_now`), and greyed with `REWARD_UNAVAILABLE` when it gives none,
+    and with the §2 sentence away from the box. **One button and no key**:
     a click is one command, and the script holds the button until that command's
     answer."""
     live = _hand_reward_now(frame)
-    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_ONLY_PAUSED)}"')
+    off = _gate(view, "" if live else f' disabled title="{_e(REWARD_UNAVAILABLE)}"')
     return f'<button type="button" class="btn" data-cmd="reward"{off}>give reward</button>'
+
+
+def _hand_sizes(frame: Telemetry, view: View) -> str:
+    """**The list beside *give reward*** (the reward structure's §11, item 8; the PI, 2026-12-19:
+    "any other named size this session uses one tap away"): each size the rig says a press may
+    name (`Telemetry.hand_sizes`), with its amount now, one button each, live exactly when *give
+    reward* is (`_hand_reward_now`) and held with it while a press is on its way. A capped size says
+    so. Nothing while the button is greyed, or when the session uses no other size. The amount is
+    the rig's at the frame; a press pays the rig's at the press."""
+    if not _hand_reward_now(frame) or not frame.hand_sizes:
+        return ""
+    off = _gate(view)
+    sizes = "".join(
+        f'<button type="button" class="btn small" data-cmd="reward" data-size="{_e(size.name)}"'
+        f'{off}>{_e(size.name)} {size.ml:g} mL{" · capped" if size.capped else ""}</button>'
+        for size in frame.hand_sizes
+    )
+    return f'<span class="hand-sizes" role="group" aria-label="give another size">or {sizes}</span>'
+
+
+#: **The commands of the token controls** (`_token_controls`), whose newest refusal they show.
+TOKEN_COMMANDS = ("tokens", "pay_out")
+#: **Why *pay out held tokens* is greyed during a run** (the PI's ruling R-B, 2026-12-21): the rig
+#: pays held tokens out during a run only while the session is paused, and not once it is stopping.
+PAY_OUT_PAUSED = ("during a run, held tokens are paid out only while the session is paused, and "
+                  "not once it is stopping")
+
+
+def _token_controls(frame: Telemetry, view: View) -> str:
+    """**Give, take and pay out, beside the balance** (the token economy design's §9, item T4; the
+    reward structure plan's Task 17; and the PI's ruling of 2026-12-20, "paying early should be
+    explicitly clicked by the experimenter, not done auto"), from `Telemetry.tokens`: nothing where
+    the rig offers none. **During a run** the run's balance, signed, *give 1* and *take 1*, which
+    apply at the next trial boundary, and *pay out held tokens* while the balance is above zero.
+    **Between runs** the tokens the last run holds, with *pay out held tokens* while there are any,
+    and *give 1* and *take 1*, which wait for the next run, with how many wait; **awaiting the
+    animal's return** the held tokens and their pay-out alone, since no run comes. And the newest
+    refusal of either, with the rig's sentence. The amounts are the rig's at the press."""
+    tokens = frame.tokens
+    if tokens is None:
+        return ""
+    off = _gate(view)
+    give = (f'<button type="button" class="btn small" data-cmd="tokens" data-count="1"{off}>'
+            f'give 1</button>'
+            f'<button type="button" class="btn small" data-cmd="tokens" data-count="-1"{off}>'
+            f'take 1</button>')
+    pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
+           f'</button>')
+    if tokens.balance is not None:
+        # **During a run, only while paused, and never once a stop is decided** (the PI's ruling
+        # R-B, 2026-12-21): otherwise greyed, its reason in its title.
+        if frame.paused_at is None or frame.stopped_because:
+            pay = (f'<button type="button" class="btn small" data-cmd="pay_out" disabled '
+                   f'title="{_e(PAY_OUT_PAUSED)}">pay out held tokens</button>')
+        # **The balance signed, the trials since its last exchange, and the debt warning** (the
+        # plan's Task 18 and Call 8: the screen draws none below zero, the console shows the debt):
+        # each its own piece, so the row wraps between them and never cuts one.
+        pieces = [f'<span class="nm">tokens {tokens.balance}</span>']
+        if tokens.since_exchange is not None:
+            many = "trial" if tokens.since_exchange == 1 else "trials"
+            pieces.append(f'<span class="nm">{tokens.since_exchange} {many} since exchange</span>')
+        if tokens.debt_trials is not None:
+            pieces.append(f'<span class="pill warn token-debt" role="status">in debt '
+                          f'{tokens.debt_trials} trials</span>')
+        pieces.append(give)
+        if tokens.balance > 0:
+            pieces.append(pay)
+    else:
+        pieces = []
+        if tokens.held > 0:
+            pieces += [f'<span class="nm">tokens held {tokens.held}</span>', pay]
+        if frame.phase == "between_runs":
+            pieces += [f'<span class="nm">next run {tokens.waiting:+d}</span>'
+                       if tokens.waiting else '<span class="nm">tokens, next run</span>', give]
+        if not pieces:
+            return ""
+    refused = [refusal for refusal in frame.refusals if refusal.name in TOKEN_COMMANDS]
+    if refused:
+        pieces.append(f'<span class="nm">last refused: {_e(refused[-1].why)}</span>')
+    return f'<span class="hand-tokens" role="group" aria-label="tokens">{"".join(pieces)}</span>'
 
 
 def _reward_answer(frame: Telemetry) -> str:
@@ -1500,8 +1733,9 @@ def _outside_a_run(frame: Telemetry, view: View) -> str:
     )
     note = _note(view)
     return (
-        lead + _reward_button(frame, view) + _mark_button(view) + _reward_answer(frame)
-        + _session_refused(frame.refusals) + note
+        lead + _reward_button(frame, view) + _hand_sizes(frame, view)
+        + _token_controls(frame, view) + _mark_button(view)
+        + _reward_answer(frame) + _session_refused(frame.refusals) + note
     )
 
 
@@ -1529,7 +1763,7 @@ def _controls(frame: Telemetry | None, view: View) -> str:
     return (
         f'<button type="button" class="btn" data-cmd="{cmd}"{off}>{label}</button>'
         f"{_mark_button(view)}"
-        f"{_reward_button(frame, view)}"
+        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}{_token_controls(frame, view)}"
         f'<button type="button" class="btn danger" data-cmd="stop"{off}>stop run</button>'
         f"{_reward_answer(frame)}{note}"
     )
@@ -4470,12 +4704,16 @@ def _question_banner(question: Question, view: View) -> str:
         f'{_gate(view)}>{_e(answer)}{"…" if answer == "amend" else ""}</button>'
         for answer in question.answers
     )
+    # A real open's departure is asked before the sync box gives the session its number (XC-460),
+    # so its question names no session: it is for the new session the dialog sent.
+    session = (f"session {_e(question.session_id)}" if question.session_id
+               else "new session")
     return _banner(
         "warn",
         "Confirm",
         f"{_e(question.said)} · answer "
         f"{' or '.join(_e(answer) for answer in question.answers)} "
-        f"(session {_e(question.session_id)}) {buttons}",
+        f"({session}) {buttons}",
     )
 
 
@@ -4675,6 +4913,14 @@ def _demo_tag(frame: Telemetry | Idle | None) -> str:
     if frame is None or not frame.demo:
         return ""
     title = "a demo: the mouse is the eye, and nothing here is an animal's data"
+    if isinstance(frame, Idle) and frame.kiosk is not None:
+        # **A demo kiosk** (the kiosk plan's Task 13): its drawings are its own, by its number,
+        # and a page steers it while it is open -- the keys say who is at the screen, the mouse
+        # button is the finger.
+        kiosk_title = ("a demo kiosk: the number keys say who is at the screen, the mouse button "
+                       "is the finger, and nothing here is an animal's data")
+        return (f'<span class="pill demo" data-demo="kiosk" data-session="{_e(frame.kiosk)}" '
+                f'data-steerable="1" title="{kiosk_title}">DEMO</span>')
     if isinstance(frame, Idle):
         return f'<span class="pill demo" data-demo="service" data-session="" title="{title}">DEMO</span>'
     steerable = ' data-steerable="1"' if frame.phase in ("between_runs", "running") else ""
@@ -4689,6 +4935,9 @@ def _demo_under(frame: Telemetry | Idle | None) -> str:
     (`Telemetry.recent_outcomes`), or that there is none yet, or no session; nothing off a demo."""
     if frame is None or not frame.demo:
         return ""
+    if isinstance(frame, Idle) and frame.kiosk is not None:
+        return (f'<span class="k">demo kiosk</span> <span class="nm">{_e(frame.kiosk)}: a number '
+                f'key says who is at the screen</span>')
     if isinstance(frame, Idle):
         return '<span class="nm">no session open</span>'
     if not frame.recent_outcomes:
@@ -4702,32 +4951,78 @@ def _demo_under(frame: Telemetry | Idle | None) -> str:
 
 def _dn_demo(frame: Idle, view: View) -> str:
     """**The New session dialog's demo choice** (demo mode §4.1, the plan's door on a live rig):
-    on a demo service, a line saying every session here is a demo, for `REFERENCE` alone; on a rig
-    service, a **demo** box, offered where its idle frame says `gaze` and offers `REFERENCE`, which
-    the script ticks to lock the subject to `REFERENCE` and fill the departure and the id, and the
-    open then sends `demo: true`. Grayed, saying why, where it cannot open one: no `REFERENCE`
-    (`NO_REFERENCE`), no gaze endpoint or no demo folder (`NO_GAZE`), or a demo stranded in the
+    on a demo service, a line saying every session here is a demo, for `testmonk` alone; on a rig
+    service, a **demo** box, offered where its idle frame says `gaze` and offers `testmonk`, which
+    the script ticks to lock the subject to `testmonk` and fill the departure and the id, and the
+    open then sends `demo: true`. Grayed, saying why, where it cannot open one: no `testmonk`
+    (`NO_TEST_MONKEY`), no gaze endpoint or no demo folder (`NO_GAZE`), or a demo stranded in the
     demo folder (`DEMO_STRANDED`), which the service would refuse."""
     if frame.demo:
         return (
             '<p class="sub" data-demo-service="1">a demo service: every session here is a demo, '
-            f"for {REFERENCE} alone; the mouse is its eye, the simulated card and pump its "
+            f"for {TEST_MONKEY} alone; the mouse is its eye, the simulated card and pump its "
             "apparatus</p>"
         )
     why = []
     if not frame.gaze:
         why.append(NO_GAZE)
-    if REFERENCE not in frame.animals:
-        why.append(NO_REFERENCE)
+    if TEST_MONKEY not in frame.animals:
+        why.append(NO_TEST_MONKEY)
     if any(found.demo_folder for found in frame.stranded):
         why.append(DEMO_STRANDED)
     said = "; ".join(why)
     attrs = _gate(view, f' disabled title="{_e(said)}"' if said else "")
     note = f'<span class="sub" id="dn-demo-why">{_flagged(said)}</span>' if said else ""
     return (
-        f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-reference="{REFERENCE}"{attrs}> demo · for '
-        f"{REFERENCE}, the test monkey: the mouse is its eye, the simulated card and pump its "
+        f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-test-monkey="{TEST_MONKEY}"{attrs}> demo · for '
+        f"{TEST_MONKEY}, the test monkey: the mouse is its eye, the simulated card and pump its "
         f"apparatus, its record in this rig's demo folder</label>{note}"
+    )
+
+
+#: **The New session dialog with no sync box named** (XC-460; the sync box client's design §6): no
+#: real session can open, and the dialog's *open session* is disabled; a demo still opens.
+NO_SYNC_BOX = "This rig names no sync box, so no session can open here"
+
+
+def _dn_number(frame: Idle) -> str:
+    """**Where a real session's number comes from**, in the New session dialog where its id was
+    (XC-460; the sync box client's design §6): the sync box the idle frame names (`Idle.sync_box`),
+    or, with none, `NO_SYNC_BOX`, which the script reads (`data-sync-box="none"`) to disable *open
+    session* for any session but a demo. Nothing on a demo service, whose every number is its own."""
+    if frame.demo:
+        return ""
+    box = frame.sync_box
+    if box == "none":
+        return f'<span class="nm" data-sync-box="none">{_e(NO_SYNC_BOX)}</span>'
+    said = ("from the simulated sync box" if box == "simulated"
+            else f'from the sync box at <span class="mono">{_e(box)}</span>')
+    return f'<span data-sync-box="{_e(box)}">{said}</span>'
+
+
+def _dn_systems(frame: Idle, view: View) -> str:
+    """**Which systems record the session**, in the New session dialog (XC-356): a tick for each of
+    the data pipeline's systems this rig has (`Idle.systems`), the rig's own ticked
+    (`Idle.systems_ticked`), and what a tick does. And for a demo, which no system records, how one
+    is numbered for the pipeline to take it in; the script shows the one that applies
+    (`showNumber`)."""
+    demo = (
+        '<span class="sub" data-for="demo" hidden>none: the rig alone records a demo. The data '
+        "pipeline takes one in only if its id is a session number, such as "
+        '<span class="flag mono">YYYY-MM-DD_00</span>, which the sync box never gives</span>'
+    )
+    if frame.demo:
+        return demo
+    ticks = "".join(
+        f'<label class="pick"><input type="checkbox" data-system="{_e(name)}"'
+        f'{" checked" if name in frame.systems_ticked else ""}{_gate(view)}>'
+        f"<span>{_e(handoff.SYSTEM_NAMES.get(name, name))}</span></label>"
+        for name in frame.systems
+    ) or '<span class="nm">this rig\'s file lists no recording system</span>'
+    return (
+        f'<div data-for="rig"><div class="picks">{ticks}</div><span class="sub">tick each system '
+        "recording this session: the data pipeline waits for every one ticked, and takes the "
+        f"session in without the others</span></div>{demo}"
     )
 
 
@@ -4741,7 +5036,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     session opens (schema 11; spec §6.2: "The session then closes and the page shows its
     summary"; the b3a-2 final review, I2), rendered by `_end` as any closed frame is. **And a
     demo's** (demo mode §4.1-§4.2): a demo service's DEMO, the line under its demo screen, its
-    dialog's `REFERENCE` alone, and on a rig service the dialog's demo box (`_dn_demo`)."""
+    dialog's `testmonk` alone, and on a rig service the dialog's demo box (`_dn_demo`)."""
     panes = fragments(None, view)
     if frame.closed is not None:
         panes["end-actions"] = _closed_actions(frame.closed)
@@ -4760,8 +5055,10 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["setup"] = _idle_setup(frame, view)
     panes["demo-under"] = _demo_under(frame)
     panes["dn-demo"] = _dn_demo(frame, view)
-    # A demo service offers `REFERENCE` alone, chosen (demo mode §4.1); a rig its animals.
+    panes["dn-number"] = _dn_number(frame)
+    # A demo service offers `testmonk` alone, chosen (demo mode §4.1); a rig its animals.
     panes["dn-subject"] = _animal_choices(frame, view)
+    panes["dn-systems"] = _dn_systems(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
     return panes
@@ -5121,7 +5418,9 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "end": _end(frame),
         "demo-under": _demo_under(frame),
         "dn-demo": "",
+        "dn-number": "",
         "dn-subject": _animal_choices(None, view),
+        "dn-systems": "",
         "dn-warnings": "",
         # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
         # none before a run or where it could not be made, and the rows' values.
@@ -5129,7 +5428,678 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
                      else _json_script(frame.drawings, "drawings-data")),
         "drawing-values": ("" if frame is None
                            else _json_script(_drawing_values(frame), "drawing-values-data")),
+        "drift": _drift_strip(frame, view),
+        "eye-tab": _eye_tab(frame, view),
+        "eye-settings": _eye_settings(frame, view),
     }
+
+
+# --- the eye calibration (the eye-calibration block's design §10; its plan's Task 12) ------------
+
+#: **What each eye's map is called on the page** (the design's §10): a pill's tone by the word.
+_EYE_TONES = {"good": "ok", "fair": "warn", "poor": "crit"}
+#: **The eyes in use, as the page says them** (`EyeFrame.used`, a choice's eyes): the letters shown
+#: beside, and the words.
+_USED_SAID = {"both": ("LR", "both, averaged"), "left": ("L", "the left eye alone"),
+              "right": ("R", "the right eye alone"), "none": ("", "no eye: no gaze window can be met")}
+#: A map's kinds as the page names them (`calibration.Model`'s values).
+_KIND_SAID = {"affine": "straight-line", "second_order": "curved"}
+#: **A poor result's four choices** (`link.EYE_CHOICES`; the design's §7), each as the page offers
+#: it: what it is called and its button's words.
+_CHOICE_SAID = {"repeat": ("Repeat the missing and worst dots", "Repeat the dots"),
+                "simpler": ("Use the simpler map", "Use simpler map"),
+                "last": ("Use last session's map", "Use last session's"),
+                "anyway": ("Start anyway", "Start anyway")}
+#: **The calibration's settings, each row of the design's §13 in its order** (the PI, 2026-11-07:
+#: every number a console setting), and the two the section leaves out: what a row is called, the
+#: settings it holds, `(name, whose, unit)` -- whose `"eye"` for the block's and drift's
+#: (`calblock.Settings`, `drift.Settings`, sent as an `eye` command's `set`), `"task"` for the
+#: calibration task's own and its reward (sent as any task's setting is) -- and its start, as the
+#: section words it.
+EYE_SETTING_ROWS = (
+    ("Hold on a dot", (("cal_hold", "task", "s"),), "0.6 s"),
+    ("Good holds per dot", (("holds_per_dot", "eye", ""),), "5"),
+    ("Calibration reward", (("reward_calibration", "task", "mL"),), "half the correct-trial reward"),
+    ("Dot size / luminance", (("target_size", "task", "°"), ("target_luminance", "task", "cd/m²")),
+     "0.3° / 40 cd/m²"),
+    ("Window / first dot's window", (("window_deg", "eye", "°"), ("first_window_deg", "eye", "°")),
+     "4° / 8°"),
+    ("Time to look at the dot", (("fix_acquisition", "task", "s"),), "4 s"),
+    ("Tracker-loss tolerance, this task", (("lost_for", "task", "s"),), "2 s"),
+    ("Reading taken from the last", (("read_last_s", "eye", "s"),), "0.3 s"),
+    ("Least valid share", (("least_valid", "eye", ""),), "half"),
+    ("Steadiness limit", (("steady_deg", "eye", "°"),), "0.5°"),
+    ("Plausible gaze", (("plausible_deg", "eye", "°"),), "25°"),
+    ("Tries before out of reach / never held",
+     (("out_of_reach_tries", "eye", ""), ("never_held_tries", "eye", "")), "3 / 10"),
+    ("Out of reach only past", (("out_of_reach_past_deg", "eye", "°"),), "8°"),
+    ("Early stop", (("early", "eye", ""), ("early_holds", "eye", ""), ("early_moved_deg", "eye", "°")),
+     "on, 2, 0.1°"),
+    ("Good / fair limits", (("good_deg", "eye", "°"), ("fair_deg", "eye", "°")), "0.5° / 1°"),
+    ("Eye return delay / difference average",
+     (("return_after_s", "eye", "s"), ("difference_over_s", "eye", "s")), "0.05 s / 0.1 s"),
+    ("Drift warning; fixations used", (("warn_deg", "eye", "°"), ("over", "eye", "")), "0.3°; 10"),
+    ("Central means within; least hold", (("center_deg", "eye", "°"), ("hold_s", "eye", "s")),
+     "1°; 0.3 s"),
+    ("Fewest fixations to shift", (("least", "eye", ""),), "3"),
+    ("Automatic correction", (("automatic", "eye", ""),), "off; acts at the warning limit"),
+    ("Suggest a rerun at a total of", (("suggest_rerun_deg", "eye", "°"),), "1°"),
+    ("Rerun holds per dot; dots per extra pass", (("rerun_holds", "eye", ""), ("rerun_worst", "eye", "")),
+     "1; 6"),
+)
+#: Why a setting of the calibration task's own is gray: it is changed as the task's are.
+EYE_TASK_LATER = "the calibration task's own: set while its dots run, as any task's setting is"
+#: The calibration task's own settings' starts (`tasks/calibration.py`), shown before it runs.
+_TASK_STARTS = {"cal_hold": 0.6, "target_size": 0.3, "target_luminance": 40.0,
+                "fix_acquisition": 4.0, "lost_for": 2.0}
+#: **The page's words for the calibration key** (the design's §2): its button.
+BY_HAND_SAID = "Animal is on the dot (A)"
+#: **Why a dot is set aside**, `calblock.OUT_OF_REACH` and `calblock.NEVER_HELD`, which this module
+#: does not import (`tests/test_web.py` holds them equal): such a dot is drawn hollow and named.
+_OUT_OF_REACH = "out of the tracker's reach"
+_NEVER_HELD = "never held"
+
+
+#: **How much longer a dot's miss is drawn than it is** (`_dots_field`), so a fraction of a degree
+#: shows on a field 30° across, up to `_MISS_LONGEST` degrees drawn; the key says so.
+_MISS_DRAWN = 4
+_MISS_LONGEST = 3.0
+#: What the poor screen's field draws, as its key and its label say it (`_miss_arrow`).
+MISS_SAID = (f"where the map puts the gaze, against each dot, drawn {_MISS_DRAWN} times longer, at "
+             f"most {_MISS_LONGEST:g}° on the field; a longer miss is cut there and ends in a bar "
+             f"across it")
+
+
+def _deg(value: float) -> str:
+    """Degrees as the page shows a size: two places under one, one above."""
+    return f"{value:.2f}°" if abs(value) < 1 else f"{value:.1f}°"
+
+
+def _place(x: float, y: float) -> str:
+    """A dot's place in words: degrees right or left, up or down, the center by name."""
+    if abs(x) < 0.05 and abs(y) < 0.05:
+        return "the center"
+    parts = []
+    if abs(x) >= 0.05:
+        parts.append(f"{abs(x):g}° {'right' if x > 0 else 'left'}")
+    if abs(y) >= 0.05:
+        parts.append(f"{abs(y):g}° {'up' if y > 0 else 'down'}")
+    return ", ".join(parts)
+
+
+def _offset(pair: "tuple[float, float] | None") -> str:
+    """An offset as the page says it: right or left, up or down, and its size."""
+    if pair is None:
+        return "—"
+    x, y = pair
+    return (f"{abs(x):.2f}° {'right' if x >= 0 else 'left'}, {abs(y):.2f}° {'up' if y >= 0 else 'down'}")
+
+
+def _eye_mark(which: str) -> str:
+    """An eye's letter, the same mark in the field and beside it."""
+    return f'<span class="eye {which[0]}" aria-hidden="true">{which[0].upper()}</span>'
+
+
+def _used_mark(used: str) -> str:
+    """The eyes in use, their letters and the words (`_USED_SAID`)."""
+    letters, said = _USED_SAID.get(used, ("", used))
+    return "".join(_eye_mark("left" if one == "L" else "right") for one in letters) + _e(said)
+
+
+def _eye_pill(word: str, used: bool) -> str:
+    """An eye map's word as a pill, and whether the tasks use the eye (the design's §10: a fair eye
+    is used)."""
+    tone = _EYE_TONES.get(word, "neutral")
+    return (f'<span class="pill {tone}">{_e(word or "no map")}</span>'
+            + (' <span class="pill neutral used">used</span>' if used else ""))
+
+
+def _uses(eye, which: str) -> bool:
+    return eye.used == "both" or eye.used == which
+
+
+def _held(dot) -> int:
+    """A dot's good holds as its ring counts them: **the eye with fewer** (the design's §2 and §10:
+    "each dot's lower per-eye count"), up to what it needs."""
+    return min(dot.left, dot.right, dot.need)
+
+
+def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
+    """**The field of view, degrees from the center** (the design's §10): its grid every 5°, each
+    dot as it stands -- done filled, worked as a ring of its good holds out of those it needs, the
+    one up now larger and named, one out of reach or never held hollow and named apart, a skipped
+    one hollow -- and the live eye marks, which `gaze` events place (`data-ppd`). With `per_dot`,
+    each eye's miss at each dot instead, `{eye: {(x, y): (miss, gaze x, gaze y)}}`: **an arrow per
+    dot per eye, from the dot toward where the map puts the gaze** (the approved mock-up; the PI,
+    2026-12-13), in the eye's own color, drawn `_MISS_DRAWN` times longer, its size in its title
+    (the eye's card names its worst)."""
+    reach = max([10.0, *(max(abs(dot.x), abs(dot.y)) for dot in dots)])
+    span = math.ceil(reach / 5.0) * 5.0 + 2.0
+    if per_dot is not None:
+        # Room for the longest miss drawn from the outermost dot, and its bar, inside the field.
+        span = max(span, reach + _MISS_LONGEST + 1.0)
+    size, pad = 560.0, 40.0
+    ppd = size / (2 * span)
+    cx = cy = pad + size / 2
+
+    def px(x: float, y: float) -> tuple[float, float]:
+        return cx + x * ppd, cy - y * ppd
+
+    parts = [f'<svg viewBox="0 0 {size + 2 * pad:.0f} {size + 2 * pad:.0f}" role="img" '
+             f'aria-label="{_e(label)}" data-ppd="{ppd:.4f}" data-cx="{cx:.1f}" data-cy="{cy:.1f}">']
+    step = 5
+    for at in range(-int(span // step) * step, int(span // step) * step + 1, step):
+        a, _ = px(at, 0)
+        _, b = px(0, at)
+        tone = "axis" if at == 0 else "grid"
+        parts.append(f'<path class="{tone}" d="M{a:.1f} {pad:.1f}V{pad + size:.1f}M{pad:.1f} {b:.1f}'
+                     f'H{pad + size:.1f}"/>')
+        said = f"{at}°".replace("-", "\u2212")
+        parts.append(f'<text x="{a:.1f}" y="{pad + size + 18:.1f}" text-anchor="middle">{said}</text>')
+        parts.append(f'<text x="{pad - 6:.1f}" y="{b + 4:.1f}" text-anchor="end">{said}</text>')
+    aside = (_OUT_OF_REACH, _NEVER_HELD)
+    # Each dot's marks and words in a group of their own (`g.dot`), opened here, closed at the next.
+    opened = False
+    for dot in dots:
+        if opened:
+            parts.append("</g>")
+        parts.append('<g class="dot">')
+        opened = True
+        x, y = px(dot.x, dot.y)
+        if per_dot is not None:
+            parts.append(f'<circle class="spot" cx="{x:.1f}" cy="{y:.1f}" r="5"/>')
+            if dot.closed in aside:
+                parts.append(f'<circle class="hollow" cx="{x:.1f}" cy="{y:.1f}" r="11"/>')
+                continue
+            for which in ("left", "right"):
+                missed = per_dot[which].get((dot.x, dot.y))
+                if missed is not None:
+                    parts.append(_miss_arrow(which, x, y, dot, missed, ppd))
+            continue
+        now = current is not None and (dot.x, dot.y) == current
+        held = _held(dot)
+        if dot.closed in aside:
+            parts.append(f'<circle class="hollow" cx="{x:.1f}" cy="{y:.1f}" r="13"><title>'
+                         f'{_e(_place(dot.x, dot.y))}: {_e(dot.closed)}</title></circle>')
+            parts.append(f'<text class="named" x="{x:.1f}" y="{y + 28:.1f}" text-anchor="middle">'
+                         f'{"out of reach" if dot.closed == _OUT_OF_REACH else "never held"}'
+                         f'</text>')
+            continue
+        if dot.closed == "skipped":
+            parts.append(f'<circle class="hollow skipped" cx="{x:.1f}" cy="{y:.1f}" r="13"/>')
+            continue
+        if dot.closed == "done":
+            parts.append(f'<circle class="done" cx="{x:.1f}" cy="{y:.1f}" r="14"/>'
+                         f'<text class="on-done" x="{x:.1f}" y="{y + 4.5:.1f}" '
+                         f'text-anchor="middle">{held}</text>')
+            continue
+        radius = 30.0 if now else 13.0
+        need = max(1, dot.need)
+        gap = 0.18 if need > 1 else 0.0
+        for index in range(need):
+            start = 2 * math.pi * index / need + gap / 2 - math.pi / 2
+            end = 2 * math.pi * (index + 1) / need - gap / 2 - math.pi / 2
+            x0, y0 = x + radius * math.cos(start), y + radius * math.sin(start)
+            x1, y1 = x + radius * math.cos(end), y + radius * math.sin(end)
+            large = 1 if end - start > math.pi else 0
+            tone = "seg held" if index < held else "seg"
+            parts.append(f'<path class="{tone}{" now" if now else ""}" d="M{x0:.2f} {y0:.2f}'
+                         f'A{radius:.0f} {radius:.0f} 0 {large} 1 {x1:.2f} {y1:.2f}"/>')
+        if now:
+            parts.append(f'<circle class="target" cx="{x:.1f}" cy="{y:.1f}" r="4.5"/>')
+            parts.append(f'<text class="nowsaid" x="{x:.1f}" y="{y + radius + 22:.1f}" '
+                         f'text-anchor="middle">now · {held} of {dot.need}</text>')
+        else:
+            parts.append(f'<text class="count" x="{x:.1f}" y="{y + 4.5:.1f}" '
+                         f'text-anchor="middle">{held}</text>')
+    if opened:
+        parts.append("</g>")
+    if per_dot is None:
+        for which in ("left", "right"):
+            parts.append(f'<g class="gz {which[0]}" id="gz-{which[0]}" visibility="hidden">'
+                         f'<circle r="9"/><text y="4" text-anchor="middle">{which[0].upper()}</text>'
+                         f'</g>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _miss_arrow(which: str, x: float, y: float, dot, missed, ppd: float) -> str:
+    """**One eye's miss at one dot**: a line from the dot toward where the map puts the gaze there,
+    `_MISS_DRAWN` times longer, ending in a disc; the right eye's violet cased in paper so it reads
+    on navy, as its live mark is ringed. **A miss that would be drawn past `_MISS_LONGEST` degrees
+    is cut there and ends in a bar across it instead** (`g.miss.cut`), so it never reads as drawn
+    to scale; the key says so, and its title gives the true miss."""
+    miss, gx, gy = missed
+    dx, dy = (gx - dot.x) * _MISS_DRAWN, (gy - dot.y) * _MISS_DRAWN
+    drawn = math.hypot(dx, dy)
+    cut = drawn > _MISS_LONGEST
+    if cut:
+        dx, dy = dx * _MISS_LONGEST / drawn, dy * _MISS_LONGEST / drawn
+    ex, ey = x + dx * ppd, y - dy * ppd
+    line = f'M{x:.1f} {y:.1f}L{ex:.1f} {ey:.1f}'
+    title = (f'<title>{which} eye off by {_deg(miss)} at {_e(_place(dot.x, dot.y))}'
+             f'{", longer than drawn" if cut else ""}</title>')
+    if cut:
+        # A bar across the end, 12 px long: the line goes on past what is drawn.
+        across = math.hypot(ex - x, ey - y)
+        px, py = -(ey - y) / across * 6.0, (ex - x) / across * 6.0
+        bar = f'M{ex + px:.1f} {ey + py:.1f}L{ex - px:.1f} {ey - py:.1f}'
+        casing = f'<path class="casing" d="{line}{bar}"/>' if which == "right" else ""
+        return (f'<g class="miss {which[0]} cut">{casing}<path class="ray" d="{line}"/><path '
+                f'class="cap" d="{bar}">{title}</path></g>')
+    casing = f'<path class="casing" d="{line}"/>' if which == "right" else ""
+    return (f'<g class="miss {which[0]}">{casing}<path class="ray" d="{line}"/><circle '
+            f'cx="{ex:.1f}" cy="{ey:.1f}" r="4">{title}</circle></g>')
+
+
+def _setting_of(frame: Telemetry, name: str) -> object:
+    """The calibration task's own setting as the frame's rows carry it, or `None` outside its run."""
+    for row in frame.params:
+        if row.name == name:
+            return row.value
+    return None
+
+
+def _eye_card(eye, which: str, block: bool) -> str:
+    """**One eye's map** (the design's §10): its word, whether the tasks use it, how far off on
+    average, at the block's start and now, its kind -- each kind's score, the one in use marked,
+    each a button that picks it -- and, in a block, its dots done."""
+    word = getattr(eye, f"quality_{which}")
+    miss = getattr(eye, f"miss_{which}")
+    start = getattr(eye, f"start_{which}")
+    kind = getattr(eye, f"kind_{which}")
+    head = (f'<div class="top"><span class="eyehead">{_eye_mark(which)}<h2>{which.capitalize()} eye'
+            f'</h2></span><span class="pills">{_eye_pill(word, _uses(eye, which))}</span></div>')
+    off = (f'<div class="qual"><span>off by about</span><span class="big">{_deg(miss)}</span>'
+           f'<span>on average</span></div>' if miss is not None else
+           '<div class="qual"><span class="sub">no map yet: too few dots held</span></div>')
+    ends = (f'<div class="ends"><span>at the start {_deg(start)}</span><span>now {_deg(miss)}'
+            f'</span></div>' if start is not None and miss is not None else "")
+    kinds = []
+    for model in ("affine", "second_order"):
+        score = getattr(eye, f"{'affine' if model == 'affine' else 'second'}_{which}")
+        said = _KIND_SAID[model] + (f" {_deg(score)}" if score is not None else ", not yet")
+        on = kind == model
+        kinds.append(f'<button type="button" class="m{" on" if on else ""}" data-cmd="eye" '
+                     f'data-act="kind" data-eye="{which}" data-model="{model}" '
+                     f'aria-pressed="{"true" if on else "false"}"'
+                     f'{"" if block and score is not None else " disabled"}>{_e(said)}</button>')
+    maps = (f'<div class="maps"><span class="k">map</span>{"".join(kinds)}</div>' if block or kind
+            else "")
+    done = ""
+    if block and eye.dots:
+        held = sum(1 for dot in eye.dots if getattr(dot, which) >= dot.need)
+        share = 100.0 * held / len(eye.dots)
+        done = (f'<div class="doneline"><span>dots done</span><div class="bar"><div class="fill" '
+                f'style="width:{share:.1f}%"></div></div><span class="mono q">{held} of '
+                f'{len(eye.dots)}</span></div>')
+    return f'<section class="panel glass eyecard" data-eye="{which}">{head}{off}{ends}{maps}{done}</section>'
+
+
+def _counts(eye) -> tuple[int, int, int, int]:
+    """The block's dots done and all, and its good holds and all it needs (the design's §10, with
+    its correction: 19 dots and 95 holds)."""
+    dots = eye.dots
+    return (sum(1 for dot in dots if dot.closed == "done"), len(dots),
+            sum(_held(dot) for dot in dots), sum(dot.need for dot in dots))
+
+
+def _set_aside_said(eye) -> str:
+    """The dots out of the tracker's reach and never held, each named by its place, apart."""
+    lines = []
+    for reason, said in ((_OUT_OF_REACH, "Out of the tracker's reach"),
+                         (_NEVER_HELD, "Never held")):
+        named = [_place(dot.x, dot.y) for dot in eye.dots if dot.closed == reason]
+        if named:
+            lines.append(f'<p class="aside-dots"><b>{said}:</b> {_e("; ".join(named))}</p>')
+    return "".join(lines)
+
+
+def _calibrating(frame: Telemetry, eye, view: View) -> str:
+    """**The block running** (the design's §10, the first screen): the dots and the live eye marks,
+    the hold, the calibration key and the block's say, each eye's map, what ending now would have
+    the tasks use, and the block's time, rewards, fluid, holds by key, dots skipped and dots set
+    aside."""
+    done, dots, held, need = _counts(eye)
+    hold = _setting_of(frame, "cal_hold")
+    hold = hold if isinstance(hold, (int, float)) else _TASK_STARTS["cal_hold"]
+    current = eye.current
+    said = (f"{len(eye.dots)} dots, {done} done"
+            + (f"; the one up now at {_place(*current)}" if current else ""))
+    key = ('<div class="key"><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true">'
+           '<circle class="seg" cx="18" cy="18" r="12"/><path class="seg held" '
+           'd="M18 6A12 12 0 0 1 30 18"/></svg>good holds, of those it needs</span>'
+           '<span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="done" '
+           'cx="18" cy="18" r="13"/></svg>done</span><span class="ki"><svg viewBox="0 0 36 36" '
+           'aria-hidden="true"><circle class="hollow" cx="18" cy="18" r="11"/></svg>set aside</span>'
+           f'<span class="ki">{_eye_mark("left")}left eye now</span>'
+           f'<span class="ki">{_eye_mark("right")}right eye now</span></div>')
+    by_key = "" if view.can_mark else f' disabled title="{_e(NO_MARK_ENDPOINT)}"'
+    skip = (f'<button type="button" class="btn" data-cmd="eye" data-act="skip" '
+            f'data-dot="{current[0]!r},{current[1]!r}"{_gate(view)}>Skip this dot</button>'
+            if current else
+            f'<button type="button" class="btn" disabled>Skip this dot</button>')
+    awaiting_key = eye.awaiting == "key"
+    do = (f'<section class="panel glass do"><button type="button" class="btn primary wide" '
+          f'id="by-hand" data-cmd="by_hand"{_gate(view, by_key)}>{_e(BY_HAND_SAID)}</button>'
+          f'<span class="sub">{"No map yet, so only your key accepts a hold: press it when the animal is on the dot." if awaiting_key else "Press at any time: counts this hold and gives the reward."}</span>'
+          f'<div class="two">{skip}<button type="button" class="btn" data-cmd="eye" data-act="end"'
+          f'{_gate(view)}>End now and use this map</button></div></section>')
+    uses = (f'<section class="panel glass uses"><h2>Ended now, tasks would use</h2>'
+            f'<div class="ans">{_used_mark(eye.used)}</div></section>')
+    minutes, seconds = divmod(int(eye.seconds), 60)
+    skipped = sum(1 for dot in eye.dots if dot.closed == "skipped")
+    block = (f'<section class="panel glass"><div class="top"><h2>This block</h2></div><dl class="dl">'
+             f'<dt>time</dt><dd>{minutes}:{seconds:02d}</dd><dt>rewards</dt><dd>{eye.rewards}</dd>'
+             f'<dt>fluid</dt><dd>{eye.ml:.2f} mL</dd><dt>by your key</dt><dd>{eye.by_key} holds</dd>'
+             f'<dt>skipped</dt><dd>{skipped or "none"}</dd>'
+             f'<dt>set aside</dt><dd>{eye.set_aside or "none"}</dd></dl></section>')
+    return (
+        f'<div class="calcols"><section class="panel glass"><div class="top"><h2>Dots · degrees '
+        f'from center</h2><span class="sub counts">{done} of {dots} dots done · {held} of {need} '
+        f'holds</span></div><div class="field-wrap">{_dots_field(eye.dots, current=current, label=said)}'
+        f'</div><div class="holdline"><b>Hold on the dot</b><div class="bar"><div class="fill" '
+        f'id="hold-fill" data-of="{hold:g}" style="width:0%"></div></div><span class="mono q" '
+        f'id="hold-said">held 0.0 of {hold:g} s</span></div>{key}{_set_aside_said(eye)}</section>'
+        f'<div class="stack">{do}{_eye_card(eye, "left", True)}{_eye_card(eye, "right", True)}'
+        f'{uses}{block}</div></div>')
+
+
+def _poor_reasons(eye) -> str:
+    """Why the result is poor, in the page's words (the design's §7): each poor eye's miss, the
+    dots set aside by their places, and each eye that is fine."""
+    said = []
+    for which in ("left", "right"):
+        word, miss = getattr(eye, f"quality_{which}"), getattr(eye, f"miss_{which}")
+        if word in ("poor", "no map"):
+            said.append(f"The {which} eye's map is "
+                        + (f"off by about {_deg(miss)} on average." if miss is not None
+                           else "not made: too few dots were held."))
+    for reason, words in ((_NEVER_HELD, "never held"),
+                          (_OUT_OF_REACH, "out of the tracker's reach")):
+        named = [_place(dot.x, dot.y) for dot in eye.dots if dot.closed == reason]
+        if named:
+            said.append(f"{len(named)} dot{'s were' if len(named) > 1 else ' was'} {words}: "
+                        f"{'; '.join(named)}.")
+    for which in ("left", "right"):
+        word = getattr(eye, f"quality_{which}")
+        if word in ("good", "fair"):
+            said.append(f"The {which} eye's map is {word}.")
+    return " ".join(said)
+
+
+def _poor(frame: Telemetry, eye, view: View) -> str:
+    """**A poor result waiting for a choice** (the design's §7 and §10, the second screen): why,
+    how far off dot by dot for either eye, each eye's map, the eyes the tasks will use as it stands,
+    and the four choices, each with the eyes it would have the tasks use."""
+    per_dot = {"left": {(x, y): (miss, gx, gy) for x, y, miss, gx, gy in eye.per_dot_left},
+               "right": {(x, y): (miss, gx, gy) for x, y, miss, gx, gy in eye.per_dot_right}}
+    cards = []
+    for which in ("left", "right"):
+        word, miss = getattr(eye, f"quality_{which}"), getattr(eye, f"miss_{which}")
+        worst = max(getattr(eye, f"per_dot_{which}"), key=lambda one: one[2], default=None)
+        kind = getattr(eye, f"kind_{which}")
+        held = sum(1 for dot in eye.dots if getattr(dot, which) >= dot.need)
+        cards.append(
+            f'<section class="panel glass eyecard" data-eye="{which}"><div class="top"><span '
+            f'class="eyehead">{_eye_mark(which)}<h2>{which.capitalize()} eye</h2></span><span '
+            # No *used* pill here: the panel under the cards says which eyes the tasks will use.
+            f'class="pills">{_eye_pill(word, False)}</span></div>'
+            + (f'<div class="qual"><span class="big">{_deg(miss)}</span><span>off on average</span>'
+               f'</div>' if miss is not None else '<div class="qual"><span class="sub">no map</span></div>')
+            + (f'<p>Worst: {_deg(worst[2])}, <span class="nw">{_e(_place(worst[0], worst[1]))}'
+               f'</span></p>' if worst else "")
+            + f'<p>{_e(_KIND_SAID.get(kind, "no").capitalize())} map, {held} of {len(eye.dots)} dots</p></section>')
+    options = []
+    for choice, eyes, does in eye.choices:
+        title, button = _CHOICE_SAID[choice]
+        then = ("decided after the repeat" if not eyes else _used_mark(eyes))
+        none = choice == "last" and eyes == "none"
+        options.append(
+            f'<div class="opt"><div class="txt"><b>{_e(title)}</b><span class="sub">{_e(does)}'
+            f'</span><span class="then"><span class="k">tasks use</span> {then}</span></div>'
+            f'<button type="button" class="btn{" primary" if choice == "repeat" else ""}" '
+            f'data-cmd="eye" data-act="choose" data-choice="{choice}"'
+            f'{_gate(view, " disabled" if none else "")}>{_e(button)}</button></div>')
+    return (
+        f'<div class="banner warn eyepoor" role="status"><span class="tag">calibration is poor</span>'
+        f'<span>{_e(_poor_reasons(eye))}</span></div><div class="poorcols"><section class="panel '
+        f'glass"><div class="top"><h2>How far off, dot by dot</h2><span class="seg2" role="group" '
+        f'aria-label="which eye"><button type="button" class="btn small" data-show="l" '
+        f'aria-pressed="true">left eye</button><button type="button" class="btn small" '
+        f'data-show="r" aria-pressed="false">right eye</button></span></div><div class="field-wrap '
+        f'errs" id="errs" data-eye="l">'
+        f'{_dots_field(eye.dots, per_dot=per_dot, label=MISS_SAID)}'
+        f'</div><div class="key" id="errs-key" data-eye="l"><span class="ki"><svg viewBox="0 0 36 36" '
+        f'aria-hidden="true"><circle class="spot" cx="18" cy="18" r="5"/></svg>the dot</span>'
+        f'<span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><g class="miss l"><path '
+        f'class="ray" d="M8 18H25"/><circle cx="27" cy="18" r="4"/></g><g class="miss r"><path '
+        f'class="casing" d="M8 18H25"/><path class="ray" d="M8 18H25"/><circle cx="27" cy="18" '
+        f'r="4"/></g></svg>toward where the map puts the gaze, drawn {_MISS_DRAWN} times longer, at '
+        f'most {_MISS_LONGEST:g}° on the field</span><span class="ki"><svg viewBox="0 0 36 36" '
+        f'aria-hidden="true"><g class="miss l"><path class="ray" d="M8 18H25"/><path class="cap" '
+        f'd="M25 11V25"/></g><g class="miss r"><path class="casing" d="M8 18H25M25 11V25"/><path '
+        f'class="ray" d="M8 18H25"/><path class="cap" d="M25 11V25"/></g></svg>a longer miss, cut '
+        f'at {_MISS_LONGEST:g}°</span><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><circle '
+        f'class="hollow" cx="18" cy="18" r="11"/></svg>set aside</span></div>{_set_aside_said(eye)}</section><div class="stack"><div class="eyes2">'
+        f'{"".join(cards)}</div><section class="panel glass uses"><h2>As it stands, the tasks will '
+        f'use</h2><div class="ans">{_used_mark(eye.used)}</div><p>Both eyes are still recorded.'
+        f'</p></section><section class="panel glass"><div class="top"><h2>What now?</h2><span '
+        f'class="sub">your choice is saved with the session</span></div><div class="opts">'
+        f'{"".join(options)}</div></section></div></div>')
+
+
+def _rerun_choice(eye, view: View) -> str:
+    """**A rerun over, its new map waiting** (the design's §9): the old map and the new side by
+    side, each eye's word and miss on the rerun's holds, and the two choices."""
+    rows = []
+    for which in ("left", "right"):
+        cells = []
+        for side in ("old", "new"):
+            word = getattr(eye, f"{side}_quality_{which}")
+            miss = getattr(eye, f"{side}_miss_{which}")
+            cells.append(f'<td>{_eye_pill(word, False)} <span class="mono">'
+                         f'{_deg(miss) if miss is not None else "—"}</span></td>')
+        rows.append(f'<tr><th scope="row"><span class="eyehead">{_eye_mark(which)}'
+                    f'{which.capitalize()} eye</span></th>{"".join(cells)}</tr>')
+    return (f'<section class="panel glass rerun"><div class="top"><h2>The rerun is over: which map?'
+            f'</h2><span class="sub">each scored on the rerun\'s dots</span></div><table class="cmp">'
+            f'<thead><tr><th></th><th>Old map, with its shift</th><th>New map</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table><div class="acts"><button type="button" '
+            f'class="btn primary" data-cmd="eye" data-act="use_new"{_gate(view)}>Use the new map'
+            f'</button><button type="button" class="btn" data-cmd="eye" data-act="keep_old"'
+            f'{_gate(view)}>Keep the old map</button></div></section>')
+
+
+def _eye_summary(frame: Telemetry, eye, view: View) -> str:
+    """**No block running**: each eye's map in force, and the dots run again from here."""
+    idle = _idle_why(frame)
+    rerun = ("" if eye.rerun else
+             f'<button type="button" class="btn" data-cmd="eye" data-act="rerun"'
+             f'{_gate(view, _rerun_off(frame))}'
+             + ("" if idle else ' title="pauses the task and opens the calibration block"')
+             + '>Rerun the dots (pauses)</button>'
+             + (f'<span class="sub why">{_e(idle)}</span>' if idle else ""))
+    when = (f"calibrated {_wall_minute(eye.calibrated_at)}" if eye.calibrated_at is not None
+            else "not calibrated this session")
+    return (f'<div class="eyes2">{_eye_card(eye, "left", False)}{_eye_card(eye, "right", False)}'
+            f'</div><section class="panel glass uses"><h2>The tasks use</h2><div class="ans">'
+            f'{_used_mark(eye.used)}</div><p>{_e(when)} · map {eye.version}</p>'
+            f'<div class="acts">{rerun}</div></section>')
+
+
+def _eye_tab(frame: Telemetry | None, view: View) -> str:
+    """**The Eye calibration tab** (the design's §10), empty in a session without gaze (its tab is
+    then not shown): the block running, a poor result waiting, a rerun's choice, or the maps as
+    they stand."""
+    eye = None if frame is None else frame.eye
+    if eye is None:
+        return ""
+    if eye.rerun == "awaiting":
+        screen = _rerun_choice(eye, view)
+    elif eye.awaiting == "choice":
+        screen = _poor(frame, eye, view)
+    elif eye.dots:
+        screen = _calibrating(frame, eye, view)
+    else:
+        screen = _eye_summary(frame, eye, view)
+    block = ' data-block="1"' if eye.dots or eye.rerun == "awaiting" else ""
+    return f'<div class="cal"{block}>{screen}</div>'
+
+
+def _eye_settings(frame: Telemetry | None, view: View) -> str:
+    """**Every setting of the block and of drift, each row of the design's §13 by its name and its
+    start** (the PI, 2026-11-07: every number a console setting): the block's and drift's sent as
+    an `eye` command's `set`, from the next dot or trial, the automatic switch as its own act; the
+    calibration task's own and its reward sent as any task's setting, while its dots run, gray with
+    why otherwise. Its own fragment, so a frame never replaces what a person is typing
+    (`swap`)."""
+    eye = None if frame is None else frame.eye
+    if eye is None:
+        return ""
+    held = dict(eye.settings)
+    rows = []
+    for label, settings, start in EYE_SETTING_ROWS:
+        cells = []
+        for name, whose, unit in settings:
+            if whose == "task":
+                value = _setting_of(frame, name)
+                off = "" if value is not None else f' disabled title="{_e(EYE_TASK_LATER)}"'
+                shown = value if value is not None else _TASK_STARTS.get(name, "")
+                data = f'data-task-set="{name}"'
+            else:
+                value = held.get(name)
+                if isinstance(value, bool):
+                    on = "on" if value else "off"
+                    act = (f'data-act="automatic" data-choice="{"off" if value else "on"}"'
+                           if name == "automatic" else
+                           f'data-act="set" data-name="{name}" data-value="{"off" if value else "on"}"')
+                    cells.append(f'<button type="button" class="switch" role="switch" '
+                                 f'aria-checked="{"true" if value else "false"}" data-cmd="eye" {act}'
+                                 f'{_gate(view)}><span class="st8">{on}</span></button>')
+                    continue
+                off = "" if value is not None else " disabled"
+                shown = "" if value is None else value
+                data = f'data-eye-set="{name}"'
+            text = f"{shown:g}" if isinstance(shown, float) else _e(shown)
+            cells.append(f'<span class="cell"><input class="field mono" {data} value="{text}" '
+                         f'inputmode="decimal" autocomplete="off" aria-label="{_e(label)}: {name}"'
+                         f'{_gate(view, off)}>'
+                         + (f'<span class="u">{_e(unit)}</span>' if unit else "") + "</span>")
+        rows.append(f'<div class="erow"><span class="elab">{_e(label)}</span><span class="cells">'
+                    f'{"".join(cells)}</span><span class="sub start">start {_e(start)}</span></div>')
+    task_note = ("" if _setting_of(frame, "cal_hold") is not None else
+                 f'<p class="sub">{_e(EYE_TASK_LATER.capitalize())}.</p>')
+    return (f'<section class="panel glass esettings"><div class="top"><h2>Calibration and drift '
+            f'settings</h2><span class="sub">Enter sends one · from the next dot or trial</span>'
+            f'</div>{task_note}<div class="erows">{"".join(rows)}</div></section>')
+
+
+#: **Why the eye's controls are gray between runs** (the design's §8: "between runs they are gray
+#: and say why"): `taskd` refuses every `eye` command outside a run, as it says of a shift.
+EYE_IDLE_SAID = ("no run is in progress, and the map is shifted, its dots run again and automatic "
+                 "correction switched only in one")
+
+
+def _idle_why(frame: Telemetry) -> str:
+    """`EYE_IDLE_SAID` outside a run, `""` in one."""
+    return "" if frame.phase == "running" else EYE_IDLE_SAID
+
+
+def _rerun_off(frame: Telemetry) -> str:
+    """*Rerun the dots* gray with why: outside a run, or with a rerun already under way."""
+    why = _idle_why(frame) or ("a rerun is already under way" if frame.eye.rerun else "")
+    return f' disabled title="{_e(why)}"' if why else ""
+
+
+def _drift_strip(frame: Telemetry | None, view: View) -> str:
+    """**The drift strip, above every tab** (the design's §8 and §10, the third screen), empty in a
+    session without gaze: how far the gaze in use is off center, over how many central fixations,
+    past the warning or not; each eye's correction since calibration, across, up and in all; the
+    eyes in use, when calibrated and the map's version; *Shift the map now*, gray with why where it
+    cannot be pressed; *Rerun the dots*; the automatic switch; and the correction log."""
+    eye = None if frame is None else frame.eye
+    if eye is None:
+        return ""
+    held = dict(eye.settings)
+    warn = held.get("warn_deg", 0.3)
+    used = eye.drift_used
+    scale = 22.0 / max(2 * warn, 1e-9)
+    if used is None:
+        dot = ""
+        big = '<span class="big none">—</span>'
+    else:
+        dx, dy = max(-26.0, min(26.0, used[0] * scale)), max(-26.0, min(26.0, used[1] * scale))
+        dot = f'<circle class="at{" warn" if eye.drift_warning else ""}" cx="{31 + dx:.1f}" cy="{31 - dy:.1f}" r="5"/>'
+        big = f'<span class="big{" warn" if eye.drift_warning else ""}">{_deg(math.hypot(*used))}</span>'
+    if not eye.drift_measured:
+        how = "drift not measured: this task gives no central fixation"
+    elif used is None:
+        how = f"no central fixations yet of the {eye.drift_over} it takes the middle of"
+    else:
+        how = f"middle of the last {eye.drift_count} central fixations, of {eye.drift_over}"
+    past = (f'<span class="pill warn">past {_deg(warn)}</span>' if eye.drift_warning else "")
+    nets = []
+    for which in ("left", "right"):
+        x, y = getattr(eye, f"shift_{which}")
+        nets.append(f'{_eye_mark(which)}<span>{abs(x):.2f}° {"right" if x >= 0 else "left"}</span>'
+                    f'<span>{abs(y):.2f}° {"up" if y >= 0 else "down"}</span>'
+                    f'<span>{math.hypot(x, y):.2f}° in all</span>')
+    when = (f"calibrated {_wall_minute(eye.calibrated_at)}" if eye.calibrated_at is not None
+            else "not calibrated this session")
+    shift_off = f' disabled title="{_e(eye.shift_why)}"' if eye.shift_why else ""
+    idle = _idle_why(frame)
+    # Between runs all three are gray and one sentence says why (the design's §8).
+    said = idle or eye.shift_why
+    why = f'<span class="sub why" id="shift-why">{_e(said)}</span>' if said else ""
+    rerun_off = _rerun_off(frame)
+    switch_off = f' disabled title="{_e(idle)}"' if idle else ""
+    suggest = ('<span class="pill warn">a rerun is suggested</span>' if eye.rerun_suggested else "")
+    auto = eye.automatic
+    log_rows = []
+    for row in eye.log:
+        log_rows.append(
+            f'<tr><td class="m">{_e(_clock_time(row.at))}</td><td class="m">'
+            f'{"before 1" if row.trial is None else row.trial}</td><td>{_e(row.what)}</td>'
+            f'<td class="m{" none" if row.left is None else ""}">{_e(_offset(row.left))}</td>'
+            f'<td class="m{" none" if row.right is None else ""}">{_e(_offset(row.right))}</td>'
+            f'<td>{_e(row.by)}</td><td class="m">'
+            + (f"{row.was} → {row.now}" if row.was != row.now else f"{row.now}, unchanged")
+            + "</td></tr>")
+    log = ('<table class="elog"><thead><tr><th>Time</th><th>Trial</th><th>What</th><th>Left eye</th>'
+           '<th>Right eye</th><th>By</th><th>Map</th></tr></thead><tbody>' + "".join(log_rows)
+           + "</tbody></table>" if log_rows else '<p class="sub">no corrections yet this session</p>')
+    return (
+        f'<div class="driftline"><div class="off"><svg viewBox="0 0 62 62" role="img" aria-label='
+        f'"where the gaze in use is, about the center"><circle class="ring" cx="31" cy="31" r="22"/>'
+        f'<path class="cross" d="M31 25V37M25 31H37"/>{dot}</svg><div class="txt"><span class="lab">'
+        f'Gaze is off by</span><span class="v">{big}{past}</span><span class="sub">{_e(how)}</span>'
+        f'</div></div><div class="corr"><span class="lab">Corrected since calibration</span><div '
+        f'class="net">{"".join(nets)}</div></div><div class="inuse-c"><span class="lab">Eyes in use'
+        f'</span><span class="inuse">{_used_mark(eye.used)}</span><span class="sub">{_e(when)} · '
+        f'map {eye.version}</span></div><div class="doit"><div class="acts"><span class="shift">'
+        f'<button type="button" class="btn primary" id="shift-now" data-cmd="eye" data-act="shift"'
+        f'{_gate(view, shift_off)}>Shift the map now</button>{why}</span><button type="button" '
+        f'class="btn" data-cmd="eye" data-act="rerun"{_gate(view, rerun_off)} title="pauses the '
+        f'task and opens the calibration block">Rerun the dots (pauses)</button><button '
+        f'type="button" class="btn" id="eye-log-btn" aria-expanded="false" aria-controls="eye-log">'
+        f'Show log</button>{suggest}</div><button type="button" class="switch" role="switch" '
+        f'aria-checked="{"true" if auto else "false"}" data-cmd="eye" data-act="automatic" '
+        f'data-choice="{"off" if auto else "on"}"{_gate(view, switch_off)}>Correct small drift automatically: '
+        f'<span class="st8">{"on" if auto else "off"}</span></button></div></div><div class="elogp" '
+        f'id="eye-log" hidden><div class="top"><h2>Correction log</h2><span class="sub">newest '
+        f'first · saved with the session · the raw eye signal is never changed</span></div>{log}'
+        f'</div>')
+
+
+def gaze_payload(gaze) -> dict:
+    """**Where the eyes are now, as the page reads it** (`link.GazeNow`; `wlx serve`'s `gaze`
+    event, `serve.event`): each position, a pair of degrees or `None`, the eyes in use, the hold's
+    seconds and when. Numbers only, and words of `link.GAZE_EYES`, so nothing in it is markup."""
+    def pair(at):
+        return None if at is None else [round(at[0], 3), round(at[1], 3)]
+    return {"l": pair(gaze.left), "r": pair(gaze.right), "u": pair(gaze.used), "eyes": gaze.eyes,
+            "hold_s": round(gaze.hold_s, 3), "at": gaze.at}
 
 
 # --- the page -------------------------------------------------------------------------
@@ -5214,6 +6184,8 @@ _FONT_FACES = "".join(
 _CSS = """
 :root {
   --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #030711; --muted: #55606f;
+  /* The steps above the page ground: raised (buttons, inputs, the open tab), selected (the chosen row), the card's fill. In light mode they keep their paper values. */
+  --raised: #fffefb; --selected: #f2f0e9; --card: #f2f0e9;
   --rule: rgb(136 148 166 / 0.45); --edge: rgb(3 7 17 / 0.08);
   --accent: #0a6e6b; --accent-fg: #faf8f3; --accent-soft: #dfecea;
   --ok: #2e7a4f; --ok-soft: #deefe4; --warn: #9a5b00; --warn-soft: #f6e7cf;
@@ -5234,8 +6206,8 @@ _CSS = """
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #030711; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
-    --rule: rgb(136 148 166 / 0.3); --edge: rgb(250 248 243 / 0.1);
+    --bg: #030711; --surface: #030711; --surface-2: #0b111d; --raised: #0b111d; --selected: #0f1725; --card: #030711; --ink: #faf8f3; --muted: #8ea0bc;
+    --rule: #131f32; --edge: #131f32;
     --accent: #12a5a1; --accent-fg: #030711; --accent-soft: #0f3a44;
     --ok: #5cba80; --ok-soft: #133427; --warn: #e6a646; --warn-soft: #382a12;
     --crit: #f07166; --crit-soft: #3c1b1a;
@@ -5315,6 +6287,9 @@ body.session-shut .session { display: none !important; }
 .strip .lines .x { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .strip .lines .warn { color: var(--warn); font-weight: 600; }
 .strip .lines .crit { color: var(--crit); font-weight: 600; }
+.strip .rsz { font-size: 12.5px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.strip .rsz .v { color: var(--ink); font-weight: 600; }
+.strip .rsz .v.warn { color: var(--warn); }
 .banners { display: grid; gap: 6px; }
 .banner { border-radius: 6px; padding: 6px 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .banner.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
@@ -5329,10 +6304,10 @@ body.session-shut .session { display: none !important; }
 .main > input { position: absolute; opacity: 0; pointer-events: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--rule); }
 .tab { border: 1px solid transparent; border-bottom: 0; padding: 7px 12px 6px; cursor: pointer; font-family: var(--cond); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; font-size: 12.5px; color: var(--muted); border-radius: 6px 6px 0 0; margin-bottom: -1px; }
-#t-runtime:checked ~ .tabs [for="t-runtime"], #t-task:checked ~ .tabs [for="t-task"], #t-training:checked ~ .tabs [for="t-training"], #t-setup:checked ~ .tabs [for="t-setup"], #t-warn:checked ~ .tabs [for="t-warn"], #t-end:checked ~ .tabs [for="t-end"] { background: var(--surface); border-color: var(--edge); color: var(--ink); }
-#t-runtime:focus-visible ~ .tabs [for="t-runtime"], #t-task:focus-visible ~ .tabs [for="t-task"], #t-training:focus-visible ~ .tabs [for="t-training"], #t-setup:focus-visible ~ .tabs [for="t-setup"], #t-warn:focus-visible ~ .tabs [for="t-warn"], #t-end:focus-visible ~ .tabs [for="t-end"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+#t-eye:checked ~ .tabs [for="t-eye"], #t-runtime:checked ~ .tabs [for="t-runtime"], #t-task:checked ~ .tabs [for="t-task"], #t-training:checked ~ .tabs [for="t-training"], #t-setup:checked ~ .tabs [for="t-setup"], #t-warn:checked ~ .tabs [for="t-warn"], #t-end:checked ~ .tabs [for="t-end"] { background: var(--raised); border-color: var(--edge); color: var(--ink); }
+#t-eye:focus-visible ~ .tabs [for="t-eye"], #t-runtime:focus-visible ~ .tabs [for="t-runtime"], #t-task:focus-visible ~ .tabs [for="t-task"], #t-training:focus-visible ~ .tabs [for="t-training"], #t-setup:focus-visible ~ .tabs [for="t-setup"], #t-warn:focus-visible ~ .tabs [for="t-warn"], #t-end:focus-visible ~ .tabs [for="t-end"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tabpanel { display: none; flex-direction: column; gap: 10px; }
-#t-runtime:checked ~ .panels #tp-runtime, #t-task:checked ~ .panels #tp-task, #t-training:checked ~ .panels #tp-training, #t-setup:checked ~ .panels #tp-setup, #t-warn:checked ~ .panels #tp-warn, #t-end:checked ~ .panels #tp-end { display: flex; }
+#t-eye:checked ~ .panels #tp-eye, #t-runtime:checked ~ .panels #tp-runtime, #t-task:checked ~ .panels #tp-task, #t-training:checked ~ .panels #tp-training, #t-setup:checked ~ .panels #tp-setup, #t-warn:checked ~ .panels #tp-warn, #t-end:checked ~ .panels #tp-end { display: flex; }
 .cols { display: grid; gap: 10px; align-items: stretch; }
 .cols.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .cols.c3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -5378,9 +6353,9 @@ body.session-shut .session { display: none !important; }
 .ssec .ssec > h4 { text-transform: none; letter-spacing: 0; font-weight: 500; border-bottom: 0; }
 .ssec > h4 .ns, .skeep > h4 .ns, .tab .tns { color: var(--accent); font-weight: 600; }
 .line { display: flex; align-items: center; gap: 5px; box-sizing: border-box; width: 100%; height: 20px; margin: 0; padding: 0 4px; border: 0; border-radius: 3px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; line-height: 20px; text-align: left; cursor: pointer; min-width: 0; }
-.line:hover { background: var(--surface-2); }
+.line:hover { background: var(--raised); }
 .line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.line[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.line[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--accent); }
 .line > .mk { flex: none; min-width: 2em; font-size: 11px; color: var(--accent); white-space: nowrap; text-align: center; }
 .line > .ln { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .line > .lv { flex: 0 1 auto; max-width: 62%; min-width: 0; font-family: var(--mono); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
@@ -5391,7 +6366,7 @@ body.session-shut .session { display: none !important; }
 .line.ceiling > .ln { color: var(--warn); font-weight: 600; }
 .line.newcolor > .ln { color: var(--accent); }
 .summary .line.nofind { display: flex !important; opacity: 0.35; }
-.summary .line.found { box-shadow: inset 3px 0 0 var(--accent); background: var(--surface-2); }
+.summary .line.found { box-shadow: inset 3px 0 0 var(--accent); background: var(--selected); }
 .line.draft > .lv, .line.sending > .lv { color: var(--accent); font-style: italic; }
 .line.unconfirmed > .mk { color: var(--warn); }
 .top > .nomatch { font-size: 12.5px; font-weight: 600; color: var(--crit); }
@@ -5604,7 +6579,7 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .nofind { display: none !important; }
 .panel .top.tools { justify-content: flex-start; }
 .top > .field.find { width: 220px; max-width: 100%; font-size: 13px; padding: 2px 6px; }
-.box { position: relative; border: 1px solid var(--rule); border-radius: 5px; padding: 3px 6px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; background: var(--surface-2); min-width: 0; }
+.box { position: relative; border: 1px solid var(--rule); border-radius: 5px; padding: 3px 6px 2px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; align-content: start; background: var(--card); min-width: 0; }
 .box.wide { grid-column: span 2; }
 @media (max-width: 520px) { .box.wide { grid-column: auto; } }
 .box:has(> details.more[open]) { grid-column: 1 / -1; background: var(--surface); }
@@ -5666,8 +6641,8 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .box > .more > summary { position: absolute; top: 1px; right: 2px; list-style: none; cursor: pointer; font-size: 14px; line-height: 1; padding: 2px 4px; border-radius: 3px; color: var(--muted); }
 .box > .more > summary::-webkit-details-marker { display: none; }
 .box > .more > summary::marker { content: ""; }
-.box > .more > summary:hover, .box > .more[open] > summary { background: var(--surface); color: var(--ink); }
-.box .detail .pin[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.box > .more > summary:hover, .box > .more[open] > summary { background: var(--raised); color: var(--ink); }
+.box .detail .pin[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
 .box .detail { display: grid; gap: 3px; margin-top: 4px; padding-top: 5px; border-top: 1px solid var(--rule); font-size: 12.5px; min-width: 0; }
 .box .detail > * { min-width: 0; overflow-wrap: anywhere; }
 .box .detail .what { color: var(--ink); }
@@ -5690,12 +6665,12 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .tk.f-hang { background: var(--ink); } .tk.f-other { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 11.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
+.screen { border: 1px solid var(--edge); border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .xbtn { width: 30px; height: 30px; display: grid; place-items: center; border: 1.5px solid var(--distract); color: var(--distract); background: transparent; border-radius: 6px; cursor: pointer; padding: 0; flex: none; }
 .xbtn:hover { background: var(--distract); color: var(--bg); }
 .xbtn svg { width: 12px; height: 12px; }
-.btn { border: 1px solid var(--rule); background: var(--surface); color: inherit; border-radius: 5px; padding: 5px 12px; cursor: pointer; font-family: var(--cond); font-weight: 600; font-size: 14px; }
+.btn { border: 1px solid var(--rule); background: var(--raised); color: inherit; border-radius: 5px; padding: 5px 12px; cursor: pointer; font-family: var(--cond); font-weight: 600; font-size: 14px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .scrim { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; padding: 16px; z-index: 30; overflow-y: auto; }
 .scrim > .dialog { margin: auto; }
@@ -5704,6 +6679,14 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .dialog .actions { display: flex; justify-content: flex-end; }
 .controlbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 12px; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+/* The list beside *give reward* (the reward structure's §11): wraps as the bar does, and a long
+   size's name wraps inside its own button rather than leaving the bar. */
+.hand-sizes { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 12px; }
+.hand-sizes > .btn { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+/* Give, take and pay out beside the balance (the reward structure plan's Task 17): wraps as the
+   list beside *give reward* does, and a refusal's long sentence wraps inside the bar, never cut. */
+.hand-tokens { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; }
+.hand-tokens > .nm { overflow-wrap: anywhere; min-width: 0; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
 /* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
@@ -5726,7 +6709,7 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .sent.ok { color: var(--ok); } .sent.crit { color: var(--crit); }
 .inline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 12px; border-radius: 6px; font-size: 13px; background: var(--surface-2); }
 .inline.crit { background: var(--crit-soft); } .inline.info { background: var(--accent-soft); }
-.inline input, .inline select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
+.inline input, .inline select { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
 /* The scheduled stop's form inside the next run's bar at a phone's width (Task 8): its select's
    longest choice had run it past the bar's side; it shrinks, clipped as the plan's select is. */
 #sched-form { min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; }
@@ -5736,9 +6719,9 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .fu { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; max-width: 100%; }
 .fu .unit, .box .rn .unit { margin-left: 0; font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
 .spin { display: inline-flex; align-items: stretch; }
-.field { width: 6em; border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; background: var(--surface); color: inherit; font-size: 12.5px; }
+.field { width: 6em; border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; background: var(--raised); color: inherit; font-size: 12.5px; }
 .field.pending { border-color: var(--accent); }
-.spin .stp { width: 22px; min-height: 22px; border: 1px solid var(--rule); background: var(--surface); color: var(--muted); cursor: pointer; padding: 0; font-family: var(--sans); font-size: 14px; line-height: 1; }
+.spin .stp { width: 22px; min-height: 22px; border: 1px solid var(--rule); background: var(--raised); color: var(--muted); cursor: pointer; padding: 0; font-family: var(--sans); font-size: 14px; line-height: 1; }
 .spin .stp:first-child { border-radius: 3px 0 0 3px; border-right: 0; }
 .spin .stp:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
 .spin .stp + .field { border-radius: 0; width: 5em; text-align: right; font-size: 14px; font-weight: 600; }
@@ -5851,6 +6834,20 @@ button.pill { border: 0; cursor: pointer; }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
 .pf .row { display: grid; grid-template-columns: 12px minmax(0, 10em) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); min-height: 30px; }
 .pf .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* The ask for a missing size (the reward structure's §8, item 10): a row that wraps, never cuts. */
+.pf .row.ask { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pf .row.ask .ask-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pf .row.ask .ask-n { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pf .row.ask .field { width: 6em; }
+.pf .row.ask .ask-high { color: var(--warn); }
+#ask-sizes, #change-sizes { margin-top: 8px; }
+#reward-sizes { margin-top: 8px; }
+#reward-sizes .sz-head { font-weight: 600; color: var(--ink); }
+#reward-sizes .sz { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
+#reward-sizes .sz-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz-n { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+#reward-sizes .sz-x { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz.warn .sz-name, #reward-sizes .sz.warn .sz-x { color: var(--warn); }
 #warnings .row, #dn-warnings .row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 #warnings .val, #dn-warnings .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #warnings .sub, #dn-warnings .sub { grid-column: 2; }
@@ -5859,7 +6856,7 @@ button.pill { border: 0; cursor: pointer; }
 .chk { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 #rt-train:empty { display: none; }
 #rt-shaping:empty { display: none; }
-[data-cmd="shaping"][aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+[data-cmd="shaping"][aria-pressed="true"] { background: var(--selected); border-color: var(--accent); color: var(--ink); }
 .prompt { border-radius: 6px; padding: 8px 12px; background: var(--ok-soft); border-left: 4px solid var(--ok); display: grid; gap: 6px; font-size: 13.5px; }
 .prompt.back { background: var(--warn-soft); border-left-color: var(--warn); }
 .prompt .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -5888,7 +6885,7 @@ button.pill { border: 0; cursor: pointer; }
 #amend-why { width: min(28em, 50vw); }
 body.stale .strip, body.stale .panels { filter: grayscale(1); opacity: 0.55; }
 .pill.demo { background: var(--mock); color: var(--bg); }
-.demo-screen { position: relative; border-radius: 5px; background: var(--screen); min-height: 120px; overflow: hidden; cursor: crosshair; }
+.demo-screen { position: relative; border: 1px solid var(--edge); border-radius: 5px; background: var(--screen); min-height: 120px; overflow: hidden; cursor: crosshair; }
 .demo-drawing svg { display: block; width: 100%; height: auto; }
 .demo-none { position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; text-align: center; color: var(--screen-ink); font-family: var(--mono); font-size: 12px; }
 .demo-dot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 0 2px #ffffff; pointer-events: none; }
@@ -5910,6 +6907,143 @@ body.stale .strip, body.stale .panels { filter: grayscale(1); opacity: 0.55; }
 .demo-pane.full .demo-esc { display: inline; }
 body.demo-full { overflow: hidden; }
 #dn-demo .chk { align-items: baseline; }
+/* The eye calibration (the eye-calibration block's Task 12; its design §10): the tab, the drift
+   strip above every tab and the settings. The field is the animal's screen, dark in both themes,
+   so what is drawn on it is written in the lab's colors on navy; everything else is the page's
+   tokens. Left eye sky, right eye violet. */
+.eye { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-family: var(--cond); font-weight: 700; font-size: 11.5px; line-height: 1; flex: none; }
+.eye.l { background: #67B2EA; color: #030711; }
+.eye.r { background: #452D81; color: #FAF8F3; box-shadow: 0 0 0 1px var(--rule); }
+.eyehead { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.eyehead h2 { white-space: nowrap; }
+.pills { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.cal { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.calcols { display: grid; gap: 10px; grid-template-columns: minmax(0, 1.35fr) minmax(250px, 1fr); align-items: start; }
+.poorcols { display: grid; gap: 10px; grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr); align-items: start; }
+@media (max-width: 1100px) { .poorcols { grid-template-columns: minmax(0, 1fr); } }
+.field-wrap { border-radius: 6px; background: #030711; border: 1px solid var(--rule); overflow: hidden; }
+.field-wrap svg { display: block; width: 100%; height: auto; }
+.field-wrap text { font-family: var(--mono); font-size: 11px; fill: #FAF8F3; }
+.field-wrap .grid { stroke: #131F32; stroke-width: 1; fill: none; }
+.field-wrap .axis { stroke: #55606F; stroke-width: 1; fill: none; }
+.field-wrap .seg { fill: none; stroke: #55606F; stroke-width: 4; }
+.field-wrap .seg.now { stroke-width: 6; }
+.field-wrap .seg.held { stroke: #12A5A1; }
+.field-wrap .done { fill: #12A5A1; }
+.field-wrap text.on-done { fill: #030711; font-weight: 600; font-size: 13px; }
+.field-wrap text.count { fill: #FAF8F3; font-weight: 600; font-size: 12.5px; }
+.field-wrap text.nowsaid { fill: #FAF8F3; font-weight: 600; font-size: 13px; }
+.field-wrap text.named { fill: #FAF8F3; font-size: 11.5px; }
+.field-wrap .target { fill: #FAF8F3; }
+.field-wrap .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
+.field-wrap .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
+.field-wrap .miss .ray, .cal .key .miss .ray, .field-wrap .miss .cap, .cal .key .miss .cap { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.field-wrap .miss .casing, .cal .key .miss .casing { fill: none; stroke: #FAF8F3; stroke-width: 5; stroke-linecap: round; }
+.field-wrap .miss.l .ray, .cal .key .miss.l .ray, .field-wrap .miss.l .cap, .cal .key .miss.l .cap { stroke: #67B2EA; }
+.field-wrap .miss.l circle, .cal .key .miss.l circle { fill: #67B2EA; }
+.field-wrap .miss.r .ray, .cal .key .miss.r .ray, .field-wrap .miss.r .cap, .cal .key .miss.r .cap { stroke: #452D81; }
+.field-wrap .miss.r circle, .cal .key .miss.r circle { fill: #452D81; stroke: #FAF8F3; stroke-width: 1.2; }
+.field-wrap .gz circle { stroke: #FAF8F3; stroke-width: 1.2; }
+.field-wrap .gz.l circle { fill: #67B2EA; } .field-wrap .gz.r circle { fill: #452D81; }
+.field-wrap .gz text { font-family: var(--cond); font-weight: 700; font-size: 11px; }
+.field-wrap .gz.l text { fill: #030711; } .field-wrap .gz.r text { fill: #FAF8F3; }
+.errs[data-eye="l"] .miss.r, .errs[data-eye="r"] .miss.l,
+#errs-key[data-eye="l"] .miss.r, #errs-key[data-eye="r"] .miss.l { display: none; }
+/* The key draws on a piece of the field, in the field's own colors, so it matches what it names. */
+.cal .key svg { background: #030711; border-radius: 4px; }
+.cal .key svg .seg { fill: none; stroke: #55606F; stroke-width: 4; }
+.cal .key svg .seg.held { stroke: #12A5A1; }
+.cal .key svg .done { fill: #12A5A1; stroke: none; }
+.cal .key svg .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
+.cal .key svg .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
+.cal .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); align-items: center; }
+/* A part moves to a line of its own first, and wraps only where it is wider than the panel. */
+.cal .key .ki { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cal .key svg { width: 20px; height: 20px; display: block; flex: none; }
+.aside-dots { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.holdline { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; gap: 12px; align-items: center; font-size: 13.5px; }
+.holdline b { font-weight: 600; white-space: nowrap; }
+.holdline .bar { height: 10px; }
+.mono.q { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.do { display: grid; gap: 8px; }
+.btn.wide { width: 100%; padding: 10px 12px; font-size: 16px; }
+.do .two { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 8px; }
+.do .two .btn { padding: 7px 8px; }
+.qual { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 13.5px; }
+.qual .big { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.eyecard .ends { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.maps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.maps .k { color: var(--muted); }
+.maps .m { border: 1px solid var(--rule); border-radius: 5px; padding: 2px 8px; color: var(--muted); background: none; font: inherit; white-space: nowrap; cursor: pointer; }
+.maps .m.on { border-color: var(--accent); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--accent); }
+.maps .m:disabled { cursor: default; }
+.doneline { display: grid; grid-template-columns: auto minmax(40px, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; }
+.doneline > :first-child { color: var(--muted); }
+.eyes2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.eyes2 .panel p { margin: 0; font-size: 13px; }
+.eyes2 .panel p .nw { white-space: nowrap; }
+/* An eye card's head stays one line: its pills stack at the right rather than drop below. */
+.eyecard .top { flex-wrap: nowrap; align-items: flex-start; }
+.eyecard .top .eyehead { flex: none; }
+.eyecard .top .pills { justify-content: flex-end; min-width: 0; }
+.uses { border-left: 4px solid var(--accent); }
+.uses .ans { display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 600; flex-wrap: wrap; }
+.uses p { margin: 0; font-size: 13px; color: var(--muted); }
+.acts { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: flex-start; }
+.opts { display: grid; }
+.opt { display: grid; grid-template-columns: minmax(0, 1fr) 170px; gap: 4px 16px; align-items: center; padding: 9px 0; border-top: 1px solid var(--rule); }
+.opt:first-child { border-top: 0; padding-top: 2px; }
+.opt .txt { display: grid; gap: 2px; font-size: 13px; min-width: 0; }
+.opt .then { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.opt .then .k { color: var(--muted); }
+.opt .btn { width: 100%; padding: 7px 8px; }
+.seg2 { display: inline-flex; gap: 4px; }
+.seg2 .btn[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.cmp { border-collapse: collapse; font-size: 13px; width: 100%; }
+.cmp th { text-align: left; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 4px 14px 5px 0; }
+.cmp td, .cmp tbody th { padding: 6px 14px 6px 0; border-top: 1px solid var(--rule); }
+.drift-strip:empty { display: none; }
+.driftline { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; padding: 8px 14px; }
+.driftline > div { display: grid; gap: 4px; align-content: center; min-width: 0; }
+.driftline .lab { font-family: var(--cond); font-weight: 700; font-size: 11.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.driftline .off { grid-template-columns: 62px auto; column-gap: 12px; align-items: center; }
+.driftline .off svg { width: 62px; height: 62px; display: block; }
+.driftline .off .ring { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.driftline .off .cross { stroke: var(--muted); stroke-width: 1.5; }
+.driftline .off .at { fill: var(--accent); } .driftline .off .at.warn { fill: var(--warn); }
+.driftline .off .txt { display: grid; gap: 2px; }
+.driftline .off .v { display: flex; align-items: center; gap: 10px; }
+.driftline .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.driftline .big.warn { color: var(--warn); } .driftline .big.none { color: var(--muted); }
+.driftline .sub { white-space: nowrap; }
+.net { display: grid; grid-template-columns: 18px auto auto auto; gap: 4px 14px; align-items: center; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.inuse { font-size: 14px; font-weight: 600; display: flex; gap: 5px; align-items: center; white-space: nowrap; }
+.doit { justify-items: start; gap: 8px; }
+.doit .shift { display: inline-grid; gap: 2px; }
+.doit .why { white-space: normal; max-width: 22em; }
+.switch { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; color: var(--ink); font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.switch::before { content: ""; flex: none; width: 28px; height: 15px; box-sizing: border-box; border-radius: 8px; border: 1px solid var(--muted); background: radial-gradient(circle at 7px 50%, var(--muted) 4px, transparent 4.5px); }
+.switch[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at 19px 50%, var(--accent-fg) 4px, transparent 4.5px), var(--accent); }
+.switch .st8 { color: var(--muted); }
+.switch:disabled { opacity: 0.45; cursor: not-allowed; }
+.elogp { padding: 4px 14px 10px; display: grid; gap: 6px; border-top: 1px solid var(--rule); }
+.elogp[hidden] { display: none; }
+.elogp .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.elog { width: 100%; border-collapse: collapse; font-size: 13px; }
+.elog th { text-align: left; font-family: var(--cond); font-weight: 700; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 4px 14px 5px 0; white-space: nowrap; }
+.elog td { padding: 6px 14px 6px 0; border-top: 1px solid var(--rule); vertical-align: baseline; }
+.elog .m { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.elog .none { color: var(--muted); }
+.esettings .erows { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 0 28px; }
+.erow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 6px 0; border-top: 1px solid var(--rule); }
+.erow .elab { font-size: 13.5px; min-width: 0; }
+.erow .cells { grid-row: span 2; display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.erow .start { grid-column: 1; }
+.erow .cell { display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+.erow .field { width: 4.6em; text-align: right; padding: 3px 6px; font-size: 13px; }
+.erow .u { color: var(--muted); font-size: 12.5px; }
+.esettings > p { margin: 0; }
+.main:has(#eye-tab:empty) .tabs [for="t-eye"] { display: none; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 """
 
@@ -6083,8 +7217,11 @@ _PAGE_SCRIPT = """
     var usable = signedIn() && confirmed;
     Array.prototype.forEach.call(document.querySelectorAll("[data-signin]"), function (node) {
       // A reward button held until its answer stays held, signed in or not, and the subject a
-      // demo locks to REFERENCE stays locked (demo mode's Task 9).
-      if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked")) { return; }
+      // demo locks to testmonk stays locked (demo mode's Task 9).
+      // And *open session* with no sync box named stays disabled for any session but a demo
+      // (`showNumber`; XC-460).
+      if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||
+          node.hasAttribute("data-nobox")) { return; }
       node.disabled = !usable;
       if (usable) {
         if (node.hasAttribute("title")) {
@@ -6554,7 +7691,8 @@ _PAGE_SCRIPT = """
   // and the session the return form is for.
   var lastOpen = null;
   var lastEnd = null;
-  // The session id of an open this page sent and has not yet seen open (`settleOpen`).
+  // The session id of an open this page sent and has not yet seen open (`settleOpen`): a demo's
+  // own, or "" for a real session, whose number the sync box gives (XC-460).
   var pendingOpen = null;
   var acked = {};
   // What a person picked in the run's start (the pop-out search build's Task 6): the stage, each
@@ -6565,6 +7703,9 @@ _PAGE_SCRIPT = """
   // Task 7), by the suggestion they were ticked for and each pairing's number, kept across the
   // frames that redraw the panel.
   var widened = {};
+  // What a person typed and ticked in the ask for a missing size (the reward structure's §8, item
+  // 10), by the size's name and the field, kept across the frames that redraw the pre-flight.
+  var asked = {};
   var returnFor = null;
   function el(id) { return document.getElementById(id); }
   function say(text, tone) {
@@ -8566,6 +9707,13 @@ _PAGE_SCRIPT = """
       return;
     }
     if (id === "moments" && pressing()) { heldMoments = html; return; }
+    // The calibration's settings are never replaced under a person typing in them (Task 12): held
+    // while a text box of theirs has focus, never for a switch, which a click focuses in Chromium.
+    if (id === "eye-settings" && typingIn(el(id))) {
+      heldEyeSettings = html;
+      return;
+    }
+    if (id === "eye-settings") { heldEyeSettings = null; }
     // A frame shown is the newest: an older one held meanwhile must never be written back over
     // it by a later release (fix round 3 of the C3 plan's Task 18).
     if (id === "moments") { heldMoments = null; }
@@ -8576,6 +9724,8 @@ _PAGE_SCRIPT = """
     // and focused, while it is still offered.
     var animal = id === "dn-subject" ? animalChosen() : null;
     var focused = id === "dn-subject" && node !== null && node.contains(document.activeElement);
+    // Its ticked systems too, each kept as the person left it while it is still offered (XC-356).
+    var ticks = id === "dn-systems" ? systemTicks() : {};
     if (node) { node.innerHTML = html; }
     if (chosen !== null) { choose(node, chosen); }
     // Before the hooks: `holdReward` must see a button as the sign-in leaves it.
@@ -8583,13 +9733,21 @@ _PAGE_SCRIPT = """
     // After it: a radio is served grayed on the https page until the sign-in makes it usable.
     if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
-    if (id === "preflight") { restoreAcks(); restoreStarts(); }
+    if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }
     if (id === "rt-train") { restoreWidening(); }
     if (id === "plan-sel") { preselect(); }
     if (id === "end-actions") { settleOpen(); }
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
     if (id === "drawings" || id === "drawing-values") { queueDraw(); }
+    if (id === "eye-tab" || id === "drift") { restoreEye(); }
+    if (id === "dn-systems") {
+      Array.prototype.forEach.call(systemBoxes(), function (box) {
+        var name = box.getAttribute("data-system");
+        if (ticks[name] !== undefined) { box.checked = ticks[name]; }
+      });
+    }
+    if (id === "dn-number" || id === "dn-systems") { showNumber(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8631,6 +9789,20 @@ _PAGE_SCRIPT = """
     var radio = el("dn-subject").querySelector('input[type="radio"]:checked');
     return radio ? radio.value : "";
   }
+  // The systems recording the session, as the dialog's ticks (XC-356): each box, whether each is
+  // ticked by its name, and those ticked, which the open sends.
+  function systemBoxes() { return el("dn-systems").querySelectorAll("[data-system]"); }
+  function systemTicks() {
+    var ticks = {};
+    Array.prototype.forEach.call(systemBoxes(), function (box) {
+      ticks[box.getAttribute("data-system")] = box.checked;
+    });
+    return ticks;
+  }
+  function systemsTicked() {
+    var ticks = systemTicks();
+    return Object.keys(ticks).filter(function (name) { return ticks[name]; });
+  }
   // The radio for `value` chosen, and focused when `focus`, while it is offered; none otherwise.
   function chooseAnimal(value, focus) {
     Array.prototype.forEach.call(animalRadios(), function (radio) {
@@ -8644,13 +9816,14 @@ _PAGE_SCRIPT = """
     // Summary's *end session* names it -- the New session dialog forgets what was typed
     // for it, so the next session's starts empty and with no animal chosen. A refused or
     // unanswered open keeps it, for a retry.
+    // A real open sent no number (XC-460): the session the box numbered is the one it sent.
     if (pendingOpen === null) { return; }
     var shown = el("end-actions").querySelector('[data-cmd="end"][data-session]');
-    if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }
+    if (!shown || (pendingOpen !== "" && shown.getAttribute("data-session") !== pendingOpen)) { return; }
     el("dn-left").value = "";
     el("dn-id").value = "";
     el("dn-given").value = "";
-    // Each animal as it was served: none chosen on a rig, a demo service's REFERENCE chosen.
+    // Each animal as it was served: none chosen on a rig, a demo service's testmonk chosen.
     Array.prototype.forEach.call(animalRadios(), function (radio) { radio.checked = radio.defaultChecked; });
     el("dn-deployment").value = "";
     el("dn-kind").value = "";
@@ -8714,6 +9887,49 @@ _PAGE_SCRIPT = """
       if (value !== undefined) { box.checked = value; }
     });
   }
+  // The ask for a missing size, and the change of an added one: what was typed and ticked put back,
+  // and each warning shown as its maximum says.
+  var ASKING = "#ask-sizes [data-ask], #change-sizes [data-ask]";
+  function restoreAsked() {
+    Array.prototype.forEach.call(document.querySelectorAll(ASKING), function (row) {
+      var name = row.getAttribute("data-ask");
+      ["value", "maximum"].forEach(function (field) {
+        var typed = asked[name + "/" + field];
+        if (typed !== undefined) { row.querySelector("[data-ask-" + field + "]").value = typed; }
+      });
+      var box = row.querySelector("[data-ask-high]");
+      if (box) { box.checked = asked[name + "/high"] === true; }
+      showHigh(row);
+    });
+  }
+  // The warning on a maximum above 10 mL per reward (REW-03), shown while the maximum typed is
+  // above it; in another unit always, since the page knows no dose's volume.
+  function showHigh(row) {
+    var label = row.querySelector(".ask-high");
+    if (!label) { return; }
+    var maximum = Number(row.querySelector("[data-ask-maximum]").value);
+    label.hidden = row.getAttribute("data-unit") === "mL" && !(maximum > 10);
+  }
+  function addSize(button, detail) {
+    var row = button.closest("[data-ask]");
+    var name = row.getAttribute("data-ask");
+    var value = row.querySelector("[data-ask-value]").value.trim();
+    var maximum = row.querySelector("[data-ask-maximum]").value.trim();
+    if (value === "" || maximum === "" || !isFinite(Number(value)) || !isFinite(Number(maximum))) {
+      tell("not sent: " + name + "'s starting value and maximum are each a number of " +
+           row.getAttribute("data-unit"), "crit");
+      return;
+    }
+    if (!clearAllowed(detail, "add_size/" + name)) { return; }
+    var high = row.querySelector("[data-ask-high]");
+    var label = row.querySelector(".ask-high");
+    post({ kind: "add_size", name: name, value: Number(value), maximum: Number(maximum),
+           accept_high: Boolean(high && label && !label.hidden && high.checked) },
+      function (answer) {
+        // Saved, the pre-flight is taken again, so its item says so and the form goes.
+        if (answer.status === "sent" && betweenRuns()) { takePreflight(false); }
+      });
+  }
   function restoreAcks() {
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
       box.checked = acked[box.getAttribute("data-ack")] === true;
@@ -8747,11 +9963,14 @@ _PAGE_SCRIPT = """
   // none).
   var DEMO_WAITING = "the demo is not reading the pointer now; this page keeps its eye for the next run";
   var DEMO_STEERING = "steering: this page's pointer is the demo's eye";
+  // A demo kiosk's (the kiosk plan's Task 13): the mouse is a finger, not an eye.
+  var KIOSK_STEERING = "steering: this page's mouse is the kiosk's finger, its number keys say who is there";
   function demoFrame() {
     var tag = el("demo-tag").querySelector("[data-demo]");
     demo.on = Boolean(tag);
     demo.session = tag ? tag.getAttribute("data-session") : "";
     demo.steerable = Boolean(tag && tag.hasAttribute("data-steerable"));
+    demo.kiosk = Boolean(tag && tag.getAttribute("data-demo") === "kiosk");
     el("replica-pane").hidden = demo.on;
     el("demo-pane").hidden = !demo.on;
     foldDemoKeys();
@@ -8940,7 +10159,7 @@ _PAGE_SCRIPT = """
     var status = answer.status;
     if (status === "sent") {
       gaze.engaged = true;
-      steerSays("steering", DEMO_STEERING, "ok");
+      steerSays("steering", demo.kiosk ? KIOSK_STEERING : DEMO_STEERING, "ok");
     } else if (status === "steered_elsewhere") {
       gaze.engaged = false;
       steerSays("elsewhere", answer.said, "warn");
@@ -9038,8 +10257,8 @@ _PAGE_SCRIPT = """
   });
   el("demo-screen").addEventListener("click", function () { if (!demo.full) { openFull(); } });
   // The New session dialog's demo choice (§4.1): on a demo service the departure and the id filled
-  // for it, REFERENCE its one animal; on a rig the demo box, which fills the same and locks the
-  // subject to REFERENCE. Each fill is the clock's now, editable; one left as filled is refilled
+  // for it, testmonk its one animal; on a rig the demo box, which fills the same and locks the
+  // subject to testmonk. Each fill is the clock's now, editable; one left as filled is refilled
   // when the dialog opens again, one edited kept.
   var demoFilled = { left: "", id: "" };
   var demoBoxed = false;
@@ -9071,7 +10290,7 @@ _PAGE_SCRIPT = """
   function lockSubject(locked) {
     var box = el("dn-demo-box");
     if (locked && box) {
-      chooseAnimal(box.getAttribute("data-reference"), false);
+      chooseAnimal(box.getAttribute("data-test-monkey"), false);
       Array.prototype.forEach.call(animalRadios(), function (radio) {
         radio.disabled = true;
         radio.setAttribute("data-demo-locked", "1");
@@ -9088,9 +10307,35 @@ _PAGE_SCRIPT = """
     var box = el("dn-demo-box");
     if (box) { box.checked = demoBoxed && !box.disabled; }
     lockSubject(demoTicked());
+    showNumber();
+  }
+  // The session's number (XC-460; the sync box client's design §6): a real session's comes from the
+  // sync box, so the dialog says which where the id was, and sends none; with no box named, open
+  // session is disabled. A demo's number is its own: its id is shown, filled for it.
+  function noBox() { return Boolean(el("dn-number").querySelector('[data-sync-box="none"]')); }
+  function showNumber() {
+    var demo = demoService() || demoTicked();
+    el("dn-id-k").hidden = !demo;
+    el("dn-id").hidden = !demo;
+    el("dn-number-k").hidden = demo;
+    el("dn-number").hidden = demo;
+    Array.prototype.forEach.call(el("dn-systems").querySelectorAll("[data-for]"), function (part) {
+      part.hidden = (part.getAttribute("data-for") === "demo") !== demo;
+    });
+    var ok = el("dn-ok");
+    if (!demo && noBox()) {
+      ok.setAttribute("data-nobox", "1");
+      ok.disabled = true;
+    } else if (ok.hasAttribute("data-nobox")) {
+      ok.removeAttribute("data-nobox");
+      ok.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+    }
   }
   function onFrame(event) {
     var payload = JSON.parse(event.data);
+    // **A frame for another page** (the kiosk plan's Task 18): a kiosk opened in the service, or a
+    // service that can open one, is shown on the kiosk's page, so this one loads again.
+    if (payload.page && payload.page !== "console") { location.reload(); return; }
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
     if ("config-sel" in payload.frags || "start-values" in payload.frags) { configFrame(); }
@@ -9119,6 +10364,7 @@ _PAGE_SCRIPT = """
     source = new EventSource("/events");
     source.addEventListener("frame", onFrame);
     source.addEventListener("drawn", onDrawn);
+    source.addEventListener("gaze", onGaze);
     source.onerror = function () {
       if (closed) { return; }
       lost = true;
@@ -9183,7 +10429,7 @@ _PAGE_SCRIPT = """
     deliver(command, {}, then, done);
   }
   function deliver(command, extra, then, done) {
-    tell("sending…", "");
+    tell("Sending…", "");
     var headers = { "Content-Type": "application/json" };
     Object.keys(extra).forEach(function (key) { headers[key] = extra[key]; });
     var carried = String(headers["Authorization"] || "").replace("Bearer ", "");
@@ -9268,22 +10514,28 @@ _PAGE_SCRIPT = """
     lastToggleAt = now;
     return true;
   }
+  // Every hand-reward button is held while one press is on its way: *give reward* and each size
+  // in the list beside it (the reward structure's §11), so a press is one reward, of one size.
   function holdReward() {
-    var button = el("controls").querySelector('[data-cmd="reward"]');
-    if (rewarding && button && !button.disabled) {
-      button.disabled = true;
-      button.setAttribute("data-held", "1");
-    }
+    el("controls").querySelectorAll('[data-cmd="reward"]').forEach(function (button) {
+      if (rewarding && button && !button.disabled) {
+        button.disabled = true;
+        button.setAttribute("data-held", "1");
+      }
+    });
   }
-  function reward() {
+  // `size`, the size a button in the list names, sent with the press; none for *give reward*,
+  // whose usual size the rig picks.
+  function reward(size) {
     var button = el("controls").querySelector('[data-cmd="reward"]');
     if (!button || button.disabled || rewarding) { return; }
     rewarding = true;
     holdReward();
-    post({ kind: "reward" }, null, function () {
+    post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, function () {
       rewarding = false;
-      var held = el("controls").querySelector('[data-cmd="reward"][data-held]');
-      if (held) { held.removeAttribute("data-held"); held.disabled = false; }
+      el("controls").querySelectorAll('[data-cmd="reward"][data-held]').forEach(function (held) {
+        held.removeAttribute("data-held"); held.disabled = false;
+      });
       applySignIn();
     });
   }
@@ -9510,6 +10762,7 @@ _PAGE_SCRIPT = """
     // A demo's departure and id, the clock's now (demo mode §4.1): every session on a demo
     // service, the demo box's on a rig.
     if (demoService() || demoTicked()) { fillDemo(); }
+    showNumber();
     // The animal chosen, or the first that can be; with none to choose, the deployment.
     var radios = Array.prototype.filter.call(animalRadios(), function (radio) { return !radio.disabled; });
     var first = radios.filter(function (radio) { return radio.checked; })[0] || radios[0];
@@ -9522,9 +10775,13 @@ _PAGE_SCRIPT = """
       el("dn-msg").textContent = "not sent: the fluid given today is mL, or blank when it is not known";
       return;
     }
+    // A demo, a demo service's every one or the box's (demo mode §4.1); any other session's
+    // number comes from the sync box, so it sends none (XC-460), and none opens with no box named.
+    var demo = demoService() || demoTicked();
+    if (!demo && noBox()) { el("dn-msg").textContent = "not sent: " + el("dn-number").textContent; return; }
     var request = {
       kind: "open",
-      session_id: el("dn-id").value.trim(),
+      session_id: demo ? el("dn-id").value.trim() : "",
       animal: animalChosen(),
       deployment: el("dn-deployment").value,
       view: el("dn-view").value,
@@ -9535,8 +10792,8 @@ _PAGE_SCRIPT = """
       amend_to: null,
       amend_reason: "",
       accepted: acceptedWarnings(),
-      // Whether the session is a demo (demo mode §4.1): a demo service's every one, or the box.
-      demo: demoService() || demoTicked()
+      demo: demo,
+      systems: demo ? null : systemsTicked()
     };
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
@@ -9595,6 +10852,122 @@ _PAGE_SCRIPT = """
       post(which === "departure" ? Object.assign({}, sent, { answer: "confirm" }) : Object.assign({}, sent, { confirm: true }));
     }
   }
+  // **The eye calibration's acts** (the eye-calibration block's Task 12; `link.EyeCommand`): the
+  // act, and the fields its button carries -- the dot, the eye and its map's kind, the choice, a
+  // setting's name and value.
+  function eyeCommand(button) {
+    var sent = { kind: "eye", act: button.getAttribute("data-act") };
+    var dot = button.getAttribute("data-dot");
+    if (dot) { sent.dot = dot.split(",").map(Number); }
+    if (button.hasAttribute("data-eye")) { sent.eye = button.getAttribute("data-eye"); }
+    if (button.hasAttribute("data-model")) { sent.model = button.getAttribute("data-model"); }
+    if (button.hasAttribute("data-choice")) { sent.choice = button.getAttribute("data-choice"); }
+    if (button.hasAttribute("data-name")) {
+      sent.name = button.getAttribute("data-name");
+      sent.value = button.getAttribute("data-value");
+    }
+    return sent;
+  }
+  // **The calibration key**: one hold accepted and paid, by the A key or its button, while the
+  // button stands and is not gray.
+  function byHand() {
+    var button = el("by-hand");
+    if (!button || button.disabled) { return; }
+    post({ kind: "by_hand" });
+  }
+  // **A calibration setting typed and sent by Enter** (`web._eye_settings`): the block's and
+  // drift's as an `eye` command's `set`, the calibration task's own as any setting is; a value that
+  // is no number is not sent, and says so.
+  function eyeSetting(input) {
+    var value = Number(String(input.value).trim().replace(",", "."));
+    if (String(input.value).trim() === "" || !isFinite(value)) {
+      tell("not sent: " + input.getAttribute("aria-label") + " takes a number", "crit");
+      return;
+    }
+    if (input.hasAttribute("data-eye-set")) {
+      post({ kind: "eye", act: "set", name: input.getAttribute("data-eye-set"), value: value });
+    } else {
+      post({ kind: "set", name: input.getAttribute("data-task-set"), value: value });
+    }
+    input.blur();
+  }
+  // **Where the eyes are now** (`link.GazeNow`, `wlx serve`'s `gaze` event): each eye's mark placed
+  // on the dots' field, hidden where the eye has no position, and the hold's bar and seconds.
+  function onGaze(event) {
+    var gazed = JSON.parse(event.data);
+    var field = document.querySelector("#eye-tab svg[data-ppd]");
+    if (field) {
+      var ppd = Number(field.getAttribute("data-ppd"));
+      var cx = Number(field.getAttribute("data-cx"));
+      var cy = Number(field.getAttribute("data-cy"));
+      [["gz-l", gazed.l], ["gz-r", gazed.r]].forEach(function (pair) {
+        var mark = el(pair[0]);
+        if (!mark) { return; }
+        if (!pair[1]) { mark.setAttribute("visibility", "hidden"); return; }
+        mark.setAttribute("transform", "translate(" + (cx + pair[1][0] * ppd).toFixed(1) + " " +
+                          (cy - pair[1][1] * ppd).toFixed(1) + ")");
+        mark.setAttribute("visibility", "visible");
+      });
+    }
+    var fill = el("hold-fill");
+    if (fill) {
+      var of = Number(fill.getAttribute("data-of")) || 1;
+      var held = Math.max(0, gazed.hold_s);
+      fill.style.width = Math.min(100, 100 * held / of).toFixed(1) + "%";
+      el("hold-said").textContent = "held " + Math.min(held, of).toFixed(1) + " of " +
+        fill.getAttribute("data-of") + " s";
+    }
+  }
+  // The eye calibration's own state, put back after a frame replaces its panes: the eye whose misses
+  // are shown, the log open or shut; and the tab opened once when a block begins.
+  var eyeShown = "l";
+  var eyeLogOpen = false;
+  var eyeBlockSeen = false;
+  var heldEyeSettings = null;
+  // Whether a text box inside `node` has focus: what a person types in is never written over.
+  function typingIn(node) {
+    var now = document.activeElement;
+    return Boolean(now && now.tagName === "INPUT" && node.contains(now));
+  }
+  function restoreEye() {
+    var errs = el("errs");
+    if (errs) {
+      errs.setAttribute("data-eye", eyeShown);
+      if (el("errs-key")) { el("errs-key").setAttribute("data-eye", eyeShown); }
+      Array.prototype.forEach.call(document.querySelectorAll("#eye-tab [data-show]"), function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-show") === eyeShown ? "true" : "false");
+      });
+    }
+    var log = el("eye-log");
+    var button = el("eye-log-btn");
+    if (log && button) {
+      log.hidden = !eyeLogOpen;
+      button.setAttribute("aria-expanded", eyeLogOpen ? "true" : "false");
+      button.textContent = eyeLogOpen ? "Hide log" : "Show log";
+    }
+    var block = Boolean(document.querySelector("#eye-tab .cal[data-block]"));
+    if (block && !eyeBlockSeen) { el("t-eye").checked = true; }
+    eyeBlockSeen = block;
+    // A session without gaze hides the tab: never leave its blank panel open.
+    if (!el("eye-tab").firstElementChild && el("t-eye").checked) { el("t-runtime").checked = true; }
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" || !e.target.matches) { return; }
+    if (e.target.matches("#eye-settings input[data-eye-set], #eye-settings input[data-task-set]")) {
+      e.preventDefault();
+      eyeSetting(e.target);
+    }
+  });
+  // A frame held while a setting is typed in is shown once the typing leaves the panel.
+  el("eye-settings").addEventListener("focusout", function () {
+    setTimeout(function () {
+      if (heldEyeSettings === null || typingIn(el("eye-settings"))) { return; }
+      el("eye-settings").innerHTML = heldEyeSettings;
+      heldEyeSettings = null;
+      applySignIn();
+    }, 0);
+  });
+  restoreEye();
   function command(cmd) {
     if (cmd === "stop") { el("stop-confirm").hidden = false; }
     else if (cmd === "mark") { mark(); }
@@ -9631,6 +11004,10 @@ _PAGE_SCRIPT = """
   document.addEventListener("click", function (e) {
     if (!e.target.closest) { return; }
     keepMore(e);
+    // The eye calibration's own (Task 12): the eye whose misses are shown, and the log shown.
+    var shownEye = e.target.closest("#eye-tab [data-show]");
+    if (shownEye) { eyeShown = shownEye.getAttribute("data-show"); restoreEye(); return; }
+    if (e.target.closest("#eye-log-btn")) { eyeLogOpen = !eyeLogOpen; restoreEye(); return; }
     // A summary line opens its setting in the editor below (`openSetting`).
     var opening = e.target.closest(inCards(".summary .line[data-open]"));
     if (opening) { openSetting(opening.getAttribute("data-open")); return; }
@@ -9696,6 +11073,31 @@ _PAGE_SCRIPT = """
         return;
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
+      // The eye calibration (the eye-calibration block's Task 12): its acts, each by its button's
+      // fields, a double click one act; and the calibration key's button, as the A key is.
+      if (cmd === "eye") {
+        var asked = eyeCommand(button);
+        if (!clearAllowed(e.detail, "eye/" + [asked.act, asked.choice, asked.eye, asked.model,
+                                               asked.name].join("/"))) { return; }
+        post(asked);
+        return;
+      }
+      if (cmd === "by_hand") { byHand(); return; }
+      if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
+      // Hand tokens and the pay-out (the reward structure's Task 17), each held as a clear is: a
+      // double click is one press.
+      if (cmd === "tokens") {
+        if (!clearAllowed(e.detail, "tokens" + button.getAttribute("data-count"))) { return; }
+        post({ kind: "tokens", count: Number(button.getAttribute("data-count")) });
+        return;
+      }
+      if (cmd === "pay_out") {
+        if (!clearAllowed(e.detail, "pay_out")) { return; }
+        post({ kind: "pay_out" });
+        return;
+      }
+      // The ask for a missing size (the reward structure's §8, item 10): a double click is one save.
+      if (cmd === "add_size") { addSize(button, e.detail); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.
       if (cmd === "clear") {
         var clearKey = button.getAttribute("data-condition")
@@ -9805,6 +11207,9 @@ _PAGE_SCRIPT = """
       newColorRead(changed);
     }
     else if (e.target.matches("input[data-ack]")) { acked[e.target.getAttribute("data-ack")] = e.target.checked; }
+    else if (e.target.matches("input[data-ask-high]")) {
+      asked[e.target.closest("[data-ask]").getAttribute("data-ask") + "/high"] = e.target.checked;
+    }
     else if (e.target.id === "start-block") {
       picked.block = e.target.value;
       showStage();
@@ -9825,6 +11230,7 @@ _PAGE_SCRIPT = """
       demoBoxed = e.target.checked;
       if (demoBoxed) { fillDemo(); } else { unfillDemo(); }
       lockSubject(demoBoxed);
+      showNumber();
     }
     else if (e.target.id === "task-sel") {
       // Another task's configs are its own: None until its pre-flight offers them.
@@ -9860,6 +11266,13 @@ _PAGE_SCRIPT = """
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
     if (edited) { refresh(edited); showBar(); }
+    // What is typed in the ask for a missing size is kept, and its warning shown as it is typed.
+    var asking = e.target && e.target.closest && e.target.closest(ASKING);
+    if (asking && e.target.matches("[data-ask-value], [data-ask-maximum]")) {
+      asked[asking.getAttribute("data-ask") + "/" +
+            (e.target.hasAttribute("data-ask-value") ? "value" : "maximum")] = e.target.value;
+      showHigh(asking);
+    }
     // What is typed in a New color panel is kept, so a frame replacing the cards keeps it.
     var typing = e.target && e.target.closest && e.target.closest("[data-newc]");
     if (typing) { newColorShow(typing); newColorRead(typing); }
@@ -9893,6 +11306,9 @@ _PAGE_SCRIPT = """
     var digit = digitOf(e);
     if (k === "p") { e.preventDefault(); pauseOrResume(); }
     else if (k === "m") { e.preventDefault(); mark(); }
+    // The calibration key (the eye-calibration block's design §2): sent once a press, never while
+    // typing (above), and only while its button stands on the Eye calibration tab.
+    else if (k === "a" && el("by-hand")) { e.preventDefault(); byHand(); }
     // A demo's (§4.6): the number keys and B over the drawing or in the full window, F for it.
     else if (digit && keysLive()) {
       e.preventDefault();
@@ -10638,9 +12054,11 @@ def page(
     </div>
   </section>{off_line}
   <div class="banners" id="banners">{p['banners']}</div>
+  <section class="drift-strip glass" id="drift" aria-label="drift">{p['drift']}</section>
   <div class="inline info" id="amend-form" role="dialog" aria-label="amend the departure" hidden><span>amend the departure · the corrected time</span><input id="amend-to" autocomplete="off" placeholder="HH:MM, or 2027-01-13T22:40" aria-label="the corrected departure"{off}><span>why</span><input id="amend-why" maxlength="500" autocomplete="off" aria-label="why it is amended"{off}><span class="nm">your name is recorded with it</span><button class="btn small primary" id="amend-yes" type="button"{off}>send amendment</button><button class="btn small" id="amend-no" type="button">cancel</button></div>
   <div class="shell">
     <div class="main">
+      <input type="radio" name="tab" id="t-eye">
       <input type="radio" name="tab" id="t-runtime" checked>
       <input type="radio" name="tab" id="t-task">
       <input type="radio" name="tab" id="t-training">
@@ -10648,6 +12066,7 @@ def page(
       <input type="radio" name="tab" id="t-warn">
       <input type="radio" name="tab" id="t-end">
       <div class="tabs" aria-label="console sections">
+        <label class="tab" for="t-eye">Eye calibration</label>
         <label class="tab" for="t-runtime">Runtime</label>
         <label class="tab" for="t-task">Task parameters</label>
         <label class="tab" for="t-training">Training</label>
@@ -10656,6 +12075,7 @@ def page(
         <label class="tab" for="t-end">End of session</label>
       </div>
       <div class="panels">
+        <div class="tabpanel" id="tp-eye"><div id="eye-tab">{p['eye-tab']}</div><div id="eye-settings">{p['eye-settings']}</div></div>
         <div class="tabpanel" id="tp-runtime">
           <section class="panel glass pins" id="pinned-pane" aria-label="pinned settings" hidden><div class="top"><h2>Pinned</h2><span class="sub">{_e(PINNED_SAID)}</span></div><div class="params" id="pinned-params"><div class="summary" id="pinned"></div><div class="editing" id="pinned-editing"><div class="placeholder">{_e(PINNED_EMPTY)}</div></div></div></section>
           <section class="panel glass"><div class="top"><h2>Trials</h2></div><div id="rt-trials">{p['rt-trials']}</div></section>
@@ -10718,8 +12138,10 @@ def page(
       <label class="sub" for="dn-view">setup</label><select id="dn-view"{off}><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
       <label class="sub" for="dn-kind">for</label><select id="dn-kind"{off}><option value="">choose what this session is for</option><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
       <label class="sub" for="dn-left">←cage at</label><input class="field mono" id="dn-left" autocomplete="off" placeholder="HH:MM, or 2027-01-13T22:40"{off}>
-      <label class="sub" for="dn-id">id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="as wlx run --session-id takes it"{off}>
+      <span class="sub" id="dn-number-k">session number</span><div id="dn-number">{p['dn-number']}</div>
+      <label class="sub" for="dn-id" id="dn-id-k" hidden>id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="a demo's own, filled for it"{off} hidden>
       <label class="sub" for="dn-given">given today, mL</label><input class="field mono" id="dn-given" inputmode="decimal" autocomplete="off" placeholder="blank when not known"{off}>
+      <span class="sub top" id="dn-systems-k">recorded by</span><div id="dn-systems" role="group" aria-labelledby="dn-systems-k">{p['dn-systems']}</div>
     </div>
     <div id="dn-warnings">{p['dn-warnings']}</div>
     <div id="dn-msg" class="sub" role="status"></div>
@@ -10736,6 +12158,1523 @@ def page(
   </div>
 </div>
 <script nonce="{_e(nonce)}">{_SCRIPT}</script>
+</body>
+</html>
+"""
+
+
+# --- the kiosk's page (the kiosk plan's Task 18; the kiosk design §5.8) -------------------------
+#
+# One home-cage session with several face-identified animals, each in its own lane: who is at the
+# kiosk, one row per animal with its water, trials, task and state, unknown faces and swaps, the
+# standing assignments, and each lane's run warnings. Served at `/` while `wlx taskd` publishes a
+# kiosk (`page_kind`), its own stream of fragments as the console's is (`kiosk_fragments`), and the
+# open form, the kiosk's settings each a box, on a service that can open one and has none open.
+# The look is the PI's (2026-12-10; the plan's Task 17 mock-ups): rows, not cards; dark by default
+# with a switch; the lab's navy surfaces exactly; the whole bar solid red while paused, the
+# countdown the largest text; a red border around the page while a fault pauses the kiosk.
+
+#: **Where a page's light or dark choice is kept** (`localStorage`), one key for every page that
+#: has the switch, so the console takes the same one when it does (XC-664).
+THEME_KEY = "wlx.theme"
+
+#: **The lab's dark surfaces** (BRAND.md §2; wl-style 02-color), exactly, as `html[data-theme=dark]`
+#: tokens over the console's light ones: frame and panels are the navy itself (#030711), raised
+#: #0B111D for buttons, inputs and the active tab, selected #0F1725, hairline #131F32, signal teal
+#: #12A5A1. No opacity and no tints: every soft fill of the light scheme becomes raised, and a state
+#: reads by its colored text, dot or edge. Text grays and the warning ochre are the lab's navy
+#: editor theme's (wl-style 15-editor: inactive #9AA4B2, warning #C9A85C); ok and crit are the
+#: console's own dark values. **Written for any page to take** (XC-664: the whole console's dark
+#: mode reuses it with `THEME_SWITCH`, `THEME_HEAD` and `THEME_SCRIPT`).
+LAB_DARK_CSS = """
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #030711; --surface: #030711; --surface-2: #0B111D; --ink: #FAF8F3; --muted: #9AA4B2;
+  --raised: #0B111D; --selected: #0F1725; --card: #030711;
+  --rule: #131F32; --edge: #131F32;
+  --accent: #12A5A1; --accent-fg: #030711; --accent-soft: #0F1725;
+  --ok: #5CBA80; --ok-soft: #0B111D; --warn: #C9A85C; --warn-soft: #0B111D;
+  --crit: #F07166; --crit-soft: #0B111D;
+  --screen: #0B111D; --screen-ink: #9AA4B2; --rf: #67B2EA; --mock: #9B86D6;
+  --wl-muted: #9AA4B2; --distract: #C9187B;
+  --hair: #131F32; --draw-fill: #0B111D; --draw-soft: #030711;
+  --shadow: none;
+}
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] .glass { box-shadow: none; border-color: #131F32; }
+html[data-theme="dark"] .bar { background: #131F32; }
+html[data-theme="dark"] .btn, html[data-theme="dark"] .field, html[data-theme="dark"] .spin .stp, html[data-theme="dark"] select { background: #0B111D; border-color: #131F32; }
+html[data-theme="dark"] .btn.primary { background: #12A5A1; border-color: #12A5A1; color: #030711; }
+html[data-theme="dark"] .btn.danger { border-color: #F07166; }
+html[data-theme="dark"] .banner.crit { box-shadow: inset 0 0 0 1px #F07166; }
+html[data-theme="dark"] .banner.warn { box-shadow: inset 0 0 0 1px #C9A85C; }
+html[data-theme="dark"] .banner.info { box-shadow: inset 0 0 0 1px #12A5A1; }
+/* The switch, drawn as the console's Explanations switch is: a track before the word, the accent
+   and its knob to the right when on. */
+.modesw { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.modesw::before { content: ""; flex: none; width: 20px; height: 11px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--muted); background: radial-gradient(circle at 5px 50%, var(--muted) 2.5px, transparent 3px); }
+.modesw[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at 14px 50%, var(--accent-fg) 2.5px, transparent 3px), var(--accent); }
+/* Light: the console's .pill.ok and .pill.warn fall just under 4.5:1 on their soft fills; the
+   words go in ink, the dot keeps the state's color. */
+html[data-theme="light"] .pill.ok, html[data-theme="light"] .pill.warn { color: var(--ink); }
+html[data-theme="light"] .pill.ok::before { background: var(--ok); }
+html[data-theme="light"] .pill.warn::before { background: var(--warn); }
+"""
+
+#: **The switch** itself: a button with `role="switch"`, dark when checked, dark to start.
+THEME_SWITCH = ('<button class="btn small modesw" id="mode" type="button" role="switch" '
+                'aria-checked="true" title="dark or light; dark to start">Dark mode</button>')
+
+#: **Before paint, the theme kept** (`THEME_KEY`): dark unless light was chosen. The page is served
+#: dark (`data-theme="dark"`), so a page whose storage cannot be read stays dark.
+THEME_HEAD = (
+    "(function () { var kept = null; try { kept = localStorage.getItem(" + json.dumps(THEME_KEY)
+    + "); } catch (err) {} document.documentElement.setAttribute(\"data-theme\", "
+    "kept === \"light\" ? \"light\" : \"dark\"); })();"
+)
+
+#: The console's CSS without its own dark block, which follows the OS (the kiosk page follows its
+#: switch instead, `LAB_DARK_CSS`).
+_CSS_LIGHT = re.sub(r"@media \(prefers-color-scheme: dark\) \{\n  :root \{.*?\n  \}\n\}\n", "",
+                    _CSS, flags=re.S)
+if "prefers-color-scheme" in _CSS_LIGHT:  # pragma: no cover -- the console's CSS changed shape
+    raise RuntimeError("the console's dark block was not taken out of the kiosk page's CSS")
+
+#: **The red of a paused kiosk** (the PI, 2026-12-10: "Louder"): the console's light crit red,
+#: paper on it 6.2:1, the same in both themes.
+PAUSED_RED = "#B3261E"
+
+_KIOSK_CSS = """
+body.kiosk { padding-top: 0; }
+.frag { display: contents; }
+.kiosk .tabradio { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+.kiosk .tab .ct { font-family: var(--mono); font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11.5px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.kiosk .tab .ct.warn { background: var(--warn-soft); color: var(--warn); }
+html[data-theme="light"] .kiosk .tab .ct.warn { color: var(--ink); }
+#kt-now:checked ~ .tabs [for="kt-now"], #kt-animals:checked ~ .tabs [for="kt-animals"], #kt-faces:checked ~ .tabs [for="kt-faces"], #kt-assign:checked ~ .tabs [for="kt-assign"], #kt-warn:checked ~ .tabs [for="kt-warn"] { background: var(--surface); border-color: var(--edge); color: var(--ink); }
+html[data-theme="dark"] #kt-now:checked ~ .tabs [for="kt-now"], html[data-theme="dark"] #kt-animals:checked ~ .tabs [for="kt-animals"], html[data-theme="dark"] #kt-faces:checked ~ .tabs [for="kt-faces"], html[data-theme="dark"] #kt-assign:checked ~ .tabs [for="kt-assign"], html[data-theme="dark"] #kt-warn:checked ~ .tabs [for="kt-warn"] { background: #0B111D; border-color: #131F32; }
+#kt-now:checked ~ .panels #kp-now, #kt-animals:checked ~ .panels #kp-animals, #kt-faces:checked ~ .panels #kp-faces, #kt-assign:checked ~ .panels #kp-assign, #kt-warn:checked ~ .panels #kp-warn { display: flex; }
+.kiosk .panels { display: contents; }
+.kiosk .btn:disabled, .kiosk .field:disabled, .kiosk .stp:disabled { opacity: 1; color: var(--muted); border-style: dashed; }
+.head .who { font-size: 12.5px; color: var(--muted); white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+.head .who b { color: var(--ink); }
+.head .who .field { width: 9em; }
+.head .id { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; min-width: 0; }
+.head .id > span { display: inline-flex; gap: 6px; align-items: baseline; min-width: 0; }
+.head .id .k { font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.head .id .v { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.banner .path { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.banner > span:not(.tag) { flex: 1 1 24em; }
+.kiosk .said { font-size: 12.5px; color: var(--muted); min-height: 18px; overflow-wrap: anywhere; }
+#k-said:empty { display: none; }
+.kiosk .said.ok { color: var(--ok); } .kiosk .said.crit { color: var(--crit); }
+.cols.c2 { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.cols.c2b { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .cols.c2, .cols.c2b { grid-template-columns: minmax(0, 1fr); } }
+.cam { position: relative; border-radius: 5px; overflow: hidden; aspect-ratio: 4 / 3; background: #0B111D; display: grid; place-items: center; }
+.cam img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.cam .none { color: #9AA4B2; font-size: 12.5px; padding: 8px; text-align: center; }
+.cam.small { aspect-ratio: 16 / 10; }
+.idn { font-weight: 600; }
+.nick { color: var(--muted); font-size: 12.5px; }
+.whobig { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.whobig .idn { font-size: 22px; line-height: 1.1; }
+.whobig .nick { font-size: 14px; }
+.whoat { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; flex-wrap: wrap; }
+.whoat .spacer { flex: 1; }
+.conf { display: grid; gap: 3px; }
+.conf .bar { overflow: visible; }
+.conf .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.flow { margin: 0; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.acts.end { justify-content: flex-end; }
+.ev .t { color: var(--muted); }
+.ev.ok .kind { color: var(--ok); } .ev.warn .kind { color: var(--warn); } .ev.crit .kind { color: var(--crit); }
+.kiosk .feed { max-height: 420px; }
+.dev .r, .mini .r { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12.5px; padding: 4px 0; border-top: 1px solid var(--rule); }
+.dev .r:first-child, .mini .r:first-child { border-top: 0; }
+.dev .r .l { color: var(--muted); min-width: 0; white-space: nowrap; }
+.dev .r .why { grid-column: 2 / -1; font-size: 11.5px; color: var(--crit); margin-top: -2px; }
+.dev .r .v { font-family: var(--mono); font-size: 11.5px; text-align: right; }
+.dev .r .v.crit { color: var(--crit); font-weight: 600; }
+.mini .r { grid-template-columns: minmax(0, 1fr) auto; }
+.mini .pill { font-size: 11px; padding: 2px 8px; }
+.lanes { display: grid; }
+.lane { display: grid; grid-template-columns: minmax(104px, 0.8fr) minmax(150px, 1fr) minmax(130px, 1.05fr) minmax(70px, 0.45fr) minmax(200px, 1.7fr); gap: 4px 14px; padding: 9px 8px; border-top: 1px solid var(--rule); align-items: start; font-size: 13px; }
+.lane > div { min-width: 0; display: grid; gap: 3px; justify-items: start; align-content: start; }
+.lane.hd { border-top: 0; padding: 0 8px 4px; font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.lane.here { background: var(--accent-soft); border-radius: 6px; box-shadow: inset 3px 0 0 var(--accent); border-top-color: transparent; }
+html[data-theme="dark"] .lane.here { background: #0F1725; }
+.lane.here + .lane { border-top-color: transparent; }
+.lane .idn { font-size: 15px; }
+.lane .seen { font-size: 12px; color: var(--muted); }
+.lane .seen.now { color: var(--accent); font-weight: 600; }
+html[data-theme="light"] .lane .seen.now { color: #0A6E6B; }
+.lane .by { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.lane .by:empty { display: none; }
+.lane .acts { gap: 4px; margin-top: 2px; }
+.lane .task .mono { font-size: 12.5px; overflow-wrap: anywhere; }
+.lane .behind, .lane .earlier { font-size: 12px; color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
+/* On the light row of the animal at the kiosk the warn color is under 4.5:1 (4.48), so the ink. */
+html[data-theme="light"] .lane.here .behind, html[data-theme="light"] .lane.here .earlier { color: var(--ink); }
+.stg { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.lane .trials .n { font-size: 17px; font-weight: 600; line-height: 1.15; }
+.water { display: grid; gap: 4px; width: 100%; min-width: 0; }
+.water .wtop { font-size: 12.5px; }
+.water .wtop b { font-size: 15px; font-weight: 600; }
+.water .u { color: var(--muted); font-family: var(--sans); font-size: 12px; }
+.bar.two .fill { background: var(--accent); }
+.bar.two .fill.earner { background: #67B2EA; }
+.wsub { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--muted); }
+.wsub .mono { color: var(--ink); }
+/* A restart no person has acknowledged (the kiosk plan's Task 19): its button at the band's end. */
+.banner.ack { align-items: center; }
+.banner.ack > .prose { flex: 1 1 24em; }
+.banner.ack > .btn { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
+i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+i.sw.seen { background: var(--accent); } i.sw.earner { background: #67B2EA; }
+i.sw.raised { background: var(--warn); }
+i.sw.uncertain { box-sizing: border-box; border: 2px solid var(--warn); }
+.foot { margin: 4px 0 0; }
+.unat { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13px; padding: 3px 0; }
+.unat .t { color: var(--muted); font-size: 12.5px; }
+.strip.counts5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.strip.counts5 > div { align-content: start; }
+.strip .x { font-size: 11.5px; color: var(--muted); }
+.evcard { display: grid; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); gap: 14px; padding: 10px 0; border-top: 1px solid var(--rule); align-items: start; }
+.evcard:first-of-type { border-top: 0; padding-top: 2px; }
+.evcard .cam { aspect-ratio: 1 / 1; }
+.evbody { display: grid; gap: 6px; min-width: 0; }
+.evbody p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.evtop { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.kind { font-family: var(--cond); font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; font-size: 12px; }
+.kind.warn { color: var(--warn); }
+.asgn { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1fr); gap: 10px; align-items: start; }
+.alist { gap: 4px; }
+.alist .item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: baseline; padding: 6px 8px; border-radius: 5px; color: var(--ink); text-decoration: none; }
+.alist .item .ast { grid-column: 1 / -1; }
+.alist .sub { margin: 6px 0 0; }
+.ast { font-size: 12px; }
+.ast.ok { color: var(--ok); } .ast.warn { color: var(--warn); font-weight: 600; }
+html[data-theme="light"] .ast.ok { color: #0A6E6B; }
+.panel .top .ast { white-space: normal; }
+.approve { box-shadow: inset 3px 0 0 var(--warn), var(--shadow); }
+html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
+.panel h3 { margin-top: 4px; }
+.hist { display: grid; }
+.hrow { display: grid; grid-template-columns: 2.6em minmax(96px, 0.9fr) minmax(0, 2fr); gap: 2px 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 12.5px; align-items: baseline; }
+.hrow > span { min-width: 0; overflow-wrap: anywhere; }
+.hrow > span:nth-child(2) { display: grid; }
+.hrow .by { color: var(--muted); font-size: 12px; }
+.hrow.hd { border-top: 0; font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.acks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.kwarn { display: grid; grid-template-columns: 5.5em minmax(8em, 12em) minmax(0, 1fr); gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 13px; align-items: baseline; }
+.kwarn.own { grid-template-columns: minmax(8em, 12em) minmax(0, 1fr); }
+.kwarn:first-child { border-top: 0; }
+.kwarn > span { min-width: 0; overflow-wrap: anywhere; }
+.kwarn .code { font-family: var(--mono); font-size: 12.5px; color: var(--warn); font-weight: 600; }
+.kwarn.dot .code { color: var(--crit); }
+.edit { display: grid; gap: 6px; }
+.edit .egrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
+.edit .egrid .field { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid select { justify-self: start; width: auto; min-width: min(26em, 100%); max-width: 100%; }
+.edit .egrid .pair { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.edit .egrid .pair .field { width: 12.5em; max-width: 100%; }
+.edit .flow, .panel .flow { margin: 2px 0 0; overflow-wrap: anywhere; }
+.acts.end { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.kiosk .pf.kpf .row { grid-template-columns: 12px minmax(0, 11em) minmax(0, 1fr) auto; align-items: baseline; }
+.kiosk .pf.kpf .row > span { min-width: 0; overflow-wrap: anywhere; }
+.kiosk .pf.kpf .row.sub { grid-template-columns: 12px minmax(0, 11em) minmax(0, 1fr) auto; font-size: 12.5px; min-height: 0; }
+.kiosk .pf.kpf .row.sub .mono { color: var(--warn); font-weight: 600; font-size: 12px; }
+.kiosk .crit { color: var(--crit); }
+.kiosk select:disabled { opacity: 1; }
+.kboxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; align-items: start; }
+.kbox > .head { grid-template-columns: minmax(0, 1fr); }
+.kbox .lbl { grid-column: 1; }
+.kbox .what { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.kbox .status .say.warn { color: var(--warn); font-weight: 600; }
+.kbox .status .say.crit { color: var(--crit); font-weight: 600; }
+.kbox .field.blank::placeholder { color: var(--muted); }
+.openform { display: grid; gap: 10px; }
+.openform .grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
+.openform .grid .field { width: 100%; max-width: 32em; }
+.openform .grid select { max-width: 32em; }
+.openform .end { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.kiosk .pf.kopen .row { grid-template-columns: minmax(0, 12em) minmax(0, 1fr) minmax(0, 13em); align-items: baseline; }
+.kiosk .pf.kopen .row > span { min-width: 0; overflow-wrap: anywhere; }
+.kiosk .pf.kopen .row > span:first-child { font-family: var(--mono); font-size: 12.5px; }
+@media (max-width: 1100px) { .kiosk .pf.kopen .row { grid-template-columns: minmax(0, 10em) minmax(0, 1fr); } .kiosk .pf.kopen .row > .sub { grid-column: 2; } }
+.confirm { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 30; display: flex; gap: 10px; align-items: center; padding: 8px 12px; max-width: calc(100vw - 40px); flex-wrap: wrap; font-size: 13.5px; }
+.confirm .say { min-width: 0; overflow-wrap: anywhere; }
+html[data-theme="dark"] .confirm { background: #0B111D; }
+
+/* The whole kiosk paused (the PI, 2026-12-10: "Louder"): the bar turns solid red in both themes,
+   and the countdown in it is the largest text on the page. Inside it everything is paper. */
+.topbar.paused {
+  background: #B3261E; border-color: #B3261E; box-shadow: none; color: #FAF8F3;
+  --ink: #FAF8F3; --muted: #FAF8F3; --wl-muted: #FAF8F3; --surface: #B3261E; --surface-2: #B3261E;
+  --rule: #FAF8F3; --edge: #B3261E; --accent: #FAF8F3; --accent-fg: #B3261E;
+  --crit: #FAF8F3; --warn: #FAF8F3; --ok: #FAF8F3; --mock: #FAF8F3; --distract: #FAF8F3;
+}
+html[data-theme="dark"] .topbar.paused { border-color: #B3261E; }
+.topbar.paused .pill.crit, html[data-theme="dark"] .topbar.paused .pill.crit { background: #FAF8F3; color: #B3261E; }
+.topbar.paused .pill.crit::before { background: #B3261E; }
+.topbar.paused .btn, html[data-theme="dark"] .topbar.paused .btn { background: #B3261E; border-color: #FAF8F3; color: #FAF8F3; }
+.topbar.paused .xbtn { border-color: #FAF8F3; color: #FAF8F3; }
+.topbar.paused .logo svg [fill="#C9187B"] { fill: #FAF8F3; }
+.topbar .resume { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.topbar .resume .k { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; }
+.topbar .resume b { font-family: var(--mono); font-size: 24px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.topbar .resume b.w { font-family: var(--sans); font-size: 18px; white-space: normal; overflow-wrap: anywhere; }
+
+/* **A fault pauses the kiosk** (the PI, 2026-12-10): a red border around the whole page, drawn
+   in the page's own margin, so it covers nothing. */
+body.kiosk.faulted { padding: 5px 17px 33px; }
+body.kiosk.faulted::after { content: ""; position: fixed; inset: 0; border: 5px solid #B3261E; pointer-events: none; z-index: 50; }
+body.kiosk.faulted .topbar { top: 5px; }
+body.kiosk.faulted .confirm { bottom: 19px; }
+"""
+
+
+def page_kind(frame) -> str:
+    """**Which page `frame` is shown on**: `kiosk` while a kiosk session is open in the service
+    (`Idle.kiosk_frame`), `kiosk-open` on a service that can open one (`Idle.kiosk_host`) and has
+    none open, else `console`. A page told by its stream that the kind changed loads again."""
+    if isinstance(frame, Idle) and frame.kiosk_frame is not None:
+        return "kiosk"
+    if isinstance(frame, Idle) and frame.kiosk_host and frame.kiosk is None:
+        return "kiosk-open"
+    return "console"
+
+
+#: **The kiosk page's fragments**, each the id of the element a stream's event fills.
+KIOSK_FRAGMENT_IDS = ("k-top", "k-head", "k-banners", "k-tabs", "k-now", "k-animals", "k-faces",
+                      "k-assign", "k-warn", "k-aside", "k-state")
+#: **The open form's**: its warnings to accept and what the service said.
+KIOSK_OPEN_FRAGMENT_IDS = ("k-openwarn", "k-feed", "k-state")
+
+
+def _png(gray: bytes, width: int, height: int) -> bytes:
+    """An 8-bit grayscale PNG of `gray`, row after row: the camera's frame made a picture a page
+    may show from `data:` (the page's policy fetches no image)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+
+    rows = b"".join(b"\x00" + gray[row * width:(row + 1) * width] for row in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def image_source(image: bytes | None) -> str | None:
+    """**The camera's frame as an image a page may show** (`AtKiosk.image`): a binary PGM, 8-bit,
+    made a PNG; a PNG or a JPEG as it is; anything else, or a PGM whose header and bytes disagree,
+    `None`, and the page says no image."""
+    import base64
+
+    if not image:
+        return None
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+    if image.startswith(b"\xff\xd8"):
+        return "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
+    if not image.startswith(b"P5"):
+        return None
+    fields, at = [], 2
+    while len(fields) < 3 and at < len(image):
+        while at < len(image) and image[at:at + 1].isspace():
+            at += 1
+        if image[at:at + 1] == b"#":
+            while at < len(image) and image[at:at + 1] not in (b"\n", b"\r"):
+                at += 1
+            continue
+        start = at
+        while at < len(image) and not image[at:at + 1].isspace():
+            at += 1
+        fields.append(image[start:at])
+    try:
+        width, height, most = (int(field) for field in fields)
+    except ValueError:
+        return None
+    gray = image[at + 1:]
+    if not 0 < most <= 255 or width <= 0 or height <= 0 or len(gray) < width * height:
+        return None
+    if most != 255:
+        gray = bytes(min(255, value * 255 // most) for value in gray[:width * height])
+    return "data:image/png;base64," + base64.b64encode(
+        _png(gray[:width * height], width, height)).decode("ascii")
+
+
+def _duration(seconds: float) -> str:
+    """**A span in words with its units, for staff** (the Task 18 review, I4): `2 s`, `7 min 08 s`,
+    `1 h 03 min`."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours} h {minutes:02d} min"
+    if minutes:
+        return f"{minutes} min {secs:02d} s"
+    return f"{secs} s"
+
+
+def _wait_words(seconds: float) -> str:
+    """A wait in plain words: whole minutes as `N min`, else seconds."""
+    return f"{seconds / 60:g} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds:g} s"
+
+
+_STATE_PILL = {"running": "ok", "paused": "warn", "stopped": "neutral", "no_lane": "neutral"}
+_STATE_WORDS = {"running": "running", "paused": "paused", "stopped": "stopped",
+                "no_lane": "no lane"}
+#: The devices' words for a source of a pause (`KioskFrame.paused_source`).
+_SOURCE_WORDS = {"camera": "camera", "identity": "identity", "touch": "touch panel",
+                 "pump": "pump", "reservoir": "reservoir", "bridge": "USB bridge"}
+_UNTIL_WORDS = {"camera": "when the camera answers", "identity": "when identity answers",
+                "touch": "when the touch panel answers", "pump": "when the pump answers",
+                "reservoir": "when the reservoir is filled",
+                "bridge": "when the USB bridge answers"}
+
+
+def _pill(state: str) -> str:
+    return (f'<span class="pill {_STATE_PILL.get(state, "neutral")}">'
+            f'{_e(_STATE_WORDS.get(state, state))}</span>')
+
+
+def _image_box(image: bytes | None, label: str, *, small: bool = False) -> str:
+    source = image_source(image)
+    cls = "cam small" if small else "cam"
+    if source is None:
+        return (f'<div class="{cls}" role="img" aria-label="no camera image">'
+                f'<span class="none">no image from the camera yet</span></div>')
+    return (f'<div class="{cls}"><img src="{source}" alt="{_e(label)}" '
+            f'data-camera=""></div>')
+
+
+def _kiosk_top(frame: Idle, k, view: View) -> str:
+    """The bar: its state, the pause's countdown, the kiosk's numbers and its controls."""
+    paused = k.paused_for is not None or k.held is not None
+    off = "" if view.can_write else " disabled"
+    running = sum(1 for lane in k.lanes if lane.state == "running")
+    held = sum(1 for lane in k.lanes if lane.state == "paused")
+    if k.held is not None:
+        state = '<span class="pill crit">held</span>'
+        resume = ('<span class="resume" role="timer"><span class="k">trials resume</span>'
+                  '<b class="w">after the kiosk is ended and opened again</b></span>')
+    elif k.paused_for is not None:
+        source = _SOURCE_WORDS.get(k.paused_source or "", k.paused_source or "a fault")
+        state = f'<span class="pill crit">paused · {_e(source)}</span>'
+        if k.resume_at is not None:
+            left = max(0.0, k.resume_at - frame.wall_at)
+            resume = (f'<span class="resume" role="timer"><span class="k">trials resume in</span>'
+                      f'<b id="k-left" data-left="{left:.0f}">{_duration(left)}</b></span>')
+        else:
+            resume = (f'<span class="resume" role="timer"><span class="k">trials resume</span>'
+                      f'<b class="w">{_e(_UNTIL_WORDS.get(k.paused_source or "", "when it clears"))}'
+                      f'</b></span>')
+    else:
+        state = '<span class="pill ok">serving</span>'
+        resume = ""
+    opened = "" if k.opened_at is None else (
+        f'<span class="bn"><span class="k">in session</span>'
+        f'<b>{_duration(frame.wall_at - k.opened_at)}</b></span>')
+    doses = k.manual_doses
+    reward_title = ("charged to the animal the camera sees at the spout, or recorded "
+                    "unattributed")
+    return f"""<header class="topbar glass{' paused' if paused else ''}" aria-label="the kiosk">
+    <div class="barline">
+      <span class="logo">{_LOGO}<span class="app">xcon</span></span>
+      {state}
+      {resume}
+      <span class="nums">
+        <span class="bn"><span class="k">kiosk</span><b>{_e(k.session_id)}</b></span>
+        <span class="bn"><span class="k">lanes</span><b>{running}</b> <span class="u">running ·</span> <b>{held}</b> <span class="u">paused</span></span>
+        <span class="bn"><span class="k">trials today</span><b>{k.trials_today}</b></span>
+        <span class="bn" title="the water this kiosk commanded the pump to give today, in every session of the day, every animal's and the unattributed together"><span class="k">commanded today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
+        {opened}
+      </span>
+      <div class="ctlrow"><button class="btn" type="button" data-k="reward" title="{_e(reward_title)}"{off}>give reward · {doses} dose{'s' if doses != 1 else ''}</button><button class="btn danger" type="button" data-k="end"{off}>end session</button></div>
+      <span class="barend">{THEME_SWITCH}
+      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the kiosk keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
+    </div>
+  </header>"""
+
+
+def _kiosk_head(frame: Idle, k, view: View) -> str:
+    who = ", ".join(k.roster) if k.roster else f"any face in {k.group}"
+    opened = "—" if k.opened_at is None else (
+        _wall_minute(k.opened_at) + ("" if not k.opened_by else f" · {k.opened_by}"))
+    return f"""<div class="id">
+        <span><span class="k">session</span><span class="v">{_e(k.session_id)}</span></span>
+        <span><span class="k">cage</span><span class="v">{_e(k.cage or '—')}</span></span>
+        <span><span class="k">group</span><span class="v">{_e(k.group or '—')}</span></span>
+        <span><span class="k">who may work</span><span class="v" data-roster="{_e(' '.join(k.roster))}">{_e(who)}</span></span>
+        <span><span class="k">lab day</span><span class="v">{_e(k.lab_day)}</span></span>
+        <span><span class="k">opened</span><span class="v">{_e(opened)}</span></span>
+      </div>"""
+
+
+def _kiosk_banners(frame: Idle, k, view: View) -> str:
+    out = []
+    animals = _animal_ids(k)
+    if k.held is not None:
+        out.append(f'<div class="banner crit" role="status"><span class="tag">held</span>'
+                   f'<span class="prose">{_e(_sentence(_prose(k.held, animals)))}</span></div>')
+    if k.uncalibrated is not None and k.held is None:
+        # **No animal can get water here** (the final review, I3): the kiosk serves, and gives none.
+        out.append(f'<div class="banner crit" role="status" id="k-uncalibrated">'
+                   f'<span class="tag">no water</span><span class="prose">No lane opens and no '
+                   f'reward is given: {_e(_sentence(k.uncalibrated))} End this session, and open '
+                   f'the kiosk again with the pump\'s calibration record.</span></div>')
+    if k.paused_for is not None:
+        # What stopped, when and why first (the kiosk's sentence), then how long it has been. **And
+        # that a press still gives water, only where it does** (the final review, M5): one is refused
+        # while the USB bridge is at fault, and by a kiosk held or with no calibration.
+        gives = k.held is None and k.uncalibrated is None and not any(
+            row.name == "USB bridge" and row.state == "fail" for row in k.devices)
+        since = "" if k.paused_since is None else (
+            f" Paused for {_duration(frame.wall_at - k.paused_since)} so far"
+            + ("; manual rewards still go." if gives else "."))
+        tag = _SOURCE_WORDS.get(k.paused_source or "", "fault")
+        out.append(f'<div class="banner crit" role="status" data-paused="{_e(k.paused_source or "")}">'
+                   f'<span class="tag">paused · {_e(tag)}</span>'
+                   f'<span class="prose">{_e(_sentence(_prose(k.paused_for, animals)))}{_e(since)}'
+                   f'</span></div>')
+    if k.restarted_at is not None:
+        # **A restart no person has acknowledged** (the kiosk plan's Task 19): wl.works is told of
+        # it on `/health` until someone here acknowledges it.
+        off = "" if view.can_write else " disabled"
+        ran = ("" if k.held is not None else
+               " It resumed with the same number, and each animal's lane is rebuilt from its own "
+               "record.")
+        out.append(f'<div class="banner warn ack" role="status" data-restart="{k.restarted_at:.0f}">'
+                   f'<span class="tag">restarted · {_e(_clock_time(k.restarted_at))}</span>'
+                   f'<span class="prose">This kiosk session was restarted at '
+                   f'{_e(_clock_time(k.restarted_at))}.{_e(ran)} The lab host is told of the '
+                   f'restart until someone acknowledges it here.</span>'
+                   f'<button class="btn small" type="button" data-k="ack-restart"{off}>'
+                   f'acknowledge the restart</button></div>')
+    if k.earlier_unread:
+        # **Today's figures may be too low** (the final review, I2): never shown as if whole.
+        out.append(f'<div class="banner warn" role="status" id="k-earlier">'
+                   f'<span class="tag">today may be more</span><span class="prose">'
+                   f'{_e(_prose(k.earlier_unread))}, so the water and trials shown for today may be '
+                   f'too low.</span></div>')
+    for row in k.behind:
+        rows = "" if row.rows is None else f" · {row.rows} row{'s' if row.rows != 1 else ''} kept"
+        out.append(f'<div class="banner warn" role="status" data-behind="{_e(row.animal)}">'
+                   f'<span class="tag">file behind · {_e(row.animal)}</span>'
+                   f'<span><span class="mono">{_e(row.file)}</span>{_e(rows)}. <span class="prose">'
+                   f'{_e(_sentence(_prose(row.said, animals)))}</span></span></div>')
+    return '<div class="banners">' + "".join(out) + "</div>" if out else ""
+
+
+def _kiosk_tabs(k) -> str:
+    to_approve = sum(1 for row in k.assignments
+                     if row.version is not None and (not row.approved or row.reapprove))
+    faces = k.faces.unknown + k.faces.swaps
+    count = (lambda n, cls="": f'<span class="ct{(" " + cls) if cls else ""}">{n}</span>'
+             if n else "")
+    return (
+        '<label class="tab" for="kt-now">At the kiosk</label>'
+        f'<label class="tab" for="kt-animals">Animals{count(len(k.lanes))}</label>'
+        f'<label class="tab" for="kt-faces">Faces and swaps{count(faces)}</label>'
+        f'<label class="tab" for="kt-assign">Assignments{count(to_approve, "warn")}</label>'
+        f'<label class="tab" for="kt-warn">Warnings{count(len(k.warnings), "warn")}</label>'
+    )
+
+
+def _who_here(k) -> tuple[str, str]:
+    """The animal at the kiosk in words, and its nickname."""
+    at = k.at_kiosk
+    nick = next((lane.nickname for lane in k.lanes if lane.animal == at.animal), None)
+    return at.animal or "", nick or ""
+
+
+def _seen_words(at) -> str:
+    return {"nobody": "nobody in view", "unknown": "an unknown face", "several":
+            "more than one face", "absent": "identity is not answering",
+            "confirmed": "a face below the threshold"}.get(at.seen, at.seen)
+
+
+def _kiosk_now(frame: Idle, k, view: View) -> str:
+    at = k.at_kiosk
+    animal, nick = _who_here(k)
+    label = (f"{animal} confirmed" if animal else _seen_words(at)) + " · camera image"
+    shot = "" if at.image_at is None else f'last frame <span class="mono">{_clock_time(at.image_at)}</span>'
+    if animal:
+        conf = "—" if at.confidence is None else f"{at.confidence:.2f}"
+        lane = next((lane for lane in k.lanes if lane.animal == animal), None)
+        state = _pill(lane.state if lane is not None else "no_lane")
+        source = "staff asserted" if at.source == "staff_asserted" else (at.source or "camera")
+        by = f" by {at.asserted_by}" if at.asserted_by else ""
+        bar = "" if at.confidence is None else (
+            f'<div class="conf"><div class="bar"><span class="fill" style="width: '
+            f'{max(0.0, min(100.0, 100 * at.confidence)):.0f}%"></span><span class="mark" '
+            f'style="left: {100 * k.threshold:.0f}%"></span></div><span class="sub">confidence '
+            f'against the {k.threshold:.2f} threshold</span></div>')
+        who = f"""<div class="whobig"><span class="mono idn" id="k-here">{_e(animal)}</span><span class="nick">{_e(nick)}</span></div>
+              <dl class="dl">
+                <dt>confidence</dt><dd id="k-conf">{_e(conf)} <span class="nm">· confirms at {k.threshold:.2f}</span></dd>
+                <dt>source</dt><dd>{_e(source + by)}</dd>
+                <dt>confirmed since</dt><dd>{_e(_clock_time(at.since))}</dd>
+              </dl>{bar}"""
+    else:
+        state = '<span class="pill neutral">nobody</span>'
+        who = (f'<div class="whobig"><span class="nm" id="k-here">{_e(_seen_words(at))}</span>'
+               f'</div><p class="sub flow">No trial starts until an animal is confirmed at '
+               f'{k.threshold:.2f} or above.</p>')
+    off = "" if view.can_write else " disabled"
+    if at.enrolling is None:
+        staff = ('<p class="sub flow">This kiosk\'s identity takes no staff word on who is at '
+                 'it.</p>')
+    else:
+        options = "".join(f'<option value="{_e(a)}">{_e(a)}</option>' for a in k.enrolled)
+        holding = at.source == "staff_asserted"
+        staff = (
+            '<p class="sub flow">During enrollment a staff member can say who is at the kiosk. It '
+            'gates trials and credits doses, recorded as staff-asserted with your name, until you '
+            'end it or enrollment ends.</p><div class="acts">'
+            f'<button class="btn small" type="button" data-k="enroll" data-on="{0 if at.enrolling else 1}"{off}>'
+            f'{"turn enrollment off" if at.enrolling else "turn enrollment on"}</button>'
+            + (f'<select id="k-assert-who" aria-label="the animal to assert"{off}>{options}</select>'
+               f'<button class="btn small" type="button" data-k="assert"{off}>assert who this is</button>'
+               if at.enrolling else '<span class="nm">enrollment is off</span>')
+            + (f'<button class="btn small" type="button" data-k="end-assertion"{off}>end the '
+               f'assertion</button>' if holding else "")
+            + "</div>")
+    feed = "".join(
+        f'<div class="ev{(" " + ev.tone) if ev.tone else ""}"><span class="mono t">'
+        f'{_clock_time(ev.at)}</span><span><span class="kind">{_e(ev.kind)}</span> '
+        # As prose (the Task 18 review's m1, carried into Task 19): each row's words are the
+        # session log's, a refusal's or a fault's among them.
+        f'<span class="prose">{_e(_sentence(_prose(ev.said, _animal_ids(k))))}</span>'
+        f'</span></div>' for ev in k.recent) or '<span class="nm">nothing yet</span>'
+    from wl_xcon.kiosk import PUMP_RETRY_WARN_S  # here: the kiosk pulls in the engine
+    retry_warn = (f' <span class="wrn">· above {_e(_wait_words(PUMP_RETRY_WARN_S))}</span>'
+                  if k.pump_retry_s > PUMP_RETRY_WARN_S else "")
+    finger = (f'{k.finger_width_mm:g} mm <span class="nm">· placeholder, not measured</span>'
+              if k.finger_mm is None else f"{k.finger_mm:g} mm")
+    dose = "no calibration: no reward is given" if k.ml_per_dose is None else (
+        f"{k.ml_per_dose * 1000:.0f} µL")
+    manual = f"{k.manual_doses} doses" + ("" if k.ml_per_dose is None else
+                                         f" · {k.manual_doses * k.ml_per_dose:.2f} mL")
+    return f"""<div class="cols c2">
+          <section class="panel glass"><div class="top"><h2>Camera</h2><span class="sub">low-rate image · {shot or 'none yet'}</span></div>
+            {_image_box(at.image, label)}
+          </section>
+          <div class="stack">
+            <section class="panel glass"><div class="top"><h2>Who is at the kiosk</h2>{state}</div>
+              {who}
+            </section>
+            <section class="panel glass"><div class="top"><h2>Staff identity</h2></div>
+              {staff}
+            </section>
+          </div>
+        </div>
+        <div class="cols c2b">
+          <section class="panel glass"><div class="top"><h2>Recent at the kiosk</h2><span class="sub">newest first · from the session log</span></div><div class="feed" id="k-recent">{feed}</div></section>
+          <section class="panel glass"><div class="top"><h2>Kiosk settings</h2><span class="sub">set at open</span></div>
+            <dl class="dl" id="k-settings">
+              <dt>confirms at</dt><dd>{k.threshold:.2f} confidence</dd>
+              <dt>walk-away grace</dt><dd>{k.grace_s:g} s</dd>
+              <dt>manual reward</dt><dd>{_e(manual)}</dd>
+              <dt>dose</dt><dd>{_e(dose)}</dd>
+              <dt>pump retry wait</dt><dd>{_e(_wait_words(k.pump_retry_s))}{retry_warn}</dd>
+              <dt>finger width</dt><dd>{finger}</dd>
+              <dt>frames kept</dt><dd>{k.faces.frames_kept} of {k.frames} · {k.faces.frame_bytes_kept / 2**20:.1f} of {k.frame_bytes / 2**20:g} MiB</dd>
+            </dl>
+          </section>
+        </div>"""
+
+
+def _water(row, unread: str = "") -> str:
+    """An animal's water today; `unread`, what is said beside it where the day's earlier sessions could
+    not all be read (`KioskFrame.earlier_unread`, without their numbers, which the banner gives)."""
+    note = f'<span class="earlier">{_e(_prose(unread))}</span>' if unread else ""
+    received = row.received_seen_ml + row.received_credited_ml
+    # **What it drank of doses the pump raised on**, apart and never received (the PI, 2026-12-11,
+    # asked in the UI: "Don't count it").
+    raised = ("" if not row.pump_raised_ml else
+              f'<span title="doses the pump raised on: charged, never counted as received">'
+              f'<i class="sw raised"></i>pump raised <span class="mono">{row.pump_raised_ml:.2f}'
+              f'</span> · not counted</span>')
+    # **What a stop of the program left uncertain**, apart too (the PI, 2026-12-13).
+    raised += ("" if not row.uncertain_ml else
+               f'<span title="the program stopped as these were given: charged, and not known to have '
+               f'been received"><i class="sw uncertain"></i>uncertain <span class="mono">'
+               f'{row.uncertain_ml:.2f}</span> · not counted</span>')
+    if row.floor_ml:
+        seen_w = min(100.0, 100.0 * row.received_seen_ml / row.floor_ml)
+        earner_w = min(100.0 - seen_w, 100.0 * row.received_credited_ml / row.floor_ml)
+        floor = f'/ {row.floor_ml:g} mL floor'
+    else:
+        seen_w = earner_w = 0.0
+        floor = "mL · no floor read"
+    return f"""<div class="water">
+              <div class="wtop"><span class="mono"><b>{received:.1f}</b> <span class="u">{_e(floor)}</span></span></div>
+              <div class="bar two"><span class="fill" style="width: {seen_w:.1f}%"></span><span class="fill earner" style="left: {seen_w:.1f}%; width: {earner_w:.1f}%"></span></div>
+              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span>{raised}</div>{note}
+            </div>"""
+
+
+def _lane_acts(row, view: View) -> str:
+    off = "" if view.can_write else " disabled"
+    animal = _e(row.animal)
+    if row.state == "running":
+        return (f'<button class="btn small" type="button" data-lane="{animal}" data-act="pause"{off}>pause</button>'
+                f'<button class="btn small" type="button" data-lane="{animal}" data-act="stop"{off}>stop</button>')
+    if row.state == "paused":
+        return (f'<button class="btn small primary" type="button" data-lane="{animal}" data-act="resume"{off}>resume</button>'
+                f'<button class="btn small" type="button" data-lane="{animal}" data-act="stop"{off}>stop</button>')
+    if row.state == "no_lane":
+        return '<label class="btn small" for="kt-assign">assignment</label>'
+    return ""
+
+
+def _kiosk_animals(frame: Idle, k, view: View) -> str:
+    rows, animals = [], _animal_ids(k)
+    for row in k.lanes:
+        if row.here:
+            seen = '<span class="seen now">at the kiosk now</span>'
+        elif row.last_seen is not None:
+            seen = f'<span class="seen">last seen {_e(_wall_minute(row.last_seen))}</span>'
+        else:
+            seen = '<span class="seen">not seen yet</span>'
+        pct = (f"{row.percent_correct:.0f}% correct" if row.percent_correct is not None
+               else "no trials")
+        behind = "".join(f'<span class="behind">file behind · {_e(name)}</span>'
+                         for name in row.behind)
+        rows.append(f"""
+          <div class="lane{' here' if row.here else ''}" role="row" data-animal="{_e(row.animal)}" data-state="{_e(row.state)}">
+            <div class="who" role="cell"><span class="mono idn">{_e(row.animal)}</span><span class="nick">{_e(row.nickname or '')}</span>{seen}{behind}</div>
+            <div class="state" role="cell">{_pill(row.state)}<span class="by prose">{_e(_prose(row.said, animals))}</span><span class="acts">{_lane_acts(row, view)}</span></div>
+            <div class="task" role="cell"><span class="mono">{_e('—' if row.task is None else _task_said(row.task, frame.offered_titles))}</span><span class="stg">{_e(row.stage or '')}</span></div>
+            <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
+            <div role="cell">{_water(row, k.earlier_unread.partition(" (")[0])}</div>
+          </div>""")
+    lanes = "".join(rows) or '<span class="nm">no animals enrolled</span>'
+    none = ('<span class="nm">none today</span>' if not k.earlier_unread
+            else '<span class="nm">none in what could be read of today</span>')
+    unat = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
+                   f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
+                   for ev in k.unattributed) or none
+    shared = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
+                     f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
+                     for ev in k.shared) or none
+    return f"""<section class="panel glass"><div class="top"><h2>Animals</h2><span class="sub">today, lab day {_e(k.lab_day)} · resets at Brussels midnight</span></div>
+          <div class="lanes" role="table" aria-label="animals" id="k-lanes">
+            <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
+            {lanes}
+          </div>
+          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received. <i class="sw uncertain"></i>uncertain: the kiosk's program stopped as it was given, so it may not have been, and it is not counted either.</p>
+        </section>
+        <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
+        <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""
+
+
+def _kiosk_faces(frame: Idle, k) -> str:
+    f = k.faces
+    strip = "".join(
+        f'<div><span class="lab">{_e(label)}</span><span class="val" data-count="{key}">{value}</span>'
+        f'<span class="x">{_e(note)}</span></div>'
+        for key, label, value, note in (
+            ("unknown", "unknown faces", f.unknown, "no trial · frame kept"),
+            ("swaps", "swaps", f.swaps, "trial aborted"),
+            ("several", "two faces", f.several, "no trial"),
+            ("asserted", "staff asserted", f.asserted, "enrollment"),
+            ("frames", "frames kept", f.frames_kept, f"of {k.frames}")))
+    cards = []
+    for row in f.rows:
+        if row.kind == "swap":
+            text = (f"{row.to} was confirmed during {row.animal}'s trial. The trial was aborted as "
+                    f"animal changed: no reward, counted for neither animal.")
+            dl = (f"<dt>trial</dt><dd>{_e(row.trial if row.trial is not None else '—')}</dd>"
+                  f"<dt>confirmed</dt><dd>{_e(row.to or '—')}</dd>")
+            kind, thumb = "swap", ('<div class="cam" role="img" aria-label="no frame kept for a '
+                                   'swap"><span class="none">no frame</span></div>')
+        else:
+            text = ("Face ID did not know this face. It was at the kiosk between trials, so no "
+                    "trial started.")
+            dl = (f"<dt>frame</dt><dd>{_e(row.frame or ('none: ' + row.said))}</dd>")
+            kind = "unknown face"
+            thumb = ('<div class="cam" role="img" aria-label="frame kept on disk"><span class="none">'
+                     + (_e(row.frame) if row.frame else "no frame kept") + "</span></div>")
+        cards.append(f"""<div class="evcard" data-face="{_e(row.kind)}">
+            {thumb}
+            <div class="evbody">
+              <div class="evtop"><span class="kind warn">{_e(kind)}</span><span class="mono">{_clock_time(row.at)}</span></div>
+              <p>{_e(text)}</p>
+              <dl class="dl">{dl}</dl>
+            </div>
+          </div>""")
+    body = "".join(cards) or '<span class="nm">no unknown face and no swap this session</span>'
+    return f"""<div class="strip glass counts5" role="region" aria-label="this session's counts" id="k-counts">{strip}</div>
+        <section class="panel glass"><div class="top"><h2>Unknown faces and swaps</h2><span class="sub">newest first · frames kept {f.frames_kept} of {k.frames} · {f.frame_bytes_kept / 2**20:.1f} of {k.frame_bytes / 2**20:g} MiB · under {_e(k.session_id)}/kiosk/</span></div>
+          <div id="k-facelist">{body}</div>
+        </section>"""
+
+
+#: The pre-flight item under which a run's warnings are listed (`preflight.WARNINGS`).
+_PREFLIGHT_WARNINGS = "warnings"
+
+#: **The exception classes a cause may name** (the Task 18 re-review, R2): Python's own and
+#: wl-xcon's, each by name, since this process does not import every module that raises one;
+#: `test_web` holds the list to every class wl-xcon defines. A sentence a kiosk route writes never
+#: names one (`kiosk._cause`); this is for those other parts write.
+_EXCEPTION_NAMES = frozenset(
+    {name for name, value in vars(builtins).items()
+     if isinstance(value, type) and issubclass(value, BaseException)}
+    | {"BadCommand", "BadGaze", "BadQuery", "BadSource", "Behind", "BibMalformed", "Busy",
+       "ClockRefused",
+       "CommandRefused", "ComposeRefused", "Exceeded", "Failed", "Fault", "FrameError",
+       "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NotAllocated",
+       "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable", "OtherIssuer",
+       "Owed", "PartFailed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch",
+       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
+       "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
+       "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damage", "_Damaged", "_Ended", "_HttpsOff",
+       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unread", "_Unreal"})
+
+#: An exception's class name before its message, as Python prints one (`OSError: ...`): one of
+#: `_EXCEPTION_NAMES`, or any name ending as an exception's does (another library's).
+_CLASS_NAME = re.compile(
+    r"(?<![\w.])(?:[A-Za-z_]\w*\.)*(?:" + "|".join(sorted(map(re.escape, _EXCEPTION_NAMES), key=len, reverse=True))
+    + r"|[A-Za-z_]\w*(?:Error|Exception|Fault|Exit|Interrupt|Warning))(?:\[[^\]]*\])?: ")
+
+
+#: An ASCII double dash used as a dash: spaced, or between two words -- never a command's flag
+#: (`--display`), which a sentence may name.
+_ASCII_DASH = re.compile(r"(?<=\S)--(?=\w)|(?<=\w)--(?=\S)|(?<=\s)--(?=\s)")
+
+
+def _animal_ids(k) -> tuple:
+    """Every animal the kiosk's page names, whose IDs open a sentence small (`_prose`)."""
+    return tuple(set(k.roster) | set(k.enrolled) | {lane.animal for lane in k.lanes}
+                 | {row.animal for row in k.assignments})
+
+
+def _sentence(text: str) -> str:
+    """A sentence ended: a full stop where it has no mark of its own."""
+    text = text.rstrip()
+    return text if not text or text.endswith((".", "!", "?", "…")) else text + "."
+
+
+def _prose(text: str, animals: tuple = ()) -> str:
+    """**A sentence from the service, as staff read it** (the Task 18 review, I4): a real dash for
+    an ASCII `--` (a command's flag kept), no exception's class name, and a capital at its start
+    -- unless its first word is a file's or code's name (`touch_task.py`), kept as written -- unless it starts with
+    an animal ID, which is lowercase by rule (`animals.is_id`) and kept as it is. The kiosk writes
+    its own sentences so; this holds the ones other parts write (a pre-flight item, a refusal)."""
+    text = _ASCII_DASH.sub("—", _CLASS_NAME.sub("", str(text))).strip()
+    if not text:
+        return text
+    first = re.split(r"[\s'’:;,.(]", text, maxsplit=1)[0]
+    if first in animals or re.match(r"\S*[\w)][._/]\w", text):
+        # An animal's ID, small by rule, or a file's or code's name, kept as it is written.
+        return text
+    return text[:1].upper() + text[1:]
+
+
+def _kiosk_assign(frame: Idle, k, view: View) -> str:
+    """**The Assignments tab** (the design §5.1, §5.8; the Task 18 review, I1 and I3): each animal's
+    standing assignment, its pre-flight as its lane's start would take it, an approval that
+    acknowledges that pre-flight's unknown items by name, an editor that creates a first assignment
+    and changes any of its fields, and its history."""
+    off = "" if view.can_write else " disabled"
+    animals = _animal_ids(k)
+    items, panels = [], []
+    for row in k.assignments:
+        if row.version is None:
+            status, tone = (row.said or "no assignment"), "warn"
+        elif row.approved and row.reapprove:
+            status, tone = f"v{row.version} · refused at its start", "warn"
+        elif row.approved:
+            status, tone = f"v{row.version} · approved", "ok"
+        else:
+            status, tone = f"v{row.version} · to approve", "warn"
+        items.append(f'<div class="item" data-asgn="{_e(row.animal)}"><span class="mono idn">'
+                     f'{_e(row.animal)}</span><span></span><span class="ast {tone}">'
+                     f'{_e(status)}</span></div>')
+        if row.version is None:
+            detail = (f'<p class="sub flow prose">{_e(_prose(row.said or "no assignment yet", animals))}. '
+                      f'An animal gets trials only from an approved assignment: give it one below.</p>')
+        else:
+            values = "".join(f"<dt>{_e(name)}</dt><dd>{_e(value)}</dd>" for name, value in row.values)
+            task = "—" if row.task is None else _task_said(row.task, frame.offered_titles)
+            plan = row.plan or "plain run"
+            stage = "" if row.start_block is None else f" · starts at {row.start_block}"
+            length = "" if row.plan is not None or row.trials is None else f" · {row.trials} trials"
+            approved = ("" if not row.approved else
+                        f"Approved by {row.approved_by}, {row.approved_at}.")
+            ack = ", ".join(row.acknowledged) or "none"
+            detail = f"""<dl class="dl">
+                <dt>task</dt><dd>{_e(task)} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
+                {values}
+                <dt>acknowledged</dt><dd>{_e(ack)}</dd>
+              </dl>"""
+            if not row.approved:
+                detail += _approval(row, animals, off)
+            elif row.reapprove:
+                # Its lane was refused at its start (the Task 18 re-review, R3): its pre-flight
+                # again, to acknowledge what it named, with no edit.
+                detail += (f'<p class="sub flow prose crit">{_e(approved)} Its lane was refused at '
+                           f'its start: its pre-flight has an unknown item this approval does not '
+                           f'acknowledge. Acknowledge it below and approve again.</p>'
+                           + _approval(row, animals, off))
+            else:
+                detail += f'<p class="sub flow prose">{_e(approved)}</p>'
+        hist = "".join(
+            f'<div class="hrow"><span class="mono">v{h.version}</span><span><span class="mono">'
+            f'{_e(h.at[:16].replace("T", " "))}</span><span class="by">{_e(h.by)}</span></span>'
+            f'<span>{_e(h.what)}</span></div>' for h in row.history)
+        history = (f'<h3>History</h3><div class="hist" data-history="{_e(row.animal)}">'
+                   f'<div class="hrow hd"><span>ver.</span><span>changed</span><span>what changed'
+                   f'</span></div>{hist}</div>') if hist else ""
+        tone_cls = " approve" if row.version is not None and (
+            not row.approved or row.reapprove) else ""
+        panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
+              {detail}{_assignment_editor(row, frame, off)}{history}
+            </section>""")
+    alist = "".join(items) or '<span class="nm">no animals enrolled</span>'
+    return f"""<div class="asgn">
+          <section class="panel glass alist"><div class="top"><h2>Animals</h2></div>{alist}
+            <p class="sub">An animal with no approved assignment gets no trials. Only a person changes one; each change waits for approval.</p>
+          </section>
+          <div class="stack">{''.join(panels)}</div>
+        </div>"""
+
+
+def _approval(row, animals: tuple, off: str) -> str:
+    """**An unapproved version's approval** (the design §5.1: its checks "acknowledged when the
+    assignment is approved, by name, as they are at a rig's start"; the Task 18 review, I3): its
+    pre-flight as its lane's start would take it, each item's dot, name and sentence, the run's
+    warnings each by code and sentence under the warnings item, and for each unknown item a box
+    that acknowledges it by name, never ticked here. A fail is shown and blocks the lane's start
+    whatever is acknowledged (`preflight.gate`); a pre-flight that could not be taken says why."""
+    if row.checks_said:
+        checks = f'<p class="sub flow prose crit">{_e(_prose(row.checks_said, animals))}.</p>'
+    else:
+        lines = []
+        for item in row.checks:
+            said = item.said
+            if item.name == _PREFLIGHT_WARNINGS and row.run_warnings:
+                # Its sentence repeats the warnings, each listed under it by its code.
+                count = len(row.run_warnings)
+                said = (f"{count} run warning{'s' if count != 1 else ''}, each below by its code, "
+                        f"acknowledged together")
+            box = (f'<label class="chk"><input type="checkbox" data-ack="{_e(row.animal)}" '
+                   f'data-item="{_e(item.name)}" aria-label="acknowledge {_e(item.name)}"{off}> '
+                   f'acknowledge</label>' if item.result == "unknown" else "<span></span>")
+            lines.append(
+                f'<div class="row" data-check="{_e(item.name)}"><span class="st '
+                f'{_DOTS.get(item.result, "fail")}" title="{_e(item.result)}"></span>'
+                f'<span>{_e(item.name)}</span><span class="val prose">'
+                f'{_e(_prose(said, animals))}</span>{box}</div>')
+            if item.name == _PREFLIGHT_WARNINGS:
+                lines += [f'<div class="row sub" data-run-warning="{_e(code)}"><span></span>'
+                          f'<span class="mono">{_e(code)}</span><span class="val prose">'
+                          f'{_e(_prose(detail, animals))}</span><span></span></div>'
+                          for code, detail in row.run_warnings]
+        failed = any(item.result not in ("pass", "unknown") for item in row.checks)
+        checks = (f'<div class="pf kpf" data-preflight="{_e(row.animal)}">{"".join(lines)}</div>'
+                  + ('<p class="sub flow prose crit">A failed item keeps this version from '
+                     'starting a lane, whatever is acknowledged.</p>' if failed else ""))
+    return (f'<h3>Pre-flight, acknowledged once for every session this version runs</h3>{checks}'
+            f'<div class="acts end"><button class="btn primary" type="button" data-k="approve" '
+            f'data-animal="{_e(row.animal)}"{off}>{"approve again" if row.approved else "approve"} '
+            f'v{row.version}</button></div>')
+
+
+def _assignment_editor(row, frame: Idle, off: str) -> str:
+    """**The editor** (the design §5.1: an assignment "is created and changed only on the kiosk's
+    console page"; the Task 18 review, I1): its task, plan, stage and plain run's length, and one
+    setting's value, each sent only when changed, as a new version waiting for approval. A first
+    assignment names its task. **Each task is offered as the rig's picker names it** (`_task_said`:
+    its title and declared name), its value the file name an assignment holds. The settings go
+    whole, the one changed among them, as the wire's edit replaces them whole."""
+    animal, tasks = _e(row.animal), frame.offered_tasks
+    was = json.dumps({"task": row.task, "plan": row.plan, "start_block": row.start_block,
+                      "trials": row.trials})
+    values = json.dumps({name: json.loads(value) for name, value in row.values_json}) \
+        if row.version is not None else "{}"
+    choose = "" if row.task in tasks else (
+        f'<option value="" selected>{_e("choose a task" if row.task is None else row.task)}</option>')
+    options = choose + "".join(
+        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>'
+        f'{_e(_task_said(t, frame.offered_titles))}</option>'
+        for t in tasks)
+    plans = "".join(f'<option value="{_e(name)}"></option>' for name in row.plans)
+    stages = "".join(f'<option value="{_e(name)}"></option>' for name in row.stages)
+    first = row.version is None
+    return (
+        f'<div class="edit" data-edit="{animal}" data-was="{_e(was)}" data-values="{_e(values)}" '
+        f'data-whole="{"1" if row.values_whole else "0"}">'
+        f'<h3>{"Give it a first assignment" if first else "Edit"}</h3>'
+        f'<div class="egrid">'
+        f'<label class="sub" for="ed-task-{animal}">task</label><select id="ed-task-{animal}" '
+        f'data-f="task"{off}>{options}</select>'
+        f'<label class="sub" for="ed-plan-{animal}">plan</label><input class="field mono" '
+        f'id="ed-plan-{animal}" data-f="plan" list="pl-{animal}" value="{_e(row.plan or "")}" '
+        f'placeholder="blank: the plain run" autocomplete="off"{off}><datalist id="pl-{animal}">'
+        f'{plans}</datalist>'
+        f'<label class="sub" for="ed-stage-{animal}">stage</label><input class="field mono" '
+        f'id="ed-stage-{animal}" data-f="start_block" list="st-{animal}" '
+        f'value="{_e(row.start_block or "")}" placeholder="blank: the plan\'s first" '
+        f'autocomplete="off"{off}><datalist id="st-{animal}">{stages}</datalist>'
+        f'<label class="sub" for="ed-trials-{animal}">trials</label><input class="field mono" '
+        f'id="ed-trials-{animal}" data-f="trials" inputmode="numeric" '
+        f'value="{"" if row.trials is None else row.trials}" placeholder="a plain run\'s length" '
+        f'autocomplete="off"{off}>'
+        f'<label class="sub" for="ed-name-{animal}">setting</label><span class="pair">'
+        f'<input class="field mono" id="ed-name-{animal}" data-f="name" placeholder="its name" '
+        f'aria-label="the setting to change for {animal}" autocomplete="off"{off}>'
+        f'<input class="field mono" data-f="value" placeholder="its new value" '
+        f'aria-label="its new value" autocomplete="off"{off}></span>'
+        f'</div><div class="acts end"><button class="btn small" type="button" data-k="edit" '
+        f'data-animal="{animal}"{off}>{"propose a first version" if first else "propose"}</button>'
+        f'</div><p class="sub flow">Each change is a new version, waiting for approval. One that '
+        f'changes settings alone takes effect at the lane\'s next trial; a new task, plan, stage or '
+        f'length, at its next session.</p></div>')
+
+
+def _kiosk_warn(frame: Idle, k) -> str:
+    """**The warnings list** (the plan's Task 18): each lane's accepted run warnings, named by
+    animal -- `dot-under-finger` among them -- and the kiosk's own warnings and refusals. Above them,
+    while there is one, what the kiosk warns of now and asks of nobody (`link.KIOSK_ITSELF`)."""
+    own = "".join(
+        f'<div class="kwarn own" data-standing="{_e(row.code)}"><span class="code">{_e(row.code)}</span>'
+        f'<span class="prose">{_e(_prose(row.detail, _animal_ids(k)))}</span></div>'
+        for row in k.warnings if row.animal == KIOSK_ITSELF)
+    standing = (f'<section class="panel glass" id="k-standing"><div class="top"><h2>In force now</h2>'
+                f'<span class="sub">the kiosk\'s own; each goes by itself when its cause does</span>'
+                f'</div>{own}</section>' if own else "")
+    rows = "".join(
+        f'<div class="kwarn{" dot" if row.code == "dot-under-finger" else ""}" data-warning="{_e(row.code)}" '
+        f'data-animal="{_e(row.animal)}"><span class="mono idn">{_e(row.animal)}</span>'
+        f'<span class="code">{_e(row.code)}</span><span class="prose">'
+        f'{_e(_prose(row.detail, _animal_ids(k)))}</span></div>'
+        for row in k.warnings
+        if row.animal != KIOSK_ITSELF) or '<span class="nm">no lane has accepted a warning</span>'
+    return (f'{standing}<section class="panel glass"><div class="top"><h2>Each lane\'s run warnings</h2>'
+            f'<span class="sub">accepted at each run\'s start, by animal</span></div>'
+            f'<div id="k-warnlist">{rows}</div></section>'
+            f'<section class="panel glass"><div class="top"><h2>The kiosk\'s warnings and refusals'
+            f'</h2><span class="sub">newest first</span></div>{_kiosk_said(frame, _animal_ids(k))}'
+            f'</section>')
+
+
+#: **A refused command's name, in words for staff** (the Task 18 re-review's minor 2): the kiosk
+#: page's own commands and the session's; any other by its name with its underscores spaced.
+_COMMAND_WORDS = {
+    "enroll": "enrollment", "assert_animal": "assertion", "end_assertion": "ending an assertion",
+    "edit_assignment": "assignment edit", "approve_assignment": "approval", "lane": "lane",
+    "acknowledge_restart": "restart acknowledgement",
+    "open": "open", "end": "end", "resume_session": "resume", "reward": "reward"}
+
+
+def _kiosk_said(frame: Idle, animals: tuple = ()) -> str:
+    """The service's warnings and refusals on the idle frame, newest first, each as a sentence for
+    staff (`_prose`): a refusal under its command's name, in words (`_COMMAND_WORDS`)."""
+    lines = [(c.at, "warning", "warn", c.said) for c in frame.controls if c.kind == "warning"]
+    lines += [(None, "refused · " + _COMMAND_WORDS.get(r.name, r.name.replace("_", " ")), "crit",
+               r.why) for r in frame.refusals]
+    lines.sort(key=lambda line: -(line[0] or 0.0))
+    return "".join(
+        f'<div class="ev {tone}"><span class="mono t">{_clock_time(at) if at else "—"}</span>'
+        f'<span><span class="kind">{_e(kind)}</span> <span class="prose">'
+        f'{_e(_sentence(_prose(said, animals)))}</span></span></div>'
+        for at, kind, tone, said in lines) or '<span class="nm">nothing said</span>'
+
+
+def _kiosk_aside(frame: Idle, k) -> str:
+    at = k.at_kiosk
+    animal, nick = _who_here(k)
+    conf = "" if at.confidence is None else f"{at.confidence:.2f}"
+    whoat = (f'<span class="mono idn">{_e(animal)}</span><span class="nick">{_e(nick)}</span>'
+             f'<span class="spacer"></span><span class="mono">{_e(conf)}</span>' if animal else
+             f'<span class="nm">{_e(_seen_words(at))}</span>')
+    devices = "".join(
+        f'<div class="r"><span class="st {_e(d.state)}"></span><span class="l">{_e(d.name)}</span>'
+        f'<span class="v{" crit" if d.state == "fail" else ""}">{_e(d.value)}</span>'
+        + (f'<span class="why">{_e(d.why)}</span>' if d.why else "") + "</div>"
+        for d in k.devices)
+    lanes = "".join(f'<div class="r"><span class="mono idn">{_e(row.animal)}</span>'
+                    f'{_pill(row.state)}</div>' for row in k.lanes)
+    return f"""<section class="panel glass"><div class="top"><h2>At the kiosk</h2></div>
+      {_image_box(at.image, (animal or _seen_words(at)) + ' · camera image', small=True)}
+      <div class="whoat">{whoat}</div></section>
+      <section class="panel glass dev"><div class="top"><h2>Devices</h2></div><div>{devices}</div></section>
+      <section class="panel glass mini"><div class="top"><h2>Lanes</h2></div><div>{lanes or '<span class="nm">none yet</span>'}</div></section>"""
+
+
+def _kiosk_state(frame: Idle) -> str:
+    """What the script reads off a frame: the page's kind, and whether a fault pauses the kiosk."""
+    k = frame.kiosk_frame
+    # Held after a restart is no less stopped than paused (the Task 18 review, M6).
+    faulted = k is not None and (k.paused_for is not None or k.held is not None)
+    return (f'<span data-page="{_e(page_kind(frame))}" data-faulted="{int(faulted)}" '
+            f'data-session="{_e("" if k is None else k.session_id)}"></span>')
+
+
+def kiosk_fragments(frame, view: View) -> dict[str, str]:
+    """**The kiosk page's fragments** for `frame` (`page_kind`): the open kiosk's, or the open
+    form's. Pure, as `fragments` is."""
+    if page_kind(frame) == "kiosk-open":
+        return {"k-openwarn": _open_warnings(frame, view), "k-feed": _kiosk_said(frame),
+                "k-state": _kiosk_state(frame)}
+    k = frame.kiosk_frame
+    return {
+        "k-top": _kiosk_top(frame, k, view), "k-head": _kiosk_head(frame, k, view),
+        "k-banners": _kiosk_banners(frame, k, view), "k-tabs": _kiosk_tabs(k),
+        "k-now": _kiosk_now(frame, k, view), "k-animals": _kiosk_animals(frame, k, view),
+        "k-faces": _kiosk_faces(frame, k), "k-assign": _kiosk_assign(frame, k, view),
+        "k-warn": _kiosk_warn(frame, k), "k-aside": _kiosk_aside(frame, k),
+        "k-state": _kiosk_state(frame),
+    }
+
+
+def _open_warnings(frame: Idle, view: View) -> str:
+    """The warnings a kiosk's open asks to accept, each by its code and sentence (`_warning_row`):
+    the idle frame's, but the chaired session's head-free warning (`warnlist.of_deployment`), which
+    a kiosk, a cage-side session, is never asked."""
+    rows = [row for row in frame.warnings if row.code != HEAD_FREE]
+    if not rows:
+        return '<span class="nm">no warnings to accept</span>'
+    return '<div class="pf kopen">' + "".join(_warning_row(row) for row in rows) + "</div>"
+
+
+def _setting_box(name: str, form, start, view: View) -> str:
+    """**One kiosk setting's box at the open** (`kiosk.SETTING_FORMS`), in the console's
+    settings-box pattern: its label and code name, the field between − and + with its unit, a
+    status line that says a warning (never a refusal: the PI's warnings over refusals), and what
+    it is."""
+    off = "" if view.can_write else " disabled"
+    shown = "" if start is None else (
+        f"{start / form.scale:g}" if form.scale != 1 else f"{start:g}")
+    edges = f' data-min="{form.minimum / form.scale:g}"' + (
+        ' data-above="1"' if form.above else "") + (
+        "" if form.maximum is None else f' data-max="{form.maximum / form.scale:g}"')
+    warn = "" if form.warn_above is None else (
+        f' data-warn-above="{form.warn_above / form.scale:g}" data-warn="{_e(form.warn)}"')
+    from wl_xcon.touch import FINGER_MM
+    placeholder = (f' placeholder="blank" data-placeholder="{FINGER_MM:g}"' if form.optional
+                   else "")
+    return f"""<div class="box kbox" data-setting="{_e(name)}">
+          <div class="head"><span class="names"><span class="lbl">{_e(form.label)}</span><span class="code">{_e(name)}</span></span></div>
+          <div class="editor"><span class="fu"><span class="spin"><button type="button" class="stp" data-dir="-1" tabindex="-1" aria-label="decrease {_e(name)}"{off}>−</button><input class="field mono{' blank' if form.optional else ''}" data-open="{_e(name)}" data-step="{form.step / form.scale:g}"{edges}{warn} data-scale="{form.scale:g}"{' data-whole="1"' if form.whole else ''}{' data-optional="1"' if form.optional else ''} inputmode="{'numeric' if form.whole else 'decimal'}" value="{_e(shown)}" aria-label="{_e(form.label)}" autocomplete="off"{placeholder}{off}><button type="button" class="stp" data-dir="1" tabindex="-1" aria-label="increase {_e(name)}"{off}>+</button></span><span class="unit">{_e(form.unit)}</span></span></div>
+          <div class="status"><span class="say" data-say="{_e(name)}"></span></div>
+          <span class="what" data-help="{_e(name)}">{_e(form.help)}</span>
+        </div>"""
+
+
+def _open_form(frame: Idle, view: View, warnings: str) -> str:
+    """**The kiosk's open form** (the plan's Task 18): its cage, group and enrolled animals; **the
+    roster, empty by default**, which lets any enrolled face work; what the session is for; each
+    setting a box; and the warnings an open asks to accept. **The test monkey is never offered, and the
+    page sends no open naming it** (`TEST_MONKEY`; the merge review of 2026-12-12, M1): its folder
+    sits among the animals' and its name is an animal ID, so a kiosk opened with it would report its
+    water to wl.works as an animal's."""
+    from wl_xcon.kiosk import SETTING_FORMS, Settings
+
+    off = "" if view.can_write else " disabled"
+    animals = tuple(name for name in frame.animals if name != TEST_MONKEY)
+    start = Settings()
+    boxes = "".join(_setting_box(name, form, getattr(start, name), view)
+                    for name, form in SETTING_FORMS.items())
+    return f"""<section class="panel glass openform" id="k-open" aria-label="open a kiosk session">
+      <div class="top"><h2>Open a kiosk session</h2><span class="sub">one session for the group; each animal its own lane</span></div>
+      <div class="grid">
+        <label class="sub" for="ko-cage">cage</label><input class="field mono" id="ko-cage" autocomplete="off" placeholder="the cage, as the lab names it"{off}>
+        <label class="sub" for="ko-group">group</label><input class="field mono" id="ko-group" autocomplete="off" placeholder="the group whose faces are enrolled"{off}>
+        <label class="sub" for="ko-enrolled">enrolled</label><input class="field mono" id="ko-enrolled" autocomplete="off" placeholder="animal IDs, separated by spaces or commas" value="{_e(' '.join(animals))}" data-test-monkey="{TEST_MONKEY}"{off}>
+        <label class="sub" for="ko-roster">roster</label><input class="field mono" id="ko-roster" autocomplete="off" placeholder="empty: any enrolled face may work" value=""{off}>
+        <label class="sub" for="ko-kind">for</label><select id="ko-kind"{off}><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
+      </div>
+      <p class="sub flow">Animals with a folder here: {_e(', '.join(animals) or 'none')}. Leave the roster empty to let any enrolled face work; name animals there to let only them.</p>
+      <h3>Settings, each set for this session</h3>
+      <div class="kboxes">{boxes}</div>
+      <h3>Warnings an open asks to accept</h3>
+      <div id="k-openwarn" class="frag">{warnings}</div>
+      <label class="chk"><input type="checkbox" id="ko-accept"{off}> accept these warnings for this session</label>
+      <div class="end"><span class="said" id="ko-msg" role="status"></span><button class="btn primary" id="ko-open" type="button"{off}>open kiosk session</button></div>
+    </section>"""
+
+
+_KIOSK_SCRIPT = r"""
+(function () {
+  "use strict";
+  var body = document.body;
+  var PAGE = body.getAttribute("data-page");
+  var canWrite = body.getAttribute("data-can-write") === "1";
+  var NAME_KEY = "wlx-console-name";
+  function el(id) { return document.getElementById(id); }
+  // A fragment swapped while staff type in it keeps what they typed and where (the editor's boxes).
+  function swap(id, html) {
+    var node = el(id);
+    if (!node) { return; }
+    var kept = [], focused = document.activeElement && node.contains(document.activeElement) ? document.activeElement.id : "";
+    Array.prototype.forEach.call(node.querySelectorAll("input[id], select[id]"), function (box) {
+      var typed = box.tagName === "SELECT" ? !box.options[box.selectedIndex] || !box.options[box.selectedIndex].defaultSelected : box.value !== box.defaultValue;
+      if (typed || box.checked !== box.defaultChecked) { kept.push([box.id, box.value, box.checked]); }
+    });
+    node.innerHTML = html;
+    kept.forEach(function (one) { var box = el(one[0]); if (box) { box.value = one[1]; box.checked = one[2]; } });
+    if (focused && el(focused)) { el(focused).focus(); }
+  }
+  function storedName() { try { return localStorage.getItem(NAME_KEY) || ""; } catch (e) { return ""; } }
+  var name = storedName();
+  function showName() { var who = el("k-who"); if (who) { who.textContent = name || "not given yet"; } }
+  function tell(text, tone) {
+    var said = el("k-said") || el("ko-msg");
+    if (!said) { return; }
+    said.textContent = text;
+    said.className = "said" + (tone ? " " + tone : "");
+  }
+  // What the server answers, as a sentence for staff: a capital, a real dash, a full stop.
+  function prose(text) {
+    text = String(text || "").replace(/ -- /g, " \u2014 ").replace(/(\w)--(\w)/g, "$1\u2014$2");
+    if (!text) { return text; }
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+    return /[.!?\u2026]$/.test(text) ? text : text + ".";
+  }
+  function send(command, then) {
+    if (!canWrite) { tell("Not sent: commands are sent from the box's own page.", "crit"); return; }
+    if (!name) { tell("Not sent: give your name first, since every command records who sent it.", "crit"); askName(); return; }
+    command.by = name;
+    tell("Sending…", "");
+    fetch("/commands", { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(command), cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (answer) {
+        tell(prose(answer.said), answer.status === "sent" ? "ok" : "crit");
+        if (then) { then(answer); }
+      }, function () { tell("Not delivered: this page could not reach wlx serve.", "crit"); });
+  }
+  function askName() {
+    var form = el("k-name-form");
+    if (!form) { return; }
+    form.hidden = false;
+    el("k-name-in").value = name;
+    el("k-name-in").focus();
+  }
+  function saveName() {
+    var given = el("k-name-in").value.trim();
+    if (!given) { return; }
+    name = given;
+    try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+    el("k-name-form").hidden = true;
+    showName();
+  }
+  // A static confirm: frames never replace it while a person decides.
+  var confirming = null;
+  function confirm(text, button, act) {
+    confirming = act;
+    el("k-confirm-say").textContent = text;
+    el("k-confirm-yes").textContent = button;
+    el("k-confirm").hidden = false;
+    el("k-confirm-yes").focus();
+  }
+  function settle() { confirming = null; el("k-confirm").hidden = true; }
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest("button");
+    if (!target || target.disabled) { return; }
+    if (target.id === "mode") { flipTheme(target); return; }
+    if (target.id === "k-name-btn") { askName(); return; }
+    if (target.id === "k-name-save") { saveName(); return; }
+    if (target.id === "k-confirm-yes") { var act = confirming; settle(); if (act) { act(); } return; }
+    if (target.id === "k-confirm-no") { settle(); return; }
+    if (target.id === "close") { closed = true; if (source) { source.close(); } el("gone").hidden = false; return; }
+    if (target.id === "reconnect") { el("gone").hidden = true; closed = false; open(); return; }
+    if (target.id === "ko-open") { openKiosk(); return; }
+    if (target.classList.contains("stp")) { step(target); return; }
+    var lane = target.getAttribute("data-lane");
+    if (lane) {
+      var kind = target.getAttribute("data-act");
+      var command = { kind: "lane", animal: lane, command: { kind: kind } };
+      if (kind === "stop") {
+        confirm("Stop " + lane + "'s lane for the rest of this kiosk session? Its run ends at its boundary; the other animals go on.",
+                "stop " + lane, function () { send(command); });
+      } else { send(command); }
+      return;
+    }
+    var k = target.getAttribute("data-k");
+    if (k === "reward") { send({ kind: "reward" }); return; }
+    if (k === "end") {
+      var state = document.querySelector("#k-state [data-session]");
+      var sid = state ? state.getAttribute("data-session") : "";
+      confirm("End kiosk session " + sid + "? Every lane ends and no trial starts again.", "end session",
+              function () { send({ kind: "end", session_id: sid, returned: null, confirm: false }); });
+      return;
+    }
+    if (k === "enroll") { send({ kind: "enroll", on: target.getAttribute("data-on") === "1" }); return; }
+    if (k === "assert") { send({ kind: "assert_animal", animal: el("k-assert-who").value }); return; }
+    if (k === "end-assertion") { send({ kind: "end_assertion" }); return; }
+    if (k === "ack-restart") { send({ kind: "acknowledge_restart" }); return; }
+    if (k === "approve") {
+      var animal = target.getAttribute("data-animal");
+      var items = [], open = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ack="' + animal + '"]'), function (tick) {
+        (tick.checked ? items : open).push(tick.getAttribute("data-item"));
+      });
+      var approve = function () { send({ kind: "approve_assignment", animal: animal, acknowledged: items }); };
+      if (!open.length) { approve(); return; }
+      // Warned, never refused (the Task 18 re-review, R3): an unknown left unacknowledged keeps
+      // this version's lane from starting.
+      confirm("Not acknowledged: " + open.join(", ") + ". " + animal + "'s lane will be refused at its start until " +
+              (open.length === 1 ? "it is" : "they are") + " acknowledged. Approve anyway?", "approve anyway", approve);
+      return;
+    }
+    if (k === "edit") { proposeEdit(target.getAttribute("data-animal")); return; }
+  });
+  // An edit sends only the fields changed from the version shown; its settings go whole, the one
+  // named among them, since the wire's edit replaces them whole.
+  function proposeEdit(who) {
+    var box = document.querySelector('[data-edit="' + who + '"]');
+    var was = JSON.parse(box.getAttribute("data-was"));
+    function field(f) { return box.querySelector('[data-f="' + f + '"]').value.trim(); }
+    var fields = {};
+    var task = field("task");
+    if (!task) { tell("Not sent: choose its task first.", "crit"); return; }
+    if (task !== was.task) { fields.task = task; }
+    var plan = field("plan") || null, stage = field("start_block") || null;
+    if (stage && !plan) { tell("Not sent: a stage belongs to a plan, so name the plan too.", "crit"); return; }
+    if (plan !== was.plan) { fields.plan = plan; }
+    if (stage !== was.start_block) { fields.start_block = stage; }
+    var trials = field("trials");
+    if (trials !== "") {
+      var n = Number(trials);
+      if (!/^[0-9]+$/.test(trials) || n < 1) { tell("Not sent: a plain run's length is a whole number of trials, at least 1.", "crit"); return; }
+      if (n !== was.trials) { fields.trials = n; }
+    }
+    var setting = field("name"), raw = field("value");
+    if (setting || raw) {
+      if (!setting || !raw) { tell("Not sent: name the setting and give its new value.", "crit"); return; }
+      if (box.getAttribute("data-whole") !== "1") { tell("Not sent: its settings are too long to show here whole, so change them in its file.", "crit"); return; }
+      var values = JSON.parse(box.getAttribute("data-values"));
+      var value;
+      try { value = JSON.parse(raw); } catch (e) { value = raw; }
+      values[setting] = value;
+      fields.values = values;
+    }
+    if (!Object.keys(fields).length) { tell("Not sent: nothing was changed.", "crit"); return; }
+    send({ kind: "edit_assignment", animal: who, fields: fields });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.target && event.target.id === "k-name-in" && event.key === "Enter") { saveName(); }
+    if (event.key === "Escape" && confirming) { settle(); }
+  });
+  // --- the open form's boxes --------------------------------------------------------------
+  function decimals(stepSize) { return (String(stepSize).split(".")[1] || "").length; }
+  function step(button) {
+    var input = button.parentNode.querySelector("input");
+    var size = Number(input.getAttribute("data-step")) || 1;
+    var lo = input.hasAttribute("data-min") ? Number(input.getAttribute("data-min")) : -Infinity;
+    if (input.hasAttribute("data-above")) { lo += size; }
+    var hi = input.hasAttribute("data-max") ? Number(input.getAttribute("data-max")) : Infinity;
+    var now = input.value.trim() === "" ? (input.hasAttribute("data-optional") ? Number(input.getAttribute("data-placeholder")) : lo) : Number(input.value);
+    if (isNaN(now)) { now = lo; }
+    var next = Math.min(hi, Math.max(lo, now + Number(button.getAttribute("data-dir")) * size));
+    input.value = next.toFixed(decimals(size));
+    judgeBox(input);
+  }
+  function judgeBox(input) {
+    var nameOf = input.getAttribute("data-open");
+    var say = document.querySelector('[data-say="' + nameOf + '"]');
+    var raw = input.value.trim();
+    var text = "", tone = "";
+    if (raw === "") {
+      text = input.hasAttribute("data-optional") ? "Blank: the " + input.getAttribute("data-placeholder") + " mm placeholder, not measured." : "Give a value.";
+      tone = input.hasAttribute("data-optional") ? "warn" : "crit";
+    } else if (isNaN(Number(raw))) { text = "A number."; tone = "crit"; }
+    else {
+      var v = Number(raw);
+      if (input.hasAttribute("data-above") && v <= Number(input.getAttribute("data-min"))) { text = "Above " + input.getAttribute("data-min") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-min") && v < Number(input.getAttribute("data-min"))) { text = "At least " + input.getAttribute("data-min") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-max") && v > Number(input.getAttribute("data-max"))) { text = "At most " + input.getAttribute("data-max") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-whole") && Math.floor(v) !== v) { text = "A whole number."; tone = "crit"; }
+      else if (input.hasAttribute("data-warn-above") && v > Number(input.getAttribute("data-warn-above"))) { text = input.getAttribute("data-warn"); tone = "warn"; }
+    }
+    if (say) { say.textContent = text; say.className = "say" + (tone ? " " + tone : ""); }
+    return tone !== "crit";
+  }
+  document.addEventListener("input", function (event) {
+    if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-open")) { judgeBox(event.target); }
+  });
+  function ids(raw) { return raw.split(/[\s,]+/).filter(function (one) { return one; }); }
+  function openKiosk() {
+    var block = { cage: el("ko-cage").value.trim(), group: el("ko-group").value.trim(),
+                  enrolled: ids(el("ko-enrolled").value), roster: ids(el("ko-roster").value) };
+    var monkey = el("ko-enrolled").getAttribute("data-test-monkey");
+    if (block.enrolled.concat(block.roster).some(function (one) { return one.toLowerCase() === monkey; })) {
+      tell("Not sent: " + monkey + " is the test monkey, not an animal in the cage, so a kiosk cannot enroll it or put it on the roster. Take it out, then open the kiosk.", "crit");
+      return;
+    }
+    var good = true;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), function (input) {
+      if (!judgeBox(input)) { good = false; return; }
+      var raw = input.value.trim();
+      var key = input.getAttribute("data-open");
+      if (raw === "") { block[key] = null; return; }
+      var v = Number(raw) * Number(input.getAttribute("data-scale") || 1);
+      block[key] = input.hasAttribute("data-whole") ? Math.round(v) : v;
+    });
+    if (!good) { tell("Not sent: a setting needs a value it can hold, as its box says.", "crit"); return; }
+    var accepted = [];
+    var box = el("ko-accept");
+    if (box && box.checked) {
+      Array.prototype.forEach.call(document.querySelectorAll("#k-openwarn [data-warn]"), function (row) {
+        if (row.getAttribute("data-kinds").split(" ").indexOf(el("ko-kind").value) >= 0) {
+          accepted.push([row.getAttribute("data-warn"), row.getAttribute("data-detail")]);
+        }
+      });
+    }
+    send({ kind: "open", session_id: "", deployment: "cage_side", view: "direct",
+           session_kind: el("ko-kind").value, accepted: accepted, kiosk: block });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), judgeBox);
+  // --- the stream -------------------------------------------------------------------------
+  var source = null, closed = false, left = null, leftAt = 0, SESSION = null;
+  function readState() {
+    var state = document.querySelector("#k-state [data-page]");
+    if (!state) { return; }
+    if (state.getAttribute("data-page") !== PAGE) { location.reload(); return; }
+    // Another kiosk session on the same kind of page (the Task 18 review, M5): drawn afresh.
+    var sid = state.getAttribute("data-session");
+    if (SESSION === null) { SESSION = sid; } else if (sid !== SESSION) { location.reload(); return; }
+    body.classList.toggle("faulted", state.getAttribute("data-faulted") === "1");
+    var count = el("k-left");
+    left = count ? Number(count.getAttribute("data-left")) : null;
+    leftAt = performance.now();
+    var sw = el("mode");
+    if (sw) { sw.setAttribute("aria-checked", document.documentElement.getAttribute("data-theme") === "dark" ? "true" : "false"); }
+  }
+  function tick() {
+    var count = el("k-left");
+    if (!count || left === null) { return; }
+    var rest = Math.max(0, Math.round(left - (performance.now() - leftAt) / 1000));
+    var h = Math.floor(rest / 3600), m = Math.floor((rest % 3600) / 60), s = rest % 60;
+    count.textContent = h ? h + " h " + String(m).padStart(2, "0") + " min" : (m ? m + " min " + String(s).padStart(2, "0") + " s" : s + " s");
+  }
+  setInterval(tick, 1000);
+  function onFrame(event) {
+    var payload = JSON.parse(event.data);
+    if (payload.page && payload.page !== PAGE) { location.reload(); return; }
+    Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    el("k-stream").hidden = true;
+    readState();
+  }
+  function open() {
+    source = new EventSource("/events");
+    source.addEventListener("frame", onFrame);
+    source.onerror = function () {
+      if (closed) { return; }
+      var lost = el("k-stream");
+      lost.hidden = false;
+      if (source.readyState === EventSource.CLOSED) { setTimeout(function () { if (!closed) { open(); } }, 3000); }
+    };
+  }
+  function flipTheme(sw) {
+    var root = document.documentElement;
+    var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    sw.setAttribute("aria-checked", next === "dark" ? "true" : "false");
+  }
+  showName();
+  readState();
+  open();
+})();
+"""
+
+
+def kiosk_page(parts: dict[str, str], frame, view: View, *, nonce: str,
+               stale_after_s: float) -> str:
+    """**The kiosk page** (`page_kind`): the whole document, every fragment rendered into it, as
+    `page` renders the console's. UTF-8 declared first (Safari). Served dark, the theme kept
+    applied before paint (`THEME_HEAD`). `view.can_write` greys every control off the box's own
+    page; a signed-in page sends no command from here yet (XC-666)."""
+    kind = page_kind(frame)
+    can_write = view.can_write
+    who = (f'<span class="who">name <b id="k-who">not given yet</b> <button class="btn small" '
+           f'id="k-name-btn" type="button">change</button><span id="k-name-form" hidden>'
+           f'<input class="field" id="k-name-in" autocomplete="off" aria-label="your name" '
+           f'maxlength="200"><button class="btn small" id="k-name-save" type="button">save</button>'
+           f'</span></span>') if can_write else (
+        '<span class="who">watching · controls work on the box\'s own page</span>')
+    if kind == "kiosk":
+        p = {key: parts[key] for key in KIOSK_FRAGMENT_IDS}
+        # Held after a restart is bordered from the first paint, as `_kiosk_state` marks it (the
+        # Task 18 re-review's minor 4).
+        faulted = (frame.kiosk_frame.paused_for is not None
+                   or frame.kiosk_frame.held is not None)
+        main = f"""  <div id="k-top" class="frag">{p['k-top']}</div>
+  <section class="session" aria-label="the kiosk session">
+    <div class="head glass"><div id="k-head" class="frag">{p['k-head']}</div><span class="spacer"></span>{who}</div>
+  </section>
+  <div class="said" id="k-said" role="status"></div>
+  <div id="k-banners" class="frag">{p['k-banners']}</div>
+  <div class="shell">
+    <div class="main">
+      <input class="tabradio" type="radio" name="ktab" id="kt-now" checked>
+      <input class="tabradio" type="radio" name="ktab" id="kt-animals">
+      <input class="tabradio" type="radio" name="ktab" id="kt-faces">
+      <input class="tabradio" type="radio" name="ktab" id="kt-assign">
+      <input class="tabradio" type="radio" name="ktab" id="kt-warn">
+      <nav class="tabs" id="k-tabs" aria-label="kiosk sections">{p['k-tabs']}</nav>
+      <div class="panels">
+        <div class="tabpanel" id="kp-now"><div id="k-now" class="frag">{p['k-now']}</div></div>
+        <div class="tabpanel" id="kp-animals"><div id="k-animals" class="frag">{p['k-animals']}</div></div>
+        <div class="tabpanel" id="kp-faces"><div id="k-faces" class="frag">{p['k-faces']}</div></div>
+        <div class="tabpanel" id="kp-assign"><div id="k-assign" class="frag">{p['k-assign']}</div></div>
+        <div class="tabpanel" id="kp-warn"><div id="k-warn" class="frag">{p['k-warn']}</div></div>
+      </div>
+    </div>
+    <aside class="aside" aria-label="always shown" id="k-aside">{p['k-aside']}</aside>
+  </div>"""
+    else:
+        p = {key: parts[key] for key in KIOSK_OPEN_FRAGMENT_IDS}
+        faulted = False
+        main = f"""  <header class="topbar glass" aria-label="the kiosk">
+    <div class="barline">
+      <span class="logo">{_LOGO}<span class="app">xcon</span></span>
+      <span class="pill neutral">no kiosk open</span>
+      <span class="barend">{THEME_SWITCH}</span>
+    </div>
+  </header>
+  <section class="session" aria-label="who sends">
+    <div class="head glass"><span class="sub">This box can open a kiosk session. Nothing is open.</span><span class="spacer"></span>{who}</div>
+  </section>
+  {_open_form(frame, view, p['k-openwarn'])}
+  <section class="panel glass"><div class="top"><h2>What the service said</h2><span class="sub">newest first</span></div><div id="k-feed" class="frag">{p['k-feed']}</div></section>"""
+    script = _KIOSK_SCRIPT.replace("THEME_KEY", json.dumps(THEME_KEY))
+    return f"""<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<script nonce="{_e(nonce)}">{THEME_HEAD}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcon kiosk</title>
+<style>{_FONT_FACES}{_CSS_LIGHT}{LAB_DARK_CSS}{_KIOSK_CSS}</style>
+</head>
+<body class="kiosk{' faulted' if faulted else ''}" data-page="{_e(kind)}" data-can-write="{int(can_write)}" data-stale-after="{stale_after_s:g}">
+<div class="wrap">
+{main}
+  <div class="banner crit" id="k-stream" role="status" hidden><span class="tag">stream lost</span><span>this page is not hearing from wlx serve; it tries again every 3 s</span></div>
+</div>
+<div id="k-state" hidden>{p['k-state']}</div>
+<div class="confirm glass" id="k-confirm" role="alertdialog" aria-label="confirm" hidden><span class="say" id="k-confirm-say"></span><button class="btn danger" id="k-confirm-yes" type="button">confirm</button><button class="btn" id="k-confirm-no" type="button">cancel</button></div>
+<div class="scrim" id="gone" role="dialog" aria-modal="true" aria-labelledby="gone-h" hidden>
+  <div class="dialog glass">
+    <h2 id="gone-h">Disconnected</h2>
+    <p>disconnected · the kiosk keeps running on the box</p>
+    <div class="actions"><button class="btn primary" id="reconnect" type="button">reconnect</button></div>
+  </div>
+</div>
+<script nonce="{_e(nonce)}">{script}</script>
 </body>
 </html>
 """

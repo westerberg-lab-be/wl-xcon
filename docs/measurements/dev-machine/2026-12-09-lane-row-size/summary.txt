@@ -1,0 +1,22 @@
+A kiosk lane's refused record on the session log: bytes of lane_row rows per trial of ab01's
+(the reference touch task on the simulated cage; cd02 one trial after every fifth)
+
+scenario | trials | lane_row rows per trial (median) | bytes per trial median | p99 | max | same rows in the files (median bytes) | total bytes
+trials | 100 | 2.0 | 2805.0 | 2815 | 2815 | 2524.0 | 279946
+all | 100 | 3.0 | 3274.5 | 3289 | 3289 | 2849.0 | 327076
+
+machine: macOS-27.3-arm64-arm-64bit-Mach-O, arm64, 14 CPUs, Python 3.13.9
+started: 2026-12-09T20:49:38+01:00
+finished: 2026-12-09T20:49:39+01:00
+commit: 10312a60ce94657995ba2376ca8ea9dc5c4825af
+git status --porcelain:
+M tests/test_kiosk_restart.py
+ M wl_xcon/assignment.py
+ M wl_xcon/kiosk.py
+ M wl_xcon/record.py
+ M wl_xcon/resume.py
+ M wl_xcon/taskd.py
+?? tests/test_kiosk_lane_record.py
+?? tools/measure_lane_row_size.py
+script sha256: 0da5b846db3b8c85d3cd71fddcdfb603c7fd642b156f76e81c775c886f2ddc82
+command: python3 tools/measure_lane_row_size.py --out docs/measurements/dev-machine/2026-12-09-lane-row-size

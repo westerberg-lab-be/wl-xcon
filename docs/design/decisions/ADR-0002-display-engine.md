@@ -1,7 +1,7 @@
 # ADR-0002: Display engine
 
 - Status: **Amended 2026-11-20: our drawer is built now, as a Rust display process; V1 still chooses** between it and PsychoPy (the PI, 2026-10-07; see "Amended 2026-11-20" below). Was: Proposed, PsychoPy; deferred to V1 (PI, 2026-08-31)
-- Date: 2026-08-30; amended 2026-11-20
+- Date: 2026-08-30; amended 2026-11-20 and 2026-12-20
 
 ## Context
 Need frame-locked, photodiode-verifiable stimulus presentation on Linux from Python,
@@ -121,3 +121,19 @@ alternative V1 measures against. The seam this ADR called `DisplayAdapter` (neve
 is the display process's Python client, `wl_xcon/display.py`'s `Display`, with the no-op display every
 simulator test runs against (build E). The GPL-3 consequence above applies only if V1 chooses PsychoPy; the
 display process's own crates are permissive, each listed in ADR-0004's inventory.
+
+## Amended 2026-12-20: PsychoPy is a V1-only tool, outside wl-xcon's install; Python 3.13 only
+
+The PI's decision, "Keep as a V1-only tool" (2026-12-20). **It does not supersede the 2026-08-31
+ruling or the 2026-11-20 amendment above, both of which stand:** V1's photodiode comparison still
+chooses between our drawer (wlx-display) and PsychoPy. What changes is where PsychoPy lives. It leaves
+wl-xcon's install, and with it the `<3.13` cap that its declared range (`>=3.10,<3.13` for 2026.2.3, read
+2026-08-31) put on the whole project. For the V1 rig test, PsychoPy is installed separately in its own
+Python 3.12 environment, for that comparison only, and dropped afterward.
+
+The same day the lab owner's ruling (relayed by the orchestrator session; wl-orchestrator
+`learnings/python-version.md`) moved wl-xcon to Python 3.13 only: CI matrix `["3.13"]`,
+`requires-python = ">=3.13"`, `wl.yaml` python `">=3.13"`. The task PC runs the lab's code on 3.13 in
+its own environment beside Ubuntu 24.04's 3.12. nidaqmx's support for 3.13 is **UNVERIFIED** (no pin
+names a version) and is checked when the task PC is installed. Point 2 of "the weight of it" above (a
+Python ceiling of 3.12) is history: it is no longer a cost of this repository.

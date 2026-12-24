@@ -1,8 +1,8 @@
 """The session record.
 
 Written into `<root>/<YYYY-MM-DD_NN>/xcon/`, the directory `wl-preproc`'s
-frozen path contract already reserves for us -- deliberately outside `SYSTEMS`, so
-we write no DONE marker and never block session-complete detection.
+frozen path contract already reserves for us -- deliberately outside `SYSTEMS`. Its `DONE` is
+`handoff.py`'s, written after the session has closed (`tests/test_handoff.py`).
 """
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import _angles
 from wl_xcon.actor import Box
 from wl_xcon.levels import Position
 from wl_xcon.record import (
-    ACCEPTED_WARNINGS, CONTROLS, RUNS, REFUSAL_LOG_LIMIT, TRIAL_STARTS, SessionRecord, _local,
-    welfare_note,
+    ACCEPTED_WARNINGS, CONTROLS, GAP, RUNS, REFUSAL_LOG_LIMIT, TRIAL_STARTS, Gap, SessionRecord,
+    _local, welfare_note,
 )
 
 
@@ -31,8 +31,7 @@ def test_the_record_lands_where_wl_preproc_expects_it(tmp_path):
     directory = tmp_path / "2027-01-14_01" / "xcon"
     assert directory.is_dir()
     assert not (directory / "DONE").exists(), (
-        "we are not a SYSTEMS member; a DONE marker here would make ingest wait "
-        "for a system that has no timebase extractor"
+        "the record alone says nothing is whole: `DONE` comes once the session has closed"
     )
 
 
@@ -50,8 +49,14 @@ def _their_folder_name() -> str | None:
     plain literal assignment raises: the constant moving is exactly what this test is
     here to notice, and it must not pass because it could not find it.
     """
-    spec = importlib.util.find_spec("wl_preproc")
-    if spec is None or not spec.submodule_search_locations:
+    # The newest name first (wl-xpreproc since 2026-12-06, its `6f39f2e`; wl-xsavefile next): what
+    # is left under an old name is an alias with no source files, so its folder holds no `contracts/`.
+    # An old name is for a checkout from before its rename, and goes with the alias.
+    for name in ("wl_xsavefile", "wl_xpreproc", "wl_preproc"):
+        spec = importlib.util.find_spec(name)
+        if spec is not None and spec.submodule_search_locations:
+            break
+    else:
         return None
     source = Path(next(iter(spec.submodule_search_locations))) / "contracts" / "paths.py"
     for node in ast.parse(source.read_text(encoding="utf-8")).body:
@@ -1058,6 +1063,99 @@ def test_closing_releases_the_file_and_the_context_manager_does_it_for_you(tmp_p
     assert handle.closed and r._trials is None
 
 
+def _lane_rows(record) -> list[dict]:
+    return [json.loads(line) for line in (record.directory / "trials.jsonl").read_text().splitlines()]
+
+
+def test_a_gap_row_is_one_row_of_the_trial_file_and_no_trial(tmp_path):
+    """The kiosk plan's Task 14 (the design §5.7): a lane's break is a row of its `trials.jsonl`,
+    in order between its trials, `kind` `gap` -- the one row there with a `kind` -- naming the
+    animal and every field of its `Gap`, each instant as the number and as local time, and its
+    length; it carries no `index`, `run`, `trial_number` or `outcome`, so nothing joins it to a
+    trial in the recording. On disk before `gap` returns, as a trial's line is."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    record.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+                 fluid_ml=0.0, last_reward_at=None, placed=())
+    gap = Gap(began=1_800_000_000.0, ended=1_800_000_090.5, others={"cd02": 5, "aa00": 1},
+              idle_s=12.25, faults=[{"at": 1_800_000_010.0, "why": "the camera stopped"}],
+              pauses=[{"began": 1_800_000_020.0, "ended": 1_800_000_030.0, "by": None}],
+              restarts=1, lab_days=["2027-01-15"], after_trial=1, before_trial=8)
+
+    record.gap(gap)
+
+    first, row = _lane_rows(record)
+    assert "kind" not in first
+    assert row == {
+        "kind": "gap", "subject": "ab01",
+        "began": 1_800_000_000.0, "began_local": _local(1_800_000_000.0), "began_from": "trial",
+        "ended": 1_800_000_090.5, "ended_local": _local(1_800_000_090.5), "seconds": 90.5,
+        "after_trial": 1, "before_trial": 8, "others": {"aa00": 1, "cd02": 5}, "idle_s": 12.25,
+        "faults": [{"at": 1_800_000_010.0, "why": "the camera stopped"}],
+        "pauses": [{"began": 1_800_000_020.0, "ended": 1_800_000_030.0, "by": None}],
+        "restarts": 1, "lab_days": ["2027-01-15"],
+    }
+    assert GAP == "gap"
+
+
+def test_a_lanes_line_carries_its_four_keys_and_a_rig_line_none(tmp_path):
+    """A kiosk lane's line says who its trial was bound to, the animal's own count of it
+    (`trial_in_animal`, null for a trial ended `animal_changed`) and the lab day it started on
+    (`lab_day`, the kiosk plan's Task 15); a session that is no lane gives none of the four and its
+    line carries none; and some without the others is refused before anything is written, so no
+    line carries part of them."""
+    lane = SessionRecord.open(tmp_path / "lane", session_id="2027-01-14_01", subject="ab01")
+    lane.trial(index=0, outcome="animal_changed", params={}, run=0, position=Position.lone(4),
+               fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=None,
+               identity_source="staff_asserted", asserted_by={"kind": "box", "id": "staff"},
+               lab_day="2027-01-14")
+    lane.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(6),
+               fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=1,
+               identity_source="camera", asserted_by=None, lab_day="2027-01-15")
+    rig = SessionRecord.open(tmp_path / "rig", session_id="2027-01-14_01", subject="A")
+    rig.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+              fluid_ml=0.0, last_reward_at=None, placed=())
+
+    changed, counted = _lane_rows(lane)
+    assert (changed["trial_in_animal"], changed["identity_source"], changed["asserted_by"],
+            changed["lab_day"]) == (None, "staff_asserted", {"kind": "box", "id": "staff"},
+                                    "2027-01-14")
+    assert (counted["trial_in_animal"], counted["identity_source"], counted["asserted_by"],
+            counted["lab_day"]) == (1, "camera", None, "2027-01-15")
+    (line,) = _lane_rows(rig)
+    assert not {"trial_in_animal", "identity_source", "asserted_by", "lab_day"} & set(line)
+    with pytest.raises(ValueError, match="together"):
+        rig.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(2),
+                  fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=2)
+    with pytest.raises(ValueError, match="together"):
+        rig.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(2),
+                  fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=2,
+                  identity_source="camera", asserted_by=None)
+    assert len(_lane_rows(rig)) == 1
+
+
+def test_a_trial_file_a_killed_process_left_torn_is_appended_on_a_line_of_its_own(tmp_path):
+    """`docs/pitfalls.md` P38, for the trial files (the kiosk plan's Task 14): a process killed while
+    writing a line of `trials.jsonl` or `trial_starts.jsonl` leaves half a line, and the next
+    process's first row -- a trial's start, its line, a gap -- is written on a line of its own, so
+    the torn one stays one line a reader passes over and the new rows are whole."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    for name in ("trials.jsonl", TRIAL_STARTS):
+        (record.directory / name).write_text('{"index": 0}\n{"index": 1, "outc')
+
+    record.trial_start(Position.lone(3), run=1, task="t.py")
+    record.gap(Gap(began=1.0, ended=2.0, others={}, idle_s=1.0, faults=[], pauses=[], restarts=0,
+                   lab_days=[]))
+    record.trial(index=0, outcome="correct", params={}, run=1, position=Position.lone(3),
+                 fluid_ml=0.0, last_reward_at=None, placed=())
+
+    for name, kinds in (("trials.jsonl", ["gap", None]), (TRIAL_STARTS, [None])):
+        lines = (record.directory / name).read_text().splitlines()
+        assert lines[:2] == ['{"index": 0}', '{"index": 1, "outc'], name
+        rows = [json.loads(line) for line in lines[2:]]
+        assert [row.get("kind") for row in rows] == kinds, name
+        assert rows[-1]["trial_number"] == Position.lone(3).trial_number
+
+
 def test_the_refusal_log_limit_matches_the_in_memory_refusal_caps():
     """Three in-memory lists and one file are bounded by the same policy, for the
     same reason: the party driving their growth is an untrusted peer, not the
@@ -1313,3 +1411,46 @@ def test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them(tmp
         ("pause", "system", "display", None, None, True, 1),
         ("resume", "system", "display", None, None, True, 1),
     ]
+
+
+def test_the_eye_files_are_rows_on_lines_of_their_own_and_one_map_file(tmp_path):
+    """The eye-calibration block's Task 8: `eye_maps.jsonl` and `eyes_used.jsonl` take rows on
+    lines of their own, a torn last line a killed process left ended first (P38); a score that is
+    no number is refused rather than written as `NaN`, which no JSON reader takes; and
+    `eye_calibration.yaml` is rewritten whole, or taken away where no eye is usable."""
+    from wl_xcon.record import EYE_CALIBRATION, EYE_MAPS, EYES_USED
+
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    for name in (EYE_MAPS, EYES_USED):
+        (record.directory / name).write_text('{"row": "map", "version": 1}\n{"row": "ma')
+
+    record.eye_map({"row": "map", "version": 2, "was": 1})
+    record.eyes_used({"trial_number": 4, "frame": 1, "eyes": "both", "why": "start"})
+    with pytest.raises(ValueError):
+        record.eye_map({"row": "map", "version": 3, "miss_deg": float("nan")})
+
+    for name, kept in ((EYE_MAPS, {"row": "map", "version": 2, "was": 1}),
+                       (EYES_USED, {"trial_number": 4, "frame": 1, "eyes": "both",
+                                    "why": "start"})):
+        lines = (record.directory / name).read_text().splitlines()
+        assert lines[1] == '{"row": "ma' and [json.loads(line) for line in lines[2:]] == [kept]
+    record.eye_calibration("one: 1\n")
+    record.eye_calibration("two: 2\n")
+    assert (record.directory / EYE_CALIBRATION).read_text() == "two: 2\n"
+    assert sorted(path.name for path in record.directory.iterdir()
+                  if path.suffix == ".yaml") == [EYE_CALIBRATION]
+    record.eye_calibration(None)
+    assert not (record.directory / EYE_CALIBRATION).exists()
+
+
+@pytest.mark.parametrize("version", [None, 0, 7])
+def test_a_trial_line_names_the_eye_map_it_was_scored_through(tmp_path, version):
+    """Each trial's line carries `mapping_version`: the map in force as it started, 0 with none in
+    force, and null in a session with no gaze to map."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+
+    record.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+                 fluid_ml=0.0, last_reward_at=None, placed=(), mapping_version=version)
+
+    line = json.loads((record.directory / "trials.jsonl").read_text())
+    assert "mapping_version" in line and line["mapping_version"] == version

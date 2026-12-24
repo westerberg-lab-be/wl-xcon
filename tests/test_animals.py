@@ -49,6 +49,22 @@ def _preproc() -> Path | None:
     return None
 
 
+#: The checkout's package folder, newest name first: wl-preproc became wl-xpreproc on 2026-12-06
+#: (its `6f39f2e`) and becomes wl-xsavefile next, each old name left an alias with no source files in
+#: it. An old name is read only while a checkout from before its rename is still about.
+_PACKAGES = ("wl_xsavefile", "wl_xpreproc", "wl_preproc")
+
+
+def _source(checkout: Path, *parts: str) -> Path:
+    """A source file of wl-preproc's, in the first package folder that holds it; the newest
+    name's path where none does, so the read fails on the name that ought to be there."""
+    for package in _PACKAGES:
+        path = checkout.joinpath(package, *parts)
+        if path.is_file():
+            return path
+    return checkout.joinpath(_PACKAGES[0], *parts)
+
+
 def test_the_limits_are_element_animals():
     """**8 and 64 are a fixed external contract, not settings** (the design §4): element-animal's
     `subject : varchar(8)` and `subject_nickname : varchar(64)`, at the fork commit wl-preproc
@@ -78,7 +94,7 @@ def test_the_limits_are_element_animals():
         assert _ELEMENT_ANIMAL_PIN in (preproc / "pyproject.toml").read_text(), (
             "wl-preproc pins another element-animal: read its Subject table again, and the "
             "design's citation with it")
-        landing = (preproc / "wl_preproc" / "ingest" / "landing.py").read_text()
+        landing = _source(preproc, "ingest", "landing.py").read_text()
         assert re.search(r"^SUBJECT_MAX_LEN = 8$", landing, re.MULTILINE)
         read += 1
     if not read:
@@ -216,7 +232,25 @@ def test_shown_names_the_folder_too_when_another_offered_folder_gives_its_id():
     assert animals.shown("Ab1", None, ("Ab1",)) == "ab1"
 
 
-def test_shown_as_the_folder_keeps_its_spelling():
-    """The review, M1: the test monkey `REFERENCE` is named by its folder, as its caller says."""
-    assert animals.shown("REFERENCE", None, as_folder=True) == "REFERENCE"
-    assert animals.shown("REFERENCE", "Ref", as_folder=True) == "REFERENCE (Ref)"
+def _bounded(name: str):
+    spec = importlib.util.spec_from_file_location(f"_tasks_{name}", _ROOT / "tasks" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_test_monkey_is_an_animal_id_and_named_by_it():
+    """XC-639: the test monkey's folder is its animal ID, `testmonk`, so every name a demo sends
+    off the rig is one and its session can land in wl-xpreproc. Every copy of the name agrees: the
+    service's, the terminal's, the page's, and the subject of the checkout's files a demo is
+    written from. It is named by its ID, as any animal is."""
+    from wl_xcon import cli, service, web
+
+    folder = service.TEST_MONKEY
+    assert animals.is_id(folder) and animals.animal_id(folder) == folder
+    assert cli.TEST_MONKEY == web.TEST_MONKEY == folder
+    assert _bounded("reference_bounds").BOUNDS.subject == folder
+    assert _bounded("eight_hour_bounds").BOUNDS.subject == folder
+    assert _bounded("reference_subject").SETTINGS.subject == folder
+    assert animals.shown(folder, None) == folder
+    assert animals.shown(folder, "the test monkey") == f"{folder} (the test monkey)"

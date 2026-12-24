@@ -254,7 +254,7 @@ TASK_CODES = frozenset({
     "parameter-mismatch", "view-mismatch", "undeclared-meaning", "override-without-why",
     "bad-meaning", "meaning-for-nothing", "no-reaction-time", "bad-reaction-time",
     "undeclared-choice", "bad-choice", "unhashable-task", "head-not-fixed", "undeclared-counting",
-    "bad-counting",
+    "bad-counting", "undeclared-size",
 })
 TIMED = ReactionTime("wait", ("chose",), "from entering wait to a saccade landing on the target")
 
@@ -427,12 +427,15 @@ def test_a_direction_reads_from_another_declared_setting_and_never_on_a_list_of_
     assert found.code == "bad-meaning" and "'cue'" in found.detail
 
 
-def test_a_bounded_setting_the_task_rewards_through_needs_its_meaning_in_the_table():
-    """XC-288 §4.1: its meaning comes from `declarations.BOUNDED`, outside `bounds.py`."""
+def test_a_size_the_task_rewards_through_is_one_it_declares():
+    """XC-288 §4.1: a bounded setting's meaning comes from `declarations.BOUNDED`, outside
+    `bounds.py`. **Since the reward declaration** (XC-451; the reward structure plan's Task 2)
+    each size a task declares has its meaning there or `declarations.SIZE`, and a size it pays
+    without declaring is refused once, as undeclared, no longer as a size without a meaning."""
     streak = _whole(structures={"main": _trial(CONTRAST, rewarded="reward_streak")})
 
     (found,) = _task_findings(streak)
-    assert found.code == "undeclared-meaning" and "'reward_streak'" in found.detail
+    assert found.code == "undeclared-size" and "'reward_streak'" in found.detail
 
 
 def test_a_task_must_say_how_its_reaction_time_is_defined():

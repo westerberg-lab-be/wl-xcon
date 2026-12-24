@@ -118,6 +118,50 @@ The parameter row is **generated from the task's declaration** (S8 §3.1) — ty
 range limits, validation, staged application. No per-task UI code, which is what makes it
 work for a task nobody hand-wrote.
 
+### 4.1 The eye calibration, its result and the drift *(added 2026-12-13)*
+
+The eye-calibration block's design §10 (`2026-12-12-eye-calibration-block-design.md`) and its
+plan's Task 12 put three things on the page, each only in a session with gaze (`Telemetry.eye`;
+without it they are empty and not shown):
+
+- **The drift strip, above every tab** (`web._drift_strip`): how far the gaze in use is off
+  center, the middle of the last central fixations and of how many, a *past 0.3°* pill at the
+  warning; each eye's correction since calibration across, up and in all; the eyes in use, when
+  calibrated and the map's version; *Shift the map now*, gray with drift's own reason written under
+  it (fewer than three fixations, a block running, no map); *Rerun the dots (pauses)*; the
+  automatic switch; and the correction log behind *Show log*, newest first, its last 12 rows.
+  Between runs, when `taskd` refuses every `eye` command, the shift, the rerun and the switch are
+  all gray, and one sentence under them says why (`web.EYE_IDLE_SAID`; the design's §8).
+- **The Eye calibration tab**, first among the tabs and opened by itself when a block begins
+  (`web._eye_tab`). While the block runs: the 19 dots on a field in degrees, each a ring of its
+  good holds of the 5 it needs, counted for the eye with fewer, done filled, the one up now larger, a dot out of the tracker's reach
+  or never held hollow and named, on the field and apart under it; the counts (*0 of 19 dots done ·
+  0 of 95 holds*); each eye's live mark and the hold's bar (*held 0.4 of 0.6 s*); the calibration
+  key's button, *Skip this dot* and *End now and use this map*; each eye's map, its word, whether
+  the tasks use it (a fair eye is used), its miss at the start and now, and both kinds' scores as
+  buttons that pick the kind; what ending now would have the tasks use; and the block's time,
+  rewards, fluid, holds by key, dots skipped and dots set aside. A poor result opens on its reasons,
+  each eye's misses dot by dot -- an arrow from each dot toward where the map puts the gaze there,
+  in the eye's own color, drawn four times longer but never past 3° on the field, where a longer
+  miss is cut and ends in a bar across it (`web.MISS_SAID`), one eye at a time (the approved mock-up; the PI,
+  2026-12-13; `calibration.Score.placed`) -- and the four choices, each with the eyes it would
+  have the tasks use. A rerun's end shows the old map and the new side by side. Outside a block,
+  each eye's map and *Rerun the dots*.
+- **Its settings** (`web._eye_settings`), every row of the design's §13 by its name and its start,
+  plus *Out of reach only past* and *Fewest fixations to shift*: the block's and drift's sent as an
+  `eye` command's `set` by Enter, a switch as `on` or `off`, the calibration task's own (hold, dot size and luminance, look
+  time, loss tolerance) and its reward as any task setting is, gray with why outside its run. The
+  eye return delay and the difference average became console settings here
+  (`calblock.Settings.return_after_s`, `difference_over_s`). A frame never replaces the panel
+  while a text box in it has focus; a switch, which Chromium focuses on a click, never holds it.
+
+**The A key** sends the calibration key (`by_hand`) while its button stands, from any tab, so the
+experimenter need not be on the Eye calibration tab to accept a hold; once a press, never from a
+text box. **The live marks** come from `link.GazeNow`, a fourth shape on the telemetry
+socket: sent from a trial's frames at most every 0.05 s, as a copy into a packet made once
+(`link.GazePacket`), never recorded; `wlx serve` keeps the newest only and sends it as its own
+event, `gaze`, so a page that falls behind skips to where the eyes are.
+
 ---
 
 ## 5. The Python ceiling, found by installing it
@@ -397,6 +441,7 @@ defence is structural rather than careful.
 | Trials, outcomes, aborts by reason | `simulate.Tally`, already shared with `taskd` |
 | Still needed, by condition | `scheduler` quotas |
 | Configuration: task, allocation, bounded config | `SessionSpec.task`, `.allocation`, `.bounds_config` — what the config snapshot's `versions` records. Display mode and stimulus calibration have no source yet and say so |
+| The eye calibration and drift (§4.1) | `Telemetry.eye`, `taskd.Session.eye_frame`: the maps (`eyemaps.EyeMaps`), the block's chooser (`calblock.Chooser`), drift (`drift.Drift`) and the settings in force. Where the eyes are now is `link.GazeNow`, the trial's own gaze world read in the frame (`gaze.Tracked.seen_into`), lossy and never recorded |
 | The day's floor; the out-of-cage limit | `welfare.bounds.minima[DAILY_FLUID]` and `ceilings[OUT_OF_CAGE].value` — the numbers `shortfall` and `must_stop` read. The limit is `None` cage-side |
 | Time since the last reward | `Telemetry.wall_at` less `Telemetry.last_reward_at` (`welfare.last_delivery_wall_at`) — the frame's own instant and the reward's, both on the session's `SessionClock` — plus the seconds `wlx serve` has held the frame on its steady clock (ledger Ruling 1, 2026-09-27). No host clock is subtracted from a session instant, so a step of the host clock moves nothing. **What keeps a working, unpaid animal visible on the strip** since 2026-09-26: fluid today standing still while this grows |
 | Recent outcomes | `Session.recent_outcomes` — the last 60 strings `trials.jsonl` records, from the one string both are handed |
@@ -563,7 +608,18 @@ that driver, this rule must be revisited before it ships** — at that point an
 acknowledgeable unknown would mean a per-delivery ceiling enforced against a number
 nobody measured, while appearing to work. Since P4d-2b b3a the code holds this for the runs
 `wlx taskd` starts: `preflight.unmeasured` makes the calibration unknown only while the pump
-is the simulator or absent, and fails it for any other pump. `wlx run` takes no pre-flight,
+is the simulator or absent, and fails it for any other pump. **Revisited 2026-12-12 for the
+first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21; the PI's approval of its code
+pending): a real pump's item passes on the measured calibration record its session converts doses
+with, which it states, and still fails without one. A record that is odd (dated after today, or a
+volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL, whatever number of turns
+a dose is) is an unknown instead, one for each thing odd. Each has a name of its own, with the
+record's date and its volume per turn, so an acknowledgement of "pump calibration", of another record
+or of another oddity covers none of them and a person is asked. **A record more than 30 days old asks
+nobody**: the item passes and the kiosk page warns, as the display calibration's age does, since a
+lane kept shut could cost an animal its water. Nor is a lane resumed after a restart shut by the date
+of the record its session was running on; the page warns that this computer's clock may be wrong. Both
+limits are starting guesses. `wlx run` takes no pre-flight,
 so its runs are not covered; today it builds only the simulator's pump.
 
 ---

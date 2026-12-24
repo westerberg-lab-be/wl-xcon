@@ -22,6 +22,7 @@ import pytest
 
 from wl_xcon.calibration import EyeMap, Mapping, Model
 from wl_xcon.eye import Replay, Tracker, parse
+from wl_xcon.eyes import EyeRule, Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.run import Recorded, run_trial
 from wl_xcon.saccade import (
@@ -1740,8 +1741,8 @@ def test_in_flight_is_false_on_a_still_eye():
 
 _FRAME = 0.002
 
-#: An eye whose map is the identity: P1 at the gaze in degrees and P4 at the origin, so a payload
-#: states where the animal looks.
+#: An eye whose map is the identity: P1 - P4 is the gaze in degrees, so a payload states where the
+#: animal looks.
 _IDENTITY = EyeMap(model=Model.AFFINE, x=(0.0, 1.0, 0.0), y=(0.0, 0.0, 1.0), conditioning=1.0,
                    rms_residual_deg=0.0, n_points=3)
 
@@ -1755,11 +1756,17 @@ _RESPOND = Trial(
 )
 
 
+#: Where P4 sits in a payload, on each axis. Not the origin: OpenIris's lost image is at exactly 0
+#: (`eye.parse`).
+_P4_AT = 64.0
+
+
 def _datagram(x: float, y: float, frame: int) -> str:
     """What OpenIrisDPI sends for both eyes looking at `(x, y)` under `_IDENTITY`."""
     eye = {"FrameNumber": frame,
            "Pupil": {"Center": {"X": x, "Y": y}, "Size": {"Width": 30.0, "Height": 28.0}},
-           "CRs": [{"X": x, "Y": y}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0}]}
+           "CRs": [{"X": _P4_AT + x, "Y": _P4_AT + y}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0},
+                   {"X": _P4_AT, "Y": _P4_AT}]}
     return json.dumps({"Left": eye, "Right": eye})
 
 
@@ -1808,8 +1815,8 @@ def test_a_datagram_whose_gaze_is_no_finite_number_is_a_lost_sample(value):
     on the definitions the PI agreed that day in wl-preproc's session: "Lost: no measurement, or
     none to trust ... a value that is not a number"). The left eye's first Purkinje image reads
     `value` in the datagram five samples into `_TWELVE`'s saccade to the target: the trial runs on,
-    the tracker counts the datagram dropped, and the trial ends, and its saccade is confirmed and
-    flagged, exactly as with that datagram missing. Until then `Infinity` raised in the true-angle
+    the detector is given no position that frame though the right eye is kept (2026-12-12), and the
+    trial ends, and its saccade is confirmed and flagged, exactly as with that datagram missing. Until then `Infinity` raised in the true-angle
     arithmetic mid-session, and `NaN` was taken as a sample."""
     _, kept = _responded(8.0)
     bad = kept[0].start + 5
@@ -1823,7 +1830,7 @@ def test_a_datagram_whose_gaze_is_no_finite_number_is_a_lost_sample(value):
     assert (result.outcome, result.frames) == (missing.outcome, missing.frames)
     assert [(s.start, s.stop, s.flagged) for s in confirmed] \
         == [(s.start, s.stop, s.flagged) for s in missed]
-    assert (tracker.received, tracker.dropped) == (lost.received, lost.dropped)
+    assert (tracker.received, tracker.dropped) == (lost.received + 1, 0), "the right eye was read"
 
 
 @pytest.mark.parametrize("to_x,outcome", [(8.0, Outcome.CORRECT), (-8.0, Outcome.WRONG_TARGET)],
@@ -1864,8 +1871,7 @@ def _scored(trial: Trial, sent: dict, left: EyeMap, right: EyeMap, gaze=None):
 
 
 def _overflowing(k: int) -> str:
-    """Datagram `k` with the left eye's first Purkinje image at 1e308 across, its fourth at the
-    origin: a finite gaze signal that `_tenfold`'s map takes past a float's range."""
+    """Datagram `k` with the left eye's first Purkinje image at 1e308 across: a finite gaze signal that `_tenfold`'s map takes past a float's range."""
     datagram = json.loads(_datagram(0.0, 0.0, k))
     datagram["Left"]["CRs"][0]["X"] = 1e308
     return json.dumps(datagram)
@@ -1881,7 +1887,7 @@ def test_a_reading_the_map_takes_past_a_float_s_range_is_a_lost_sample_in_a_hold
     """**An unusable reading behaves exactly as a lost sample** (the controller's ruling of
     2026-11-06, on the review's I3): a datagram the left eye's map takes past a float's range, in
     the middle of a 0.6 s hold, is judged where it enters the gaze world, before the tracker
-    accepts it, and dropped, so the tracker holds its last sample through it, as through a missing
+    accepts it, and that eye lost, so a window on both eyes sees no new sample, as through a missing
     datagram: the hold completes as it does with that datagram missing. Until then that eye alone
     had no position for the frame while the signal said "ok", gaze left the window, and the trial
     was a `FIXATION_BREAK` at frame 151."""
@@ -1891,7 +1897,7 @@ def test_a_reading_the_map_takes_past_a_float_s_range_is_a_lost_sample_in_a_hold
     result, tracker = _scored(_FIXATE, {150: _overflowing(150)}, _tenfold(), _tenfold())
 
     assert (result.outcome, result.frames) == (missing.outcome, missing.frames)
-    assert (tracker.received, tracker.dropped) == (lost.received, lost.dropped)
+    assert (tracker.received, tracker.dropped) == (lost.received + 1, 0), "the right eye was read"
 
 
 def test_two_readings_past_a_float_s_range_make_no_saccade_on_a_catch_trial():
@@ -1955,3 +1961,79 @@ def test_a_catch_trial_is_not_ended_early_by_a_lost_sample_beside_a_noise_veloci
     result = run_trial(_CATCH, world, _FRAME, values={}, effects=Recorded())
 
     assert (result.outcome, result.frames) == (Outcome.CORRECT_REJECT, 500)
+
+
+# ---------------------------------------------------------------------------
+# One position from one eye or both (the eye-calibration block's design, section 6)
+# ---------------------------------------------------------------------------
+
+#: The two eyes' maps 0.8° apart about where the animal looks.
+_EYES_APART = Mapping(version=1, targets=(), left=_IDENTITY, right=_IDENTITY,
+                      offsets=((0.4, 0.0), (-0.4, 0.0)))
+
+
+def _with_eyes_lost(gaze, lost) -> Replay:
+    """`gaze` as datagrams, `lost(k)` naming the eyes whose P4 is lost in datagram `k`."""
+    payloads = []
+    for k, (x, y) in enumerate(gaze):
+        datagram = json.loads(_datagram(x, y, k))
+        for eye in lost(k):
+            datagram[eye]["CRs"][3] = {"X": 0.0, "Y": 0.0}
+        payloads.append((0.0, json.dumps(datagram)))
+    return Replay(payloads=payloads)
+
+
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_losing_an_eye_is_no_saccade_and_no_window_crossing(gone):
+    """A still eye, its two maps 0.8° apart, one of them lost and seen by turns of 0.1 s for 10 s
+    at 240 Hz: no saccade is confirmed, gaze is in a 0.5° window about the mean, and in one of
+    0.3°, on every frame, and the position is the mean itself. An eye taken alone as it reads would
+    stand 0.4° off it."""
+    frame_period = 1 / 240
+    gaze, _ = _fixating(n=2400)
+    trial = Trial(start="s", windows=[Window("w", at=(0.0, 0.0), radius=0.5, on=REMEMBERED),
+                                      Window("near", at=(0.0, 0.0), radius=0.3, on=REMEMBERED)],
+                  states=[State("s", go=[On(After(20.0), Outcome.NO_RESPONSE)])])
+    eyes = Eyes(EyeRule(), frame_period)
+    detector = Detector()
+    world = Tracked(Tracker(), _EYES_APART, trial, frame_period, {}, detector=detector, eyes=eyes,
+                    source=_with_eyes_lost(gaze, lambda k: [gone] if k // 24 % 2 else []))
+    confirmed = []
+    for frame in range(1, 2401):
+        world.display({}, frame)
+        if detector.onset is not None:
+            confirmed.append(detector.onset)
+        assert world.in_window("w", frame) and world.in_window("near", frame), frame
+        assert world.gaze_cyclopean(frame) == pytest.approx(gaze[frame - 1], abs=1e-9)
+        assert world.signal(frame) == "ok"
+    assert confirmed == [] and detector.ready
+    assert len(eyes.changes()) == 100, "a loss and a return each 0.2 s, but for the last return"
+
+
+@pytest.mark.parametrize("lost_at", [180, 206, 230], ids=["before", "in flight", "after landing"])
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_a_saccade_is_scored_the_same_with_an_eye_lost_around_it(gone, lost_at):
+    """An eye lost for good just before the saccade to the target, in its flight, or once it has
+    landed: the trial ends as it does with both, on the same frame, by the same saccade."""
+    gaze, _ = _trace([(200, 12, 8.0, 0.0)], n=800)
+
+    def played(lost):
+        detector, confirmed = Detector(), []
+        accept = detector.accept
+
+        def keeping(at, gaze_deg):
+            saccade = accept(at, gaze_deg)
+            if saccade is not None:
+                confirmed.append((saccade.start, saccade.stop, saccade.flagged))
+            return saccade
+
+        detector.accept = keeping
+        world = Tracked(Tracker(), _EYES_APART, _RESPOND, _FRAME, {}, detector=detector,
+                        source=_with_eyes_lost(gaze, lost), eyes=Eyes(EyeRule(), _FRAME))
+        result = run_trial(_RESPOND, world, _FRAME, values={}, effects=Recorded())
+        return result.outcome, result.frames, confirmed
+
+    whole = played(lambda k: [])
+    assert whole[0] is Outcome.CORRECT and len(whole[2]) == 1
+
+    assert played(lambda k: [gone] if k >= lost_at else []) == whole

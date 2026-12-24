@@ -77,6 +77,10 @@ class Outcome(Enum):
     NO_FIXATION = "no_fixation"
     NO_RESPONSE = "no_response"
     ABORT = "abort"
+    #: **The animal walked away from a kiosk mid-trial** (the kiosk plan's Call 4): ended by the
+    #: framework (`run.Interrupted`), never by a task's edge. It takes the animal's own count and
+    #: counts as left, not as an error.
+    LEFT = "left"
 
     # Breaks: a hold that was not maintained
     FIXATION_BREAK = "fixation_break"
@@ -93,6 +97,10 @@ class Outcome(Enum):
     # to tell whether to fix the animal or the camera.
     TRACKER_LOST = "tracker_lost"
     FAULT = "fault"
+    #: **Another animal was confirmed at a kiosk's screen mid-trial** (the kiosk plan's Call 4):
+    #: ended by the framework (`run.Interrupted`), never by a task's edge, unpaid, and no answer of
+    #: the animal the trial was bound to.
+    ANIMAL_CHANGED = "animal_changed"
 
     @property
     def family(self) -> "Family":
@@ -116,6 +124,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.NO_FIXATION: Family.NO_ENGAGEMENT,
     Outcome.NO_RESPONSE: Family.NO_ENGAGEMENT,
     Outcome.ABORT: Family.NO_ENGAGEMENT,
+    Outcome.LEFT: Family.NO_ENGAGEMENT,
     Outcome.FIXATION_BREAK: Family.BREAKS,
     Outcome.TARGET_BREAK: Family.BREAKS,
     Outcome.CATCH_BREAK: Family.BREAKS,
@@ -123,6 +132,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.BLINK_BREAK: Family.BREAKS,
     Outcome.TRACKER_LOST: Family.RIG,
     Outcome.FAULT: Family.RIG,
+    Outcome.ANIMAL_CHANGED: Family.RIG,
 }
 
 
@@ -679,12 +689,58 @@ class Released(Guard):
 
 @dataclass(frozen=True, slots=True)
 class Touched(Guard):
+    """**A new touch inside a window**: a finger came down inside it **after this state began**
+    (the PI, 2026-12-07: "touch starts the trial", and a finger already resting on the dot "must
+    lift and touch again"). A finger down from before -- resting on the screen as a trial starts,
+    or still on the fixation dot as the go state begins -- must lift and touch again before it
+    counts, so a held finger never decides trial after trial. The touch analogue of `Entered`.
+
+    **An edge the touch world follows** (`touch.World`, the demo's `pointer.Pointing`): it sees
+    the panel each frame, and a contact counts once the world has seen the panel up since the
+    state began (or the state began with no finger down). Never by comparing a touch's stamp with
+    the trial's clock, which are not one clock (a demo's panel stamps `time.monotonic`, a trial is
+    paced on `time.perf_counter`). A lift and a new touch inside one frame are one contact."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class HoldTouch(Guard):
+    """**A finger kept down inside a window for a duration**: gaze's `Hold`, by touch (the PI,
+    2026-12-07: the animal "must continue to touch the fixation dot until they make their response
+    to the target"). The trial loop derives it as it derives `Hold`, from whether a finger is down
+    inside the window on each frame (`Touching`): continuously since the state began, its first
+    frame counting, and **restarted by a lift or a slide out of the window** -- which `Untouched`
+    sees, as `Exited` sees gaze leave. Imperative, as `Hold` is."""
+
+    window: str
+    seconds: "float | P"
+
+
+@dataclass(frozen=True, slots=True)
+class Untouched(Guard):
+    """**The finger left a window it was down inside**: lifted, or slid out of it, on this frame
+    -- the touch analogue of `Exited`, and how a task says a touch hold broke (the PI, 2026-12-07:
+    lifting before the dot dims is a break, as leaving fixation before go is on the eye rig). A
+    finger not inside as the state begins has left nothing. The loop derives it from `Touching`,
+    as it derives `Exited` from gaze's membership."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class Touching(Guard):
+    """**The loop's question, never a task's**: is a finger down inside `window` now, whenever it
+    came down? What `HoldTouch` and `Untouched` are derived from (`run._Loop`), asked of the touch
+    world every frame as gaze's membership is (`World.in_window`), and never strobed. The checks
+    refuse it in a task (`touch-membership`)."""
+
     window: str
 
 
 @dataclass(frozen=True, slots=True)
 class ChairStill(Guard):
-    """`wl-shook`'s motion gate: the chair is quiet enough to proceed."""
+    """`wl-xtilt`'s motion gate, its signal "Tilt": the chair is quiet enough to proceed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -704,6 +760,18 @@ class FeatureAbove(Guard):
 @dataclass(frozen=True, slots=True)
 class Response(Guard):
     device: str
+
+
+@dataclass(frozen=True, slots=True)
+class ByHand(Guard):
+    """**A person accepted the hold by key** (the eye-calibration block's design §3, "The manual key
+    (A)"): the calibration key, pressed on the console, reached the rig on this frame. It travels the
+    mark's fast path (`link.BY_HAND`, on the mark socket) and the trial loop reads it **before the
+    gaze signal's test** (`run.run_trial`'s `by_hand`), so it fires while no eye is tracked: on a
+    lost signal, in a blink, before a first map. Read only in a state that waits on it; one press
+    is taken once, and one waiting as a trial ends, or between trials, counts for nothing
+    (`taskd.Session._play`). `check` refuses it in a state that shows no stimulus as it is entered
+    (`by-hand-without-a-dot`): a person accepts a hold on something the animal was shown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1605,6 +1673,55 @@ class Reward(Action):
             )
         object.__setattr__(self, "ref", Bounded(ref))
 
+    # **Compared, hashed and written by the size it names** (XC-342). Without these a `Reward`
+    # inherits `Action`'s dataclass methods, which see no field of it: every two rewards then
+    # compared equal and hashed alike whatever entry each named, and a test holding two tasks'
+    # states equal could not see one paying another size.
+
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return self.ref.name == other.ref.name  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((Reward, self.ref.name))
+
+    def __repr__(self) -> str:
+        return f"Reward({self.ref.name!r})"
+
+
+#: **What a `Token`'s count is the default of** (the token design's §7; the controller's ruling F16):
+#: the reward setting `reward:tokens:action:<name>`, which a person changes between trials (the
+#: plan's call 1), so no number a task gives is fixed in its file.
+TOKEN_ACTION_SETTING = "reward:tokens:action:"
+
+
+@dataclass(frozen=True, slots=True)
+class Token(Action):
+    """**Gain or lose tokens, on the frame its edge is taken** (the token design's §7): `count`
+    tokens, `+n` gaining and `-n` losing, never fluid. `name` names the reward setting its count is
+    the default of, `reward:tokens:action:<name>` (`token_setting`; the controller's ruling F16),
+    so a person can change it between trials. A task using one declares its tokens
+    (`Task.tokens`); what the bank does with the count -- the maximum balance, debt -- is the
+    bank's, by the task's declaration. **Compared and hashed by its fields**, as every action but
+    `Reward` always was (XC-342's lesson)."""
+
+    count: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Exchange(Action):
+    """**The animal's cash-out** (the token design's §6): an edge carrying it exchanges the
+    balance for fluid through the reward structure, by the task's `TokenExchange`, in the trial.
+    Declared with the `CashOut()` trigger, and paid only by the Rust trial engine (the plan's call
+    5): on the Python loop a task declaring `CashOut()` is refused at load."""
+
+
+def token_setting(name: str) -> str:
+    """The reward setting a `Token` named `name` takes its count from."""
+    return f"{TOKEN_ACTION_SETTING}{name}"
+
 
 def actions_of(trial: Trial) -> list[tuple[str, Action]]:
     """Every action in a trial, with the state it belongs to.
@@ -2047,9 +2164,12 @@ ANSWERS = frozenset(
 )
 
 #: Ending before the decision, the animal not engaging or the rig failing: owed by default (§16.2;
-#: TSK-29), so the condition still gets its datum.
+#: TSK-29), so the condition still gets its datum. **And a kiosk's two** (the kiosk plan's Call 4):
+#: a trial ended because another animal came to the screen, or its animal walked away, leaves its
+#: condition owed in that animal's lane, as a fault does.
 REPEATED = frozenset(
-    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT}
+    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT,
+     Outcome.ANIMAL_CHANGED, Outcome.LEFT}
 )
 
 #: The breaks after the stimulus appears (§16.2's "other breaks"): leaving the target, a catch
@@ -3458,8 +3578,46 @@ BETWEEN_GRAY = "gray"
 #: fold (the summary and editor design's goal 1). Each has a box of its own, not one group's: a
 #: group's summary line says every value it holds, which cut its name short at 1024 and 1280 wide.
 BETWEEN_SECTION = "Stimuli"
+#: **The settle before `FIXATION_ACQUIRED`, a console setting on every task that fixates** (the
+#: eye-calibration codes design, 2026-12-08, §2.2; the PI's rule of 2026-11-07 that every number is
+#: a console setting): how long a hold on the fixation window runs before the framework strobes
+#: `FIXATION_ACQUIRED`, in seconds (`run._Loop`, `eyecodes`). It starts at `eyecodes.SETTLE_S`,
+#: **an engineering default, not a measurement** (decisions.md EYE-31; XC-633). A task declares
+#: no setting of this name (`check`'s `reserved-setting`), and one whose structures have no
+#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`). A kiosk's
+#: lane, which strobes no fixation, is not offered it (`taskd.Session._take`).
+FIXATION_SETTLE = "fixation_settle"
+#: **The two token settings of a task declaring tokens** (the reward structure plan's Call 1 and
+#: the token design's §7 and item T9; the PI's rule of 2026-11-07 that every number is a
+#: console setting): the most tokens the run's bank holds, and after how many trials in a row at or
+#: below zero the console warns. Each starts at the task's declaration (`Tokens.max_balance`,
+#: `Tokens.debt_warn_trials`) and is changed from its box between trials, which the bank reads at
+#: each boundary (`tokens.Bank.settle`, under the same names). A task declares no setting of these
+#: names (`check`'s `reserved-setting`); one declaring no tokens does not carry them
+#: (`token_settings`).
+TOKENS_MAX_BALANCE = "tokens:max_balance"
+TOKENS_DEBT_WARN_TRIALS = "tokens:debt_warn_trials"
+#: **The look of the row of tokens, as console settings** (the token design's §8: "as stimulus
+#: settings in the console"; the controller's ruling F18; the reward structure plan's Task 18): the
+#: tokens' shape, one of `TOKEN_SHAPES`; each token's size and the spacing between their centers, in
+#: degrees of visual angle; and where the row's first token sits, its eccentricity and its
+#: direction (polar first: the PI, 2026-10-19). Each starts at the task's `TokenLook` and is read
+#: at each trial's boundary (`tokens.look_in_force`), so a change shows from the next trial. The
+#: color stays the declaration's: a color whose numbers are the task's own settings (`P`) changes
+#: with them.
+TOKENS_LOOK_SHAPE = "tokens:look:shape"
+TOKENS_LOOK_SIZE = "tokens:look:size_deg"
+TOKENS_LOOK_SPACING = "tokens:look:spacing_deg"
+TOKENS_LOOK_ECCENTRICITY = "tokens:look:eccentricity"
+TOKENS_LOOK_DIRECTION = "tokens:look:direction"
+#: The five, in the order the console shows them.
+TOKENS_LOOK = (TOKENS_LOOK_SHAPE, TOKENS_LOOK_SIZE, TOKENS_LOOK_SPACING, TOKENS_LOOK_ECCENTRICITY,
+               TOKENS_LOOK_DIRECTION)
+#: Their section on the console's Task parameters tab: their own, beside nothing else.
+TOKENS_SECTION = "Tokens"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
-EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY)
+EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE, TOKENS_MAX_BALANCE,
+               TOKENS_DEBT_WARN_TRIALS, *TOKENS_LOOK)
 
 #: **The one name rule** (the paradigms design §3.1; the PI, 2026-11-20, answer 11, "Yes, same rule"):
 #: lowercase words joined by single `_`, `NAME_MIN`-`NAME_MAX` characters, for paradigms, tasks,
@@ -3517,6 +3675,310 @@ def between_settings(structures: "dict[str, Trial]", default: str | None = None
     )
 
 
+def fixation_settle_setting(structures: "dict[str, Trial]") -> "Param | None":
+    """**The settle before `FIXATION_ACQUIRED`** (`FIXATION_SETTLE`), for a task of `structures`
+    where any of them has a fixation window (`eyecodes.fixation`), else `None`: a setting that would
+    change nothing is not offered. It starts at `eyecodes.SETTLE_S`, an engineering default, which
+    its help says without the number (a help holds no number, which a setting's value may leave
+    behind). Its section is the one a setting in seconds falls into, `TIMING`, beside the other
+    timings."""
+    from wl_xcon.eyecodes import SETTLE_S, fixation
+
+    if not any(fixation(trial) is not None for trial in structures.values()):
+        return None
+    return Param(FIXATION_SETTLE, unit="s", low=0.0, start=SETTLE_S, step=0.01,
+                 label="Settle before fixation code",
+                 help="Time in the fixation window before FIXATION_ACQUIRED is sent; its start is "
+                      "an engineering default, not measured.")
+
+
+def token_settings(tokens: "Tokens | None") -> "tuple[Param, ...]":
+    """**The token settings of a task declaring `tokens`** (`TOKENS_MAX_BALANCE`,
+    `TOKENS_DEBT_WARN_TRIALS`), each a whole number from 1 starting at the declaration's;
+    none for a task declaring no tokens, where they would change nothing, and none for a declaration
+    whose number is not a whole number from 1, which the load refuses (`check`'s `bad-tokens`)."""
+    if tokens is None:
+        return ()
+    numbers = (tokens.max_balance, tokens.debt_warn_trials)
+    if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in numbers):
+        return ()
+    return (*_counts(tokens), *token_look_settings(tokens.look))
+
+
+def token_look_settings(look: "TokenLook") -> "tuple[Param, ...]":
+    """**The row of tokens' look as console settings** (`TOKENS_LOOK`; the controller's ruling F18):
+    its shape, each token's size and their spacing, and the first token's eccentricity and direction
+    (its declared place, as polar: `geometry.polar_of_deg`, the direction from 0 to 360), each
+    starting at `look`'s. None for a look the load refuses (`check`'s `bad-tokens`)."""
+    def degrees(value: object) -> bool:
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0)
+
+    if (not isinstance(look, TokenLook) or look.shape not in TOKEN_SHAPES or not is_point(look.at)
+            or not degrees(look.size_deg) or not degrees(look.spacing_deg)):
+        return ()
+    if isinstance(look.at, Polar):
+        eccentricity, direction = float(look.at.eccentricity), float(look.at.direction)
+    else:
+        eccentricity, direction = polar_of_deg(float(look.at[0]), float(look.at[1]))
+    direction %= 360.0
+    return (
+        Param(TOKENS_LOOK_SHAPE, unit="", choices=TOKEN_SHAPES, start=look.shape,
+              section=TOKENS_SECTION, label="Token shape",
+              help="Each token on the screen is a disc or a square."),
+        Param(TOKENS_LOOK_SIZE, unit="deg", low=0.0, start=float(look.size_deg),
+              section=TOKENS_SECTION, label="Token size",
+              help="Each token's width on the screen, drawn at its own place."),
+        Param(TOKENS_LOOK_SPACING, unit="deg", low=0.0, start=float(look.spacing_deg),
+              section=TOKENS_SECTION, label="Token spacing",
+              help="From one token's center to the next, in true visual angle."),
+        Param(TOKENS_LOOK_ECCENTRICITY, unit="deg", low=0.0, high=60.0,
+              start=float(eccentricity), section=TOKENS_SECTION, label="Token row eccentricity",
+              why="no rig screen reaches 60 degrees from straight ahead",
+              help="How far the first token is from straight ahead; the row runs rightward."),
+        Param(TOKENS_LOOK_DIRECTION, unit="deg", low=0.0, high=360.0, start=float(direction),
+              section=TOKENS_SECTION, label="Token row direction",
+              why="a direction is from 0 to 360 degrees",
+              help="Which way the first token is from straight ahead, counterclockwise from right."),
+    )
+
+
+def _counts(tokens: "Tokens") -> "tuple[Param, Param]":
+    """The maximum balance and the debt warning's trials as console settings (`token_settings`)."""
+    return (
+        Param(TOKENS_MAX_BALANCE, unit="tokens", low=1, start=tokens.max_balance, whole=True,
+              step=1, section=TOKENS_SECTION, label="Most tokens held",
+              why="a balance holds at least one token",
+              help="The most tokens the run's balance holds; a gain past it is refused and "
+                   "recorded."),
+        Param(TOKENS_DEBT_WARN_TRIALS, unit="trials", low=1, start=tokens.debt_warn_trials,
+              whole=True, step=1, section=TOKENS_SECTION, label="Debt warning after",
+              why="a warning after no trials would warn on every trial",
+              help="Trials in a row with the balance at or below zero before the console warns."),
+    )
+
+
+# --- The reward declaration (XC-451; the reward structure design, 2026-12-19, §5-§10) ---------
+#
+# **What a task declares of its rewards**: one kind for all its sizes, the sizes, the default size
+# a trial pays when no rule picks another, and the rules, in order, that pick which size a trial
+# pays. A task still never names an amount in a `Reward`, which names a size; the only amounts a
+# task file may hold are a task's own sizes' (`Size.ml`, kind `"task"`), all in this one table so
+# a reviewer finds every number in one place (§9). **Nothing here is refused as it is built**: what
+# a declaration says is checked at load (`check.check_task`, `bad-rewards`), each fault in a
+# sentence, so a model-written task hears what to write.
+
+#: **The two kinds** (§5): the animal's sizes, whose amounts and maximums come from its limits
+#: (`subjects/<animal>/bounds.py`), and the task's own, whose amounts the task states in mL, each
+#: still held under the animal's maximum for a size of its name. Written out, never inferred.
+ANIMAL = "animal"
+TASK_SIZES = "task"
+REWARD_KINDS = (ANIMAL, TASK_SIZES)
+
+
+@dataclass(frozen=True, slots=True)
+class Pour:
+    """**One pour** (§10): all a reward's doses back to back, at the pump's own pace."""
+
+
+@dataclass(frozen=True, slots=True)
+class Pulses:
+    """**Pulses** (§10): a reward's doses in `groups` groups, `gap_s` seconds between groups, the
+    doses `groups` does not divide evenly going to the earlier groups. **Paid only by the Rust
+    trial engine's pacer** (ADR-0015): on the Python loop a size in pulses is refused at load."""
+
+    groups: int
+    gap_s: float
+
+
+@dataclass(frozen=True, slots=True)
+class Size:
+    """**A named size** (§6): `name`, what a `Reward` names; how it is paid, `form` (`Pour()` or
+    `Pulses`); and `delay_s`, the seconds from the moment a trial earns it to its first dose
+    (§10; paid only by the Rust engine's pacer, refused above 0 on the Python loop, warned past
+    10 s). It is one of three:
+
+    - **independent** (`base` and `multiple` `None`, `ml` `None`): it pays the animal's entry of
+      its name;
+    - **linked** (`base` and `multiple` both set; §7): it pays `base`'s value times `multiple`,
+      capped at its own maximum, so the contrast holds when a person moves the base; its base is
+      an independent size, never another linked one;
+    - **the task's own** (`ml` set, in a `"task"` declaration only; §9): it pays `ml`, held under
+      the animal's maximum for a size of its name.
+
+    Every number here is a reward setting's default (the plan's call 1, `reward:<size>:<field>`),
+    which a person changes between trials."""
+
+    name: str
+    base: "str | None" = None
+    multiple: "float | None" = None
+    ml: "float | None" = None
+    form: "Pour | Pulses" = Pour()
+    delay_s: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """**What picks a trial's size** (§6): at the trial boundary, before the trial starts, the
+    first rule of a task's list that applies picks the size that replaces every `Reward` naming
+    the task's default size; none applying leaves the default. Each has a `name`, which its
+    settings are named by (`reward:rule:<name>:<field>`; the plan's call 1). `ByCondition`,
+    `ByChance`, `ByStreak` or `BySchedule`."""
+
+
+@dataclass(frozen=True, slots=True)
+class ByCondition(Rule):
+    """**By condition** (§6): a trial of a condition `pays` names pays that condition's size,
+    `pays` a dict of condition names to size names. A condition names a size, never a number."""
+
+    name: str
+    pays: "dict[str, str]"
+
+
+@dataclass(frozen=True, slots=True)
+class ByChance(Rule):
+    """**By chance, a jackpot** (§6): a trial pays `size` with probability 1 in `one_in`, drawn
+    from the run's seed so a replay draws the same trials."""
+
+    name: str
+    size: str
+    one_in: int
+
+
+@dataclass(frozen=True, slots=True)
+class ByStreak(Rule):
+    """**By streak** (§6): a trial pays `size` after `after` paid trials in a row, counted as the
+    task's counting table counts, so what breaks a streak is what the rig's bar counts wrong."""
+
+    name: str
+    size: str
+    after: int
+
+
+@dataclass(frozen=True, slots=True)
+class BySchedule(Rule):
+    """**By schedule** (§6), exactly one of three: `every` Nth paid trial; `every_s`, the next
+    paid trial after each `every_s` seconds of the run; or `trials`, by block name, the places in
+    the block (from 1) of the trials that pay `size`."""
+
+    name: str
+    size: str
+    every: "int | None" = None
+    every_s: "float | None" = None
+    trials: "dict[str, tuple[int, ...]] | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Rewards:
+    """**A task's reward declaration** (§5, §6): its `kind`, `"animal"` or `"task"` (required,
+    never inferred); its `sizes`, a tuple of `Size`s; its `default` size, the one a trial pays
+    when no rule picks another; and its `rules`, in order, the first that applies picking."""
+
+    kind: str
+    sizes: "tuple[Size, ...]"
+    default: str
+    rules: "tuple[Rule, ...]" = ()
+
+
+#: **What a task declaring nothing is** (§5): the animal's sizes, paying `reward_correct`, which is
+#: today's behavior, so every task written before the declaration loads and hashes unchanged.
+ANIMAL_DEFAULT = Rewards(ANIMAL, (Size("reward_correct"),), "reward_correct")
+
+
+def rewards_of(task: "Task") -> Rewards:
+    """`task`'s reward declaration: its own, or `ANIMAL_DEFAULT` where it declares none."""
+    return ANIMAL_DEFAULT if task.rewards is None else task.rewards
+
+
+# --- Tokens (XC-289; the token economy design, approved by the PI 2026-12-19) ------------------
+#
+# **What a task declares of its tokens**: how they are won and lost, the most the balance holds,
+# whether it may go below zero, when they are exchanged, what an exchange pays, how the row looks,
+# and when the console warns of a balance at or below zero. **The task decides the rules; the
+# engine keeps the bank** (§4): the count is the bank's, drawn from it, never a task's setting or a
+# stimulus's value. As with `Rewards`, **nothing here is refused as it is built**: what a
+# declaration says is checked at load (`check.check_task`, `bad-tokens`), each fault in a sentence.
+
+
+@dataclass(frozen=True, slots=True)
+class Trigger:
+    """**When tokens are exchanged** (§6): `FullRow`, `CashOut`, `EveryN` or `EndOfBlock`."""
+
+
+@dataclass(frozen=True, slots=True)
+class FullRow(Trigger):
+    """**A full row**: the balance reaches the maximum balance, paid in the trial, on the edge that
+    filled the row. Paid only by the Rust trial engine (the plan's call 5)."""
+
+
+@dataclass(frozen=True, slots=True)
+class CashOut(Trigger):
+    """**The animal's cash-out**: an edge carrying an `Exchange`, paid in the trial on that edge.
+    Paid only by the Rust trial engine (the plan's call 5)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EveryN(Trigger):
+    """**Every `n` trials**: after every `n`th completed trial of the run, counted by the task's
+    counting table, paid at the boundary after it. `n` is the default of a reward setting."""
+
+    n: int
+
+
+@dataclass(frozen=True, slots=True)
+class EndOfBlock(Trigger):
+    """**The end of a block**: after its last trial, paid at the boundary after it."""
+
+
+@dataclass(frozen=True, slots=True)
+class TokenExchange:
+    """**What an exchange pays** (§6): `size`, one of the task's declared sizes, under that size's
+    maximum like any reward; `per_token` false, the size for the whole balance (a full row pays
+    `reward_jackpot` whatever its length), or true, the size's amount per token exchanged, spending
+    only the tokens it paid for."""
+
+    size: str
+    per_token: bool
+
+
+#: The shapes a token is drawn as (§8).
+TOKEN_SHAPES = ("disc", "square")
+
+
+@dataclass(frozen=True, slots=True)
+class TokenLook:
+    """**How the row of tokens looks** (§8): each token a `shape` ("disc" or "square") of `color`,
+    `size_deg` across, the row at `at` (a `Polar` or an (x, y) pair, in degrees), its tokens
+    `spacing_deg` apart, center to center, each position and size computed at its own place on the
+    screen (the PI, 2026-10-19). The count drawn is the bank's."""
+
+    shape: str
+    color: "Color"
+    at: "Polar | tuple[float, float]"
+    size_deg: float
+    spacing_deg: float
+
+
+@dataclass(frozen=True, slots=True)
+class Tokens:
+    """**A task's token declaration** (§5 to §8): `gain` and `loss`, by an outcome's value (such as
+    `"correct"`) or a condition's (`"condition:<name>"`; the controller's ruling F16), the tokens
+    a trial ending so gains or loses; `max_balance`, the most the balance holds, a gain past it
+    refused and recorded (a task setting, not a bounded one: item T9); `debt`, whether the balance
+    may go below zero; `triggers`, when the balance is exchanged; `exchange`, what it pays; `look`,
+    how the row looks; and `debt_warn_trials`, after how many trials at or below zero the console
+    warns (a warning, never a refusal; item T7). Every number is a setting's default."""
+
+    gain: "dict[str, int]"
+    loss: "dict[str, int]"
+    max_balance: int
+    debt: bool
+    triggers: "tuple[Trigger, ...]"
+    exchange: TokenExchange
+    look: TokenLook
+    debt_warn_trials: int
+
+
 @dataclass(frozen=True, slots=True)
 class Task:
     """One task (engine spec §3.5): its trial structures by name (§13.3), `default` the one the
@@ -3560,6 +4022,16 @@ class Task:
     #: its line's `trial_kind` null. A tuple of `Special`s, no two of one kind or one structure,
     #: refused otherwise as it is built; what each names, at load (`check`'s `bad-special`).
     specials: "tuple[Special, ...]" = ()
+    #: **Its reward declaration** (`Rewards`; XC-451, the reward structure design's §5): the kind of
+    #: its sizes, the sizes, the default size and the rules picking among them. `None`, the
+    #: animal's sizes paying `reward_correct` (`ANIMAL_DEFAULT`), today's behavior. A `Rewards`,
+    #: refused otherwise as it is built; what it declares, at load (`check`'s `bad-rewards`).
+    rewards: "Rewards | None" = None
+    #: **Its token declaration** (`Tokens`; XC-289, the token economy design's §5 to §8): what
+    #: gains and loses tokens, the maximum balance, debt, the triggers, the exchange and the look.
+    #: `None`, no tokens: a `Token` or `Exchange` in its structures is refused at load. A `Tokens`,
+    #: refused otherwise as it is built; what it declares, at load (`check`'s `bad-tokens`).
+    tokens: "Tokens | None" = None
     # **Its declared identity** (the paradigms design §5.2; the PI, 2026-11-20 and 2026-12-02), each
     # a literal in the declaring call, so the rig and CI read it with the parser without running
     # the file. All but `home` are left out of the content hash (`declarations.IDENTITY`): what a
@@ -3611,6 +4083,17 @@ class Task:
             raise ValueError("a task's needs_fixed_head is True or False")
         if self.pool is not None and not isinstance(self.pool, Pool):
             raise ValueError(f"a task's pool is a Pool, or None, not {type(self.pool).__name__}")
+        if self.rewards is not None and not isinstance(self.rewards, Rewards):
+            raise ValueError(
+                f"a task's rewards are a Rewards(kind, sizes, default, rules), or None for the "
+                f"animal's sizes paying reward_correct, not {type(self.rewards).__name__}"
+            )
+        if self.tokens is not None and not isinstance(self.tokens, Tokens):
+            raise ValueError(
+                f"a task's tokens are a Tokens(gain, loss, max_balance, debt, triggers, exchange, "
+                f"look, debt_warn_trials), or None for no tokens, not "
+                f"{type(self.tokens).__name__}"
+            )
         if not isinstance(self.plans, dict):
             raise ValueError("a task's plans are a dict of plan names to Plans")
         for name, plan in self.plans.items():
@@ -3719,8 +4202,10 @@ class Task:
         """The union of its structures' declared parameters (engine spec §3.5), the default
         structure's first, each name once: what `Session.set` validates against and a run's
         values are held to. A name two structures declare differently is refused at load
-        (`check_task`); here the first declaration stands. **Then every task's own two**, the
-        screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21), so a console
+        (`check_task`); here the first declaration stands. **Then every task's own**, the
+        screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21) and, on a task that
+        fixates, the settle before `FIXATION_ACQUIRED` (`fixation_settle_setting`), and on a task
+        declaring tokens its two token settings (`token_settings`), so a console
         shows them, a run starts them and a change of them is recorded as any setting's; they are
         no part of the task's content hash (`declarations.content`), which a property is not. A
         task declaring one of their names is refused at load (`check`'s `reserved-setting`), and
@@ -3730,5 +4215,11 @@ class Task:
             for param in self.structures[name].params:
                 union.setdefault(param.name, param)
         for param in between_settings(self.structures, self.default):
+            union.setdefault(param.name, param)
+        settle = fixation_settle_setting(self.structures)
+        if settle is not None:
+            union.setdefault(settle.name, settle)
+        # **And a task declaring tokens, its two token settings** (`token_settings`).
+        for param in token_settings(self.tokens):
             union.setdefault(param.name, param)
         return list(union.values())

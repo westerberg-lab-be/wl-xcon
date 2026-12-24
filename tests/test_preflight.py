@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -12,18 +13,18 @@ import pytest
 from _rig import DIRECT, STEREOSCOPE
 import _sessions
 from _sessions import WALL, session
-from wl_xcon import preflight
+from wl_xcon import bridge, kiosk, preflight
 from wl_xcon.actor import Box
 from wl_xcon.check import PAST_LIMIT, parameters_used
 from wl_xcon.cli import _load_allocation, _load_task
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS
-from wl_xcon.link import NOTE_LIMIT, Preflight, PreflightItem
+from wl_xcon.link import NOTE_LIMIT, TEXT_LIMIT, Preflight, PreflightItem
 from wl_xcon.photometry import SRGB, Gray
 from wl_xcon.task import (
     After, Block, Condition, Disc, Entered, On, Outcome, P, Param, Plan, Pressed, Show, State,
     Stimulus, Task, Trial, Window,
 )
-from wl_xcon.warnlist import Entry
+from wl_xcon.warnlist import Entry, of_unknowns
 from wl_xcon.welfare import Absent, Deployment, Simulated
 
 ALLOCATION = _load_allocation(Path("tasks/allocation.py"))
@@ -282,12 +283,12 @@ def test_a_bare_exit_from_a_task_or_bounds_file_still_says_something(tmp_path):
 
 
 def test_the_animals_files_pass_when_they_load_and_name_it(tmp_path):
-    folder = tmp_path / "REFERENCE"
+    folder = tmp_path / "testmonk"
     folder.mkdir()
     shutil.copy("tasks/reference_bounds.py", folder / "bounds.py")
     shutil.copy("tasks/reference_subject.py", folder / "settings.py")
 
-    items = preflight.files(folder / "bounds.py", "REFERENCE", folder / "settings.py")
+    items = preflight.files(folder / "bounds.py", "testmonk", folder / "settings.py")
 
     assert [(i.name, i.result) for i in items] == [
         ("bounded config", "pass"), ("subject settings", "pass"),
@@ -305,7 +306,7 @@ def test_settings_that_name_another_animal_or_an_undrawn_half_ipd_pass_saying_so
         "from wl_xcon.geometry import SubjectSettings\n"
         "SETTINGS = SubjectSettings(subject='B', half_ipd_cm=2.4)\n")
 
-    _, settings = preflight.files(folder / "bounds.py", "REFERENCE", folder / "settings.py")
+    _, settings = preflight.files(folder / "bounds.py", "testmonk", folder / "settings.py")
 
     assert settings.result == "pass"
     assert "gives 'B''s half-IPD of 2.4 cm" in settings.said
@@ -320,7 +321,7 @@ def test_the_animals_files_fail_when_they_name_another_or_do_not_load(tmp_path):
     items = preflight.files(folder / "bounds.py", "B", folder / "settings.py")
 
     assert [i.result for i in items] == ["fail", "fail"]
-    assert "'REFERENCE'" in items[0].said and "must define SETTINGS" in items[1].said
+    assert "'testmonk'" in items[0].said and "must define SETTINGS" in items[1].said
 
 
 def test_the_out_of_cage_item_passes_while_the_mark_is_in_and_the_limit_is_not_reached(tmp_path):
@@ -488,6 +489,127 @@ def test_a_real_pump_makes_the_calibration_a_fail_not_an_acknowledgeable_unknown
     assert items[1].result == "unknown"
 
 
+def test_a_real_pump_passes_on_its_sessions_measured_calibration_alone():
+    """S9a §10's rule revisited for the first real driver, the kiosk's USB bridge: the record is
+    said, with no claim of how it was measured, which it does not say; and the simulator's item
+    stays an unknown whatever record there is."""
+    record = kiosk.DoseCalibration(2, 46.7, "water", "T-12", "2027-01-10", "ann")
+    pump = bridge.Pump(None)
+    (item, eye) = preflight.unmeasured(pump, calibration=record, today=date(2027, 1, 14))
+    assert (item.name, item.result) == ("pump calibration", "pass") and eye.result == "unknown"
+    assert item.said == ("a dose is 93.4 µL, measured on 2027-01-10 by ann with water "
+                         "and tube batch T-12")
+    assert preflight.unmeasured(pump)[0].result == "fail"
+    assert preflight.unmeasured(Simulated(), calibration=record) == preflight.unmeasured(Simulated())
+
+
+#: What each thing odd in a record is called and said to be.
+AHEAD = ("dated after today",
+         "it is dated after today (2027-01-14), so its date or this computer's clock is wrong")
+
+
+def _volume(said: str) -> tuple[str, str]:
+    return "odd volume", (f"one turn of the pump gives {said} the 50 µL that wl-juicer's pump "
+                          f"nominally gives")
+
+
+@pytest.mark.parametrize("revolutions, ul, measured, odd", [
+    (1, 50.0, "2027-01-14", []),
+    (1, 50.0, "2026-12-15", []),
+    # Age alone never asks: it is the console's to warn of (`warnlist.of_pump_calibration`).
+    (1, 50.0, "2026-12-14", []),
+    (1, 50.0, "2020-01-01", []),
+    (1, 50.0, "2027-01-15", [AHEAD]),
+    # Two, three or four turns a dose, at an ordinary volume a turn.
+    (2, 50.0, "2027-01-10", []),
+    (3, 48.0, "2027-01-10", []),
+    (4, 50.0, "2027-01-10", []),
+    (4, 25.0, "2027-01-10", []),
+    (4, 100.0, "2027-01-10", []),
+    (4, 12.5, "2027-01-10", [_volume("12.5 µL, less than 1/2 of")]),
+    (1, 24.9, "2027-01-10", [_volume("24.9 µL, less than 1/2 of")]),
+    (1, 100.2, "2027-01-10", [_volume("100.2 µL, more than 2 times")]),
+    (1, 100.2, "2027-01-15", [AHEAD, _volume("100.2 µL, more than 2 times")]),
+    (1, 5000.0, "2026-12-14", [_volume("5000 µL, more than 2 times")]),
+])
+def test_an_odd_calibration_record_is_asked_about_never_passed_nor_refused(revolutions, ul,
+                                                                           measured, odd):
+    """The record is one file a person wrote, and every dose's volume in the water record rests on
+    it. Dated after today, or more than 2 times off wl-juicer's nominal 50 µL a turn (a starting
+    guess): an unknown each, so a person must acknowledge it, saying what is odd in plain words, with
+    the dose. At the limit it still passes, whatever turns a dose is; and a record however old passes,
+    since a lane kept shut could cost an animal its water."""
+    record = kiosk.DoseCalibration(revolutions, ul, "water", "T-12", measured, "ann")
+    *items, eye = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))
+    assert eye.name == preflight.EYE_TRACKER
+    if not odd:
+        assert [(item.name, item.result) for item in items] == [(preflight.PUMP_CALIBRATION, "pass")]
+        return
+    assert [item.result for item in items] == ["unknown"] * len(odd)
+    for item, (name, why) in zip(items, odd, strict=True):
+        assert item.name == f"pump calibration of {measured} at {ul:g} µL a turn: {name}"
+        assert item.said == (f"the pump's calibration record needs a person to check it before any "
+                             f"animal is paid by it: {why}. It says a dose is {revolutions * ul:g} "
+                             f"µL, measured on {measured} by ann with water and tube batch T-12")
+
+
+def test_no_acknowledgement_covers_another_oddity_or_another_record():
+    """`gate` matches an acknowledgement by its item's name, and each thing odd has its own: one for
+    "pump calibration", for what an earlier record had, for the same record's other oddity, or for a
+    record of the same day with another volume, leaves it asked; and one a person gave still holds as
+    the days go by."""
+    def asked(ul, measured, today, *acknowledged):
+        record = kiosk.DoseCalibration(1, ul, "water", "T-12", measured, "ann")
+        items = preflight.unmeasured(bridge.Pump(None), calibration=record, today=today)
+        marked = PreflightItem(preflight.OUT_OF_CAGE_MARK, "pass", "marked")
+        why = preflight.gate(Preflight("t.py", (*items, marked)),
+                             (preflight.EYE_TRACKER, *acknowledged))
+        return [item.name for item in items if item.result == "unknown"][:-1], why
+
+    today = date(2027, 1, 14)
+    assert asked(50.0, "2027-01-10", today) == ([], None)
+    (ahead,), why = asked(50.0, "2027-01-20", today, preflight.PUMP_CALIBRATION)
+    assert ahead in why
+    assert asked(50.0, "2027-01-20", today, ahead)[1] is None
+    assert asked(50.0, "2027-01-20", date(2027, 1, 15), ahead)[1] is None
+    (newer,), why = asked(50.0, "2027-01-21", today, ahead)
+    assert newer != ahead and why is not None
+    (same, volume), why = asked(120.0, "2027-01-20", today, ahead)
+    assert same != ahead and why is not None
+    assert asked(120.0, "2027-01-20", today, same)[1] is not None
+    assert asked(120.0, "2027-01-20", today, volume)[1] is not None
+    assert asked(120.0, "2027-01-20", today, same, volume)[1] is None
+    (other,), why = asked(130.0, "2027-01-10", today, volume)
+    assert other != volume and why is not None
+
+
+def test_a_resumed_lane_is_never_asked_the_date_of_the_record_it_was_running_on():
+    """Its session judged the record's date as it opened, so a date after today at a restart says the
+    clock was set back: the item passes, and the console warns (`warnlist.of_pump_calibration`). An
+    odd volume is asked as ever, under the name the lane's approval acknowledges."""
+    def names(ul, resumed):
+        record = kiosk.DoseCalibration(1, ul, "water", "T-12", "2027-01-15", "ann")
+        *items, _ = preflight.unmeasured(bridge.Pump(None), calibration=record,
+                                         today=date(2027, 1, 14), resumed=resumed)
+        return [(item.name.partition(": ")[2], item.result) for item in items]
+
+    assert names(50.0, False) == [(AHEAD[0], "unknown")]
+    assert names(50.0, True) == [("", "pass")]
+    assert names(120.0, True) == [("odd volume", "unknown")]
+
+
+def test_what_is_odd_in_a_calibration_record_is_said_whatever_its_names():
+    """What is odd comes first, so names too long for the line lose nothing of it."""
+    record = kiosk.DoseCalibration(1, 5000.0, "water" * 100, "?", "2099-01-01", "nobody")
+    ahead, volume, _ = preflight.unmeasured(bridge.Pump(None), calibration=record,
+                                            today=date(2027, 1, 14))
+    assert "dated after today" in ahead.said and "more than 2 times" in volume.said
+    for item in (ahead, volume):
+        assert len(item.said) <= NOTE_LIMIT + 1 and len(item.name) <= TEXT_LIMIT
+        # And a run keeps each as a warning accepted under its name (`warnlist.CODE_REFUSES`).
+        assert of_unknowns([item])[0].code == item.name
+
+
 def _checked(*results: str, mark: bool = True) -> Preflight:
     items = [PreflightItem(f"item {i}", r, f"said {i}") for i, r in enumerate(results)]
     if mark:
@@ -594,8 +716,9 @@ def test_a_run_given_nothing_starts_from_the_tasks_own_values():
     """What the page sends (P4d-2b spec §6.2): no values, and the task's own pass."""
     item = preflight.values(_as_task(_trial()), {})
 
-    # The task's ten and every task's own two (the screen between trials, DISP-35).
-    assert (item.result, item.said) == ("pass", "12 starting value(s), each declared and in range")
+    # The task's ten and every task's own three (the screen between trials, DISP-35, and the settle
+    # before FIXATION_ACQUIRED, EYE-31, as it fixates).
+    assert (item.result, item.said) == ("pass", "13 starting value(s), each declared and in range")
 
 
 def _starting(**starts):
@@ -650,7 +773,7 @@ def test_a_tasks_own_start_outside_its_range_is_held_as_a_sent_value_is():
     assert item.result == "pass" and "1 outside its declared range ('fix_hold')" in item.said
     assert preflight.values(
         _as_task(_unchecked(_trial(), "fix_hold", 99.0)), {"fix_hold": 0.3}
-    ).said == "12 starting value(s), each declared and in range", (
+    ).said == "13 starting value(s), each declared and in range", (
         "what was sent is what the run starts with"
     )
 

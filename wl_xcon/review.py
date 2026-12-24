@@ -422,7 +422,9 @@ def render_task(task: Task, allocation_names: dict[int, str] | None = None) -> s
     first, as `render` draws one, a heading level down. Nothing is checked first, as `wlx review`
     checks nothing: an undeclared meaning is shown as one, and a content that cannot be hashed
     says so."""
-    from wl_xcon.declarations import BOUNDED, OVERRIDE, content_hash, resolved, rewarded_through
+    from wl_xcon.declarations import (
+        OVERRIDE, bounded_meanings, content_hash, resolved, rewarded_through,
+    )
 
     try:
         identity = "`" + content_hash(task) + "`"
@@ -457,8 +459,10 @@ def render_task(task: Task, allocation_names: dict[int, str] | None = None) -> s
     if rewarded:
         lines += ["### Bounded settings it rewards through", "",
                   "| Setting | Role | Meaning | Note |", "|---|---|---|---|"]
+        # A size the task declares has its meaning, `BOUNDED`'s or a declared size's (XC-451).
+        meanings = bounded_meanings(task)
         for name in rewarded:
-            meaning = BOUNDED.get(name)
+            meaning = meanings.get(name)
             lines.append(
                 f"| {name} | **UNDECLARED** | | |" if meaning is None
                 else f"| {name} | {meaning.role} | {meaning.kind} | {_cell(meaning.note)} |"

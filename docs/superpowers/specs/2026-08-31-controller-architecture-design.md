@@ -622,7 +622,7 @@ JSONL trial/event log; behavioral tables (parquet); complete config snapshot inc
 resolved parameter set, bounded config, gaze mapping versions, task version and code
 version; the plot declaration; the parameter-change log; and — **not** a DONE marker. S3 §5: `wl-preproc`'s frozen path contract places us at
 `<root>/<YYYY-MM-DD_NN>/xcon/`, deliberately outside `SYSTEMS`, so we write no marker
-and never block session-complete detection. Raw neural data never touches the task PC.
+and never block session-complete detection. *(Amended 2026-12-13, XC-356: we do write `xcon/DONE`, which the manifest's `expects_rig_record: true` makes the pipeline wait for; still no `SYSTEMS` member. [The design](2026-12-13-session-manifest-design.md).)* Raw neural data never touches the task PC.
 
 ### 12.3 wl-works and the ELN
 

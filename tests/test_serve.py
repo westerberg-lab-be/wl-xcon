@@ -9,6 +9,7 @@ seconds rather than hanging the suite (and the mutation sweep) for 300.
 from __future__ import annotations
 
 import argparse
+import functools
 import html
 import http.client
 import json
@@ -31,6 +32,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import _sync
 from _frames import ENDPOINT, frame, idle
 from _ports import endpoints as free_endpoints
 from _rig import DIRECT, PATH as RIG_FILE, RIG
@@ -445,7 +447,7 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
             allocation="tasks/allocation.py",
             root=tmp_path,
             session_id="2027-01-14_09",
-            subject="REFERENCE",
+            subject="testmonk",
             trials=1,
             frame_period=1 / 240,
             seed=1,
@@ -474,7 +476,13 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
         return published
 
     host[0], steady[0] = wall + 10.0, 110.0
-    session.rig.reward("reward_correct")
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    session.rig.reward("reward_correct", build(
+        ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+        ml_per_dose=None))
     host[0], steady[0] = wall + 30.0, 130.0
     publish()
     # The host clock stepped back an hour, by NTP or by a person: thirty seconds later
@@ -504,8 +512,10 @@ def _served(
     max_streams: int = serve.MAX_EVENT_STREAMS,
     steer=None,
     https_page: bool = False,
+    listing=None,
 ):
-    """The handler on a real loopback socket, with no ZMQ anywhere."""
+    """The handler on a real loopback socket, with no ZMQ anywhere; `listing` a kiosk host's
+    sessions (`--kiosk-root`), none for a rig's."""
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
         make_handler(
@@ -518,6 +528,7 @@ def _served(
             max_streams=max_streams,
             steer=steer,
             https_page=https_page,
+            listing=listing,
         ),
     )
     # A short poll, so `shutdown()` returns in a twentieth of a second rather than
@@ -826,7 +837,8 @@ def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     ]
     assert len(payloads) >= 10
     assert tuple(payloads[0]["frags"]) == FRAGMENT_IDS
-    assert all(p == {"frags": {}, "live": True, "age": 0.0, "judged": []} for p in payloads[1:])
+    assert all(p == {"frags": {}, "page": "console", "live": True, "age": 0.0, "judged": []}
+               for p in payloads[1:])
 
 
 def _since_last_reward(payload: dict) -> str:
@@ -1374,7 +1386,7 @@ def test_the_console_follows_a_simulated_session_through_a_restart_to_its_end(
                 "--bounds", EIGHT_HOURS,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_08",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", time.strftime("%H:%M"),
                 "--delivered-today", "0",
                 "--trials", "100000",
@@ -1547,7 +1559,7 @@ def test_a_frame_this_console_cannot_read_is_shown_as_refused_not_guessed(
 _SCHEMA_6_PAYLOAD = {
     "schema": 6,
     "session_id": "2027-01-14_08",
-    "subject": "REFERENCE",
+    "subject": "testmonk",
     "trial_index": 5,
     "block": "block-1",
     "stopped_because": None,
@@ -2645,9 +2657,10 @@ def test_a_clear_or_a_drum_the_page_sends_is_held_to_the_wires_rules(body, said)
 
 #: The page's `open` body, every field as the *New session* dialog (`web.openSession`) sends
 #: it -- `session_kind` and `accepted` among them since engine build B's Task 14, `accepted` as
-#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists.
+#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists; and
+#: no number, which the sync box gives (XC-460).
 OPEN_BODY = {
-    "kind": "open", "by": "jake", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "09:30", "delivered_today": 12, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -2664,13 +2677,13 @@ PAGE = Box("jake")
     ("body", "expected"),
     [
         (OPEN_BODY, OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
         )),
         ({**OPEN_BODY, "answer": "amend", "amend_to": "09:10", "amend_reason": "typed 9:30"},
          OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer="amend", amend_to="09:10", amend_reason="typed 9:30", accepted=OPEN_ACCEPTED,
         )),
@@ -2717,9 +2730,11 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 1 to 200 characters"),
+        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 0 to 200 characters"),
+        ({**OPEN_BODY, "session_id": "x" * 201}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "departure": ""}, "departure is text of 1 to 200 characters"),
-        ({**OPEN_BODY, "deployment": "cage_side"}, "deployment is rig_fixed or rig_chaired"),
+        # The kiosk plan's Task 7 (item 7): cage_side only as a kiosk session, with its block.
+        ({**OPEN_BODY, "deployment": "cage_side"}, "cage_side opens only as a kiosk session"),
         ({**OPEN_BODY, "view": "both"}, "setup is direct or stereoscope"),
         ({**OPEN_BODY, "delivered_today": "lots"}, "delivered_today is mL or nothing"),
         ({**OPEN_BODY, "delivered_today": float("inf")}, "delivered_today is mL or nothing"),
@@ -2824,9 +2839,10 @@ def test_a_stream_on_the_boxs_page_renders_controls_that_work():
 
     controls = first["frags"]["controls"]
     assert 'data-cmd="pause"' in controls
-    # Every control but the manual reward, which waits for a pause (Task 13).
-    assert controls.count(" disabled") == 1
-    assert 'data-cmd="reward" disabled' in controls
+    # Every control, the manual reward among them: since the PI's ruling R-A (2026-12-21) it is
+    # given during a run, paused or not.
+    assert controls.count(" disabled") == 0
+    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in controls
 
 
 # --- P4d-2b b2a: the outboxes, where each ZMQ socket has its one thread ---------------
@@ -3157,6 +3173,65 @@ def test_a_mark_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_c
     assert before <= note.received_at <= after
 
 
+def test_the_calibration_key_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_cleanup):
+    """`POST /commands` `{"kind": "by_hand"}` (the eye-calibration block's Task 7): the calibration
+    key goes on the mark socket as `link.BY_HAND`, as a mark's signal does, ahead of a pause the rig
+    has not acknowledged; the page is told it was pressed, and that the rig says what it did."""
+    from wl_xcon.link import BY_HAND
+    from wl_xcon.serve import BY_HAND_SENT
+
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(Server(sub=rig.pub_endpoint, req=rig.rep_endpoint,
+                                   mark=rig.mark_endpoint, http=("127.0.0.1", 0), token=TOKEN,
+                                   reply_timeout_s=2.0))
+    server.start()
+    port = server.address[1]
+    waiting: list = []
+    pause = threading.Thread(
+        target=lambda: waiting.append(_post(port, {"kind": "pause", "by": "sam"})), daemon=True)
+    try:
+        pause.start()
+        time.sleep(0.2)
+        started = time.monotonic()
+        status, answer = _post(port, {"kind": "by_hand", "by": "jake"})
+        took = time.monotonic() - started
+        signalled = 0
+        for _ in range(400):
+            signalled = rig.mark_signal()
+            if signalled:
+                break
+            time.sleep(0.005)
+        pause.join(timeout=10)
+    finally:
+        server.close()
+
+    assert (status, answer) == (200, {"status": "pressed", "said": BY_HAND_SENT})
+    assert took < 1.5, "the key waited behind the pause"
+    assert signalled == BY_HAND
+    assert waiting and waiting[0][0] == 504, "the pause was never acknowledged"
+
+
+def test_the_calibration_key_takes_nothing_but_itself_and_needs_a_mark_endpoint(
+    zmq_cleanup, server_cleanup
+):
+    """Its body is its kind and who pressed it: anything else is refused before it is sent. With no
+    mark endpoint it is not delivered, as a mark is not."""
+    from wl_xcon.serve import ByHandSignal
+
+    assert parse_command({"kind": "by_hand", "by": "jake"}) == ByHandSignal(by=Box("jake"))
+    with pytest.raises(BadCommand, match="a by_hand command takes no mark"):
+        parse_command({"kind": "by_hand", "by": "jake", "mark": 3})
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(
+        Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0), token=TOKEN))
+    server.start()
+    try:
+        status, answer = _post(server.address[1], {"kind": "by_hand", "by": "jake"})
+    finally:
+        server.close()
+    assert (status, answer["said"]) == (504, f"not delivered: {NO_MARK_ENDPOINT}")
+
+
 def test_a_console_without_the_mark_endpoint_says_a_mark_is_not_delivered(
     zmq_cleanup, server_cleanup
 ):
@@ -3409,7 +3484,7 @@ class _Session:
                     "--bounds", str(self.bounds),
                     "--root", str(self.root),
                     "--session-id", self.session_id,
-                    "--subject", "REFERENCE",
+                    "--subject", "testmonk",
                     "--out-of-cage-at", self.departure,
                     "--delivered-today", "0",
                     "--trials", "100000",
@@ -3641,7 +3716,7 @@ def test_e2e_the_limit_ends_a_session_paused_in_front_of_it(
     bounds = tmp_path / "short_bounds.py"
     bounds.write_text(
         "from wl_xcon.bounds import Bounds, Ceiling, Floor\n"
-        "BOUNDS = Bounds(subject='REFERENCE', ceilings={"
+        "BOUNDS = Bounds(subject='testmonk', ceilings={"
         "'reward_correct': Ceiling(value=0.05, maximum=10.0, unit='mL'), "
         f"'out_of_cage': Ceiling(value={limit!r}, maximum=28800.0, unit='s')}}, "
         "minima={'daily_fluid': Floor(value=20.0, unit='mL')})\n",
@@ -4003,30 +4078,30 @@ def test_a_reward_the_rig_takes_and_never_acknowledges_is_unknown_and_sent_once(
     ]
 
 
-def test_e2e_a_reward_pressed_while_paused_is_one_correct_trial_reward_on_the_record(
+def test_e2e_a_reward_pressed_running_or_paused_is_one_correct_trial_reward_on_the_record(
     tmp_path, monkeypatch, zmq_cleanup, server_cleanup
 ):
-    """PI, 2026-09-28, end to end. While trials run, the page's *give reward* is greyed,
-    and a press that reaches the rig anyway is refused on the feed. Paused, the button
-    is live; the POST it sends crosses `wlx serve`'s command thread to the held
-    session, which gives exactly one `reward_correct` -- and the next frame's fluid
-    total, the page, `controls.jsonl` and the recorded event stream all show it, while
-    the trial count stands still."""
+    """PI, 2026-09-28, end to end, as his ruling R-A (2026-12-21, "Any time, except pump still
+    pouring") has it. While trials run, the page's *give reward* is live, and a press is given at
+    the boundary it reaches the rig at, never refused. Paused, the button is live too; the POST it
+    sends crosses `wlx serve`'s command thread to the held session, which gives exactly one
+    `reward_correct` -- and the next frame's fluid total, the page, `controls.jsonl` and the
+    recorded event stream all show it, while the trial count stands still."""
     with _Session(tmp_path, monkeypatch, zmq_cleanup, cleanup=server_cleanup) as run:
         port = run.server.address[1]
         running = run.frame(lambda f: f.trial_index >= 2)
         with _stream(port) as response:
-            greyed = next(_events(response))["frags"]["controls"]
+            live_running = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "reward", "by": "jake"}) == (
             200, {"status": "sent", "said": REWARD_SENT}
         )
-        refused = run.frame(lambda f: any(r.name == "reward" for r in f.refusals))
+        run.frame(lambda f: any(c.kind == "reward" for c in f.controls))
         assert run.post({"kind": "pause", "by": "jake"})[0] == 200
         paused = run.frame(lambda f: f.paused_at is not None)
         with _stream(port) as response:
             live = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "reward", "by": "jake"})[0] == 200
-        given = run.frame(lambda f: any(c.kind == "reward" for c in f.controls))
+        given = run.frame(lambda f: [c.kind for c in f.controls].count("reward") == 2)
         with _stream(port) as response:
             shown = next(_events(response))["frags"]["controls"]
         assert run.post({"kind": "stop", "by": "jake"})[0] == 200
@@ -4034,25 +4109,25 @@ def test_e2e_a_reward_pressed_while_paused_is_one_correct_trial_reward_on_the_re
     run.finished()
 
     assert running.stop_kind is None
-    assert 'data-cmd="reward" disabled' in greyed
-    (refusal,) = [r for r in refused.refusals if r.name == "reward"]
-    assert refusal.by == Box("jake")
-    assert "the session is not paused" in refusal.why
-    assert '<button type="button" class="btn" data-cmd="reward">give reward</button>' in live
+    button = '<button type="button" class="btn" data-cmd="reward">give reward</button>'
+    assert button in live_running and button in live
+    assert not [r for r in ended.refusals if r.name == "reward"]
     assert given.paused_at is not None and given.trial_index == paused.trial_index
     assert given.fluid_session_ml == pytest.approx(paused.fluid_session_ml + REWARD_ML)
     assert f"fluid session {given.fluid_session_ml:.2f} mL" in shown
     assert ended.fluid_session_ml == pytest.approx(given.fluid_session_ml)
     assert ended.trial_index == paused.trial_index
-    pause, reward, stop = run.controls()
-    assert (pause["kind"], reward["kind"], stop["kind"]) == ("pause", "reward", "stop")
-    assert reward["by"] == {"kind": "box", "name": "jake"}
-    assert (reward["ml"], reward["entry"]) == (REWARD_ML, "reward_correct")
+    first, pause, reward, stop = run.controls()
+    assert [row["kind"] for row in (first, pause, reward, stop)] == [
+        "reward", "pause", "reward", "stop"]
+    assert first["by"] == reward["by"] == {"kind": "box", "name": "jake"}
+    assert (first["ml"], first["entry"]) == (reward["ml"], reward["entry"]) == (
+        REWARD_ML, "reward_correct")
     assert reward["trial_index"] == paused.trial_index
     assert reward["at"] == given.last_reward_at
     codes = run.cards[0].codes
-    assert codes.count(MANUAL_REWARD_CODE) == 1
-    at = codes.index(MANUAL_REWARD_CODE)
+    assert codes.count(MANUAL_REWARD_CODE) == 2
+    at = len(codes) - 1 - codes[::-1].index(MANUAL_REWARD_CODE)
     assert codes.index(PAUSE_CODE) < at
     assert FIX_ON not in codes[at:], "no trial ran after the pause"
 
@@ -4094,14 +4169,14 @@ BY_MAP = {"kind": "box", "name": "jake"}
 HEAD_FIXED, HEAD_RELEASED, RUN_START, RUN_END = 4128, 4129, 4135, 4136
 
 
-def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("REFERENCE",)):
+def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("testmonk",)):
     """`--subjects`, `--tasks` and `--root` for a service, as `tests/test_service.py`'s
     `_folders` builds them -- copied, for `_main_uninterrupted`'s reason."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     for animal in animals:
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            Path(bounds).read_text().replace('subject="REFERENCE"', f'subject="{animal}"')
+            Path(bounds).read_text().replace('subject="testmonk"', f'subject="{animal}"')
         )
     tasks.mkdir()
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
@@ -4118,9 +4193,10 @@ def _typed(seconds_ago: float = 0.0) -> str:
 def _open_body(**over) -> dict:
     """What the page's *New session* dialog sends (`web.openSession`) -- `session_kind` and
     `accepted` among them since engine build B's Task 14, `accepted` as the dialog sends it
-    with its box ticked: every warning the stand-in rig's idle frame lists."""
+    with its box ticked: every warning the stand-in rig's idle frame lists; and no number, which
+    the sync box gives (XC-460)."""
     body = {
-        "kind": "open", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+        "kind": "open", "session_id": "", "animal": "testmonk",
         "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
         "departure": _typed(), "delivered_today": 0, "answer": None, "amend_to": None,
         "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -4199,6 +4275,7 @@ class _Taskd:
                 rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
                 allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                 root=root, link=link, card=self._card, wall_clock=self.wall,
+                sync_box=_sync.box(root),
             )
             try:
                 service.serve(self.stop)
@@ -4293,7 +4370,7 @@ def test_page_e2e_open_a_session_run_it_twice_and_end_it(tmp_path, monkeypatch, 
         taskd.seen(lambda f: isinstance(f, Idle))
         # The b3a-2 final review, I2: the closed session's summary until the next opens.
         closed = taskd.page(lambda f: isinstance(f, Idle) and f.closed is not None)
-        assert taskd.post(_open_body(session_id="2027-01-14_02"))[0] == 200
+        assert taskd.post(_open_body())[0] == 200
         taskd.seen(lambda f: _between(f) and f.session_id == "2027-01-14_02")
         reopened = taskd.page(lambda f: _between(f) and f.session_id == "2027-01-14_02")
 
@@ -4376,7 +4453,7 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     """Spec §6.5: a crash and restart refuses a new session until the stranded animal's
     return is recorded -- here from the page: its banner's *end session…* names its
     session, and the refusal tells a person to use it (XC-176)."""
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)
@@ -4385,12 +4462,12 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as second:
         found = second.seen(lambda f: isinstance(f, Idle) and f.stranded)
         stranded = second.page(lambda f: isinstance(f, Idle) and f.stranded)
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         refused = second.seen(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         feed = second.page(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         second.post(_end_body(session_id="2027-01-14_01"))
         second.seen(lambda f: isinstance(f, Idle) and f.stranded == ())
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         second.seen(lambda f: isinstance(f, Telemetry) and f.subject == "B")
 
     assert [s.session_id for s in found.stranded] == ["2027-01-14_01"]
@@ -4457,31 +4534,37 @@ def test_page_e2e_every_departure_and_return_refusal_is_the_terminals_own_senten
         taskd.post(_open_body(**amend))
         taskd.seen(lambda f: isinstance(f, Idle) and any("no reason given" in r.why for r in f.refusals))
         taskd.post(_open_body(amend_reason="typed the hour before for the one after", **amend))
-        taskd.seen(_between)
+        opened = taskd.seen(_between)
+        # The departures in the future and past the ceiling were refused after the sync box gave
+        # each a number, which it was told to close (XC-460; welfare item 3): this is the third.
+        assert opened.session_id == "2027-01-14_03"
         before = _typed(3600)
-        taskd.post(_end_body(returned=_typed(-3600)))
+        end = functools.partial(_end_body, session_id=opened.session_id)
+        taskd.post(end(returned=_typed(-3600)))
         future = taskd.seen(lambda f: isinstance(f, Telemetry) and any(
             r.name == "end" and "in the future" in r.why for r in f.refusals))
-        taskd.post(_end_body(returned=before))
+        taskd.post(end(returned=before))
         taskd.seen(lambda f: isinstance(f, Telemetry) and f.question is not None and f.question.mark == "return")
-        taskd.post(_end_body(returned=before, confirm=True))
+        taskd.post(end(returned=before, confirm=True))
         early = taskd.seen(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))
         feed = taskd.page(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))["rt-changes"]
-        taskd.post(_end_body())
+        taskd.post(end())
         taskd.seen(lambda f: isinstance(f, Idle))
 
     assert past.question is None, "a departure past the ceiling is refused, never asked about"
     assert asked.question.answers == ("confirm", "amend")
     for answer in ("confirm", "amend"):
-        assert f'data-answer="{answer}" data-mark="departure" data-session="2027-01-14_01"' in banner
+        # A real open's question names no session: its number is the box's, given once answered.
+        assert f'data-answer="{answer}" data-mark="departure" data-session=""' in banner
     (ahead,) = [r.why for r in future.refusals if r.name == "end" and "in the future" in r.why]
     assert "the return is a clock time, and this one is later than the clock" in ahead
     (why,) = [r.why for r in early.refusals if "having left it at" in r.why]
     assert html.escape(why) in feed
-    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl")] == [
+    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl",
+                                           "2027-01-14_03")] == [
         "departure", "departure amended", "session opened", "returned", "session ended",
     ]
-    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_01"], (
+    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_03"], (
         "nothing was written for a refused open"
     )
 
@@ -4491,8 +4574,9 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
 ):
     """PI, 2026-09-29 (spec §6.0), through the page: between runs and while the return is
     awaited, one press is one `reward_correct` on the fluid total, the record and the
-    recorded event stream; while a run's trials run it is still refused (XC-157), and
-    with no session open too (XC-158)."""
+    recorded event stream; while a run's trials run it is given at the boundary its press reaches
+    (the PI's ruling R-A, 2026-12-21; never in a frame, XC-157); with no session open it is
+    refused (XC-158)."""
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup) as taskd:
         taskd.post(_open_body())
         opened = taskd.seen(_between)
@@ -4502,7 +4586,8 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
         taskd.post(_start_body(trials=300))
         taskd.seen(lambda f: isinstance(f, Telemetry) and f.phase == "running" and f.trial_index >= 2)
         taskd.post({"kind": "reward"})
-        running = taskd.seen(lambda f: isinstance(f, Telemetry) and any(r.name == "reward" for r in f.refusals))
+        running = taskd.seen(lambda f: isinstance(f, Telemetry) and f.phase == "running"
+                             and [c.kind for c in f.controls].count("reward") == 2)
         taskd.post({"kind": "stop"})
         taskd.seen(lambda f: _between(f) and f.run_index == 0)
         taskd.post(_end_body(returned=None))
@@ -4511,7 +4596,7 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
         taskd.post({"kind": "reward"})
         awaiting = taskd.seen(
             lambda f: isinstance(f, Telemetry) and f.phase == "awaiting_return"
-            and [c.kind for c in f.controls].count("reward") == 2
+            and [c.kind for c in f.controls].count("reward") == 3
         )
         taskd.post(_end_body())
         taskd.seen(lambda f: isinstance(f, Idle))
@@ -4522,16 +4607,16 @@ def test_page_e2e_the_hand_reward_is_given_between_runs_and_while_the_return_is_
     assert button in live and button in waiting
     assert between.fluid_session_ml == pytest.approx(opened.fluid_session_ml + REWARD_ML)
     assert between.controls[-1].said == "0.05 mL of reward_correct, given between runs"
-    (during,) = [r for r in running.refusals if r.name == "reward"]
-    assert "the session is not paused" in during.why and "no reward was given" in during.why
+    assert not [r for r in running.refusals if r.name == "reward"]
+    assert running.controls[-1].said.startswith("0.05 mL of reward_correct, given between trials")
     assert awaiting.controls[-1].said == (
         "0.05 mL of reward_correct, given while the animal's return is awaited"
     )
     (none,) = [r for r in idle_frame.refusals if r.name == "reward"]
     assert "no session is open, so no reward was given" in none.why and "XC-158" in none.why
-    assert taskd.cards[0].codes.count(MANUAL_REWARD_CODE) == 2, "one press, one reward, none refused"
+    assert taskd.cards[0].codes.count(MANUAL_REWARD_CODE) == 3, "one press, one reward, none refused"
     rows = [row for row in _record(taskd.folders[2], "controls.jsonl") if row["kind"] == "reward"]
-    assert [(r["by"], r["ml"], r["entry"]) for r in rows] == [(BY_MAP, REWARD_ML, "reward_correct")] * 2
+    assert [(r["by"], r["ml"], r["entry"]) for r in rows] == [(BY_MAP, REWARD_ML, "reward_correct")] * 3
 
 
 def test_a_resume_command_from_the_page_is_the_one_the_wire_would_decode_and_is_dispatched():
@@ -4893,6 +4978,48 @@ def test_a_refused_token_answers_401_with_its_reason_and_dispatches_nothing(tmp_
     assert dispatch.seen == []
 
 
+@pytest.mark.parametrize("command", [
+    {"kind": "enroll", "on": True}, {"kind": "assert_animal", "animal": "ab01"},
+    {"kind": "end_assertion"}, {"kind": "edit_assignment", "animal": "ab01", "fields": {"trials": 9}},
+    {"kind": "approve_assignment", "animal": "ab01", "acknowledged": []},
+    {"kind": "acknowledge_restart"},
+    {"kind": "lane", "animal": "ab01", "command": {"kind": "pause"}},
+    {"kind": "reward"}, {"kind": "pause"}])
+def test_a_signed_in_page_sends_a_kiosk_nothing(tmp_path, command):
+    """**XC-666; the Task 18 review, M1**: the kiosk page greys its controls on a page signed in to
+    wl.works, and the server holds to it: a signed-in POST of a kiosk's own command, or of any
+    command while the frame is a kiosk's, is refused saying why, and nothing is dispatched. The
+    box's own page sends them (`test_kiosk_page`)."""
+    from test_web import _kiosk_frame
+    from wl_xcon.serve import KIOSK_AT_THE_BOX
+
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(_kiosk_frame(tmp_path / "kiosk"))
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, answer = _from_page(port, context, page, "/commands", command,
+                                    issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert (status, answer["status"], answer["said"]) == (403, "refused", KIOSK_AT_THE_BOX)
+    assert dispatch.seen == []
+
+
+def test_a_signed_in_page_still_sends_a_rig_its_commands(tmp_path):
+    """The refusal above is the kiosk's alone: with a rig's frame, a signed-in pause is dispatched."""
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(idle())
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, _answer = _from_page(port, context, page, "/commands", {"kind": "pause"},
+                                     issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert status == 200 and len(dispatch.seen) == 1
+
+
 def test_a_wrong_host_and_an_unlisted_path_on_https_read_their_answers_with_a_body_sent(tmp_path):
     hub = _hub()
     server, thread, port, page, issuer, context = _page_served(tmp_path, hub)
@@ -5192,7 +5319,7 @@ def test_page_e2e_a_stranded_session_resumed_from_the_page_is_the_members(
     writes its `session resumed` row under the member's map."""
     from _issuer import ISSUER
 
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)
@@ -6809,7 +6936,7 @@ def test_drawings_reach_the_stream_as_their_own_event_apart_from_frames():
     with _served(hub) as port, _stream(port) as response:
         events = _named_events(response)
         name, payload = next(events)
-        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live"])
+        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live", "page"])
         hub.offer(frame(demo=True))
         name, payload = next(events)
         assert name == "frame" and "svg" not in payload
@@ -6967,6 +7094,66 @@ def test_a_demos_screen_published_on_the_link_reaches_the_page_drawn(zmq_cleanup
 
     assert payload == {"svg": demoscreen.render(shown), "keys": web.demo_keys(shown.keys)}
     assert server.hub.demo_running()
+    assert not server._fatal.is_set()
+
+
+def test_the_hub_keeps_only_the_newest_gaze_and_a_frame_outranks_it():
+    """The eye-calibration block's Task 12: where the eyes are now is kept apart from the frames,
+    the newest alone and numbered, each offer waking every stream (`GAZED`) and evicting nothing; a
+    frame waiting outranks a gaze's wake-up, and a closed hub keeps no gaze."""
+    from wl_xcon.link import GazeNow
+
+    hub = _hub()
+    subscriber = hub.subscribe(on_box=True)
+    assert hub.gazed() == (0, None)
+    first, second = (GazeNow((float(n), 0.0), None, None, "left", 0.0, float(n)) for n in (1, 2))
+    hub.offer_gaze(first)
+    hub.offer_gaze(second)
+    assert hub.gazed() == (2, second)
+    assert hub.take(subscriber, timeout=1.0) is serve.GAZED
+    hub.offer_gaze(first)
+    hub.offer(frame(trial_index=9))
+    assert hub.take(subscriber, timeout=1.0).trial_index == 9
+    hub.close()
+    hub.offer_gaze(second)
+    assert hub.gazed() == (3, first), "a closed hub keeps no gaze"
+
+
+def test_where_the_eyes_are_published_on_the_link_reaches_the_page_as_gaze(zmq_cleanup):
+    """The path: a session's `GazePacket`, sent by a real `ZmqLink` between its frames, is read by
+    `wlx serve`, kept as the newest gaze, never as a frame, and sent to the page's stream as its own
+    event, `gaze`, in the page's words (`web.gaze_payload`); the telemetry thread reads on."""
+    from wl_xcon.link import GazeNow, GazePacket
+
+    rig = zmq_cleanup(ZmqLink(pub_endpoint="tcp://127.0.0.1:0", rep_endpoint="tcp://127.0.0.1:0"))
+    server = Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0),
+                    token=TOKEN)
+    server.start()
+    packet = GazePacket()
+    stop = threading.Event()
+
+    def publish() -> None:
+        while not stop.is_set():
+            rig.publish(frame())
+            rig.publish_gaze(packet.fill(1.5, -2.0, float("nan"), float("nan"), 1.5, -2.0, 1,
+                                         0.25, 1_800_000_000.0))
+            stop.wait(0.05)
+
+    publisher = threading.Thread(target=publish, daemon=True)
+    with _stream(server.address[1]) as response:
+        publisher.start()
+        try:
+            for name, payload in _named_events(response):
+                if name == "gaze":
+                    break
+        finally:
+            stop.set()
+            publisher.join(timeout=5)
+    assert payload == web.gaze_payload(GazeNow((1.5, -2.0), None, (1.5, -2.0), "left", 0.25,
+                                               1_800_000_000.0))
+    assert payload == {"l": [1.5, -2.0], "r": None, "u": [1.5, -2.0], "eyes": "left",
+                       "hold_s": 0.25, "at": 1_800_000_000.0}
+    assert server.hub.snapshot(on_box=True, stale_after_s=30.0)[0] == frame()
     assert not server._fatal.is_set()
 
 
@@ -7303,3 +7490,57 @@ def test_a_frame_event_carries_each_answer_once_per_stream():
     assert on_connect[0]["lines"] == [{
         "kind": "new", "gist": "If applied: ⚠ the discs crowd",
         "whole": "If applied: ⚠ crowded-array: the discs crowd"}]
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def test_a_lane_command_from_the_page_carries_its_person_inside():
+    """A press on one animal's row is a `lane` command: the animal, and its own command by its own
+    kind's fields, the person carried inside it as the wire's `ToLane` holds it."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    sent = parse_command({"kind": "lane", "by": "jake", "animal": "ab01",
+                          "command": {"kind": "pause"}})
+    assert sent == _link.ToLane(animal="ab01", command=_link.Pause(by=_Box("jake")))
+    assert sent.by == _Box("jake")
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [
+        ({"kind": "open"}, "one animal's run"),
+        ({"kind": "lane", "animal": "cd02", "command": {"kind": "pause"}}, "one animal's run"),
+        ("pause", "one animal's run"),
+        ({"kind": "pause", "trials": 3}, "takes no trials"),
+    ],
+)
+def test_a_lane_command_carries_one_animals_run_command_by_its_own_fields(command, said):
+    with pytest.raises(BadCommand, match=said):
+        parse_command({"kind": "lane", "by": "jake", "animal": "ab01", "command": command})
+
+
+def test_the_kiosks_own_commands_from_the_page_parse_to_the_wires():
+    """XC-686: enrollment, a staff assertion and its end, an assignment's edit and approval, each
+    by the wire's names, with the person the page names."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    by = _Box("jake")
+    assert parse_command({"kind": "enroll", "by": "jake", "on": True}) == _link.Enroll(on=True, by=by)
+    assert parse_command({"kind": "assert_animal", "by": "jake", "animal": "ab01"}) == \
+        _link.AssertAnimal(animal="ab01", by=by)
+    assert parse_command({"kind": "end_assertion", "by": "jake"}) == _link.EndAssertion(by=by)
+    assert parse_command({"kind": "edit_assignment", "by": "jake", "animal": "ab01",
+                          "fields": {"values": {"fix_hold": 0.4}}}) == \
+        _link.EditAssignment(animal="ab01", fields={"values": {"fix_hold": 0.4}}, by=by)
+    assert parse_command({"kind": "approve_assignment", "by": "jake", "animal": "ab01",
+                          "acknowledged": ["warnings"]}) == \
+        _link.ApproveAssignment(animal="ab01", acknowledged=("warnings",), by=by)
+    assert parse_command({"kind": "acknowledge_restart", "by": "jake"}) == \
+        _link.AcknowledgeRestart(by=by)
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "acknowledge_restart", "by": "jake", "animal": "ab01"})
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "enroll", "by": "jake", "on": True, "animal": "ab01"})

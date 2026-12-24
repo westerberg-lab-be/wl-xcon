@@ -23,9 +23,11 @@ from statistics import NormalDist
 from typing import NamedTuple
 
 from wl_xcon.actor import TEXT_LIMIT
-from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, Allocation
+from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, TOKEN_EVENTS, Allocation
 from wl_xcon.components import Registry
-from wl_xcon.declarations import BOUNDED, canonical, resolved
+from wl_xcon.declarations import (
+    BOUNDED, bounded_names, canonical, is_reward_setting, resolved,
+)
 from wl_xcon.findings import SESSION_KINDS, Finding
 from wl_xcon.geometry import (
     VIEWS, Geometry, circle_extent_deg, least_separation_deg, polar_box_deg, polar_deg,
@@ -54,11 +56,16 @@ from wl_xcon.saccade import HALF_WINDOW as SACCADE_HALF_WINDOW
 from wl_xcon.saccade import Params as SaccadeParams
 from wl_xcon.task import (
     kind_words,
+    ANIMAL,
     ANSWERS,
     BETWEEN_GRAY,
     BETWEEN_TRIALS,
     BETWEEN_TRIALS_GRAY,
     EVERY_TASKS,
+    FIXATION_SETTLE,
+    TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_LOOK,
+    TOKENS_MAX_BALANCE,
     BY_CONDITIONS,
     CHOSEN_BY,
     CHOSEN_PLACE,
@@ -67,6 +74,7 @@ from wl_xcon.task import (
     FOUND_BY,
     RDS,
     REPEATS,
+    REWARD_KINDS,
     RIGHT,
     SAME,
     SPENT,
@@ -75,19 +83,30 @@ from wl_xcon.task import (
     Balanced,
     Blank,
     Block,
+    ByChance,
+    ByCondition,
     ByCriterion,
+    ByHand,
+    BySchedule,
+    ByStreak,
+    CashOut,
     Condition,
     Constrained,
     Counting,
     Custom,
     Cyclic,
     Distribution,
+    EndOfBlock,
     Entered,
+    Exchange,
     Exited,
+    EveryN,
     Factorial,
+    FullRow,
     FullTask,
     Hide,
     Hold,
+    HoldTouch,
     Listed,
     Mark,
     NoChoice,
@@ -100,13 +119,16 @@ from wl_xcon.task import (
     Param,
     Polar,
     Pool,
+    Pour,
     Priming,
+    Pulses,
     Random,
     Remembered,
     SaccadeOnset,
     SaccadeTo,
     Scaled,
     SequenceBalanced,
+    Size,
     SIZED_LOOKS,
     SPECIAL_UNIT,
     Show,
@@ -115,10 +137,18 @@ from wl_xcon.task import (
     Staircase,
     Steps,
     Stimulus,
+    TASK_SIZES,
+    TOKEN_SHAPES,
     Task,
+    Token,
+    TokenExchange,
+    TokenLook,
+    Tokens,
     Touched,
+    Touching,
     Trial,
     TruncatedNormal,
+    Untouched,
     Unchanged,
     Uniform,
     Update,
@@ -130,12 +160,14 @@ from wl_xcon.task import (
     is_place,
     is_point,
     limit_reason,
+    rewards_of,
     rule_at,
     section_of,
     set_light,
     shared_color_choices,
     size_at,
     sized_places,
+    token_setting,
 )
 from wl_xcon.variation import (
     bounds_of, directions, expanded, generated, in_force, level_name, own_ranges, values_of,
@@ -162,6 +194,8 @@ def check(
         _unreachable_states(valued)
         + _unbounded_waits(valued)
         + _wait_kind_faults(valued)
+        + _touch_membership(valued)
+        + _by_hand_without_a_dot(valued)
         + _states_with_no_outcome_path(valued)
         + _shadowed_transitions(valued)
         + _unallocated_codes(valued, allocation)
@@ -208,6 +242,8 @@ def check_task(
     deployment: Deployment | None = None,
     source: Path | str | None = None,
     frame_period: float | None = None,
+    *,
+    engine: bool = False,
 ) -> list[Finding]:
     """The load-time checks of a task object (engine spec §3.5; engine build C1): each trial
     structure's own (`check`), named by its structure where the task has several (the engine C1
@@ -230,7 +266,13 @@ def check_task(
     task's starting values, in each condition of the plain run and of every plan, every draw's
     full range included (`_impossible_faults`, `impossible`). **An answer the settings let come
     inside the saccade detector's warm-up** is warned, at the task's starts and draws, counted in
-    frames of `frame_period` (`FRAME_PERIOD` where none is named; XC-505, `answers_inside_warmup`)."""
+    frames of `frame_period` (`FRAME_PERIOD` where none is named; XC-505, `answers_inside_warmup`).
+
+    **Its reward declaration** (`task.Rewards`; XC-451, the reward structure plan's Task 2) is
+    checked by `_reward_faults`. **`engine` says the task loads on the Rust trial engine**
+    (ADR-0015), whose pacer pays pulses and a delay; false, as on every load until that engine
+    runs tasks, a size in pulses or with a delay is refused naming it (the controller's ruling
+    F5)."""
     several = len(task.structures) > 1
     # A structure's check reads a direction setting's declaration alone and knows nothing of
     # draws (the C3 plan's call 39).
@@ -272,6 +314,9 @@ def check_task(
         + _ambiguous_color_choices(task)
         + _hidden_at_go(task)
         + _meaning_faults(task)
+        + _reward_faults(task, engine)
+        + _token_faults(task, engine)
+        + _token_code_faults(task, allocation)
         + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
@@ -457,7 +502,7 @@ def _waits(task: Task) -> tuple[set[str], float]:
     for structure in task.structures.values():
         for state in structure.states:
             for edge in state.go:
-                if not isinstance(edge.guard, (After, Hold)):
+                if not isinstance(edge.guard, (After, Hold, HoldTouch)):
                     continue
                 seconds = edge.guard.seconds
                 if isinstance(seconds, P):
@@ -708,19 +753,39 @@ def _whole_faults(task: Task) -> list[Finding]:
 REWARD_ALONE = "a reward size is sent alone, by its own Apply"
 
 
+def _held(task: Task):
+    """**Whether a name is one only a person and the subject's bounds give a number** (the C3
+    refusals; widened by the reward structure plan's Task 2): a bounded setting, a size the task
+    declares or rewards through (`declarations.bounded_names`), or a reward setting
+    (`declarations.is_reward_setting`). A condition, a factor, a draw, a staircase, a pool and a
+    task's version giving one a number is refused by its name, whether or not the task declares a
+    setting of it (welfare)."""
+    names = bounded_names(task)
+    return lambda name: isinstance(name, str) and (name in names or is_reward_setting(name))
+
+
+def _held_what(name: str) -> str:
+    """What a name `_held` holds is, as a refusal says it, before "and no ... (welfare)"."""
+    if name in BOUNDED:
+        return "a bounded setting, which the subject's bounded config sets"
+    if is_reward_setting(name):
+        return "a reward setting, which a person sets between trials"
+    return ("a reward size, which the task's reward declaration and the subject's bounded config "
+            "set")
+
+
 def _group_faults(task: Task) -> list[Finding]:
     """`bad-group` for what a task's groups (`Task.groups`; the console interface design's goal 8)
     name that the task cannot box: a setting it does not declare; one in two groups, since a
     setting sits in one box; two groups of one title; and **a ceiling** -- a welfare-bounded
-    setting (`declarations.BOUNDED`, `reward_correct` today) or any bounded-config entry the task
-    rewards through, whatever its declarations -- since a reward size is never applied with
-    others (the design's call; the plan's Global Constraints; XC-527): it keeps its own Apply.
-    Each blocking. A group's own shape is refused as it is built (`task.Group`)."""
-    from wl_xcon.declarations import BOUNDED, rewarded_through
-
+    setting (`declarations.BOUNDED`, `reward_correct` today), any size the task declares or
+    bounded-config entry it rewards through, or a reward setting (`_held`), whatever its
+    declarations -- since a reward size is never applied with others (the design's call; the
+    plan's Global Constraints; XC-527): it keeps its own Apply. Each blocking. A group's own shape
+    is refused as it is built (`task.Group`)."""
     declared = {param.name for param in task.params}
     by_name = {param.name: param for param in task.params}
-    ceilings = set(BOUNDED) | rewarded_through(task)
+    held = _held(task)
     findings: list[Finding] = []
     titles: set[str] = set()
     boxed: dict[str, str] = {}
@@ -730,7 +795,7 @@ def _group_faults(task: Task) -> list[Finding]:
                 f"two groups are named {group.name!r}; a box's title names one")))
         titles.add(group.name)
         for name in group.settings:
-            if name in ceilings:
+            if held(name):
                 findings.append(Finding("bad-group", (
                     f"group {group.name!r} holds {name!r}, a welfare-bounded setting: "
                     f"{REWARD_ALONE}")))
@@ -746,7 +811,7 @@ def _group_faults(task: Task) -> list[Finding]:
         # **One section** (the controller's ruling on the console interface plan's Task 3): a
         # group's box sits in the section its settings share, so they share one.
         sections = list(dict.fromkeys(section_of(by_name[name]) for name in group.settings
-                                      if name in by_name and name not in ceilings))
+                                      if name in by_name and not held(name)))
         if len(sections) > 1:
             findings.append(Finding("bad-group", (
                 f"group {group.name!r} holds settings of the sections "
@@ -933,7 +998,16 @@ LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
           "target-place-past-ring",  # `PLACE_PAST_RING`, below
           "pairing-one-color",  # `PAIRING_ONE_COLOR`, below
-          "answer-inside-saccade-warmup")
+          "answer-inside-saccade-warmup",
+          "settle-swallows-hold")  # `SETTLE_SWALLOWS_HOLD`, below
+
+#: **A settle as long as the fixation hold** (the eye-codes review's Minor 1; EYE-31): the console
+#: setting `task.FIXATION_SETTLE` at or above a fixation hold's seconds at the values set, so that
+#: hold is never marked `FIXATION_ACQUIRED` and the run gives wl-xpreproc no window to calibrate the
+#: eye from, with nothing else saying so. One of `LAYOUT`, a warning in every kind and never a
+#: refusal (the PI's warnings over refusals, 2026-10-11): judged at a run's start and at each live
+#: change (`laid_out`, `settle_swallows_hold`), its subject the settle's setting.
+SETTLE_SWALLOWS_HOLD = "settle-swallows-hold"
 
 #: **A held color making a ticked pairing one color** (`task.Pool`; the PI, 2026-11-28, on the
 #: drawings' try-out revision's review: "Warn"): a look a person holds on the pool's target or
@@ -1177,7 +1251,7 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
              deployment: Deployment | None = None, fixed: dict | None = None,
              held: "frozenset[str]" = frozenset(),
-             frame_period: float | None = None) -> list[Finding]:
+             frame_period: float | None = None, fixation_codes: bool = True) -> list[Finding]:
     """**The layout checks at the values set** (`LAYOUT`; the console settings design's §4): each
     structure's, on `task` with each setting `values` names pinned there (`at_values`: a number,
     or a draw's or a staircase's `(least, most)`) and every other open side at its start
@@ -1199,8 +1273,10 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     warning, **and an answer the values let come inside the saccade detector's warm-up**, counted
     in frames of `frame_period` (`answer-inside-saccade-warmup`, `answers_inside_warmup`; XC-505).
     **And a ticked pairing a held color makes one color** (`_held_one_color`;
-    `pairing-one-color`), `held` naming the settings a person holds, a warning. Run between
-    trials, never in a frame."""
+    `pairing-one-color`), `held` naming the settings a person holds, a warning. **And a settle as
+    long as a fixation hold** (`settle_swallows_hold`), unless the run strobes no fixation
+    (`fixation_codes`; a kiosk's lane), which has no settle. Run between trials, never in a
+    frame."""
     values, scaled = _scaled_sizes(task, dict(values), fixed or {})
     pinned, unstarted = _at_start(at_values(task, values))
     own, _ = _at_start(task)
@@ -1241,13 +1317,32 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
     # values set, at `frame_period` (`FRAME_PERIOD` where none is named).
     findings += answers_inside_warmup(task, values, frame_period)
+    # A settle as long as a fixation hold, which leaves the eye's calibration nothing (EYE-31):
+    # never where the run strobes no fixation, a kiosk's lane (`fixation_codes`).
+    if fixation_codes:
+        findings += settle_swallows_hold(task, values)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
 
 
 #: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
-#: trials; DISP-35): refused at load, as its code says.
+#: trials, DISP-35; the settle before `FIXATION_ACQUIRED`, EYE-31): refused at load, as its code
+#: says.
 RESERVED_SETTING = "reserved-setting"
+
+#: What each of every task's own settings is, and how a task chooses its start, for the finding.
+_EVERY_TASKS_WHAT = {
+    FIXATION_SETTLE: ("the settle before FIXATION_ACQUIRED, a console setting on every task that "
+                      "fixates", "it starts at the framework's default"),
+    TOKENS_MAX_BALANCE: ("the most tokens held, a console setting on every task declaring tokens",
+                         "it starts at the task's Tokens.max_balance"),
+    TOKENS_DEBT_WARN_TRIALS: ("the debt warning's trials, a console setting on every task "
+                              "declaring tokens", "it starts at the task's Tokens.debt_warn_trials"),
+    **{name: ("the row of tokens' look, a console setting on every task declaring tokens",
+              "it starts at the task's Tokens.look") for name in TOKENS_LOOK},
+}
+_BETWEEN_WHAT = ("the screen between trials, a console setting on every task",
+                 "a task chooses what the screen shows between trials by Trial.between")
 
 
 def _every_tasks_faults(task: Task) -> list[Finding]:
@@ -1263,11 +1358,10 @@ def _every_tasks_faults(task: Task) -> list[Finding]:
         where = [structure for structure, trial in task.structures.items()
                  if any(param.name == name for param in trial.params)]
         if where:
+            what, chosen = _EVERY_TASKS_WHAT.get(name, _BETWEEN_WHAT)
             findings.append(Finding(RESERVED_SETTING, (
-                f"setting {name!r} is every task's own (the screen between trials, a console "
-                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
-                f"what the screen shows between trials by Trial.between, and declares no setting "
-                f"of that name")))
+                f"setting {name!r} is every task's own ({what}), and structure {where[0]!r} "
+                f"declares it; {chosen}, and a task declares no setting of that name")))
         for group in task.groups:
             if name in group.settings:
                 findings.append(Finding(RESERVED_SETTING, (
@@ -1278,6 +1372,43 @@ def _every_tasks_faults(task: Task) -> list[Finding]:
                 f"the task gives {name!r} a meaning, and {name!r} is every task's own setting, "
                 f"whose meaning is every task's (declarations.EVERY_TASKS_MEANINGS)")))
     return findings
+
+
+def settle_swallows_hold(task: Task, values: dict) -> list[Finding]:
+    """**`SETTLE_SWALLOWS_HOLD` where the settle before `FIXATION_ACQUIRED` is not shorter than a
+    fixation hold** (`eyecodes.fixation_holds`) at `values`, each over its setting's start: the
+    settle's most against each hold's least (a draw's or a staircase's `(least, most)`, as
+    `laid_out` reads one), so a value that can swallow a hold on some trial is said. One finding,
+    naming each such hold once, in plain words. Nothing for a task with no fixation. Between
+    trials, never in a frame."""
+    from wl_xcon import eyecodes
+
+    declared = {param.name: param for param in task.params}
+    if FIXATION_SETTLE not in declared:
+        return []
+    starts = {name: param.start for name, param in declared.items()}
+    settle = eyecodes.seconds_at(values.get(FIXATION_SETTLE, starts[FIXATION_SETTLE]), {}, {})
+    if settle is None:
+        return []
+    swallowed: list[str] = []
+    for structure in task.structures.values():
+        for hold in eyecodes.fixation_holds(structure, eyecodes.fixation(structure)).values():
+            if hold is None:
+                continue
+            seconds = eyecodes.seconds_at(hold.seconds, values, starts)
+            if seconds is None or settle[1] < seconds[0]:
+                continue
+            said = (f"{seconds[0]:g} s ({hold.seconds.name!r})" if isinstance(hold.seconds, P)
+                    else f"{seconds[0]:g} s")
+            if said not in swallowed:
+                swallowed.append(said)
+    if not swallowed:
+        return []
+    return [Finding(SETTLE_SWALLOWS_HOLD, (
+        f"the settle before the fixation code ({FIXATION_SETTLE!r}, {settle[1]:g} s) is not shorter "
+        f"than the fixation hold ({', '.join(swallowed)}), so no fixation is marked for the eye's "
+        f"calibration and this run gives it nothing to fit; set the settle shorter than the hold"),
+        blocking=False, accepted_in=SESSION_KINDS, subjects=(f"setting {FIXATION_SETTLE!r}",))]
 
 
 def between_screen(task: Task, values: dict, calibration: Calibration | None) -> list[Finding]:
@@ -1347,8 +1478,10 @@ def _meaning_faults(task: Task) -> list[Finding]:
     told from a forgotten one". The bounded settings a task rewards through take theirs from
     `declarations.BOUNDED`. A meaning for no setting, an override of nothing, a direction read
     relative to anything on a list of choices, and one read relative to no other setting the task
-    declares are refused too."""
-    from wl_xcon.declarations import BOUNDED, COMMON, EVERY_TASKS_MEANINGS, rewarded_through
+    declares are refused too. **A size the task rewards through** takes its meaning from
+    `declarations.bounded_meanings` (the reward structure plan's Task 2): one it does not declare
+    is refused once, as undeclared (`_reward_faults`, `UNDECLARED_SIZE`)."""
+    from wl_xcon.declarations import COMMON, EVERY_TASKS_MEANINGS
 
     findings: list[Finding] = []
     declared = {param.name: param for param in task.params}
@@ -1387,12 +1520,479 @@ def _meaning_faults(task: Task) -> list[Finding]:
                 f"the task declares a meaning for {name!r}, which none of its structures "
                 f"declares as a setting: it can never take effect, which is probably a mistake"),
                 blocking=False))
-    for ref in sorted(rewarded_through(task)):
-        if ref not in BOUNDED:
-            findings.append(Finding("undeclared-meaning", (
-                f"bounded setting {ref!r}, which the task rewards through, has no meaning in "
-                f"declarations.BOUNDED (XC-288 §4.1)")))
     return findings
+
+
+#: **A reward declaration's faults** (`task.Rewards`; XC-451, the reward structure plan's Task 2),
+#: each refused in a sentence saying what to write; a task's setting named in the reward settings'
+#: namespace too (the plan's call 1).
+BAD_REWARDS = "bad-rewards"
+#: **A `Reward` naming a size its task does not declare**, refused: what would pay is unknown.
+UNDECLARED_SIZE = "undeclared-size"
+#: **Pulses or a delay on the Python loop** (the design's §10; the controller's ruling F5),
+#: refused: the loop pays a reward on the frame its edge is taken, with nothing that waits, so it
+#: would pay one pour at once while the record said pulses or a delay.
+NEEDS_PACER = "needs-pacer"
+#: **A delay past `DELAY_WARNED_PAST_S`**, warned in every kind, never refused for its length (the
+#: PI, 2026-12-19, "No top, warn past 10 s").
+LONG_REWARD_DELAY = "long-reward-delay"
+DELAY_WARNED_PAST_S = 10.0
+
+#: The pacer refusal's sentence (the reward structure plan's Task 2, verbatim).
+PACER_SAID = ("{size} sets {what}, which needs the Rust trial engine's pacer (ADR-0015); on "
+              "today's loop it would pay one pour at once while the record said otherwise, so "
+              "the task is refused")
+
+#: The rules a declaration may list, as a refusal names them.
+_RULES = (ByCondition, ByChance, ByStreak, BySchedule)
+
+
+def _from_zero(value: object) -> bool:
+    """Whether `value` is a finite number, never a `bool`, of 0 or more."""
+    return _is_number(value) and _real(value) and value >= 0
+
+
+def _said_together(names: list[str]) -> str:
+    """`a`, `a and b`, `a, b and c`."""
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _planned(task: Task) -> "tuple[set[str], set[str]]":
+    """The names of the conditions and of the blocks `task`'s plans have: what a reward rule and a
+    token rule may name. A name that is no text is `_plan_faults`' to refuse, and names nothing
+    here."""
+    conditions: set[str] = set()
+    blocks: set[str] = set()
+    for plan in task.plans.values():
+        for block in plan.blocks:
+            if isinstance(block.name, str):
+                blocks.add(block.name)
+            for condition in getattr(expanded(block), "conditions", ()) or ():
+                if isinstance(condition, Condition) and isinstance(condition.name, str):
+                    conditions.add(condition.name)
+    return conditions, blocks
+
+
+def _reward_faults(task: Task, engine: bool) -> list[Finding]:
+    """**The load-time checks of a task's reward declaration** (`task.Rewards`, or
+    `task.ANIMAL_DEFAULT` where it declares none; XC-451, the reward structure design's §5 to
+    §10). **Refused**, `BAD_REWARDS`, each in a sentence: a kind that is not the word "animal" or
+    "task"; sizes that are no tuple of `Size`s, a size named twice, or by no text, empty or with a
+    ':'; a default or a rule's size not declared; a size both linked and the task's own, a linked
+    size setting only one of base and multiple, its base undeclared or itself linked, or its
+    multiple not a finite number above 0; an amount (`ml`) in a declaration of the animal's sizes,
+    or a size without one in a declaration of the task's; an `ml`, a gap or a delay not a finite
+    number of 0 or more; a form neither `Pour` nor `Pulses`, pulses in no whole number of groups
+    from 1; a rule that is none of the four, named twice, or by no text, empty or with a ':'; a
+    chance's, a streak's or a schedule's count not a whole number from 1, a timed schedule's
+    seconds not a finite number of 0 or more, and a schedule setting other than exactly one of
+    its three; a schedule's list naming a block no plan has, or a place not a whole number from
+    1; and a pay by condition naming a condition no plan has, or a size undeclared. A task's own
+    setting named in the reward settings' namespace (`declarations.is_reward_setting`) is
+    refused too, as no reward setting could be told from it. **`UNDECLARED_SIZE`**, refused: a
+    `Reward` naming a size the declaration lacks -- a task declaring none may pay only
+    `reward_correct`, as before.
+
+    **On the Python loop** (`engine` false, every load until the Rust engine's), a size in pulses
+    or with a delay above 0 is refused, `NEEDS_PACER`, naming the engine's pacer; on the engine it
+    loads. **A delay past 10 s** is warned in every kind on either, `LONG_REWARD_DELAY`, never
+    refused for its length."""
+    from wl_xcon.declarations import rewarded_through
+
+    rewards = rewards_of(task)
+    findings: list[Finding] = []
+
+    def refuse(said: str) -> None:
+        findings.append(Finding(BAD_REWARDS, said))
+
+    for param in task.params:
+        if is_reward_setting(param.name):
+            refuse(f"setting {param.name!r} is named in the reward settings' namespace "
+                   f"(reward:...), which only the reward declaration's settings use; give it "
+                   f"another name")
+    kind = rewards.kind
+    if kind not in REWARD_KINDS:
+        refuse(f"the reward declaration's kind is {kind!r}, and it is the word 'animal' (the "
+               f"animal's sizes) or 'task' (the task's own), written out")
+    sizes = rewards.sizes
+    if not isinstance(sizes, tuple):
+        refuse(f"the reward declaration's sizes are {sizes!r}, and they are a tuple of Sizes")
+    sizes = tuple(sizes) if isinstance(sizes, (list, tuple)) else ()
+    by_name: dict[str, Size] = {}
+    for size in sizes:
+        if not isinstance(size, Size):
+            refuse(f"the reward declaration's sizes hold {size!r}, which is no Size")
+            continue
+        if not isinstance(size.name, str) or not size.name or ":" in size.name:
+            refuse(f"a size is named {size.name!r}, and a size's name is text, not empty, without "
+                   f"':' (its settings are named reward:<size>:<field>)")
+            continue
+        if size.name in by_name:
+            refuse(f"size {size.name!r} is declared twice; each size is declared once")
+            continue
+        by_name[size.name] = size
+    named = ", ".join(repr(name) for name in by_name) or "none"
+    if not isinstance(rewards.default, str) or rewards.default not in by_name:
+        refuse(f"the default size {rewards.default!r} is no size the declaration declares; "
+               f"declare it, or name one of: {named}")
+    for name, size in by_name.items():
+        linked = size.base is not None or size.multiple is not None
+        if (size.base is None) != (size.multiple is None):
+            given, absent = (("base", "multiple") if size.base is not None
+                             else ("multiple", "base"))
+            refuse(f"size {name!r} sets {given}={getattr(size, given)!r} and no {absent}; a "
+                   f"linked size sets both, an independent one neither")
+        elif linked:
+            base = by_name.get(size.base) if isinstance(size.base, str) else None
+            if base is None:
+                refuse(f"size {name!r} is linked to {size.base!r}, which is no size the "
+                       f"declaration declares; a linked size's base is an independent size "
+                       f"declared beside it")
+            elif base.base is not None or base.multiple is not None:
+                refuse(f"size {name!r} is linked to {size.base!r}, which is itself linked; a "
+                       f"linked size's base is an independent size, so no chain is followed")
+            if not (_is_number(size.multiple) and _real(size.multiple) and size.multiple > 0):
+                refuse(f"size {name!r}'s multiple is {size.multiple!r}, and a linked size's "
+                       f"multiple is a finite number above 0")
+        if linked and size.ml is not None:
+            refuse(f"size {name!r} is linked and sets ml={size.ml!r}; a size is independent, "
+                   f"linked (base and multiple) or the task's own (ml), one of the three")
+        elif kind == ANIMAL and size.ml is not None:
+            refuse(f"size {name!r} sets ml={size.ml!r} in a declaration of the animal's sizes, "
+                   f"whose amounts come from the animal's limits; declare kind='task' to give "
+                   f"every size its amount, or take the ml out")
+        elif kind == TASK_SIZES and size.ml is None:
+            refuse(f"size {name!r} sets no ml in a declaration of the task's sizes, where every "
+                   f"size states its amount in mL; give it ml=, or declare kind='animal'")
+        if size.ml is not None and not _from_zero(size.ml):
+            refuse(f"size {name!r}'s ml is {size.ml!r}, and it is a finite number of 0 or more")
+        form = size.form
+        if isinstance(form, Pulses):
+            if not _whole_from(form.groups, 1):
+                refuse(f"size {name!r}'s pulses come in {form.groups!r} groups, and that is a "
+                       f"whole number, 1 or more")
+            if not _from_zero(form.gap_s):
+                refuse(f"size {name!r}'s gap_s is {form.gap_s!r}, and it is a finite number of 0 "
+                       f"or more")
+            if not engine:
+                findings.append(Finding(NEEDS_PACER, PACER_SAID.format(size=name, what="pulses")))
+        elif not isinstance(form, Pour):
+            refuse(f"size {name!r}'s form is {form!r}, and it is Pour() or Pulses(groups, gap_s)")
+        if not _from_zero(size.delay_s):
+            refuse(f"size {name!r}'s delay_s is {size.delay_s!r}, and it is a finite number of 0 "
+                   f"or more")
+        elif size.delay_s > 0:
+            if not engine:
+                findings.append(Finding(NEEDS_PACER, PACER_SAID.format(size=name, what="a delay")))
+            if size.delay_s > DELAY_WARNED_PAST_S:
+                findings.append(Finding(LONG_REWARD_DELAY, (
+                    f"{name}'s delay is {size.delay_s:g} s, past {DELAY_WARNED_PAST_S:g} s"),
+                    blocking=False, accepted_in=SESSION_KINDS))
+    # **The rules**, against the conditions and blocks the task's plans have.
+    conditions, blocks = _planned(task)
+    rules = rewards.rules
+    if not isinstance(rules, tuple):
+        refuse(f"the reward declaration's rules are {rules!r}, and they are a tuple of rules")
+    rules = tuple(rules) if isinstance(rules, (list, tuple)) else ()
+    seen: set[str] = set()
+    for rule in rules:
+        if not isinstance(rule, _RULES):
+            refuse(f"the reward declaration's rules hold {rule!r}, which is no rule: "
+                   f"ByCondition, ByChance, ByStreak or BySchedule")
+            continue
+        name = rule.name
+        if not isinstance(name, str) or not name or ":" in name:
+            refuse(f"a rule is named {name!r}, and a rule's name is text, not empty, without ':' "
+                   f"(its settings are named reward:rule:<rule>:<field>)")
+            continue
+        if name in seen:
+            refuse(f"two rules are named {name!r}; each rule's settings are named by it "
+                   f"(reward:rule:<rule>:<field>), so each has its own")
+            continue
+        seen.add(name)
+        if isinstance(rule, ByCondition):
+            pays = rule.pays
+            if not isinstance(pays, dict) or not pays:
+                refuse(f"rule {name!r} pays {pays!r}, and it is a dict of condition names to size "
+                       f"names, one or more")
+                continue
+            for condition, size in pays.items():
+                if condition not in conditions:
+                    refuse(f"rule {name!r} pays by condition {condition!r}, which no plan of the "
+                           f"task has")
+                if not isinstance(size, str) or size not in by_name:
+                    refuse(f"rule {name!r} pays condition {condition!r} {size!r}, which is no "
+                           f"size the declaration declares")
+            continue
+        if not isinstance(rule.size, str) or rule.size not in by_name:
+            refuse(f"rule {name!r} picks {rule.size!r}, which is no size the declaration "
+                   f"declares")
+        if isinstance(rule, (ByChance, ByStreak)):
+            field = "one_in" if isinstance(rule, ByChance) else "after"
+            if not _whole_from(getattr(rule, field), 1):
+                refuse(f"rule {name!r}'s {field} is {getattr(rule, field)!r}, and it is a whole "
+                       f"number, 1 or more")
+            continue
+        given = [field for field in ("every", "every_s", "trials")
+                 if getattr(rule, field) is not None]
+        if not given:
+            refuse(f"rule {name!r} sets none of every, every_s and trials; a schedule sets "
+                   f"exactly one")
+        elif len(given) > 1:
+            refuse(f"rule {name!r} sets {_said_together(given)}; a schedule sets exactly one of "
+                   f"every, every_s and trials")
+        if rule.every is not None and not _whole_from(rule.every, 1):
+            refuse(f"rule {name!r}'s every is {rule.every!r}, and it is a whole number, 1 or more")
+        if rule.every_s is not None and not _from_zero(rule.every_s):
+            refuse(f"rule {name!r}'s every_s is {rule.every_s!r}, and it is a finite number of "
+                   f"seconds, 0 or more")
+        if rule.trials is not None:
+            if not isinstance(rule.trials, dict):
+                refuse(f"rule {name!r} lists trials {rule.trials!r}, and they are a dict of block "
+                       f"names to tuples of places")
+                continue
+            for block, places in rule.trials.items():
+                if block not in blocks:
+                    refuse(f"rule {name!r} lists trials of block {block!r}, which no plan of the "
+                           f"task has")
+                if not (isinstance(places, tuple) and places
+                        and all(_whole_from(place, 1) for place in places)):
+                    refuse(f"rule {name!r} lists trials {places!r} of block {block!r}, and each "
+                           f"is a trial's place in its block, a whole number from 1")
+    # **What the structures pay**: a size the declaration declares, by name.
+    for ref in sorted(rewarded_through(task)):
+        if ref in by_name:
+            continue
+        if task.rewards is None:
+            said = (f"the task pays {ref!r}, which is no size it declares; a task with no reward "
+                    f"declaration pays the animal's reward_correct alone, so declare its sizes "
+                    f"(Task(rewards=Rewards(...))) or pay 'reward_correct'")
+        else:
+            said = (f"the task pays {ref!r}, which is no size its reward declaration declares; "
+                    f"declare it, or pay one of: {named}")
+        findings.append(Finding(UNDECLARED_SIZE, said))
+    return findings
+
+
+#: **A token declaration's faults** (`task.Tokens`; XC-289, the reward structure plan's Task 14), and
+#: a `Token` or an `Exchange` written where it cannot mean what it says, each refused in a sentence
+#: saying what to write.
+BAD_TOKENS = "bad-tokens"
+#: **A trigger paid inside a trial, on the Python loop** (the plan's call 5): a full row and the
+#: animal's cash-out are paid on the edge that brings them about, which only the Rust trial engine
+#: can do (token §17), so on this loop a task declaring either is refused, naming the engine.
+NEEDS_ENGINE = "needs-engine"
+
+#: The engine refusal's sentence, for a trigger as a task writes it.
+ENGINE_SAID = ("the token trigger {trigger} exchanges tokens inside a trial, which needs the Rust "
+               "trial engine (ADR-0015); on today's loop nothing in a trial could pay it, so the "
+               "task is refused")
+
+#: The triggers, as a refusal names them.
+_TRIGGERS = (FullRow, CashOut, EveryN, EndOfBlock)
+_TRIGGERS_SAID = "FullRow(), CashOut(), EveryN(n) and EndOfBlock()"
+
+#: What a gain or a loss names a condition by (the controller's ruling F16).
+_CONDITION_KEY = "condition:"
+#: An explicit outcome-in-condition key's joint, and the outcomes it may not name (`tokens.AT`,
+#: `tokens.NO_CONDITION_TOKENS`; the PI's ruling R-C, 2026-12-21).
+_AT = "@"
+_NO_CONDITION_TOKENS = frozenset({"animal_changed", "left"})
+
+
+def _token_faults(task: Task, engine: bool) -> list[Finding]:
+    """**The load-time checks of a task's tokens** (`task.Tokens`; the token economy design's §5 to
+    §8; the reward structure plan's Task 14). **Refused**, `BAD_TOKENS`, each in a sentence: a gain
+    or a loss that is no dict, names neither an outcome's value nor `condition:<name>` of a
+    condition some plan has, or gives a count not a whole number from 1, and an outcome or
+    condition both gaining and losing; a maximum balance or a debt warning's trials not a whole
+    number from 1; a debt neither True nor False; triggers that are no non-empty tuple of the four,
+    a trigger declared twice, every N trials with N not a whole number from 1; an exchange that is
+    no `TokenExchange`, pays a size the reward declaration does not declare, or whose `per_token`
+    is neither True nor False; a look that is no `TokenLook`, a shape neither "disc" nor "square",
+    a color that is no `Color`, a place that is no position, a size or spacing not a finite number
+    of degrees above 0. **And the actions**: a `Token` counting a number not whole, or 0, named
+    by no text, empty or with a ':', or one name counting two numbers (one setting, one default);
+    a `Token` or an `Exchange` in a task declaring no tokens; an `Exchange` where the tokens
+    declare no `CashOut()`. **On the Python loop** (`engine` false), `FullRow()` and `CashOut()`
+    are refused, `NEEDS_ENGINE`, naming the Rust engine (the plan's call 5)."""
+    findings: list[Finding] = []
+
+    def refuse(said: str) -> None:
+        findings.append(Finding(BAD_TOKENS, said))
+
+    actions = [action for structure in task.structures.values()
+               for _, action in actions_of(structure) if isinstance(action, (Token, Exchange))]
+    counted: dict[str, object] = {}
+    for action in dict.fromkeys(actions):
+        if not isinstance(action, Token):
+            continue
+        name, count = action.name, action.count
+        if not isinstance(name, str) or not name or ":" in name:
+            refuse(f"a Token is named {name!r}, and a Token's name is text, not empty, without ':' "
+                   f"(its count is the default of the setting reward:tokens:action:<name>)")
+            continue
+        if not (isinstance(count, int) and not isinstance(count, bool) and count != 0):
+            refuse(f"Token {name!r} counts {count!r}, and it is a whole number other than 0: +n "
+                   f"gains n tokens, -n loses n")
+            continue
+        if name in counted and counted[name] != count:
+            refuse(f"two Tokens named {name!r} count {counted[name]!r} and {count!r}; one name is "
+                   f"one setting ({token_setting(name)}), so one default")
+            continue
+        counted.setdefault(name, count)
+    tokens = task.tokens
+    if tokens is None:
+        for action in dict.fromkeys(actions):
+            written = (f"Token({action.count!r}, {action.name!r})" if isinstance(action, Token)
+                       else "Exchange()")
+            kind = type(action).__name__
+            refuse(f"the task's structures hold {written}, and the task declares no tokens; "
+                   f"declare them (Task(tokens=Tokens(...))) or take the {kind} out")
+        return findings
+    conditions, _ = _planned(task)
+    sides: dict[str, set] = {}
+    for side in ("gain", "loss"):
+        rules = getattr(tokens, side)
+        if not isinstance(rules, dict):
+            refuse(f"the tokens' {side} is {rules!r}, and it is a dict of an outcome's value (such "
+                   f"as 'correct') or 'condition:<name>' to a whole number of tokens")
+            continue
+        sides[side] = set(rules)
+        for key, count in rules.items():
+            named, _, within = (key.partition(_AT + _CONDITION_KEY) if isinstance(key, str)
+                                else (key, "", ""))
+            if isinstance(key, str) and key.startswith(_CONDITION_KEY):
+                condition = key[len(_CONDITION_KEY):]
+                if condition not in conditions:
+                    refuse(f"the tokens' {side} names condition {condition!r}, which no plan of "
+                           f"the task has")
+            elif within:
+                # **An outcome named in a condition** (the PI's ruling R-C, 2026-12-21: "a task may
+                # name other outcomes explicitly"): an outcome's value, never the kiosk's two ends,
+                # on which no condition's tokens move; and a condition some plan has.
+                if named not in _OUTCOME_VALUES or named in _NO_CONDITION_TOKENS:
+                    refuse(f"the tokens' {side} names {key!r}, and before '@condition:' is an "
+                           f"outcome's value (such as 'fixation_break'), never animal_changed or "
+                           f"left, on which no condition's tokens move")
+                if within not in conditions:
+                    refuse(f"the tokens' {side} names condition {within!r}, which no plan of the "
+                           f"task has")
+            elif not (isinstance(key, str) and key in _OUTCOME_VALUES):
+                refuse(f"the tokens' {side} names {key!r}, which is neither an outcome's value "
+                       f"(such as 'correct'), 'condition:<name>' nor "
+                       f"'<outcome>@condition:<name>'")
+            if not _whole_from(count, 1):
+                refuse(f"the tokens' {side} for {key!r} is {count!r}, and it is a whole number, 1 "
+                       f"or more")
+    for key in sorted(sides.get("gain", set()) & sides.get("loss", set()), key=repr):
+        refuse(f"the tokens' gain and loss both name {key!r}; an outcome or a condition gains or "
+               f"loses, not both")
+    for field in ("max_balance", "debt_warn_trials"):
+        if not _whole_from(getattr(tokens, field), 1):
+            refuse(f"the tokens' {field} is {getattr(tokens, field)!r}, and it is a whole number, "
+                   f"1 or more")
+    if not isinstance(tokens.debt, bool):
+        refuse(f"the tokens' debt is {tokens.debt!r}, and it is True (the balance may go below "
+               f"zero) or False")
+    triggers = tokens.triggers
+    if not isinstance(triggers, tuple) or not triggers:
+        refuse(f"the tokens' triggers are {triggers!r}, and they are a tuple of {_TRIGGERS_SAID}, "
+               f"one or more")
+    triggers = tuple(triggers) if isinstance(triggers, (list, tuple)) else ()
+    declared: list[str] = []
+    for trigger in triggers:
+        if not isinstance(trigger, _TRIGGERS):
+            refuse(f"the tokens' triggers hold {trigger!r}, which is no trigger: FullRow(), "
+                   f"CashOut(), EveryN(n) or EndOfBlock()")
+            continue
+        kind = type(trigger).__name__
+        if kind in declared:
+            refuse(f"the tokens' triggers name {kind} twice; each trigger is declared once")
+            continue
+        declared.append(kind)
+        if isinstance(trigger, EveryN) and not _whole_from(trigger.n, 1):
+            refuse(f"the token trigger EveryN's n is {trigger.n!r}, and it is a whole number, 1 or "
+                   f"more")
+        if isinstance(trigger, (FullRow, CashOut)) and not engine:
+            findings.append(Finding(NEEDS_ENGINE, ENGINE_SAID.format(trigger=f"{kind}()")))
+    if any(isinstance(action, Exchange) for action in actions) and "CashOut" not in declared:
+        refuse("the task's structures hold Exchange(), the animal's cash-out, and its tokens "
+               "declare no CashOut() trigger; declare it among the triggers, or take the Exchange "
+               "out")
+    exchange = tokens.exchange
+    if not isinstance(exchange, TokenExchange):
+        refuse(f"the tokens' exchange is {exchange!r}, and it is a TokenExchange(size, per_token)")
+    else:
+        sizes = [size.name for size in rewards_of(task).sizes
+                 if isinstance(size, Size) and isinstance(size.name, str)] if isinstance(
+                     rewards_of(task).sizes, (list, tuple)) else []
+        if exchange.size not in sizes:
+            named = ", ".join(repr(name) for name in dict.fromkeys(sizes)) or "none"
+            refuse(f"the tokens' exchange pays {exchange.size!r}, which is no size the reward "
+                   f"declaration declares; declare it, or pay one of: {named}")
+        if not isinstance(exchange.per_token, bool):
+            refuse(f"the tokens' exchange's per_token is {exchange.per_token!r}, and it is True (a "
+                   f"size per token exchanged) or False (one size for the whole balance)")
+    look = tokens.look
+    if not isinstance(look, TokenLook):
+        refuse(f"the tokens' look is {look!r}, and it is a TokenLook(shape, color, at, size_deg, "
+               f"spacing_deg)")
+        return findings
+    if look.shape not in TOKEN_SHAPES:
+        refuse(f"the tokens' look's shape is {look.shape!r}, and it is 'disc' or 'square'")
+    if not isinstance(look.color, Color):
+        refuse(f"the tokens' look's color is {look.color!r}, and it is a color (Gray, xyY, ...)")
+    if not is_point(look.at):
+        refuse(f"the tokens' look's at is {look.at!r}, and it is a position: Polar(eccentricity, "
+               f"direction) or (x, y), in degrees")
+    for field in ("size_deg", "spacing_deg"):
+        value = getattr(look, field)
+        if not (_is_number(value) and _real(value) and math.isfinite(value) and value > 0):
+            refuse(f"the tokens' look's {field} is {value!r}, and it is a finite number of degrees "
+                   f"above 0")
+    # **The row's own name** (`tokens.TOKEN_ROW`; the plan's Task 18): the loop shows the row of
+    # tokens under it, so a stimulus of the task's under it would be two on the display as one.
+    from wl_xcon.tokens import TOKEN_ROW
+
+    for structure in task.structures.values():
+        for _, action in actions_of(structure):
+            if isinstance(action, Show) and action.stimulus.name == TOKEN_ROW:
+                refuse(f"a stimulus is named {TOKEN_ROW!r}, the name the row of tokens is shown "
+                       f"under; name it otherwise")
+                return findings
+    return findings
+
+
+#: **A token task's code the allocation does not give** (the reward structure plan's Task 18;
+#: ADR-0007: wl-xcon allocates nothing, and a task naming an unallocated code is refused at load).
+UNALLOCATED_TOKEN_CODE = "unallocated-token-code"
+
+
+def _token_code_faults(task: Task, allocation: Allocation) -> list[Finding]:
+    """**A task declaring tokens, refused while the allocation lacks any of the four token codes**
+    (`codes.TOKEN_EVENTS`; the token economy design's §10): the framework strobes them for its
+    gains, losses, exchanges and hand tokens, and a token change the recording cannot time would be
+    data no analysis can align. wl-xtasks numbers them (XC-873: 4146 to 4149, in `tasks/allocation.py`
+    until it publishes its own), so a token task loads against that allocation; one that lacks any of
+    them refuses it, naming wl-xtasks -- never numbered here. A task with no tokens needs none of
+    them."""
+    if task.tokens is None:
+        return []
+    given = set(allocation.task_events.values())
+    missing = [name for name in TOKEN_EVENTS if name not in given]
+    if not missing:
+        return []
+    return [Finding(UNALLOCATED_TOKEN_CODE, (
+        f"the task declares tokens, and the allocation gives no code for {', '.join(missing)}; "
+        f"the framework strobes them for its token changes, and wl-xcon numbers no code "
+        f"(ADR-0007): wl-xtasks numbers them, in its allocation (wl-xcon's tasks/allocation.py "
+        f"until it publishes its own, which gives the four token codes 4146 to 4149); run the "
+        f"task against an allocation that gives them"))]
+
+
+#: Every outcome's value, as a gain or a loss names one.
+_OUTCOME_VALUES = frozenset(outcome.value for outcome in Outcome)
 
 
 def _reaction_time_faults(task: Task) -> list[Finding]:
@@ -1665,6 +2265,7 @@ def _plan_faults(task: Task) -> list[Finding]:
     neither `empty-block` nor `late-condition`."""
     findings: list[Finding] = []
     declared = {param.name: param for param in task.params}
+    held = _held(task)
 
     def most_answers(block) -> int | None:
         """The most first answers a stage with no criterion can be judged on before its rule ends
@@ -1779,10 +2380,9 @@ def _plan_faults(task: Task) -> list[Finding]:
             return True
         for factor, levels in factors.items():
             param = declared.get(factor) if isinstance(factor, str) else None
-            if factor in BOUNDED:
-                refuse(plan, f"{of} varies {factor!r}, a bounded setting, which the subject's "
-                             f"bounded config sets and no condition varies (welfare); take it out "
-                             f"of the factors")
+            if held(factor):
+                refuse(plan, f"{of} varies {factor!r}, {_held_what(factor)} and no condition "
+                             f"varies (welfare); take it out of the factors")
                 continue
             if param is None:
                 refuse(plan, f"{of} varies {factor!r}, which is no setting the task declares; a "
@@ -2237,18 +2837,20 @@ def _plan_faults(task: Task) -> list[Finding]:
                     if not isinstance(setting, str):
                         refuse(name, f"{of} sets a value keyed {setting!r}, and a condition names "
                                      f"each setting it sets by text, as the task declares it")
-                    elif param is None:
-                        refuse(name, f"{of} sets {setting!r}, which is no setting the task "
-                                     f"declares; a condition sets the task's own settings")
-                    elif setting in BOUNDED:
+                    elif held(setting):
                         # A reward size is delivered from the session's bounds, whatever a condition
                         # says, so its trial line would record a dose no trial was given (the
                         # re-review of the C3 plan's Task 19, out-of-scope 1): refused as a draw and
-                        # a factor of it are.
-                        refuse(name, f"{of} sets {setting!r}, a bounded setting, which the "
-                                     f"subject's bounded config sets and no condition gives "
-                                     f"(welfare); reward sizes come from the session's bounds and "
-                                     f"the console; take it out of the condition")
+                        # a factor of it are, by its name whether or not the task declares a
+                        # setting of it -- a size it declares and a reward setting too (the reward
+                        # structure plan's Task 2).
+                        refuse(name, f"{of} sets {setting!r}, {_held_what(setting)} and no "
+                                     f"condition gives (welfare); reward sizes come from the "
+                                     f"session's bounds and the console; take it out of the "
+                                     f"condition")
+                    elif param is None:
+                        refuse(name, f"{of} sets {setting!r}, which is no setting the task "
+                                     f"declares; a condition sets the task's own settings")
                     elif param.choices and value not in param.choices:
                         # A position in the review report's words, eccentricity and direction
                         # first (STE-29; review 1's I2), never as Python writes a `Polar`; any
@@ -2475,9 +3077,9 @@ def _draw_faults(task: Task) -> list[Finding]:
     a block type's (`Block.draws`), or a condition's own range (the PI, 2026-10-30, Q1b), a
     factorial's conditions included (`variation.expanded`):
 
-    - **a bounded setting** (`declarations.BOUNDED`, a reward size), refused by name whether or
-      not the task declares a setting of that name (welfare; the outline review's M-24); and a
-      setting the task does not declare;
+    - **a bounded setting** (`_held`: `declarations.BOUNDED`, a size the task declares, or a
+      reward setting), refused by name whether or not the task declares a setting of that name
+      (welfare; the outline review's M-24); and a setting the task does not declare;
     - **a distribution that cannot be drawn** (`undrawable`);
     - **no `repeat`, or one neither `SAME` nor `FRESH`** (the PI, 2026-10-30, Q3, "Per drawn
       setting, required": "a task that draws and does not say is refused at load");
@@ -2493,6 +3095,7 @@ def _draw_faults(task: Task) -> list[Finding]:
       not draw; and a block's draws that are no dict, or an entry that is neither a
       `Distribution` nor `BY_CONDITIONS`."""
     declared = {param.name: param for param in task.params}
+    held = _held(task)
     turned = directions(task)
     whole = _whole_numbers(task)
     findings: list[Finding] = []
@@ -2502,9 +3105,9 @@ def _draw_faults(task: Task) -> list[Finding]:
 
     def judge(where: str, setting: object, drawn: object) -> None:
         """One draw, named `where`, of `setting`."""
-        if setting in BOUNDED:
-            refuse(f"{where} draws {setting!r}, a bounded setting, which the subject's bounded "
-                   f"config sets and nothing draws (welfare); take it out")
+        if held(setting):
+            refuse(f"{where} draws {setting!r}, {_held_what(setting)} and nothing draws "
+                   f"(welfare); take it out")
             return
         param = declared.get(setting) if isinstance(setting, str) else None
         if param is None:
@@ -2606,9 +3209,10 @@ def _staircase_faults(task: Task) -> list[Finding]:
     shape is refused as it is built (`Staircase.__post_init__`); here, what it steps, in each block
     of each plan:
 
-    - **a bounded setting** (`declarations.BOUNDED`, a reward size), by name whether or not the
-      task declares a setting of that name (welfare: a task names how reward is configured, never
-      how much, as a draw of one is refused); and a setting the task does not declare;
+    - **a bounded setting** (`_held`: `declarations.BOUNDED`, a size the task declares, or a
+      reward setting), by name whether or not the task declares a setting of that name (welfare:
+      a task names how reward is configured, never how much, as a draw of one is refused); and a
+      setting the task does not declare;
     - **a setting of choices**: a staircase steps among numbers;
     - **a level outside the setting's declared range**, which no trial could be given (a person's
       typed value outside it is staged with its warnings, the pre-flight's to judge widened; a
@@ -2710,9 +3314,10 @@ def _staircase_said(task: Task, block: Block, staircase: object, declared: dict[
     if not isinstance(staircase, Staircase):
         return [f"'s staircase is {staircase!r}, and a block's staircase is a Staircase, or None"]
     setting = staircase.setting
-    if setting in BOUNDED:
-        return [f" has a staircase on {setting!r}, a bounded setting, which the subject's bounded "
-                f"config sets and no staircase steps (welfare); take it out"]
+    held = _held(task)
+    if held(setting):
+        return [f" has a staircase on {setting!r}, {_held_what(setting)} and no staircase steps "
+                f"(welfare); take it out"]
     param = declared.get(setting) if isinstance(setting, str) else None
     if param is None:
         return [f" has a staircase on {setting!r}, which is no setting the task declares; a "
@@ -2730,9 +3335,9 @@ def _staircase_said(task: Task, block: Block, staircase: object, declared: dict[
         if not isinstance(part, P):
             continue
         named = declared.get(part.name)
-        if part.name in BOUNDED or part.name == setting:
+        if held(part.name) or part.name == setting:
             said.append(f"'s staircase takes its {what} from {part.name!r}, which is "
-                        f"{'a bounded setting' if part.name in BOUNDED else 'the setting it steps'}"
+                        f"{_held_what(part.name) if held(part.name) else 'the setting it steps'}"
                         f"; name a setting of the task's own for it")
         elif named is None or named.choices or not (_finite(named.low) and _finite(named.high)):
             said.append(f"'s staircase takes its {what} from {part.name!r}, which is no setting of "
@@ -2786,8 +3391,9 @@ def _pool_faults(task: Task) -> list[Finding]:
     of warnings over refusals (2026-10-11): only what the rig cannot draw, or a record its readers
     could not read. Its own shape is refused as it is built (`Pool.__post_init__`); here:
 
-    - **its setting**: a bounded setting (`declarations.BOUNDED`, a reward size; welfare: a task
-      names how reward is configured, never how much), one the task does not declare, or one of
+    - **its setting**: a bounded setting (`_held`: `declarations.BOUNDED`, a declared size or a
+      reward setting; welfare: a task names how reward is configured, never how much), one the
+      task does not declare, or one of
       choices, since its value is a whole number; **with no start, or one naming no pool**
       (`unpooled`), since a run starts with a pool; and **declared a difficulty setting**: a
       pool's number has no order a change could be judged easier or harder by, so a person's
@@ -2808,10 +3414,9 @@ def _pool_faults(task: Task) -> list[Finding]:
     setting = pool.setting
     full = (1 << len(pool.choices)) - 1
     param = declared.get(setting)
-    if setting in BOUNDED:
-        said.append(f"the pool's setting {setting!r} is a bounded setting, which the subject's "
-                    f"bounded config sets and no pool holds (welfare); put the pool on a setting "
-                    f"of its own")
+    if _held(task)(setting):
+        said.append(f"the pool's setting {setting!r} is {_held_what(setting)} and no pool holds "
+                    f"(welfare); put the pool on a setting of its own")
     elif param is None:
         said.append(f"the pool's setting {setting!r} is no setting the task declares; declare it, "
                     f"a whole number from 1 to {full}, with a start")
@@ -2892,6 +3497,7 @@ def _full_task_faults(task: Task) -> list[Finding]:
     not among its choices; and a pool's value naming no pool (`unpooled`). Between trials and at
     load, never in a frame."""
     declared = {param.name: param for param in task.params}
+    held = _held(task)
     pool = task.pool if isinstance(task.pool, Pool) else None
     said: list[str] = []
     for plan_name, plan in task.plans.items():
@@ -2905,10 +3511,9 @@ def _full_task_faults(task: Task) -> list[Finding]:
                         f"one of its blocks: {', '.join(map(repr, names)) or 'none'}")
         for name, value in full.values.items():
             param = declared.get(name)
-            if name in BOUNDED:
-                said.append(f"{where} gives {name!r}, a bounded setting, which the subject's "
-                            f"bounded config sets and no task's version does (welfare); take it "
-                            f"out")
+            if held(name):
+                said.append(f"{where} gives {name!r}, {_held_what(name)} and no task's version "
+                            f"does (welfare); take it out")
             elif param is None:
                 said.append(f"{where} gives {name!r}, which is no setting the task declares; "
                             f"declare it or take it out")
@@ -3508,6 +4113,199 @@ def _pairs_of(arrays: list[tuple[str, Array, _Made]], sources: dict[str, tuple],
             pairs[key][2].append(condition.name)
 
 
+#: **Two objects whose looks the pool swaps, at the run's values** (XC-475; the PI, 2026-12-03,
+#: asked in the UI: "Check the actual settings, warn"): a warning in every kind, never a refusal
+#: (`pool_swaps`). Judged at a run's start (`preflight.laid_out`) and on every change
+#: (`taskd.Session._layouts`), as the layout checks are, and not at load: XC-343's refusal judges a
+#: staircase over its settings' declared ranges (`_staircase_levels`), which would refuse the
+#: pop-out, whose Crowd floor is declared down to 1, at load.
+POOL_SWAPS_AT_TWO = "pool-swaps-at-two-objects"
+
+
+def pool_swaps(task: Task, blocks: list[Block], values: dict, *,
+               held: frozenset = frozenset(), ranges: dict | None = None,
+               forms: dict | None = None, specials: str = "set") -> list[Finding]:
+    """**`POOL_SWAPS_AT_TWO` where, at the run's values, an array can show exactly two objects and
+    the pool in force holds two pairings that swap** (`task.Pool`; XC-475; the PI, 2026-12-03,
+    "Check the actual settings, warn"): one pairing's odd look the other's distractors' and the
+    other way round, as blue among red beside red among blue. A trial then shows one blue disc and
+    one red one, and neither is the odd one out, so no answer is right -- XC-343's third
+    combination, which `impossible` refuses where a block's conditions swap two looks; **the
+    pool's swap is a warning**, which the trainer accepts and goes on.
+
+    Judged as `impossible` judges, with its arguments (`values` the run's merged values, `held`,
+    `ranges`, `forms`, `specials`), over each condition of each block, its factorial expanded,
+    and each special kind it can play, with two differences:
+
+    - **each pairing of the pool is judged as one trial's two looks together** (`_pairings_of`),
+      as the trial loop draws one into the odd look and the distractors' (`taskd.Session.
+      _pairing`), but a look a person holds or draws, whose value plays instead;
+    - **a block's staircase is read at the run's values** (`_levels_set`): its `Steps` from the
+      floor and by the step in force, never over their declared ranges, so a floor of 4 by 1 to
+      12 never shows two objects, and a floor of 2 does.
+
+    Only a pair the pool gives, in an array found by its look (`Array.found_by` `"look"`; a cued
+    array's swap is `CUED`'s, an array with no target has none), is warned; one finding for each
+    block, naming its conditions (`subjects`, `"block: condition"`), the settings that give two
+    objects and the pairings that swap. Nothing where the task has no pool. Between trials or
+    before a run, never in a frame; nothing in a task's declarations raises here."""
+    pool = getattr(task, "pool", None)
+    if not isinstance(pool, Pool):
+        return []
+    if specials not in ("set", "every"):
+        raise ValueError(f"specials is 'set' or 'every', not {specials!r}")
+    declared = {param.name: param for param in task.params}
+    changed = ranges if isinstance(ranges, dict) else {}
+    formed = forms if isinstance(forms, dict) else {}
+    played = _specials_judged(task, values, specials)
+    whole = _whole_numbers(task)
+    findings: list[Finding] = []
+    for block in blocks:
+        if isinstance(block, Block):
+            findings += _pool_swaps_in(task, pool, expanded(block), values, held, changed,
+                                       declared, formed, played, whole)
+    return findings
+
+
+def _pool_swaps_in(task: Task, pool: Pool, block: Block, values: dict, held: frozenset,
+                   ranges: dict, declared: dict[str, Param], forms: dict,
+                   specials: "list[Special]", whole: frozenset[str]) -> list[Finding]:
+    """`pool_swaps` for one block, its factorial expanded."""
+    conditions = [
+        condition for condition in block.conditions
+        if isinstance(condition, Condition) and isinstance(condition.values, dict)
+        and isinstance(condition.structure, (str, type(None)))
+    ] if isinstance(block.conditions, list) else []
+    staircase = block.staircase if isinstance(block.staircase, Staircase) else None
+    stepping = (staircase is not None and isinstance(staircase.setting, str)
+                and staircase.setting not in held and staircase.setting not in forms)
+    # Each distinct pair of looks the pool gives a two-object array: (looks, among, conditions,
+    # the pairing's name, cued, what gives two objects), `_swapped`'s first two fields.
+    pairs: dict[str, tuple] = {}
+    for condition in conditions:
+        played = _played_by(task, condition, specials)
+        if not played:
+            continue
+        sources = _sources(task, block, condition, values, held, ranges, declared, forms)
+        stepped = ""
+        if stepping:
+            levels, stepped = _levels_set(staircase, sources, staircase.setting in whole)
+            if levels:
+                sources[staircase.setting] = levels
+            else:
+                sources.pop(staircase.setting, None)  # nothing to judge it by: not judged
+        for _, structure in played:
+            for pooled, pairing in _pairings_of(pool, sources, held, forms):
+                for _, array, form in _arrays(structure, pooled):
+                    parts = dict(form.parts)
+                    if _targetless(array) or _counts(parts["n"], 2, 2) is not True:
+                        continue
+                    if not any(ref.name in (pool.odd, pool.distractor)
+                               for value in (array.looks, array.among)
+                               for ref in _iter_param_refs(value)):
+                        continue  # looks the pool gives neither of: `impossible`'s alone
+                    counted = [stepped if stepping and name == staircase.setting and stepped
+                               else f"{name!r} at {_value_said(pooled[name])}"
+                               for name in dict.fromkeys(ref.name
+                                                         for ref in _iter_param_refs(array.n))
+                               if name in pooled]
+                    key = repr((parts["looks"], parts["among"], _cued(array)))
+                    entry = pairs.setdefault(key, (parts["looks"], parts["among"], [], pairing,
+                                                   _cued(array), []))
+                    if condition.name not in entry[2]:
+                        entry[2].append(condition.name)
+                    entry[5].extend(said for said in counted if said not in entry[5])
+    swaps = [(one, other) for one, other in _swapped(list(pairs.values()))
+             if other is not one and not (one[4] and other[4])]
+    if not swaps:
+        return []
+    names = list(dict.fromkeys(name for one, other in swaps for name in (*one[2], *other[2])))
+    counted = list(dict.fromkeys(said for one, other in swaps for pair in (one, other)
+                                 for said in pair[5]))
+    shown = [f"{one[3]} and {other[3]}" for one, other in swaps[:3]]
+    if len(swaps) > 3:
+        shown.append(f"and {len(swaps) - 3} more")
+    return [Finding(POOL_SWAPS_AT_TWO, (
+        f"block {block.name!r}, {_conditions_said(names)}: at the values set, an array can show "
+        f"exactly two objects ({'; '.join(counted)}), and the pool {pool.setting!r} holds "
+        f"pairings that swap, each one's odd look the other's distractors' ({'; '.join(shown)}): "
+        f"a trial showing two objects, one in each look (two discs, one of each color), has no "
+        f"right answer, since neither is the odd one out; show three objects or more, or keep "
+        f"only one of each two pairings that swap in {pool.setting!r}"),
+        blocking=False, accepted_in=SESSION_KINDS,
+        subjects=tuple(f"{block.name}: {name}" for name in names))]
+
+
+def _pairings_of(pool: Pool, sources: dict[str, tuple], held: frozenset,
+                 forms: dict) -> list[tuple[dict[str, tuple], str]]:
+    """**A condition's sources as each pairing of the pool in force gives them** (`pool_swaps`):
+    the pool draws one of the pairings its setting holds into the odd look and the distractors'
+    on every trial (`taskd.Session._pairing`), **the two together**, so each pairing is judged as
+    its own trial's looks -- but a look a person holds (`held`) or draws (`forms`), whose value
+    plays instead, as the trial loop has it. Each with the pairing's name (`Pool.named`). None
+    where the pool gives neither look, or its setting holds no pool (`Pool.unpooled`: a run's
+    start, a live change and the loop's backstop refuse that)."""
+    given = [name for name in (pool.odd, pool.distractor)
+             if name not in held and name not in forms]
+    if not given:
+        return []
+    pairings = list(dict.fromkeys(
+        pairing for value in sources.get(pool.setting, ())
+        if pool.unpooled(value) is None for pairing in pool.pairings(value)))
+    return [({**sources, **{name: (look,) for name, look in zip((pool.odd, pool.distractor),
+                                                                pairing) if name in given}},
+             pool.named(pool.choices.index(pairing)))
+            for pairing in pairings]
+
+
+def _value_said(options: tuple) -> str:
+    """What a setting holds, for `pool_swaps`' sentence: one number as a person reads it (a
+    whole number sent over the wire as 2.0 is 2), else as `_held_said` says it."""
+    if len(options) == 1 and _is_number(options[0]):
+        return f"{options[0]:g}"
+    return _held_said(options)
+
+
+def _levels_set(staircase: Staircase, sources: dict[str, tuple], whole: bool) -> tuple[tuple, str]:
+    """**The levels a staircase gives its setting at the run's values** (`pool_swaps`), and how a
+    sentence says it reaches two: levels as written, or for `Steps` those from each floor its
+    start's setting holds in `sources` by each step its step's setting holds there (a draw's span
+    at its two ends), each once -- never over the settings' declared ranges, as
+    `_staircase_levels` reads them for the load. Empty where a setting it reads holds no number."""
+    levels = staircase.levels
+    if not isinstance(levels, Steps):
+        return tuple(levels), f"{staircase.setting!r} is 2 at a level of its staircase"
+
+    def options(part: object) -> list:
+        if not isinstance(part, P):
+            return [part]
+        found: list = []
+        for option in sources.get(part.name, ()):
+            if isinstance(option, _Spread):
+                found += [option.low, option.high]
+            elif _is_number(option):
+                found.append(option)
+        return found
+
+    def said(part: object) -> str:
+        if isinstance(part, P):
+            return f"{part.name!r} at {_value_said(sources[part.name])}"
+        return f"{part:g}"
+
+    made: list = []
+    for first in options(levels.start):
+        for step in options(levels.by):
+            try:
+                made += [level for level in levels.levels(step, whole=whole, start=first)
+                         if level not in made]
+            except ValueError:
+                continue
+    if not made:
+        return (), ""
+    return tuple(made), (f"{staircase.setting!r} steps to 2 on its staircase, from "
+                         f"{said(levels.start)} by {said(levels.by)}")
+
+
 def _targetless(array: object) -> bool:
     """Whether `array` has no target (`Array.found_by` `"none"`, a catch; the pop-out revision
     design's §8): its objects may all look alike, which is the catch, so neither look check judges
@@ -3721,7 +4519,7 @@ def _hold_bounds(structure: Trial, sources: dict[str, tuple]):
     for state in structure.states:
         exits = list(enumerate(state.go))
         for at, hold in exits:
-            if not isinstance(hold.guard, Hold):
+            if not isinstance(hold.guard, (Hold, HoldTouch)):
                 continue
             if isinstance(hold.to, Outcome) and hold.to not in RIGHT:
                 continue
@@ -4092,7 +4890,7 @@ def _step(edge: object, sources: dict[str, tuple],
     if isinstance(guard, _DETECTED) or (
             isinstance(guard, After) and isinstance(guard.since, _DETECTED)):
         return None
-    if isinstance(guard, (After, Hold)):
+    if isinstance(guard, (After, Hold, HoldTouch)):
         spans = _spans(_form(guard.seconds, sources))
         if not spans:
             return None
@@ -4420,6 +5218,51 @@ def _unbounded_waits(trial: Trial) -> list[Finding]:
     ]
 
 
+def _touch_membership(trial: Trial) -> list[Finding]:
+    """**`Touching` is the trial loop's question, never a task's** (`task.Touching`): refused at
+    load, `touch-membership`, as a guard or what a timer runs from. A state waiting on it would
+    fire on a finger resting from before, the held-finger defect the PI's rule of 2026-12-07
+    closes (`Touched` counts a new touch; `HoldTouch` a held one)."""
+    findings: list[Finding] = []
+    for state in trial.states:
+        for edge in state.go:
+            for guard in (edge.guard, getattr(edge.guard, "since", None)):
+                if isinstance(guard, Touching):
+                    findings.append(Finding("touch-membership", (
+                        f"state {state.name!r} waits on Touching({guard.window!r}), the trial "
+                        f"loop's own question of whether a finger is down, whenever it came "
+                        f"down; a task writes Touched for a new touch, HoldTouch for a held one "
+                        f"and Untouched for a lift")))
+    return findings
+
+
+def _by_hand_without_a_dot(trial: Trial) -> list[Finding]:
+    """**A hold accepted by key is a hold on something shown** (`task.ByHand`; the eye-calibration
+    block's design §3): refused at load, `by-hand-without-a-dot`, where a state waits on `ByHand` and
+    no stimulus is on the display on every path into it, its own entry actions included
+    (`_visible_on_entry`, a must analysis). A key that paid with nothing up would reward the animal
+    for nothing it was shown, and a calibration would take a reading at no place."""
+    findings: list[Finding] = []
+    waiting = [state for state in trial.states
+               if any(isinstance(edge.guard, ByHand) for edge in state.go)]
+    if not waiting:
+        return findings
+    entry = _visible_on_entry(trial)
+    for state in waiting:
+        shown = set(entry[state.name])
+        for action in state.enter:
+            if isinstance(action, Show):
+                shown.add(action.stimulus.name)
+            elif isinstance(action, Hide):
+                shown.discard(action.stimulus)
+        if not shown:
+            findings.append(Finding("by-hand-without-a-dot", (
+                f"state {state.name!r} waits on ByHand, a hold a person accepts by key, and shows "
+                f"no stimulus on every path into it: the key would pay with nothing on the "
+                f"screen; show the dot before, or in, the state that waits on it")))
+    return findings
+
+
 def _wait_kind_faults(trial: Trial) -> list[Finding]:
     """**A wait's seconds that no trial can time are refused at load**, `bad-wait` (XC-273's fix
     round 1, the review's I2): an `After`'s or a `Hold`'s seconds are a number or a setting. A
@@ -4433,10 +5276,11 @@ def _wait_kind_faults(trial: Trial) -> list[Finding]:
     for state in trial.states:
         for edge in state.go:
             guard = edge.guard
-            if not isinstance(guard, (After, Hold)) or isinstance(guard.seconds, P):
+            if not isinstance(guard, (After, Hold, HoldTouch)) or isinstance(guard.seconds, P):
                 continue
             seconds = guard.seconds
-            what = (f"state {state.name!r} holds {guard.window!r} for" if isinstance(guard, Hold)
+            what = (f"state {state.name!r} holds {guard.window!r} for"
+                    if isinstance(guard, (Hold, HoldTouch))
                     else f"state {state.name!r} times out after")
             if not _is_number(seconds):
                 findings.append(Finding("bad-wait", (
@@ -4539,15 +5383,15 @@ def _framework_codes(trial: Trial, allocation: Allocation) -> list[Finding]:
     """**A task's `Mark` of a code the framework strobes itself** (XC-382): one the allocation
     gives an event of `codes.FRAMEWORK_EVENTS` -- a pause, a resume, an operator's mark, a manual
     reward, a setting applied, the head fixed or released, a run's start or end, a session
-    resumed. `_unallocated_codes` accepts it, as it is in the allocation, but the recording reads
-    it as the framework's own event, which no controls or change row explains, and wl-preproc
-    times each of those rows by the strobes of the code the row carries (its `event_code`), the
-    n-th row by the n-th strobe, so a count one too many leaves every row carrying it untimed: a
-    pause's, a resume's, a mark's, a manual reward's, a change's or the release's. **No row
-    carries a run's start or end, the head's fixing or a resume of the session today**, so the
-    sentence says "any row" (the review's m2), true of all ten. **A warning in every kind, never a
-    refusal** (the PI's warnings over refusals, 2026-10-11), once for each place the task strobes
-    it."""
+    resumed, a kiosk's touch a guard decided on. `_unallocated_codes` accepts it, as it is in the
+    allocation, but the recording reads it as the framework's own event, which no controls or
+    change row explains, and wl-preproc times each of those rows by the strobes of the code the
+    row carries (its `event_code`), the n-th row by the n-th strobe, so a count one too many
+    leaves every row carrying it untimed: a pause's, a resume's, a mark's, a manual reward's, a
+    change's or the release's. **No row carries a run's start or end, the head's fixing, a resume
+    of the session or a touch today**, so the sentence says "any row" (the review's m2), true of
+    each. **A warning in every kind, never a refusal** (the PI's warnings over refusals,
+    2026-10-11), once for each place the task strobes it."""
     framework = {code: name for code, name in allocation.task_events.items()
                  if name in FRAMEWORK_EVENTS}
     return [
@@ -5384,7 +6228,7 @@ def _windows_left_behind(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is None or not isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 continue
             for of in sorted(blanked):
@@ -5485,7 +6329,7 @@ def _cyclopean_windows(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is None or not isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 continue
             for of, how in sorted(drawn):
@@ -5521,7 +6365,7 @@ def _display_faults(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is not None and isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 on = scores.get(window)
                 if isinstance(on, str) and on not in visible:
@@ -7999,7 +8843,7 @@ def _holds_cut_short(trial: Trial) -> list[Finding]:
 
     findings: list[Finding] = []
     for state in trial.states:
-        holds = [edge for edge in state.go if isinstance(edge.guard, Hold)]
+        holds = [edge for edge in state.go if isinstance(edge.guard, (Hold, HoldTouch))]
         bounds = [edge for edge in state.go
                   if isinstance(edge.guard, After) and edge.guard.since is None]
         for hold in holds:

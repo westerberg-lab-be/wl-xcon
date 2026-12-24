@@ -14,7 +14,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | P7 | Sync debt discovered at analysis time | High | Hardware-truth rule from day one; `wl-sync` owns the fabric; round-trip tests |
 | P8 | Codebase drift across AI sessions; bus factor | High | CLAUDE.md conventions; tests as contract; ADRs; human review list |
 | P9 | License incompatibility discovered late | Medium | ADR-0004 inventory now; DisplayAdapter seam keeps engine swappable |
-| P10 | Hardware bought before Linux drivers verified | **High** | Bench-verify `PCIe-6343` + DAQmx on the exact distro before commissioning |
+| P10 | Hardware bought before Linux drivers verified | **High** | Bench-verify `PCIe-6353` + DAQmx on the exact distro before commissioning |
 | P11 | Works in sim, fails on rig | High | Simulators are first-class; identical interfaces sim/hardware; soak tests |
 | P12 | Animal time wasted on immature software | **High** | **Bridge removed (D1) — see expanded note for the replacement mitigation** |
 | P13 | "Eventually public" hygiene debt | Low | Public-ready from day one: no data, no secrets, clean history, cited facts |
@@ -42,15 +42,22 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P35** | **An SSH login has no seat's device access** | Medium | A program that takes an output needs the cards' device nodes, which logind grants the seat's own login (an ACL) and not an SSH one; give the user lasting access (the `video` group) before a remote sitting, and on the rig in its boot unit (XC-585) -- see expanded note |
 | **P36** | **`pkill -f` over SSH kills its own shell** | Low | A remote `pkill -f PATTERN` matches the remote shell whose command line holds the pattern; kill by a recorded PID, or a pattern that cannot match itself (`[w]lx-display`) -- see expanded note |
 | **P37** | **A test's bound inside the code under mutation is mutated with it** | High | `link.Simulated.idle` bounds a paused session nothing can end (`IDLE_LIMIT`), and the scripted links in `tests/test_display_fault.py` count their waits in `idle`: emptying `idle`, or `taskd.Session._hold`, its only caller there, left the paused loop spinning and appending a frame a pass, and three of build E's sweeps lost GitHub's runner with no verdict (2026-11-29 to 2026-12-01). A test's own bound is a convenience; the guarantee is the harness's: every suite run `tools/mutate.py` makes is killed, with everything it started, once its processes hold half the machine's memory, and a mutant's run that ran away is caught, saying so (`MEMORY_FRACTION`) |
-| **P38** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
-| **P39** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
-| **P40** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
-| **P41** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which starts on a line of its own |
-| **P42** | **A time typed from a frozen wall, judged by the host's clock** | Medium | A test that types a time from `_sessions.WALL` (the host clock when the module loaded) hands the code it sends it to that same wall (`wall_clock=lambda: _sessions.WALL`), never the host's clock, whose gap from the wall grows with the suite; and a second test runs it as if the module had loaded long before |
-| **P43** | **A relative path after `git -C`** | Low | `git -C DIR` runs as if started in `DIR`, so `-F msg` is read from inside `DIR`; every path a commit chain hands git after `-C` is absolute, or the chain stops after its suites have passed, with nothing committed |
-| **P44** | **A fixture given a name, copied by tests** | Medium | Once a task declares a name, a test that writes a variant beside a copy of it writes two files declaring one name, which the rig refuses as a duplicate, as designed; a test that copies a declared task takes the name out (`_sessions.fixture_text`, `_sessions.undeclaring`) or gives the copy its own |
-| **P45** | **A parser's read believed without the load** | Medium | A guarantee judged on what the parser reads in a file (a declared name, a code) holds only for files the parser can read, and only while the file loads as what it declares; CI holds the file to it (`describe`'s `leftOut` and check 2), and the rig, which must never run a neighbor file on the thread a Stop waits on, trusts what CI passed |
-| **P46** | **A record keyed by a file and by a name** | Low | Rows written before the paradigms build name a task by its path, later ones by its declared name; a resumed session counts an old row as the name its file declares now (read with the parser), and the previous-session lookup finds an old row by file name only, so a renamed file declaring a name other than its old stem, or a task that gained a name other than its stem, splits one task in two |
+| **P38** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl`, `clock.jsonl`, a kiosk's `session.jsonl` and a record's `trials.jsonl` and `trial_starts.jsonl` starts on a line of its own (`codelog.append_lines`, `record._appending`) |
+| **P39** | **A socket's timeout bounds each read, never the whole reply** | Medium | `http.client`'s `timeout` is the socket's (`HTTPConnection.connect` hands it to `socket.create_connection`), which `socket.settimeout` sets "on socket operations", each one (both read in CPython's own source and docstrings, 2026-12-03), so a peer that answers a byte at a time keeps a request waiting however long it drips. The sync box client's first build bounded each read; its drip test (`tests/test_syncbox.py`, a stub sending one byte every 0.02 s against a 0.3 s `reply_s`) saw the answer read whole. A bound promised over an exchange is a deadline over the whole of it (`syncbox._Deadline`, the ruling of 2026-12-03). |
+| **P40** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
+| **P41** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
+| **P42** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
+| **P43** | **A prebuilt exception raised again keeps every raise's traceback** | Medium | Raising one exception instance a second time extends the traceback it already carries rather than replacing it (CPython, run in this session 2026-12-06: an instance raised through one function three times carried 2, then 4, then 6 frames), so an exception built once and raised in every trial it ends -- a kiosk's `run.Interrupted`, prebuilt so ending a trial makes no object of its own -- holds every frame it was ever raised through, and grows for the session. Whatever catches it lets go of it (`run._Loop.frame` sets `__traceback__` to `None`), and a test raises the one instance twice (`tests/test_run.py`). |
+| **P44** | **A warning-only check that raises refuses what it was only to warn of** | Medium | What raises inside `taskd.Session._layouts` refuses the change being judged, so a check added there to warn (`layout_also`) refused every change once it met a value it could not read: the finger check told a span from a value by its shape, two numbers, and split a dot placed by one (x, y) setting into two "ends" (the kiosk plan's Task 13b re-review, R1, 2026-12-07). Tell a span from a value by the setting's declared kind (`review.declares_position`, `task.is_point`), and wrap a check that may only warn so its fault becomes a warning saying it could not judge (`preflight.finger_judged`), never a refusal and never silence; test the path with an unrelated change through a lane that holds such a value |
+| **P45** | **A row written again after a refused write is written twice, or half of it stays** | Medium | A write the disk refuses can leave the start of its row in the file, and a catch-up that only appends what is owed then glues the whole row to that half or, where the refusal came after the write, writes the row twice; the kiosk's lane record (the plan's Task 15b, 2026-12-09) reads the file's tail and writes only the rows it does not hold, cutting a half that begins the next owed row (`record.unwritten`), which works only because a row carried on the session log is written again byte for byte (`record.line_of`: keys sorted as `SessionRecord` writes them); a reader that needs to know which rows a file holds reads the log's `lane_row` rows after the last `fault_cleared` row for that file, so that row is logged only after every carried row is (`Kiosk._catch_up` runs after `_flush_numbered`, which raises unless they are). Test it with a file holding half a row, and with the twin of a day the disk refused nothing. The tail match is exact only where rows are distinct: an owed row byte-identical to the file's last row from before the fault is taken as held (two like refusals at one boundary), and rows appended by hand in another form (`jq`, unsorted keys) are written again; a per-row sequence number in `lane_row` would make it exact (the Task 15b review's M1). The start row a trial writes before its first strobe has the same limit. If `session.jsonl` also refuses that write, a kill during the trial can give its number out twice; trials stop at that trial's end anyway (the Task 15b re-review's N1) |
+| **P46** | **An act on the world recorded after it is done is lost by a stop in between** | High | A kiosk's dose was given in a trial's frame and its row written at the trial's end, so a killed process had watered an animal and no file said so (the final review, M5; the PI, 2026-12-13). Write and sync what is about to be done, do it, then write what became of it; at a restart an act with no outcome is uncertain, never absent (`wl_xcon/dosing.py`). Sync the new file's folders too, or a power cut can lose the file itself. Test it by killing the real process at each step and counting at the pump: on macOS the killed thread runs on for an instant, so the test's kill must not return |
+| **P47** | **A relative path after `git -C`** | Low | `git -C DIR` runs as if started in `DIR`, so `-F msg` is read from inside `DIR`; every path a commit chain hands git after `-C` is absolute, or the chain stops after its suites have passed, with nothing committed |
+| **P48** | **A fixture given a name, copied by tests** | Medium | Once a task declares a name, a test that writes a variant beside a copy of it writes two files declaring one name, which the rig refuses as a duplicate, as designed; a test that copies a declared task takes the name out (`_sessions.fixture_text`, `_sessions.undeclaring`) or gives the copy its own |
+| **P49** | **A parser's read believed without the load** | Medium | A guarantee judged on what the parser reads in a file (a declared name, a code) holds only for files the parser can read, and only while the file loads as what it declares; CI holds the file to it (`describe`'s `leftOut` and check 2), and the rig, which must never run a neighbor file on the thread a Stop waits on, trusts what CI passed |
+| **P50** | **A record keyed by a file and by a name** | Low | Rows written before the paradigms build name a task by its path, later ones by its declared name; a resumed session counts an old row as the name its file declares now (read with the parser), and the previous-session lookup finds an old row by file name only, so a renamed file declaring a name other than its old stem, or a task that gained a name other than its stem, splits one task in two |
+| **P51** | **A record counted as there because a row names it, before the row is read** | High | A restart that mends the session log from `dose_intents.jsonl` took each dose a `charged` or `attributed` row named as accounted for before it judged whether the row could be read, so a dose the log named only in a damaged `charged` row, or only in an `attributed` row, was skipped and counted toward no limit though its intent held its whole charge (the write-first review, M1, 2026-12-13). A fallback source fills in for every record the primary cannot give, not only for those it never mentions: decide "accounted for" from what was read (`kiosk._Doses`: a `charged` row that reads), and test each way the primary can be damaged with the fallback present |
+| **P52** | **A number sent before its record is written is on the wire with no owner after a kill** | Medium | A kiosk block's number goes out with its first trial, and its `numbered` row was written at that trial's end, so a kill in between left a `BLOCK_START` on the card that no record named, and the restart's skip of one number was told to wl-xpreproc as a hole that never reached the wire (the kiosk wire answers' Q3, 2026-12-13). Two restarts in a row were worse: the second counted on from the `numbered` rows alone and could give the first one's skipped number out again. Where a number must leave before its record can be written, a restart names what the last act may have taken (the kiosk: the last trial's start row says whether it opened a block), records what it skipped, and the next restart counts on from those too |
+| **P53** | **A time typed from a frozen wall, judged by the host's clock** | Medium | A test that types a time from `_sessions.WALL` (the host clock when the module loaded) hands the code it sends it to that same wall (`wall_clock=lambda: _sessions.WALL`), never the host's clock, whose gap from the wall grows with the suite; and a second test runs it as if the module had loaded long before |
 
 ## Expanded notes
 
@@ -140,7 +147,7 @@ says — `wl-elab` read as the live ELN in its README while the registry said `d
 
 **P10 — Hardware before drivers.** **Raised to High.** NI-DAQmx's supported distributions do
 not include Fedora, the lab's standard; the task PC therefore deviates to Ubuntu 24.04 LTS,
-and `PCIe-6343`-on-Linux remains **UNVERIFIED** until a card runs on a bench. Cards are
+and `PCIe-6353`-on-Linux remains **UNVERIFIED** until a card runs on a bench; so does nidaqmx's support for Python 3.13 (wl-xcon is 3.13 only since 2026-12-20; no pin names a version), checked when the task PC is installed. Cards are
 ordered on lead time regardless (the Windows side is unambiguously supported and D3 needs
 it), but commissioning does not proceed on an assumption.
 
@@ -523,10 +530,9 @@ traced warm-up frames, `gc.collect()` before each snapshot; sabotages that keep 
 made and freed inside one frame, in C, is seen neither by the peaks nor by `built_on` (the peak over 2000 frames is
 the peak over 200 either way); the hot-path rule's "no allocation" is held as far as that. The same run found a second difference, in the kernel, not Python: on wh-dws0 a killed process with
 many threads (numpy's) released its `flock` only after it was reaped (by how long, not measured), so a test that
-attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.11 to
-3.13, so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
+attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.13 alone (2026-12-20; it ran 3.11 to 3.13 before), so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
 (XC-581). Test on every interpreter and kernel the rig may run, not only the one on the desk; which Python the rig
-runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform).
+runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform, with the lab's code on Python 3.13 in its own environment beside the system 3.12; nidaqmx's support for 3.13 is UNVERIFIED and is checked at that install).
 A third, in the measure's own surroundings: under the mutation gate's map (a coverage run,
 `core = ctrace`) the display test kept `count=153 (+2)` in `display.py` on two of the 36 map runs of build E's sweep
 (2026-11-29). Coverage's C tracer files each line it first sees in a test's context in its own data, and `tracemalloc`
@@ -566,7 +572,20 @@ command line holds the pattern, so it killed its own shell and the cleanup had t
 It is the same trap as waiting with `until ! pgrep -f X`, which never ends because the waiter matches itself.
 Mitigation: kill the PID a tool recorded when it started a process, or write the pattern so that it cannot match
 itself (`pkill -f '[w]lx-display'`), and check with `ps` afterwards.
-**P38 — A message that is not a command, queued with the commands.** The setting drawings' `Judge` (a page's
+
+**P38 — An append after a torn line joins the next row to it.** A process killed while writing a JSONL row
+leaves its last line without a newline, and the next process's plain `open(..., "a")` write then lands on that
+same line: its first row is lost inside the torn one, and a reader that skips the line skips both (the lab-time
+build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). Mitigation: every append to
+`words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which writes a newline first when the file's
+last byte is not one, so the torn line stays one line and the rows after it are whole; so, since the kiosk plan's
+Task 14, does a kiosk's `session.jsonl` (`kiosk.SessionLog.row`), and so do `record.py`'s `trials.jsonl` and
+`trial_starts.jsonl` (`record._appending`), a lane's resume passing a torn line over with a warning
+(`resume.lane_rows`, the one reader of a lane's trial files for its resume, the next session's carry and the kiosk's counts), the resume ending the torn line on disk at once, since a lane that runs no further trial would otherwise leave it the last line, for every reader to see as the line a resume already passed over (the kiosk plan's Task 14 re-review, R1; the next session's carry reads past a torn last line too, with a warning naming it), where a rig's still fails closed. `record.py`'s other appenders do not:
+`welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a person
+repairs that file before its session is resumed.
+
+**P40 — A message that is not a command, queued with the commands.** The setting drawings' `Judge` (a page's
 unsent draft, checked by the rig and writing nothing) travels on the rig's command socket, and the plan's
 brief had `wlx serve` deliver it on the command thread, "like any command". That thread owns one ZeroMQ REQ
 socket, which holds each request until the rig acknowledges it, and the rig acknowledges only when it drains,
@@ -581,7 +600,7 @@ draft and a command waiting at once are read by the same drain;
 (`assert ['Judge'] == ['Judge', 'Pause']`). Before putting a new message on an existing channel, ask what it
 waits for there, and what waits behind it.
 
-**P39 — Text flush with a drawing's side, read as cut.** The setting drawings' first check of the timeline passed:
+**P41 — Text flush with a drawing's side, read as cut.** The setting drawings' first check of the timeline passed:
 every label's box lay inside the drawing's. At 1024 px the PI-facing screenshot still showed "Hold on the odd disc"
 and "flat" touching the right edge, which reads as cut text whether or not a pixel is lost. Containment is the wrong
 test: a box inside by 0 to 1 px is contained and looks clipped. Mitigation: the drawings keep 6 px inside their
@@ -589,7 +608,7 @@ sides and the browser harness fails any text within 1.5 px of a drawing's side (
 every kind. A test of how text sits in a frame asks for a margin, and is found by looking at the picture, since
 the containment check was green.
 
-**P40 — A timing of repeats that measures a cache.** The setting drawings' fix wave made the rig's judge of a draft
+**P42 — A timing of repeats that measures a cache.** The setting drawings' fix wave made the rig's judge of a draft
 fast by keeping what the layout checks had asked (`check._CHECKED`, `check._SHOWN`). Timed as before, fifty repeats
 of each draft, its median looked well inside the budget: every repeat after the first read the keep. A person's next
 keystroke is a new draft that pins every structure anew, so the honest figure is a draft never asked before, about
@@ -597,36 +616,14 @@ keystroke is a new draft that pins every structure anew, so the honest figure is
 repeat and says so in its summary. Before trusting a repeat-timing of code that keeps results, ask which repeats a
 real user's input would make cold.
 
-**P41 — An append after a torn line joins the next row to it.** A process killed while writing a JSONL row
-leaves its last line without a newline, and the next process's plain `open(..., "a")` write then lands on that
-same line: its first row is lost inside the torn one, and a reader that skips the line skips both (the lab-time
-build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). Mitigation: every append to
-`words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which writes a newline first when the file's
-last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
-do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
-person repairs that file before its session is resumed.
-
-**P42 — A time typed from a frozen wall, judged by the host's clock.** `tests/_sessions.py` types the times a person
-would type (`typed`, a departure a minute ago) from `WALL`, the host clock when the module loaded at a worker's
-start. The pop-out's page-start test sent one to a `Service` reading the host's own clock. Locally it passed; in CI's
-37-minute suite the test ran more than 30 minutes after its worker loaded the module, so the departure lay beyond
-`welfare.CONFIRM_MARK_WITHIN` (1800 s), and the open was owed a confirmation and refused, correctly (run
-47098768724, 2026-12-03; fixed on the drawings branch, `6de45232`, merged into paradigms). Nothing in the product was
-wrong: the test compared two clocks that part further the longer the suite runs, so it failed only late in a long
-run, and passed whenever it was run to look at it. Mitigation: a service a typed time is sent to reads the same wall
-(`wall_clock=lambda: _sessions.WALL`, as `_sessions`' own builders do), and
-`tests/test_popout_search.py::test_the_page_starts_the_popout_however_long_ago_its_typed_times_were_anchored` runs the
-path with the module as if loaded 31 minutes earlier. A test that fails only late in a full suite: ask which of its
-times were taken when, and on which clock.
-
-**P43 — A relative path after `git -C`.** The paradigms build's commit chain ran both suites (about 35 minutes), then
+**P47 — A relative path after `git -C`.** The paradigms build's commit chain ran both suites (about 35 minutes), then
 `git -C $X commit -F $L/msg-xtasks-T11.txt` with `$L` relative to wl-xcon's worktree. `git -C` runs as if started in
 `$X`, the wl-xtasks worktree, so git looked for the message there, found none, and the chain stopped: the wl-xtasks
 files staged, nothing committed in either repository (Task 11, 2026-12-05). Committing outside the chain then broke the
 rule that a commit stands behind its own suite. Mitigation: every path a chain hands git after `-C` is absolute
 (`L=$PWD/.superpowers/...`, or the absolute path written out), the form every later task of that build used.
 
-**P44 — A fixture given a name, copied by tests.** The paradigms build's Task 10 gave wl-xcon's five reference tasks
+**P48 — A fixture given a name, copied by tests.** The paradigms build's Task 10 gave wl-xcon's five reference tasks
 their declared names (`name="<stem>"`). Twenty tests in `test_service` and `test_taskd` failed at once: each wrote a
 variant of `fixation_detection.py` beside a copy of it, so two files declared `fixation_detection`, and the rig
 refused the duplicate, the design working as intended (2026-12-03). A declared name belongs to one file in a
@@ -635,7 +632,7 @@ variants are written undeclared, as they were before, through one helper (`_sess
 fixture's text with its `name` taken out, and `_sessions.undeclaring` for any keyword), and a test that needs a
 second declared task gives it its own name. Before giving fixtures an identity, grep the tests that copy them.
 
-**P45 — A parser's read believed without the load.** The paradigms build judged duplicate names and
+**P49 — A parser's read believed without the load.** The paradigms build judged duplicate names and
 codes by the parser's read of each file (`library.declared`), never running it, which is what keeps the
 rig's offer cheap. The whole-build review (2026-12-05) found two files the parser reads wrong: a task built
 in a helper (`TASK = build("one", 100)`), which makes no `Task(...)` call the parser sees, and
@@ -648,7 +645,7 @@ every neighbor's code, unbounded, on the thread a manual reward and a Stop wait 
 (the re-review, 2026-12-05). A guarantee that rests on reading code without running it states what it
 assumes of the code, and a check that may run the code (CI) holds the code to it.
 
-**P46 — A record keyed by a file and by a name.** A start row written before the paradigms build names its
+**P50 — A record keyed by a file and by a name.** A start row written before the paradigms build names its
 task by the path it was given, a later one by the declared name (§5.9). A resumed session counts an old
 row as the name its file declares now, read with the parser and never run (`resume._counted_as`:
 `stranded.find` reads the record at every `wlx taskd` start), so one task declaring a name other than its
@@ -656,4 +653,17 @@ stem stays one task across the upgrade. What is left: an old row whose file has 
 whose task is named other than by its literal (which CI refuses), is counted by its old stem, and the previous-session lookup (`resume._of`) finds an old row by its file name
 and a new one by its declared name, never by the other (Review Focus 3), so a task that gained a name
 other than its stem, or a renamed file under such a name, reads as two. No task does either today: each
-declares its stem. Give a task its stem as its name (XC-634).
+declares its stem. Give a task its stem as its name (XC-711).
+
+**P53 — A time typed from a frozen wall, judged by the host's clock.** `tests/_sessions.py` types the times a person
+would type (`typed`, a departure a minute ago) from `WALL`, the host clock when the module loaded at a worker's
+start. The pop-out's page-start test sent one to a `Service` reading the host's own clock. Locally it passed; in CI's
+37-minute suite the test ran more than 30 minutes after its worker loaded the module, so the departure lay beyond
+`welfare.CONFIRM_MARK_WITHIN` (1800 s), and the open was owed a confirmation and refused, correctly (run
+47098768724, 2026-12-03; fixed on the drawings branch, `6de45232`, merged into paradigms). Nothing in the product was
+wrong: the test compared two clocks that part further the longer the suite runs, so it failed only late in a long
+run, and passed whenever it was run to look at it. Mitigation: a service a typed time is sent to reads the same wall
+(`wall_clock=lambda: _sessions.WALL`, as `_sessions`' own builders do), and
+`tests/test_popout_search.py::test_the_page_starts_the_popout_however_long_ago_its_typed_times_were_anchored` runs the
+path with the module as if loaded 31 minutes earlier. A test that fails only late in a full suite: ask which of its
+times were taken when, and on which clock.

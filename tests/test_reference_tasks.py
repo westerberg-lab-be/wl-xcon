@@ -28,11 +28,15 @@ from wl_xcon.simulate import Subject, simulate
 from wl_xcon.task import (
     BACKGROUND,
     EVERY_TASKS,
+    TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_LOOK,
+    TOKENS_MAX_BALANCE,
     CLEAR_CUT,
     CRITERION,
     EASIER,
     EXPECTED,
     HARDER,
+    NEITHER,
     NOT_DIFFICULTY,
     NO_CHOICE,
     OWED,
@@ -392,6 +396,8 @@ def test_the_fixation_task_starts_from_the_values_the_console_mockup_shows():
         "target_appearance": None, "fix_luminance": 40.0, "target_luminance": 40.0,
         # Every task's own (the screen between trials, DISP-35): the background, its gray black.
         "between_trials": "background", "between_trials_gray": 0.0,
+        # And, on a task that fixates, the settle before FIXATION_ACQUIRED (EYE-31), from its start.
+        "fixation_settle": 0.05,
     }
     for param in params:
         if param.start is not None:
@@ -597,6 +603,14 @@ CONFIRMED_OWN = {
     "calibration": {
         "cal_window": (CLEAR_CUT, CRITERION, EASIER, None, "", "", OWN),
         "cal_hold": (CLEAR_CUT, CRITERION, HARDER, None, "", "", OWN),
+        # The eye-calibration block's Task 7 (its design §13): the builder's two, which the PI has
+        # not confirmed one by one; he approved the design's settings table.
+        "target_size": (NOT_DIFFICULTY, STIMULUS, None, None, (
+            "the dot's size: what the animal looks at, while the hold is judged by the window"),
+            "", OWN),
+        "lost_for": (NOT_DIFFICULTY, NEITHER, None, None, (
+            "how long the tracker may lose the eye before the trial ends, time for a person to "
+            "press the key: it judges the rig, not the animal"), "", OWN),
     },
 }
 
@@ -637,11 +651,16 @@ def test_the_shared_list_says_what_the_pi_confirmed():
     assert len(COMMON) == 17
 
 
+#: The token settings, a task's only where it declares tokens (`task.token_settings`): its two
+#: numbers and the five of the row's look (`task.TOKENS_LOOK`; the plan's Task 18).
+TOKEN_SETTINGS = (TOKENS_MAX_BALANCE, TOKENS_DEBT_WARN_TRIALS, *TOKENS_LOOK)
+
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
 def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(name):
     task = _load_task(TASKS / f"{name}.py")
     # The task's own settings; every task's own two (the screen between trials, DISP-35) are no
-    # task's, and have every task's meanings (`declarations.EVERY_TASKS_MEANINGS`).
+    # task's, and have every task's meanings (`declarations.EVERY_TASKS_MEANINGS`). The two token
+    # settings are a task's only where it declares tokens, which no reference task does.
     settings = [param.name for param in task.params if param.name not in EVERY_TASKS]
     expected = {setting: (*CONFIRMED_SHARED[setting], SHARED)
                 for setting in settings if setting in CONFIRMED_SHARED}
@@ -652,7 +671,8 @@ def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(n
             for setting, (meaning, origin) in found.items() if setting not in EVERY_TASKS} == expected
     assert set(expected) == set(settings), "every setting has a meaning"
     assert {setting: origin for setting, (_, origin) in found.items()
-            if setting in EVERY_TASKS} == dict.fromkeys(EVERY_TASKS, EVERY_TASK)
+            if setting in EVERY_TASKS} == dict.fromkeys(
+                (name for name in EVERY_TASKS if name not in TOKEN_SETTINGS), EVERY_TASK)
 
 
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
@@ -673,10 +693,12 @@ def test_each_reference_task_needs_a_fixed_head_and_warns_without_one(name):
                for d in Deployment for f in head(d) for kind in SESSION_KINDS)
 
 
-def test_the_reference_tasks_declare_twenty_three_settings_between_them():
+def test_the_reference_tasks_declare_twenty_five_settings_between_them():
+    """Twenty-three, and the calibration's `target_size` and `lost_for` since the eye-calibration
+    block's Task 7."""
     assert len({param.name for name in TASK_FILES
                 for param in _load_task(TASKS / f"{name}.py").params
-                if param.name not in EVERY_TASKS}) == 23
+                if param.name not in EVERY_TASKS}) == 25
 
 
 def test_each_reference_task_says_how_its_reaction_time_is_defined_and_what_it_offers():

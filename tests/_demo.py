@@ -355,7 +355,7 @@ class Demo:
         self.panel.send(command)
 
     def open(self) -> Telemetry:
-        """Open the demo's session for `REFERENCE`, left the cage a minute ago, accepting the open's
+        """Open the demo's session for `testmonk`, left the cage a minute ago, accepting the open's
         warnings, as the page's New session sends it; its first frame. **Those the idle frame
         lists** (as `wlx demo` accepts them), with `OPEN_ACCEPTED`: this module-scoped service is
         built outside the suite's per-test host-clock seam, so it reads this host's clock, as
@@ -364,7 +364,7 @@ class Demo:
         departure = datetime.fromtimestamp(time.time() - 60).astimezone().isoformat(
             timespec="seconds")
         self.send(OpenSession(
-            by=BY, session_id=SESSION, animal="REFERENCE", deployment="rig_fixed",
+            by=BY, session_id=SESSION, animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure=departure, delivered_today=0.0,
             answer=None, amend_to=None, amend_reason="",
             accepted=OPEN_ACCEPTED + tuple((row.code, row.detail) for row in idle.warnings),

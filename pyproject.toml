@@ -9,11 +9,13 @@ description = "Behavioural task controller for closed-loop NHP neurophysiology"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 # numpy: least squares and the SVD behind the conditioning gate. The gate is
 # wl-preproc's, computed with numpy on their side, and matching their numerics
 # matters more than saving the dependency (ADR-0004 inventory).
-dependencies = ["pydantic>=2", "numpy>=1.24"]
+# blake3: the checksum of each record file in `xcon/DONE`, the one wl-xpreproc's `contracts/done.py`
+# reads and checks, at its own pin; Python's hashlib has no BLAKE3 (XC-356; ADR-0004 inventory).
+dependencies = ["pydantic>=2", "numpy>=1.24", "blake3>=1.0,<2"]
 
 [project.scripts]
 wlx = "wl_xcon.cli:main"
@@ -27,8 +29,9 @@ dev = ["pytest>=8", "coverage>=7.10"]
 # writer against their reader means having their reader importable. Deliberately the
 # minimum: `pip install -e ./wl-preproc` would pull DataJoint, Kilosort and
 # SpikeInterface, which is exactly the pipeline stack `tests/conftest.py` says has no
-# business near a task PC. numpy and pydantic are already here.
-contract = ["pyyaml>=6"]
+# business near a task PC. numpy and pydantic are already here. pandas since 2026-12-23: their
+# watcher imports their eye readers, which import it (their 63be3133); the bound is theirs.
+contract = ["pyyaml>=6", "pandas>=2"]
 # What the CONSOLE needs: the link between `taskd` and a console process.
 # ADR-0003 chose ZeroMQ with msgpack for control/telemetry on 2026-08-31 and named
 # these two as its consequence. Deliberately an extra rather than a core dependency:

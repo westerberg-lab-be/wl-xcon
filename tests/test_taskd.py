@@ -39,7 +39,9 @@ from wl_xcon.cli import _load_task
 from wl_xcon.codes import BLOCK_END
 from wl_xcon.declarations import canonical, content_hash
 from wl_xcon.dio import Simulated as Card
-from wl_xcon.encode import BLOCK_START, UNALLOCATED_TASK_CODE, words_for_block
+from wl_xcon.encode import (
+    BLOCK_START, FIXATION_POINT, UNALLOCATED_TASK_CODE, words_for_block, words_for_target,
+)
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS, Finding
 from wl_xcon.link import (
     CONTROL_HISTORY,
@@ -123,10 +125,14 @@ FIXATION_STARTS = {
     "fix_luminance": 40.0, "target_luminance": 40.0,
     # Every task's own (the screen between trials, DISP-35): the background, its gray black.
     "between_trials": "background", "between_trials_gray": 0.0,
+    # And, on a task that fixates, the settle before FIXATION_ACQUIRED (EYE-31), from its start.
+    "fixation_settle": 0.05,
 }
 #: Every task's own settings' starts on a task that declares nothing of them (DISP-35), which a run
-#: layers under what it was given as it does any task's starts.
-EVERY_STARTS = {"between_trials": "background", "between_trials_gray": 0.0}
+#: layers under what it was given as it does any task's starts; the settle before
+#: FIXATION_ACQUIRED among them, since `fixation_detection` fixates (EYE-31).
+EVERY_STARTS = {"between_trials": "background", "between_trials_gray": 0.0,
+                "fixation_settle": 0.05}
 
 
 def _bounds(daily_fluid: float = 250.0, **over: float) -> Bounds:
@@ -363,6 +369,27 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
     assert {row["run"] for row in _trial_rows(session)} == {0}
     assert _parameter_changes(session)[0]["run"] == 0
     assert session.run_index == 0
+
+
+def test_a_run_that_ends_with_no_reason_for_its_stop_is_refused_loudly(tmp_path):
+    """A run that ends by itself with nobody having said why is a defect in the loop, never a
+    quiet gap in the record (the kiosk plan's Task 12, round 7; "refuse rather than quietly do
+    nothing"): it raises, naming the run, and writes no end row. Made here by a card that clears
+    the reason as the run's end marker goes out."""
+    session = _session(_spec(tmp_path, trials=3))
+    emit = session.card.emit
+
+    def cleared(code, *args, **kwargs):
+        if code == RUN_END_MARKER:
+            session.stopped_because = ""
+        return emit(code, *args, **kwargs)
+
+    session.card.emit = cleared
+
+    with pytest.raises(RuntimeError, match="run 0 ended with no reason for its stop"):
+        session.run()
+
+    assert [row["event"] for row in _runs(session)] == ["start"]
 
 
 def test_a_run_is_strobed_where_it_starts_and_where_it_ends(tmp_path):
@@ -806,6 +833,17 @@ def test_a_session_records_when_it_last_paid_on_its_own_wall_clock(tmp_path):
     assert WALL_NOW <= session.welfare.last_delivery_wall_at <= session.wall_now()
 
 
+def _table(session: Session):
+    """The size table a trial of a task declaring nothing pays from (`task.ANIMAL_DEFAULT`; the
+    reward structure's Task 6), built against `session`'s limits: what `Rig.reward` pays from."""
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    return build(ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+                 ml_per_dose=None)
+
+
 def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     tmp_path, monkeypatch
 ):
@@ -825,7 +863,7 @@ def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     session = Session(_spec(tmp_path), card=Card(), pump=Pump())
     host[0], steady[0] = WALL_NOW - 3_600.0 + 7.0, 107.0
 
-    session.rig.reward("reward_correct")
+    session.rig.reward("reward_correct", _table(session))
 
     assert session.welfare.last_delivery_wall_at == WALL_NOW + 7.0
     assert session.welfare.last_delivery_wall_at == session.wall_now()
@@ -5516,7 +5554,8 @@ def test_a_mark_in_a_trial_that_faults_is_still_recorded(tmp_path, monkeypatch):
     the stamps it holds are written as the session closes."""
     from wl_xcon import taskd
 
-    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False, tokens=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -5545,11 +5584,12 @@ def test_a_mark_in_a_later_trial_that_faults_is_recorded_with_that_trial_index(
     link = Simulated()
     calls = []
 
-    def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False, tokens=None):
         calls.append(1)
         if len(calls) == 1:
             return real(trial, world, frame_period, values=values, effects=effects,
-                        each_frame=each_frame)
+                        each_frame=each_frame, fixation_codes=fixation_codes, tokens=tokens)
         link.marks.append(8)  # mark 8 arrives in frame 1 of the second trial
         each_frame(1)
         raise RuntimeError("the display went away")
@@ -5576,7 +5616,8 @@ def test_a_stamp_that_cannot_be_written_as_the_session_closes_still_closes_the_r
     notice row. The write's error still propagates; the record is closed first."""
     from wl_xcon import record, taskd
 
-    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False, tokens=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -6048,35 +6089,35 @@ def test_a_manual_reward_while_paused_is_one_correct_trial_reward_through_the_ta
 
 
 @pytest.mark.parametrize(
-    ("first", "script", "said"),
+    ("first", "script", "where"),
     [
-        ([ManualReward(by=Box("jake"))], {}, "the session is not paused"),
+        ([ManualReward(by=Box("jake"))], {}, "given between trials, before trial 0"),
         (
             [Pause(by=Box("jake")), ManualReward(by=Box("jake"))],
             {1: [Resume(by=Box("sam"))]},
-            "the session's pause has not begun holding yet",
+            "given while paused before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Stop(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is stopping (stopped by sam (box, unverified))",
+            "given as the run stops, before trial 0",
         ),
         (
             [Pause(by=Box("jake"))],
             {1: [Resume(by=Box("sam")), ManualReward(by=Box("jake"))]},
-            "the session is not paused",
+            "given between trials, before trial 0",
         ),
     ],
     ids=["while-running", "pause-not-yet-held", "after-a-stop", "after-a-resume"],
 )
-def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
-    tmp_path, first, script, said
+def test_a_manual_reward_during_a_run_is_given_paused_or_not_and_after_a_stop(
+    tmp_path, first, script, where
 ):
-    """Only while paused, meaning held at the boundary (Plan decision 16). Pressed while
-    trials run; in the same drain as the pause, before the boundary holds it; or after
-    a stop or a resume ahead of it in the paused loop's drain -- refused with a
-    sentence, nothing strobed, nothing given, and the session goes on. Every delivery
-    left is a trial's, each with its `REWARD_COMMANDED`."""
+    """The PI's ruling R-A (2026-12-21): "Any time, except pump still pouring". Pressed while
+    trials run (drained at the boundary), in the same drain as a pause before the boundary holds
+    it, after a stop ahead of it in the paused loop's drain, or after a resume there: each is one
+    reward of `reward_correct`, `MANUAL_REWARD` strobed, its row saying where it was given, and
+    nothing refused. A press is never given in a frame: it waits for its boundary."""
     link = _Scripted(script=script)
     for command in first:
         link.queue(command)
@@ -6085,12 +6126,38 @@ def test_a_manual_reward_at_any_other_time_is_refused_and_nothing_is_given(
 
     session.run()
 
+    assert [r for r in session.refusals if r[0] == "reward"] == []
+    (row,) = _manual_rows(session)
+    assert (row["entry"], row["ml"], row["where"]) == ("reward_correct", 0.15, where)
+    assert session.card.codes.count(REWARD_CODE) == 1
+    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE) + 1
+
+
+def test_a_hand_reward_whose_size_cannot_be_built_now_is_refused_and_the_session_goes_on(
+    tmp_path, monkeypatch
+):
+    """The final review's M-1: `sizes.now` refusing the size a press names (a setting or a limit
+    changed since the list was shown) refuses the press with its sentence, nothing strobed or
+    given, and the session runs on -- never a fault of the trial loop."""
+    from wl_xcon import taskd as _taskd
+
+    def unbuilt(*args, **kwargs):
+        raise _taskd.Exceeded("a limit moved under it")
+
+    monkeypatch.setattr(_taskd._sizes, "now", unbuilt)
+    link = _Scripted()
+    link.queue(ManualReward(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, trials=2)
+    link.wall = wall
+
+    session.run()
+
     ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
     assert (name, by) == ("reward", Box("jake"))
-    assert said in why and "no reward was given" in why
+    assert why == "'reward_correct' cannot be paid now (a limit moved under it); no reward was given"
     assert REWARD_CODE not in session.card.codes
     assert _manual_rows(session) == []
-    assert session.welfare.deliveries == session.card.codes.count(TASK_REWARD_CODE)
+    assert session.stop_kind != "fault" and _trials_run(session) == 2
 
 
 def test_after_the_loop_a_manual_reward_is_refused_and_nothing_is_given(tmp_path):
@@ -6133,6 +6200,46 @@ def test_a_manual_reward_with_no_reward_correct_in_the_bounded_config_is_refused
     link = _Scripted(script={1: [ManualReward(by=Box("jake"))], 2: [Stop(by=Box("jake"))]})
     link.queue(Pause(by=Box("jake")))
     session, wall = _walled(tmp_path, link, bounds=bounds)
+    link.wall = wall
+
+    # A run of a task paying `reward_correct` does not start without it (the reward structure's
+    # Task 6: its table has no maximum to cap it by), so the press is asked between runs.
+    with pytest.raises(SystemExit, match="'reward_correct' has no maximum"):
+        session.run()
+    session.service, session.phase = True, "between_runs"
+    session._manual_reward(Box("jake"), 1, held=False)
+
+    ((name, by, why),) = session.refusals
+    assert (name, by) == ("reward", Box("jake"))
+    assert "has no 'reward_correct' entry" in why
+    assert "never taken from another entry" in why
+    assert session.welfare.deliveries == 0 and session.pump.delivered == []
+    assert REWARD_CODE not in session.card.codes
+
+
+def test_a_press_in_a_calibration_with_no_reward_correct_is_refused(
+    tmp_path,
+):
+    """One press is "Same as a correct trial": the bounded config's `reward_correct`. A
+    config without that entry gives a press no size, so it is refused naming the entry
+    -- and **never** paid from another entry, even one that is there.
+
+    Played in a calibration, which pays through its own entry: since the eye-calibration
+    block's Task 7 (the review's I2) a run whose task pays through an entry its bounds lack is
+    refused before it starts, so a task paying through `reward_correct` no longer runs here."""
+    bounds = Bounds(
+        subject="A",
+        ceilings={
+            "reward_large": Ceiling(value=0.3, maximum=0.4, unit="mL"),
+            "reward_calibration": Ceiling(value=0.2, maximum=0.4, unit="mL"),
+            "out_of_cage": Ceiling(value=800.0, maximum=100_000.0, unit="s"),
+        },
+        minima={"daily_fluid": Floor(value=250.0, unit="mL")},
+    )
+    link = _Scripted(script={1: [ManualReward(by=Box("jake"))], 2: [Stop(by=Box("jake"))]})
+    link.queue(Pause(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, bounds=bounds, task="tasks/calibration.py",
+                            values={"target_x": 0.0, "target_y": 0.0})
     link.wall = wall
 
     session.run()
@@ -6247,17 +6354,14 @@ def test_a_pump_that_fails_a_manual_reward_faults_the_session_as_a_tasks_would(t
     assert session.card.codes[-1] == REWARD_CODE
 
 
-def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_refused(
+def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_stop_is_given(
     tmp_path,
 ):
-    """Welfare-critical review round 1 of Task 13 (2026-09-28). The reviewer's probe:
-    target 0.15 mL, two presses drained in the same pass, 0.30 mL delivered before
-    this fix. There is one REQ socket and `REWARD_HOLD_MS` on the page, so it cannot
-    send two in one drain -- but another loopback peer can, and the check must not
-    depend on the page being the only sender. The first reward reaches the fluid
-    stop; the second, drained in the same pass, finds it already due and is refused
-    before any strobe or delivery -- exactly one delivery, and the session ends by
-    the schedule, as one press alone does."""
+    """Welfare-critical review round 1 of Task 13 (2026-09-28) refused a second press drained in
+    the same pass as one reaching a "stop after X mL"; the PI's ruling R-A (2026-12-21) gives a
+    hand reward after a stop is decided, so both presses are given, each charged and capped, and
+    the session still ends by the schedule in that pass: two deliveries, two rows, the session's
+    fluid the two together."""
     link = _Scripted(script={1: [ManualReward(by=Box("jake")), ManualReward(by=Box("jake"))]})
     link.queue(ScheduleStop(kind="fluid", value=0.15, by=Box("sam")))
     link.queue(Pause(by=Box("jake")))
@@ -6268,23 +6372,16 @@ def test_a_second_manual_reward_in_the_same_drain_as_one_that_reaches_a_fluid_st
 
     assert session.stop_kind == "operator"
     assert session.stopped_because == "scheduled stop (after 0.15 mL this session) set by sam (box, unverified)"
-    assert session.welfare.session_total() == pytest.approx(0.15), "exactly one delivery"
-    assert session.welfare.deliveries == 1
-    assert session.card.codes.count(REWARD_CODE) == 1, "nothing strobed for the refused press"
-    (reward_row,) = _manual_rows(session)
-    assert reward_row["by"] == {"kind": "box", "name": "jake"}
-    ((name, by, why),) = [r for r in session.refusals if r[0] == "reward"]
-    assert (name, by) == ("reward", Box("jake"))
-    assert why == (
-        "the session has reached its scheduled stop after 0.15 mL this session, so no "
-        "reward is given; it ends at this pass"
-    )
+    assert session.welfare.session_total() == pytest.approx(0.30), "both given"
+    assert session.welfare.deliveries == 2
+    assert session.card.codes.count(REWARD_CODE) == 2
+    assert [row["by"] for row in _manual_rows(session)] == [{"kind": "box", "name": "jake"}] * 2
+    assert [r for r in session.refusals if r[0] == "reward"] == []
 
 
 # --- a session between runs (b3a-1 Task 3) ------------------------------------
 
 MARK_CODE_B3A = 4133  # OPERATOR_MARK
-
 
 def _service_session(tmp_path, link=None, **spec) -> Session:
     """A `wlx taskd` session, opened: its spec names no run, and it waits between runs.
@@ -6910,7 +7007,11 @@ def test_nothing_is_strobed_inside_a_trial_numbers_escape(tmp_path):
         assert codes[at : at + 5] == [
             TRIAL_START_CODE, TRIAL_NUMBER_ESCAPE, 0x0000, number, TRIAL_NUMBER_ESCAPE ^ number,
         ]
-        assert codes[at + 5 : at + 7] == [FIX_ON, MARK_CODE], "the first frame's, after"
+        # The fixation point's place (the eye-calibration codes, 2026-12-08), whole, as the start
+        # state shows it, before the trial's first frame; then its `FIX_ON` and the first frame's mark.
+        assert codes[at + 5 : at + 10] == list(
+            words_for_target(FIXATION_POINT, 0.0, 0.0)), "the point's place, whole"
+        assert codes[at + 10 : at + 12] == [FIX_ON, MARK_CODE], "the first frame's, after"
     assert 4130 in codes, "the staged change was strobed at a boundary"
     between = codes[codes.index(TRIAL_END_CODE, opened[1]) : opened[2]]
     assert [code for code in between if code in (PAUSE_CODE, REWARD_CODE, RESUME_CODE)] == [

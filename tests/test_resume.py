@@ -52,7 +52,7 @@ def _change(sequence, name, was, now, run):
 
 def _config(**over):
     config = {
-        "session_id": "2027-01-14_01", "subject": "REFERENCE", "service": True,
+        "session_id": "2027-01-14_01", "subject": "testmonk", "service": True,
         "deployment": "rig_chaired",
         "session_kind": "training",
         "bounds": {"ceilings": {"reward_correct": {"value": 0.05, "maximum": 10.0, "unit": "mL"}},
@@ -588,3 +588,21 @@ def test_a_demos_record_says_it_is_one_and_no_other_does(tmp_path):
     assert is_demo(shown) is False
     (shown / "config.json").unlink()
     assert is_demo(shown) is False
+
+
+def test_an_eye_map_that_cannot_be_read_back_is_said_and_half_a_last_row_is_not(tmp_path):
+    """The eye-calibration block's Task 8: a record whose map in force cannot be read back is
+    resumed with no map in force, said as damage naming the version the next map takes; half a
+    last row, a process that died writing it before any trial ran on it, is no damage."""
+    directory = _folder(tmp_path)
+    maps = directory / "eye_maps.jsonl"
+    maps.write_text(json.dumps({"row": "map", "version": 3, "was": 2, "left": "garbage",
+                                "right": None}) + "\n")
+
+    assert read(directory, DEPARTURE).damaged == (
+        "eye_maps.jsonl names map 3 and the map in force cannot be read back from it, so the "
+        "session goes on with no eye map in force, its trials scored through version 0, until "
+        "another is put in force as version 4",)
+
+    maps.write_text('{"row": "map", "version": 3, "was"')
+    assert read(directory, DEPARTURE).damaged == ()

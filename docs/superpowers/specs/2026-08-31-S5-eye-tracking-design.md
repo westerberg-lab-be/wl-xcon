@@ -117,6 +117,27 @@ records are `docs/measurements/dev-machine/2026-09-28-calibration-constellation-
 `…-stereoscope.md`; the 75% above is the 2026-09-05 record's, on the 31.5-inch stereoscope, and
 stands as written.
 
+**Amended 2026-12-12 (approved by the PI)**, by
+[the eye-calibration block's design](2026-12-12-eye-calibration-block-design.md), in direct view;
+the stereoscope keeps its thirteen. **Built 2026-12-12**: the dots (`calibration.constellation`) and
+the choice of map (`calibration.fit_holds`). **Not built yet**: the block that judges each hold and
+asks the person (that plan's Tasks 5 and 8).
+
+- **Nineteen dots, not thirteen** (its §2): the thirteen above plus (±7°, 0), (0, ±7°),
+  (2.71°, 2.71°) and (−2.71°, −2.71°). P4 is probably hidden past about 10° in macaques
+  [@ressmeyer2026openirisdpi, §2.2], which leaves five of the thirteen, one too few for the
+  second-order map. The places come from a simulation with P4 lost,
+  `docs/measurements/dev-machine/2026-12-12-calibration-constellation-p4-loss.md`.
+- **Conditioning is asked only of dots that eye really saw** (its §4): a hold without P4 never
+  enters the fit.
+- **Passing conditioning no longer chooses the second-order map.** Both maps are fitted, and the one
+  that better predicts dots it was not fitted on is used, per eye (its §4). The second-order map is
+  only offered where the dots still pass with any one of them left out, so it needs seven. What the
+  choice costs and gains, simulated, is in
+  `docs/measurements/dev-machine/2026-12-12-calibration-map-choice.md`.
+- **A degenerate constellation is no longer refused** (its §7): it still makes no map, and the rig
+  says so and lets the person choose how to go on. This replaces "refuses to advance" above.
+
 ---
 
 ## 3. Ingest
@@ -246,6 +267,20 @@ faces of one thing: **the map changes during a session.**
 ---
 
 ## 7. The calibration procedure
+
+**Superseded in part, 2026-12-12 (the PI), by the [eye-calibration block's
+design](2026-12-12-eye-calibration-block-design.md), built 2026-12-13.** What stands: a block at every session start, on
+a grid, its conditioning computed online, and recentering as a new mapping version. What changed:
+
+- **The block is known by its task's code**, 101, `gaze_calibration` in wl-xtasks (2026-12-23), in its `RUN_START` and
+  `BLOCK_START` words. `TaskTypeCode.CALIBRATION` was retired on 2026-12-03.
+- **Nineteen dots in direct view**, thirteen in the stereoscope (EYE-06).
+- **It does not refuse to complete.** A degenerate set of dots still makes no map; the rig says why and gives four
+  choices, and a task with no map runs on a warning a person accepts by name (EYE-05, EYE-09).
+- **Drift is measured on each task's own central fixations**, with no epoch and no code of its own (EYE-09).
+  `CALIBRATION_START` and `CALIBRATION_END` (258, 259) bound the dots run again in the middle of a task.
+
+The paragraphs below are as written on 2026-08-31.
 
 Two mechanisms, both, per S3 §7 — `wl-preproc` calls them *"complementary, not alternatives."*
 

@@ -184,6 +184,10 @@ it first". No pytest-cov: the switching it would do is the four lines of §4.1.
   organization, so the limit that matters is that organization's, shared by its repositories, and
   `gh api user` is the wrong probe. A hand dispatch is in no concurrency group, so one during a
   nightly runs 8 + 8 mutation jobs plus up to 4 for a push: 20, Free's whole limit.
+- **Skip (Q3), as built 2026-11-21; changed 2026-12-06:** the key is now the checked-out *tree* (not the commit
+  SHA) with the two heads, and passes are found through the Actions API (`tools/sweep_passed.py`) from a nightly's
+  or a hand dispatch's `mutation-full-passed` job, not a cache; `.github/workflows/ci.yml` says why. What follows
+  is the original design.
 - **Skip (Q3):** a new job, `nightly-plan` (schedule and dispatch), runs before `mutation-full`. It
   resolves wl-preproc's and wl-xtasks' head SHAs with `git ls-remote` (both repos are public) and
   outputs them. Every shard then checks out those exact SHAs. Today each shard checks out whatever head
@@ -283,3 +287,137 @@ runs `mutate.py` or `mutation_gate.py` on this repository locally.
 - The cap applies to dispatch.
 - `coverage` goes into `dev`.
 - No change to the shard count until it is measured.
+
+## 11. Amended 2026-12-07: one map a run, reused by pushes, and a push's own functions (the PI's second CI savings)
+
+The PI chose on 2026-12-07, from tools/ci_usage.py's baseline for 2026-11-29 to 2026-12-06 (2,190 job-hours:
+hand-dispatched sweeps 42%, nightly 28%, per-push mutation 27%, tests 2%;
+`docs/measurements/github-actions/2026-12-06-ci-usage/`): **reuse a nightly coverage map**, and **a push mutates
+only the functions it changed**. Not chosen: pytest-xdist in mutation jobs.
+
+### 11.1 The map, built once a run (`mutation-map`) and read from the Actions cache
+
+Until now each of a sweep's 36 shards built its own map of the same tree (1336-2428 s a shard in sweep
+45458320469). A new job, `mutation-map`, builds it once, on the commit and neighbor heads `nightly-plan` pinned,
+and saves it under `mutation-map-<tree>-<preproc>-<xtasks>`. It runs on `schedule` and `workflow_dispatch`, a
+skipped night included, and looks its key up first, so it builds only when that key is missing.
+
+- **The sweep's shards** restore that exact key and pass it to the gate as `--map`. When it hashes as the shard's
+  tree, its run is the shard's baseline, as the shard's own map's run was (§4.2, Q2), and the shard builds none.
+  Its runner differs from the shard's, and the job's restored suite is what still checks this runner's suite green.
+- **A push** restores the newest `mutation-map-*` by prefix and passes it as `--reuse-map`. The job runs its own
+  plain baseline (`mutate.py --adopt-map`), which writes the map's selections under this tree's hash, then the
+  modules with `--map`, then one restored suite, at any count. A push's map is never its baseline, even of the same
+  tree: its neighbors are whatever their `main` is at the time.
+- **Where it is kept** (Dependency caching reference, docs.github.com, read 2026-12-07): a run can restore caches
+  from its own branch or the default branch, and a pull request's also from its base branch, never a sibling's.
+  The lookup is the exact key, then prefixes, then `restore-keys`, in the current branch first, then the default
+  branch, and of several prefix matches "the most recently created cache". A nightly saves into `main`'s scope,
+  which every branch reads. A hand dispatch saves into its branch's, which that branch's later pushes read before
+  `main`'s. Unused entries go after 7 days. A cache's contents cannot change, so a key is one tree's map.
+- **No map** (a first night not yet run, an eviction, a failed restore or save, an unreadable file): the job is
+  exactly what it was before (`MAP_FROM`: a job of 15 or more functions builds its own map, a smaller one runs each
+  module bare). **`MAP_FROM` is now only that fallback's threshold.** With a map given, no job builds one, since its
+  cost was paid once.
+
+### 11.2 Why a stale map can cost time but never a verdict
+
+A quick catch is a test that failed under the mutant and passed in the confirmation, on this tree (§4.3). It does
+not matter which map named that test. Every way an older tree's selection can be wrong on this tree runs this
+tree's full suite, through the code path a run without a map takes: a test that is gone or renamed (nothing
+collected, so no failure is named), one that no longer reaches the function (the selected run passes), and one
+that fails on its own (the confirmation fails). A function the map does not know has no selection and goes straight
+to the full suite. `tests/test_mutate.py`'s
+`test_a_stale_maps_wrong_selection_never_makes_a_catch_and_the_full_suite_decides` runs each of these four end to
+end, with nothing else reaching the function (`SURVIVED`) and with an unselected test reaching it (caught, `full`
+tag). §1's leaky-test exception is unchanged and no wider: it depends on the selected order, not on which tree
+chose the selection.
+
+The adopted map's limits: a mutant's full run is limited to twice this tree's own plain baseline, as without a map.
+A selected run's limit is its tests' times in the source map's run, under coverage. A limit too short only sends
+the mutant to the full run sooner (§4.3, I2).
+
+### 11.3 What it should save: an ESTIMATE, not measured
+
+- **A sweep** (nightly or dispatch): 35 fewer map builds, about 13-24 job-hours a sweep at that sweep's 1336-2428 s.
+  Against about 89 job-hours a sweep in the baseline week (1,531 job-hours of `mutation-full` across 620 shard jobs,
+  so about 17 sweeps of 36), that is roughly 15-27%. The `mutation-map` job adds one map and its setup.
+- **A push**: a job of 15 or more functions trades its map (about one map-run) for a plain baseline (about 0.53, the
+  restored suite's share in `tools/mutation_gate.py`'s by-time formula). A smaller job loses one baseline and one
+  restored suite for each module beyond its first, and each mutant runs its selected tests before any full suite
+  (about 22 min a full run on a runner). Not estimated as a total: its mix of shard sizes is not measured.
+- How to read the real effect: `docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md`.
+
+### 11.4 A push mutates the functions it changed
+
+Until now, under `--changed-only` a push mutated every function of each module whose source or own test file it
+changed. Now `narrow` (`tools/mutation_gate.py`) cuts each such module down:
+
+- **A changed `wl_xcon/<module>.py`**: the functions whose lines the push's diff touched. The diff is
+  `git diff -U0 base...HEAD`, from the merge-base, as `changed_files` reads it. The definitions come from `ast`,
+  never a pattern. A definition's lines run from its first decorator to its `end_lineno`, nested functions and
+  methods included. Both sides are read: lines added or changed against the file now, and lines removed or changed
+  against the file at the merge-base, so a change that only deletes lines inside a function still names it. A
+  change outside every function (an import, a constant, a class attribute) names none. A deleted function is not
+  there to mutate.
+- **A changed `tests/test_<module>.py`**: the functions of that module the reused map says the touched tests
+  reached, and every function of the module the map does not list. "Touched" means top-level `test*` functions and
+  `Test*` classes whose lines changed on either side, so a deleted or weakened test still has its functions
+  mutated, as the whole-module rule did. The functions the map does not list were added since its tree, so a
+  weakened test may have been their only cover. A test this push adds, absent from the file before it, adds
+  nothing, since a new test can only catch more.
+- **The whole module, as before**, wherever this cannot say: no readable map for a test-file change; a touched
+  test the file had before this push that the map does not know (added on the branch since the map's tree, by an
+  earlier push, so what it reached is unknown); a test-file change inside any other top-level statement (a helper,
+  a fixture, an import, test data in a string; only lines between statements, by `ast`'s spans, are passed over);
+  a file git cannot diff; source that does not parse (`mutate.py --all` then refuses it, as it did); or a source or
+  test file that moved. `changed_files` reads the diff without git's rename detection, so a move lists both
+  paths and selects both modules, and `moved_files` names them, so neither is cut to functions (the review's Minor 4).
+- **Amended the same day** (the whole-build review's I1 and I2). The first version treated every test the map did
+  not know as new. On a branch's second and later pushes, which diff from the previous tip against `main`'s map,
+  that let a push weaken a test added earlier in the branch with nothing mutated. It also passed over blank and
+  `#` lines by their text, so a change inside a module-level string of test data read as no change.
+- **Nothing**, with a line saying so, for a module whose change touched no function and whose changed tests reached
+  none.
+
+**The escalation rules are unchanged, and here is what they do now.** Under `--changed-only` (every push and pull
+request) a GLOBAL path or a `tasks/` path still never escalates. It adds nothing, removes nothing, and prints that
+it did not escalate. The functions the push touched are still swept beside it. An undiffable base (`cannot diff
+against ...; not guessing`) still sweeps every module whole, though the workflow hands the gate `origin/main`
+instead of such a base. The undeclared-module refusal still runs before anything is selected. Without
+`--changed-only` (a hand `--base` run), selection and escalation are by whole module exactly as before. The
+nightly and a hand dispatch (`--all`) sweep everything. **What a push no longer checks**, the branch's one full
+sweep before its merge and the nightly do: a function whose behavior a push changed only through a constant, an
+import or a class attribute outside it, and, as before, a module whose covering tests live in a file not named for
+it.
+
+### 11.5 Amended 2026-12-08: no mutation on a branch's pushes
+
+The PI answered three questions on 2026-12-08, asked in the UI: **"Land CI savings 2 next"** (this branch merges
+ahead of the others), **"No mutation on branch pushes"**, and **"Fewer pushes from me"** (the agents push less
+often). Since then the per-push gate (`mutation`) runs only on a push to `main` and on a pull request; a push to any
+other branch runs the `test` job alone. A branch's mutants are swept by its one hand-dispatched full sweep before
+its merge (`workflow_dispatch`), then by the push to `main` its merge makes and by the nightly. A branch with a pull
+request open still mutates on each push, as a `pull_request` run. `tests/test_mutation_gate.py` evaluates the job's
+`if:` for each kind of run. §11.4's narrowing still applies to the runs that keep the gate. What it saves is not estimated: per-push mutation was 27% of the baseline week's job-hours, but
+how much of it was branch pushes rather than `main` and pull requests is not separated in that table
+(`docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md` says how to read it).
+
+### 11.6 Amended 2026-12-08: the Team plan, the sweep 36 at once and a push 12
+
+The organization moved from GitHub Free to GitHub Team (`gh api orgs/westerberg-lab-be` reads plan `team`,
+2026-12-08). GitHub's limits page gives a standard GitHub-hosted runner 20 total concurrent jobs on Free and 60 on
+Team ("Job concurrency limits for GitHub-hosted runners", docs.github.com/en/actions/reference/limits, read
+2026-12-08). The PI chose **"Sweep 36, push 12"** the same day, asked in the UI: `mutation-full` runs at
+`max-parallel: 36` and `mutation` at `max-parallel: 12`, each its whole matrix. §5's cap of 8 and 4, kept on
+2026-12-06 at Free's 20, is the history this replaces. Job-hours do not change with it, only wall time: a sweep
+should take about its slowest shard (predicted at 3.69 h by the by-time cut) plus the map job, an estimate, not
+measured. A sweep alone takes 36 of the 60 slots; a nightly, a dispatch and a push together ask for 84. The limits
+page does not say what happens past the limit for concurrency, and its general rule is cancellation "unless
+otherwise stated"; at Free's 20 on 2026-12-06 the jobs past it waited. UNVERIFIED on Team.
+
+**Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
+the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
+map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time
+weights can no longer be refreshed from shard logs that build no map (XC-629). A test file's change is pinned to
+the tests it touched through the reused map, and a change it cannot pin takes the whole module, as before.

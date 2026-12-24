@@ -44,6 +44,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from wl_xcon import handoff
+
 #: The two setups a session can run in (direct-view spec §3). The operator picks one at
 #: session start; a task's `Trial.view` names one of these, or `"either"`.
 VIEWS = ("direct", "stereoscope")
@@ -430,8 +432,28 @@ class Rig:
     bit_depth: int = 10
     variable_refresh: bool = False
     panel_identity: str | None = None
+    #: **The rig's name**, as the data pipeline keeps it (`handoff.manifest`; XC-356): up to 64
+    #: characters, the same at every session, since wl-xpreproc carries a measured delay from one
+    #: session of a rig to its next by it. Empty until the rig is named, and nothing is carried.
+    name: str = ""
+    #: **Which of the data pipeline's systems this rig has** (`handoff.SYSTEMS`), each a tick on the
+    #: New session dialog, and **which start ticked**: the sync box (the PI, 2026-10-18: it runs at
+    #: every session). A session is taken in once every ticked system's data has landed.
+    systems: tuple[str, ...] = ("syncbox",)
+    systems_ticked: tuple[str, ...] = ("syncbox",)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or len(self.name) > 64:
+            raise ValueError(f"a rig's name is text of at most 64 characters, or empty; this one's "
+                             f"is {self.name!r}")
+        for field, given in (("systems", self.systems), ("systems_ticked", self.systems_ticked)):
+            unknown = (given if not isinstance(given, (tuple, list))
+                       else handoff.unknown_systems(given))
+            if unknown or not isinstance(given, (tuple, list)):
+                raise ValueError(
+                    f"a rig's {field} are from {', '.join(handoff.SYSTEMS)}, the systems the data "
+                    f"pipeline knows, and {unknown!r} is not among them: a session listing it would "
+                    f"never be taken in")
         hz = self.refresh_hz
         if (isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz)
                 or round(hz * 1000) < 1):

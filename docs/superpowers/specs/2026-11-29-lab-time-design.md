@@ -125,6 +125,14 @@ A flush with nothing new opens no file.
     - `source` says where `synchronized` and `error` came from: `"chrony"` when the pair took chrony's latest reading, held (§3.4); `"kernel"` when it read the kernel; `"none"` when neither said anything.
     - `read_at` is that reading's own instant on the process's anchored clock. For `"chrony"` it is earlier than the pair's `at`, by the reading's age, at most `HELD_CHRONY_MAX_AGE_S` = 120 s (a design choice, an engineering default, not a measurement), and `error` is chrony's bound at `read_at`. For `"kernel"` it is the pair's own `a2`.
 
+- **Since 2026-12-23 (XC-930), what wl-time's `wl-clock` said, in the same `sync` map** (`hostclock.Judged`), under its own names and in its own units, as agreed with wl-xpreproc that day:
+  - **every row:** `verdict` (`ok`, `degraded`, `down`, `unknown`), `reason` (plain text, at most 240 characters), `state` (`locked`, `holdover`, `free-run`, or null), `offset_ns` and `bound_ns` (nanoseconds, or null), and `wl_clock` (the version of the program that wrote the report, at most 64 characters);
+  - **`open` and `close` also:** `wl_clock_report`, the whole report as parsed, null when no complete schema 1 report came in time. One over 16 KiB is no report. A `pair` never has this key.
+  - **All seven are left out where wl-clock is not installed**, never null, so a reader tells a clock not judged from one judged unknown. (`WLX_HOST_CLOCK=unread` leaves them out too: nothing was asked.)
+  - **wl-clock installed and giving no complete report:** chrony, the kernel or none gives `source`, `synchronized`, `offset` and `error` as before; `verdict` is `unknown`, `reason` "wl-clock gave no answer", the rest null.
+  - **A pair** that takes a held reading carries that reading's judgment; one that reads the kernel was not judged at its moment, and says `unknown`, "wl-clock was not asked at this moment", the rest null.
+  - `source` is `"wl-clock"` when its report gave the state. `synchronized` then says only that something is followed; the time is judged by `verdict`.
+
 **When each row is written:**
 - **`open`:** in `Session.open`, after its note and the record's open (:1828-1834). In `Session.resume`, after its note (:1894-1899).
 - **`pair`:** at the same boundaries as §3.1's flush, when `PAIR_EVERY_S = 60.0` s have passed on the anchored clock since the process's last row. 60 s is wl-preproc's "once a minute", not a timing claim.
@@ -156,7 +164,18 @@ A flush with nothing new opens no file.
 
 **`Reading`** is a frozen dataclass: `source`, `synchronized`, `offset`, `error` and `read_at`. It is the `sync` map of §3.3.
 
-The module has three readers. None of them ever raises: a fault is an unknown reading (`synchronized: null`) with its source named.
+The module has four readers. None of them ever raises: a fault is an unknown reading (`synchronized: null`) with its source named.
+
+**`wl_clock()`** (2026-12-23, XC-930) runs wl-time's `wl-clock` where it is on the `PATH`, and is asked first; where it is not, chrony is asked first, as the rest of this section says. Its format is wl-time's `docs/wl-clock.md`, schema 1, read at `945477f` on 2026-12-23.
+- **The output is read and the exit code is not**: 0 to 3 all come with a complete report. Late, missing, over 16 KiB, not JSON, another schema, or without a verdict or a clock is no report.
+- **Its limit is `WL_CLOCK_TIMEOUT_S` = 2.5 s**, a little over the 2 s it promises; an engineering default. chrony keeps its 1.0 s.
+- **No more than the 16 KiB and one byte is read** (`_first_bytes`), its error output goes nowhere, and it runs in a session of its own whose whole group is killed once it has been read or its time is up. So a program that writes without end costs no memory beside an open session, and no child of it is left (one that leaves the group for a session of its own is not found).
+- **Signs and units:** its `offset_ns` is positive when this computer is ahead, as `offset` is positive when the host is fast, so nanoseconds become seconds and the sign stays. `bound_ns` includes the offset, as `error` does.
+- **A word outside its closed lists is not known**; a field this reader does not know is kept in the report and otherwise ignored.
+- **A report that knows nothing of the clock** (its state, offset and bound all null) gives way to chrony, as a chrony that knows nothing gives way to the kernel, and keeps its own verdict and reason. `read_at` for the readers after it is moved on by the time it took.
+- **The longest wait** is `LONGEST_WAIT_S` = 3.5 s, wl-clock hanging and then chronyc, by the two limits and not measured. **No command waits on it while a session is open**: an open's reading, a resume's included, is taken on a thread of its own (`hostclock.Opening`, below), and so are the warning's. What waits is a `close`, at most once, since nothing of the session follows it: a rig's after its `session ended` note is on disk, a kiosk's after its session log's `closed` or `service_stopped` row is written and its pump closed (`kiosk.Kiosk._close_lab_time`); `wlx taskd` as it starts, before it takes a command or reopens a kiosk; and `wlx run`'s warning, before its open. A pair waits on neither.
+- **An `open` row's reading comes after its row** (`Opening`; 2026-12-23, after the PI's rule of 2026-11-25 that a Stop or a manual reward is never noticeably delayed). The row is written at once, whole, with the kernel's state and, where wl-clock is installed, `verdict` `unknown` and `reason` "wl-clock had not answered when this row was written". The first boundary after the reading comes puts it in that same row: the file is replaced whole, so there is one `open` row at every moment, in its place before the process's pairs, its `at`, `host`, `spread` and `opened` unchanged, and `read_at` is when the reading was taken. A process killed before that, or a session closed before it, keeps the row as first written, and so does one whose thread cannot start: lab time never refuses a session. So the row is the kernel's until then where wl-clock is not installed too. A close takes its own reading first, which gives the open's the same time to come, and then writes both; nothing is replaced after it, nor where its own row could not be written.
+- **Checked once against the released program** (`wl-clock` 0.1.0, 2026-12-23, in a container, with stand-ins for chronyc and pmc): exit codes 0 to 3, each read as it was meant.
 
 **`chrony(timeout)`** runs `chronyc tracking` with `LC_ALL=C` and parses it by label, as chronyc 4.6's documentation names the fields. The source is chrony's `chronyc.html`, "Last updated 2024-08-29", read at chrony-project.org/doc/4.6 on 2026-11-29.
 - **`synchronized`:**
@@ -187,6 +206,7 @@ The module has three readers. None of them ever raises: a fault is an unknown re
 **Two entry points name the order:**
 - `for_row(where)` uses chrony, then the kernel, then none, for `open` and `close`. For `pair` it takes chrony's held reading while it is at most `HELD_CHRONY_MAX_AGE_S` = 120 s old, then the kernel, then none (§3.3).
 - `for_warning()` uses chrony, then the kernel, then none.
+- Both ask `wl-clock` before chrony where it is installed (XC-930). Its reading is held for the pairs as chrony's is, by the same 120 s, and needs only a state: its verdict says what a bound it does not know means.
 - **Every chrony read the two make is held** for the pairs, with the steady clock's instant it was asked at. One with a state and a bound replaces the held reading whole; any other drops it. A pair reads the held reading without a lock and calls no reader for it.
 
 **Tests are seamed in two ways.**
@@ -214,6 +234,7 @@ The module has three readers. None of them ever raises: a fault is an unknown re
   - chrony or the kernel says not synchronized: "this computer's clock is not synchronized (as chrony reports it). If the sync box fails, the eye tracker and cameras cannot be placed on this session's clock"; for the kernel, "(as the kernel reports it)";
   - chrony or the kernel answers but its state is unknown: "this computer's clock could not be confirmed synchronized (chrony answered without a state). If the sync box fails, ...".
   - nothing read because `WLX_HOST_CLOCK=unread` is set (the whole-build review's M5): "this computer's clock could not be confirmed synchronized: WLX_HOST_CLOCK=unread is set, so no time daemon was asked. If the sync box fails, ...", so a person diagnosing a rig is not told that no daemon answered. The row is unchanged (`source` `none`).
+- **Where wl-clock judged the clock, its `verdict` alone decides** (2026-12-23, XC-930): none for `ok`; for `degraded`, `down` and `unknown` one entry, never a refusal, whatever `synchronized` says, so a short holdover at an open warns. It gives wl-clock's reason: "this computer's clock is not fully confirmed: ..." (`degraded`), "this computer's clock is not good enough for lab time: ..." (`down`), "this computer's clock could not be confirmed synchronized: ..." or "... is not synchronized: ..." (`unknown`), each ending as above. **The reason's figures are put as "…"**: many count seconds or nanoseconds, and a key that changes at each reading would have the open refuse what the idle frame just offered. The clock row holds the reason with its figures. For up to 60 s after chrony starts wl-clock says `degraded`; the warning goes at the next reading that says `ok`.
 - No sentence contains `,`, `(`, `)` or `×` in its code (`warnlist.CODE_REFUSES`). The code is `host clock`.
 
 **Where it is asked:**

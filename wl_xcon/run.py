@@ -16,14 +16,22 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, NamedTuple, NoReturn, Protocol
 
+from wl_xcon import eyecodes as _eyecodes
+from wl_xcon.codes import FIXATION_ACQUIRED, FIXATION_END
+from wl_xcon.eyecodes import SETTLE_S
+from wl_xcon.tokens import TOKEN_ROW
 from wl_xcon.task import (
+    FIXATION_SETTLE,
     Action,
     After,
+    ByHand,
     Entered,
+    Exchange,
     Exited,
     Guard,
     Hide,
     Hold,
+    HoldTouch,
     Mark,
     On,
     Onscreen,
@@ -33,11 +41,16 @@ from wl_xcon.task import (
     Score,
     Show,
     Stimulus,
+    Token,
     Tolerances,
+    Touching,
     Trial,
+    Untouched,
     Update,
+    actions_of,
     expand_windows,
     placements,
+    token_setting,
 )
 
 
@@ -47,6 +60,24 @@ class Fault(Exception):
     process stalls past `display.STALL_S`, its region is gone, or a layout is too large for its
     slot -- and caught by the trial loop (`_Loop.frame`), so for `run_trial` it is no exception: the
     trial returns, ended `FAULT`, on the frame it was raised. Its sentence says what failed."""
+
+
+class Interrupted(Exception):
+    """**The trial ends as `outcome`, on the frame this is raised** (the kiosk plan's Call 3): raised
+    by the per-frame hook (`run_trial`'s `each_frame`) and caught by the trial loop (`_Loop.frame`)
+    as `Fault` is, so for `run_trial` it is no exception -- the trial returns, ended `outcome`, with
+    nothing drawn on that frame and no guard judged, so no reward of that frame is commanded. A
+    kiosk ends a trial so when another animal is confirmed at the screen (`ANIMAL_CHANGED`) or the
+    animal walks away (`LEFT`).
+
+    **Built once, before any trial, and raised again in each trial it ends** (the plan's Global
+    Constraints: the mid-trial ending raises a prebuilt exception), so ending a trial makes no
+    object of its own; the loop lets go of the traceback each raise leaves on it, which would
+    otherwise grow by its frames with every trial it ended."""
+
+    def __init__(self, outcome: Outcome) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
 
 
 class World(Protocol):
@@ -144,7 +175,8 @@ class Effects(Protocol):
     world implementation report signals *and* deliver fluid, and the simulator would
     then be one edit away from being able to reward an animal.
 
-    Two methods, matching the two actions the vocabulary has that leave the machine.
+    Three methods, matching the actions the vocabulary has that leave the trial: a code, a reward
+    and, since the reward structure plan's Task 14, a token, which leaves it for the run's bank.
     `Score` stays the loop's, because it changes no state outside the trial.
     """
 
@@ -152,11 +184,22 @@ class Effects(Protocol):
         """Strobe an event code. **Now, not on the next flip** -- see `_emit`."""
 
     def reward(self, ref: str) -> None:
-        """Deliver the reward the bounded config calls `ref`.
+        """Deliver the reward the trial's size table pays for `ref`.
 
-        By name, because the task named a *configuration entry* and never a
-        magnitude (S8 §4). Whatever implements this is what asks the ceiling.
+        By name, because a `Reward` names a size and never a magnitude (S8 §4): the
+        implementation resolves it in the table built at the trial's boundary
+        (`sizes.Table`; the reward structure's items 3-5), where the task's default size
+        holds the rule's pick, refuses a name not in it, and checks the entry's amount
+        against its maximum before it charges (`welfare.Rig.reward`,
+        `kiosk.Kiosk.charge`).
         """
+
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
+        """Gain (`count` above 0) or lose (below) tokens, on `frame`, the frame the `Token`'s edge
+        is taken (the token design's §7; the reward structure plan's Task 14). A count, never
+        fluid: the run's bank keeps it, by the task's declaration (`task.Tokens`), and an exchange
+        it brings about pays through the size table as any reward does. `name`, the `Token`'s, is its
+        row's reason (`action:<name>`; the plan's Task 16)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,10 +226,13 @@ class Unwired:
     def reward(self, ref: str) -> None:
         self._refuse(f"reward {ref!r}")
 
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
+        self._refuse(f"{count} tokens on frame {frame}")
+
 
 @dataclass
 class Recorded:
-    """Marks and rewards in the order they left the loop.
+    """Marks, rewards and tokens in the order they left the loop, a token with its frame.
 
     `log` keeps the order for `dio.Simulated`'s reason: the order *is* the contract.
     A `REWARD_COMMANDED` code trailing its own delivery describes a different
@@ -200,6 +246,9 @@ class Recorded:
 
     def reward(self, ref: str) -> None:
         self.log.append(("reward", ref))
+
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
+        self.log.append(("token", count, frame))
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,6 +395,12 @@ class Result:
     #: when its presentation went off (XC-399, `_drawn`): where each stimulus was, which `shown`
     #: and `changed` name but do not say.
     placed: tuple[Placed, ...] = ()
+    #: **The trial's first completed hold on its fixation point** (the eye-calibration block's
+    #: design §8; `drift`): the frame `FIXATION_ACQUIRED` was strobed for it, its settle run, and
+    #: the frame it completed on, `FIXATION_END`'s, whatever the trial did after; `None` for a
+    #: trial with no such hold, one whose every hold on the point broke, and a loop not asked to
+    #: strobe the codes (`run_trial`'s `fixation_codes`).
+    fixation: tuple[int, int] | None = None
 
 
 def _resolve(value: float | P, values: dict[str, float]) -> float:
@@ -467,7 +522,9 @@ def _drawn(placed: "list[Placed]", shown: "list[Shown]", last: int) -> "tuple[Pl
     return tuple(kept)
 
 
-def _emit(actions: "list[Action]", effects: "Effects") -> None:
+def _emit(actions: "list[Action]", effects: "Effects",
+          placed_words: "tuple[tuple[object, tuple[int, ...]], ...]" = (), frame: int = 1,
+          counts: "tuple[tuple[Token, int], ...]" = (), shown: "TokenShow | None" = None) -> None:
     """Execute the actions that leave the machine, **on this frame, not the next**.
 
     The one-frame rule `_apply` follows is a fact about a display: what the loop
@@ -483,6 +540,25 @@ def _emit(actions: "list[Action]", effects: "Effects") -> None:
     event stream.
 
     On the frame an edge is taken, so the actions are walked by index (XC-414).
+
+    **`placed_words` are the fixation point's `TARGET_POSITION` words** (`eyecodes.target_words`,
+    built between trials): an action among them that puts the point up or moves it strobes its
+    words here, with it, unbroken, as a `Mark` strobes its code -- found by identity, so nothing is
+    built. Empty unless the trial strobes the eye-calibration codes (`run_trial`'s
+    `fixation_codes`).
+
+    **A `Token` leaves with `frame`**, the frame its edge is taken on (the reward structure plan's
+    Task 14), at its count in `counts` (`_token_counts`, built between trials: its setting's value
+    where the trial's values give one, else its own), found by identity, so nothing is built. **An
+    `Exchange` is refused here**: it is paid in a trial only by the Rust trial engine (the plan's
+    call 5), and a task declaring the cash-out that carries it is refused at load on this loop, so
+    one reaching it is a fault, never a cash-out quietly dropped.
+
+    **And its code, on the same frame** (the token design's §10; the reward structure plan's Task
+    18): given the trial's tokens on the screen (`shown`), `TOKEN_GAINED` where the bank's balance
+    rose and `TOKEN_LOST` where it fell, after the bank took the count -- one code for each `gain`
+    or `loss` row, none for a change the maximum or the task's debt rule refused whole. Two integers
+    compared; nothing built.
     """
     index = 0
     while index < len(actions):
@@ -492,6 +568,137 @@ def _emit(actions: "list[Action]", effects: "Effects") -> None:
             effects.mark(action.code)
         elif isinstance(action, Reward):
             effects.reward(action.ref.name)
+        elif isinstance(action, Token):
+            counted = 0
+            while counts[counted][0] is not action:
+                counted += 1
+            if shown is None:
+                effects.token(counts[counted][1], frame, name=action.name)
+            else:
+                before = shown.bank.balance
+                effects.token(counts[counted][1], frame, name=action.name)
+                after = shown.bank.balance
+                if after > before:
+                    effects.mark(shown.gained)
+                elif after < before:
+                    effects.mark(shown.lost)
+        elif isinstance(action, Exchange):
+            raise RuntimeError(_EXCHANGE_REFUSED)
+        placed = 0
+        while placed < len(placed_words):
+            if placed_words[placed][0] is action:
+                words = placed_words[placed][1]
+                word = 0
+                while word < len(words):
+                    effects.mark(words[word])
+                    word += 1
+                break
+            placed += 1
+
+
+@dataclass(frozen=True, slots=True)
+class TokenShow:
+    """**The run's tokens in a trial** (the token design's §8 and §10; the reward structure plan's
+    Task 18), built between trials by the session: `rows`, one stimulus for each count from 0 to the
+    most the bank can hold this trial (`tokens.row`), the frame drawing the one at `max(balance, 0)`
+    (the plan's Call 8); `bank`, the run's bank, whose `balance` a frame reads; and `gained` and
+    `lost`, the codes the allocation gives `TOKEN_GAINED` and `TOKEN_LOST`, strobed as a `Token`
+    changes the balance (`_emit`). The count is never a task's setting or a stimulus's value: the
+    screen and the record read one bank."""
+
+    rows: "tuple[Stimulus, ...]"
+    bank: object
+    gained: int
+    lost: int
+
+
+#: **What `payments` names an exchange by** (the reward structure plan's Task 14; the controller's
+#: ruling F41): an `Exchange`, and a positive `Token`, which can fill a row on the Rust engine, may
+#: pay the task's exchange in the trial, so each counts as one payment of it. A size's name has no
+#: ':', so no size is named this.
+EXCHANGED = "tokens:exchange"
+
+#: Why `_emit` refuses an `Exchange` on this loop.
+_EXCHANGE_REFUSED = ("an Exchange reached the Python trial loop, which cannot pay one in a trial: "
+                     "the animal's cash-out is paid only by the Rust trial engine (the reward "
+                     "structure plan's call 5), and a task declaring CashOut() is refused at load "
+                     "on this loop")
+
+
+def _token_counts(trial: Trial, values: dict) -> "tuple[tuple[Token, int], ...]":
+    """**Each `Token` of `trial` with the count it gains or loses this trial**: its setting's value
+    in `values` (`task.token_setting`; the controller's ruling F16), else its own count. Between
+    trials, so a frame finds a token's count by identity and builds nothing. A setting's value that
+    is not a whole number is refused here, before the trial's first frame."""
+    found = []
+    for _, action in actions_of(trial):
+        if not isinstance(action, Token):
+            continue
+        setting = token_setting(action.name)
+        count = values.get(setting, action.count)
+        if isinstance(count, bool) or not isinstance(count, (int, float)) or count != int(count):
+            raise ValueError(f"setting {setting!r} is {count!r}, and a token count is a whole "
+                             f"number")
+        found.append((action, int(count)))
+    return tuple(found)
+
+
+class _PaidOnly:
+    """What `payments` gives the loop as its world and its effects: each reward, by name, as paid,
+    and each positive token as a payment of the exchange (`EXCHANGED`)."""
+
+    def __init__(self) -> None:
+        self.paid: list[str] = []
+
+    def began(self, state: str, frame: int) -> None:
+        pass
+
+    def mark(self, code: int) -> None:
+        pass
+
+    def reward(self, ref: str) -> None:
+        self.paid.append(ref)
+
+    def token(self, count: int, frame: int, name: str | None = None) -> None:
+        if count > 0:
+            self.paid.append(EXCHANGED)
+
+
+def payments(trial: Trial) -> "tuple[tuple[str, ...], dict[str, tuple]]":
+    """**Every reward a trial of `trial` can pay, and where**: the rewards paid as it starts, and
+    for each state, each of its edges as `(the rewards paid as it is taken, where it goes)`, a
+    state's name or an `Outcome`. An edge's are its own and those of the state it enters.
+
+    **Read off the loop itself** (`_Loop`), which takes each edge of `trial` in turn (`_take`), so
+    what is counted here is what a trial pays, by one rule: the loop pays through `_emit` alone, as
+    a trial starts, as an edge is taken and as a state is entered, and nothing is paid as a state is
+    left, by a grace running out, or as a trial ends or hangs. The trial taken through it is
+    `trial` with its rewards and its edges alone, every edge a plain wait, so one edge is taken at a
+    time whatever the settings' values. Between trials only: it builds a trial.
+
+    **And where it may pay an exchange** (`EXCHANGED`; the reward structure plan's Task 14): an
+    `Exchange`, the animal's cash-out, and a `Token` gaining tokens at its own count, which can fill
+    a row, each count as one exchange paid where it is, so the most a trial pays is never too few;
+    a `Token` losing tokens pays nothing."""
+    def kept(actions: list) -> list:
+        return [Reward(EXCHANGED) if isinstance(do, Exchange) else do for do in actions
+                if isinstance(do, (Reward, Token, Exchange))]
+
+    plain = replace(trial, windows=[], params=[], tolerances=Tolerances(), states=[
+        replace(state, enter=kept(state.enter),
+                go=[replace(edge, guard=After(1.0), do=kept(edge.do)) for edge in state.go])
+        for state in trial.states])
+    paying = _PaidOnly()
+    loop = _Loop(plain, paying, 1.0, None, paying, None)
+    start, taken = tuple(paying.paid), {}
+    for state in plain.states:
+        edges = []
+        for edge in state.go:
+            paying.paid.clear()
+            ended = loop._take(edge, 1)
+            edges.append((tuple(paying.paid), loop.ended_as if ended else loop.current.name))
+        taken[state.name] = tuple(edges)
+    return start, taken
 
 
 #: **The longest trial** (engine spec §6.8), in seconds: a trial that reaches it without an
@@ -516,6 +723,9 @@ def run_trial(
     values: dict[str, float] | None = None,
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
+    fixation_codes: bool = False,
+    by_hand: "Callable[[bool], bool] | None" = None,
+    tokens: "TokenShow | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -536,10 +746,35 @@ def run_trial(
     frame it names. `taskd.Session` passes its mark check, which strobes an
     operator's mark in the frame it arrives. **Hot path**: whatever is passed must
     not block, log or allocate when there is nothing to do; this loop does not check.
+    **It may end the trial** by raising `Interrupted`, on that frame, before it is drawn.
+
+    **`fixation_codes` strobes the eye-calibration codes** through `effects` (`eyecodes`; the
+    eye-calibration codes design, 2026-12-08): the fixation point's `TARGET_POSITION` as it is put
+    up or moved, `FIXATION_ACQUIRED` once a hold on its window has settled, and `FIXATION_END` as
+    that hold completes. **`taskd` asks for them in every session of one animal**, so every task it
+    runs strobes them with no line of its own; never in a kiosk lane, whose animal no eye tracker
+    reads, and a census, which strobes nothing, does not.
+
+    **`tokens` is the run's row of tokens on the screen** (`TokenShow`; the token design's §8, the
+    reward structure plan's Task 18): each frame draws the stimulus its bank's balance picks, and
+    each `Token` strobes its code as the bank takes it (`_emit`). `None`, a trial of a task with no
+    tokens, or a bare trial, draws no row and strobes no token code.
+
+    **`by_hand` is the calibration key** (`task.ByHand`; the eye-calibration block's design §3):
+    asked on **every** frame, after `each_frame` (which reads the press off the mark socket) and
+    **before the gaze signal's test**, so a press is taken while no eye is tracked, and told whether
+    the state the trial is in waits on a `ByHand`. It takes any press waiting, whatever its answer:
+    `True`, given `True`, takes the state's first `ByHand` edge on that frame, before any other of
+    its edges is judged; given `False`, a press is taken and pays nothing, so a press made in a state
+    that does not wait on the key never carries into a later one that does (the Task 7 review's I1:
+    a press with nothing on the screen ended a later dot `CORRECT`). `None`, the default, reads no
+    press, and a `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log
+    or allocate.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
-    loop = _Loop(trial, world, frame_period, values, effects, each_frame)
+    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes,
+                 by_hand, tokens)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -574,11 +809,22 @@ class _Loop:
         values: "dict[str, float] | None",
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
+        fixation_codes: bool = False,
+        by_hand: "Callable[[bool], bool] | None" = None,
+        tokens: "TokenShow | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
         self.effects = Unwired() if effects is None else effects
         self.each_frame = each_frame
+        #: **The calibration key** (`run_trial`'s `by_hand`), and each state's first `ByHand` edge,
+        #: `None` where it waits on none: built here, between trials, so a frame reads a key. Asked
+        #: every frame, so a press in a state that does not wait on it is taken there, for nothing.
+        self.by_hand = by_hand
+        self.by_hand_edges: "dict[str, On | None]" = {
+            state.name: next((edge for edge in state.go if isinstance(edge.guard, ByHand)), None)
+            for state in trial.states
+        }
         #: The values a frame resolves against: the trial's own, read as a frame reads them
         #: (`values or ...`), or this, one empty dict for the trial rather than a new one a frame.
         self.values = values
@@ -665,6 +911,20 @@ class _Loop:
         #: grace leaves it set. On that frame an eye already inside a window has entered it
         #: (EYE-30). The start state's is set too, as `was_inside` starting all `False` makes it.
         self.fresh = True
+        #: **A touch hold and its break, derived as gaze's are** (the PI, 2026-12-07; `HoldTouch`,
+        #: `Untouched`): each window one of them names, the loop's question for it built once
+        #: (`Touching`, asked of the world every frame as `in_window` is for gaze), whether a
+        #: finger was down inside it on the frame before and is now, and the frame its hold began.
+        touched = tuple(dict.fromkeys(
+            edge.guard.window
+            for state in trial.states
+            for edge in state.go
+            if isinstance(edge.guard, (HoldTouch, Untouched))))
+        self.touch_names = touched
+        self.touch_asks = tuple(Touching(name) for name in touched)
+        self.was_touching: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touching_now: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touch_since: "dict[str, int | None]" = dict.fromkeys(touched)
 
         #: When each `since` guard fired, per state entry. Reset on every transition,
         #: because a clock started in one state saying something about a later one is
@@ -683,6 +943,41 @@ class _Loop:
         self.open_at: dict[str, int] = {}
         self.changed: list[Changed] = []
         self.placed: list[Placed] = []
+        # **The eye-calibration codes' plan** (`eyecodes`), built here, between trials: the
+        # fixation window, the hold guard on it in each state (`None` where a state holds none),
+        # the `TARGET_POSITION` words of each action that puts the point up or moves it, and
+        # whether the hold now running has been acquired (`FIXATION_ACQUIRED` strobed for it).
+        # **The settle is a console setting** (`task.FIXATION_SETTLE`, on every task that fixates;
+        # the PI's rule of 2026-11-07), read once here at the trial's values, so a frame compares
+        # two floats and a change takes effect at the next trial; where the values hold none, as a
+        # bare trial's do, its start, `SETTLE_S`.
+        fixed = _eyecodes.fixation(trial) if fixation_codes else None
+        self.fix_settle = float(bound.get(FIXATION_SETTLE, SETTLE_S))
+        # Each state's hold on any window scoring the fixation point (`eyecodes.fixation_holds`):
+        # the acquisition window's, or a tighter one's around the same point.
+        self.fix_holds: "dict[str, Hold | None]" = _eyecodes.fixation_holds(trial, fixed)
+        self.fix_hold: "Hold | None" = self.fix_holds[self.current.name]
+        self.fix_words = () if fixed is None else _eyecodes.target_words(trial, fixed, bound)
+        self.fix_acquired = False
+        # **The trial's first completed fixation hold** (`Result.fixation`), as two frames, 0 for
+        # none, so a frame stores an int and builds no pair: the frame the hold now running was
+        # acquired on, and the first completed hold's two.
+        self.fix_from = 0
+        self.fixed_from = 0
+        self.fixed_to = 0
+        # **Each token's count this trial** (`_token_counts`), read once here at the trial's values,
+        # so a frame finds it by identity and a change takes effect at the next trial.
+        self.token_counts = _token_counts(trial, bound)
+        # **The row of tokens** (`TokenShow`): on the display from frame 1, under its own name,
+        # first, so a task's stimuli are drawn over it where they meet; each frame puts up the one
+        # stimulus of those built for it that its bank's balance picks (`frame`).
+        self.tokens = tokens
+        self.token_rows: "tuple | None" = None
+        self.token_bank = None
+        if tokens is not None:
+            self.token_rows, self.token_bank = tokens.rows, tokens.bank
+            balance = tokens.bank.balance
+            self.visible[TOKEN_ROW] = tokens.rows[balance if balance > 0 else 0]
         # The display. The start state's entry actions run before the loop, so what
         # they put up is visible on frame 1 -- the same one-frame rule every other
         # entry action follows, counted from a notional frame 0. And frame 1 is the
@@ -690,7 +985,7 @@ class _Loop:
         world.began(self.current.name, 1)
         _apply(self.current.enter, self.visible, self.shown, self.open_at, self.changed,
                self.placed, 1)
-        _emit(self.current.enter, self.effects)
+        _emit(self.current.enter, self.effects, self.fix_words, 1, self.token_counts, tokens)
 
         # Two independent graces, in frames. `None` is enforcement switched off.
         def _grace(value) -> "int | None":
@@ -710,9 +1005,25 @@ class _Loop:
     def frame(self, frame: int) -> bool:
         """Run frame `frame`; `True` when the trial ended on it, how in `ended_as`."""
         if self.each_frame is not None:
-            self.each_frame(frame)
+            # **The hook may end the trial here** (`Interrupted`; the kiosk plan's Call 3), before
+            # the frame is drawn or any guard judged, as a display's `Fault` below does. A `try`
+            # costs a frame nothing until it raises.
+            try:
+                self.each_frame(frame)
+            except Interrupted as interrupted:
+                interrupted.__traceback__ = None
+                self.ended_as = interrupted.outcome
+                return True
         world = self.world
         visible = self.visible
+        # **The row of tokens shows the bank's count** (Call 8): the stimulus built for its balance,
+        # 0 at or below zero, put up under its name before the display is told, so a token taken on
+        # an edge of the frame before shows from this one, as anything an edge puts up does. A key
+        # the dict holds, given an object built between trials: nothing built.
+        token_rows = self.token_rows
+        if token_rows is not None:
+            count = self.token_bank.balance
+            visible[TOKEN_ROW] = token_rows[count if count > 0 else 0]
         # **A display that failed ends the trial here, as `FAULT`** (build E's plan, Call 5): no
         # exception leaves `run_trial` for it, and no guard of this frame is judged. A `try` costs
         # a frame nothing until it raises.
@@ -740,6 +1051,15 @@ class _Loop:
                 if placement.draws(stimulus):
                     self.asked.update(members)
                     break
+        # **The calibration key, before the gaze signal's test** (`task.ByHand`; the eye-calibration
+        # block's design §3), so a press is taken while no eye is tracked: asked every frame, told
+        # whether this state waits on it, and its edge taken on this frame, before any other edge
+        # is judged. A press in a state that does not wait is taken all the same, and pays nothing.
+        by_hand = self.by_hand
+        if by_hand is not None:
+            pressed = self.by_hand_edges[self.current.name]
+            if by_hand(pressed is not None) and pressed is not None:
+                return self._take(pressed, frame)
         frame_period = self.frame_period
         elapsed = (frame - self.entered_at) * frame_period
         bound = self.values or self.no_values
@@ -765,12 +1085,20 @@ class _Loop:
             if allowed is not None and self.interrupted_for > allowed:
                 self.ended_as = ends_as
                 return True
-            # Frozen: hold clocks do not advance and no edges are derived.
+            # Frozen: hold clocks do not advance and no edges are derived, a touch hold's too.
             index = 0
             while index < len(names):
                 since = holding[names[index]]
                 if since is not None:
                     holding[names[index]] = since + 1
+                index += 1
+            touch_since = self.touch_since
+            touch_names = self.touch_names
+            index = 0
+            while index < len(touch_names):
+                since = touch_since[touch_names[index]]
+                if since is not None:
+                    touch_since[touch_names[index]] = since + 1
                 index += 1
             return False
 
@@ -805,6 +1133,25 @@ class _Loop:
             elif holding[name] is None:
                 holding[name] = frame
 
+        # **A finger down inside each window a touch hold or its break names**, once per frame,
+        # as gaze's membership above: a hold counts frames since the finger was first down inside
+        # in this state, and a lift or a slide out restarts it (`HoldTouch`, `Untouched`).
+        touch_names = self.touch_names
+        touch_asks = self.touch_asks
+        touching_now = self.touching_now
+        touch_since = self.touch_since
+        current_name = self.current.name
+        index = 0
+        while index < len(touch_names):
+            name = touch_names[index]
+            down = world.happened(touch_asks[index], current_name, frame)
+            index += 1
+            touching_now[name] = down
+            if not down:
+                touch_since[name] = None
+            elif touch_since[name] is None:
+                touch_since[name] = frame
+
         # Arm any `since` clocks this frame, before the guards that read them, so a
         # zero-length interval fires on the frame the photodiode reports rather than
         # one frame later.
@@ -820,6 +1167,23 @@ class _Loop:
                     started_at[since] = frame
                     if isinstance(since, Onscreen):
                         self.confirmed.append(Confirmed(since.patch, frame))
+
+        # **`FIXATION_ACQUIRED`, once the hold on the fixation window has settled** (`eyecodes`):
+        # on the frame it has run the settle (`fix_settle`), counted as a `Hold` counts, if that
+        # frame is before the hold completes, so the window wl-xpreproc averages always spans a
+        # frame or more. A hold that lapses is acquired again once it has settled again; strobed
+        # before this frame's edges, so a completion on a later frame finds it acquired.
+        fix_hold = self.fix_hold
+        if fix_hold is not None:
+            since = holding[fix_hold.window]
+            if since is None:
+                self.fix_acquired = False
+            elif not self.fix_acquired:
+                held = (frame - since + 1) * frame_period
+                if self.fix_settle <= held < _resolve(fix_hold.seconds, bound):
+                    self.effects.mark(FIXATION_ACQUIRED)
+                    self.fix_acquired = True
+                    self.fix_from = frame
 
         was_inside = self.was_inside
         # **An eye already inside a window as its state begins has entered it** (the PI, during
@@ -859,17 +1223,40 @@ class _Loop:
                 fired = since is not None and (
                     (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
                 )
+            elif isinstance(guard, HoldTouch):
+                # As `Hold`: the frame the finger was first down inside, in this state, counts.
+                since = touch_since[guard.window]
+                fired = since is not None and (
+                    (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
+                )
+            elif isinstance(guard, Untouched):
+                fired = self.was_touching[guard.window] and not touching_now[guard.window]
+            elif isinstance(guard, ByHand):
+                # The key is read above, before the signal's test, never asked of the world.
+                continue
             else:
                 fired = world.happened(guard, current.name, frame)
             if not fired:
                 continue
+            if guard is fix_hold and self.fix_acquired:
+                # **`FIXATION_END`: the acquired hold on the fixation point completed**, strobed
+                # before the edge's own actions. Never on a break: no other edge strobes it.
+                self.effects.mark(FIXATION_END)
+                if not self.fixed_to:
+                    self.fixed_from = self.fix_from
+                    self.fixed_to = frame
             if self._take(edge, frame):
                 return True
             break
         # This frame's insides are the next frame's previous ones, and the previous frame's
         # dict is the one the next frame writes.
         self.was_inside, self.inside_now = inside_now, was_inside
+        self._touched_now()
         return False
+
+    def _touched_now(self) -> None:
+        """This frame's touches are the next frame's previous ones: the two dicts swapped."""
+        self.was_touching, self.touching_now = self.touching_now, self.was_touching
 
     def _take(self, edge, frame: int, passing: bool = False) -> bool:
         """The edge `edge`, taken on `frame`: its scored responses, its actions, and the state it
@@ -892,11 +1279,15 @@ class _Loop:
         if isinstance(edge.to, Outcome):
             _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed,
                    frame + 1)
-            _emit(do, self.effects)
+            _emit(do, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
             self.ended_as = edge.to
             return True
         self.current = current = self.by_name[edge.to]
         self.entered_at = frame
+        # Entering a state clears every hold (below), so no hold is acquired; and the fixation
+        # hold, if this state has one, is the one a frame watches (`eyecodes`).
+        self.fix_hold = self.fix_holds[current.name]
+        self.fix_acquired = False
         # Its first judged frame is still to come: an eye already inside a window then has
         # entered it (read in `frame`; EYE-30).
         self.fresh = True
@@ -908,10 +1299,10 @@ class _Loop:
         # state) left nothing that reads it, and the narrower reading that would have is not taken.
         self.world.began(current.name, frame + 1)
         _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed, frame + 1)
-        _emit(do, self.effects)
+        _emit(do, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
         _apply(current.enter, self.visible, self.shown, self.open_at, self.changed, self.placed,
                frame + 1)
-        _emit(current.enter, self.effects)
+        _emit(current.enter, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
         # **Entering a state clears every hold.** A hold declared in a state
         # means held continuously *since that state began*. Carrying the window's
         # own entry frame across a transition let a later state's hold be
@@ -925,6 +1316,14 @@ class _Loop:
         index = 0
         while index < len(names):
             holding[names[index]] = None
+            index += 1
+        # A touch hold too: held since this state began, a finger already down counting from the
+        # state's first frame, as gaze already inside does.
+        touch_since = self.touch_since
+        touch_names = self.touch_names
+        index = 0
+        while index < len(touch_names):
+            touch_since[touch_names[index]] = None
             index += 1
         started_at = self.started_at
         clocks = self.clocks
@@ -950,4 +1349,5 @@ class _Loop:
             tuple(self.changed),
             tuple(self.confirmed),
             _drawn(self.placed, self.shown, last),
+            fixation=(self.fixed_from, self.fixed_to) if self.fixed_to else None,
         )

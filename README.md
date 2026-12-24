@@ -32,7 +32,7 @@ stack. Nothing existing does that on Linux from Python.
 - **Two** head-fixed macaque recording rigs (five breakout boards fabbed, so headroom
   exists). Neuropixels via SpikeGLX on Windows acquisition PCs; Intan RHS for recording and
   stimulation. Those layers are unchanged by this project.
-- Task controller: Python on Linux, driving an NI PCIe-6343.
+- Task controller: Python on Linux, driving an NI PCIe-6353.
 - **v1 target:** the training ladder plus a first recording task, 2D and monocular.
   Stereoscopy and the neural-contingent loop follow, and are not architecturally precluded.
 - Eye tracking: OpenIrisDPI over UDP as the control path; its analog copy recorded so the
@@ -57,8 +57,8 @@ that earns the hardware interfaces their generality.
 3. **Measure everything.** No timing number is asserted from code reading. Every
    timing-relevant path gets a protocol (`docs/validation.md`) whose results are committed
    under `docs/measurements/<rig>/`. Recorded TTLs are ground truth.
-4. **Thin core, and don't rebuild the neighbours.** Build on maintained engines (PsychoPy for
-   display, ZMQ for messaging). `wl-sync` already owns session identity, the barcode codec,
+4. **Thin core, and don't rebuild the neighbours.** Build on maintained engines (our own wlx-display for
+   display, with PsychoPy only as the V1 comparison tool, outside the install; ZMQ for messaging). `wl-sync` already owns session identity, the barcode codec,
    the log format and event routing; we consume them rather than reinvent them. Generality is
    added only when a second concrete use exists.
 5. **Staged exposure, not a fallback.** wl-xcon is the day-one stack (ADR-0005) — the

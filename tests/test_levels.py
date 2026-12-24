@@ -191,3 +191,62 @@ def test_the_record_names_all_ten_fields_in_order():
 
 def test_a_task_is_named_by_its_files_stem():
     assert task_name("/abs/tasks/fixation_detection.py") == "fixation_detection"
+
+
+# --- a trial stepped aside into (the eye-calibration block's plan, Task 11) -----------------------
+
+
+CAL = "tasks/calibration.py"
+
+
+def test_a_trial_stepped_aside_into_moves_the_sessions_count_and_its_tasks_alone():
+    """`start_aside`: the session's next number and the calibration task's next trial; the eight
+    others 0. The run it stepped aside from keeps its counts, its open block its trials, and the
+    next trial of the run goes on from where it was, numbered after the aside's."""
+    levels = Levels()
+    _run(levels, CAL, [3])
+    levels.start_run(FIX)
+    for _ in range(4):
+        levels.start_trial()
+        levels.end_trial(_result())
+    held = (levels.task, levels.runs, levels.run_trials, levels.block_trials, levels.blocks,
+            levels.run_blocks, dict(levels.task_blocks), dict(levels.task_runs),
+            dict(levels.order), sum(levels.block_tally.outcomes.values()),
+            sum(levels.task_tallies[task_name(FIX)].outcomes.values()))
+
+    asides = []
+    for _ in range(2):
+        asides.append(levels.start_aside(CAL))
+        levels.end_aside(_result(Outcome.FIXATION_BREAK))
+
+    assert asides == [Position(8, 4, 0, 0, 0, 0, 0, 0, 0, 0),
+                      Position(9, 5, 0, 0, 0, 0, 0, 0, 0, 0)]
+    assert (levels.task, levels.runs, levels.run_trials, levels.block_trials, levels.blocks,
+            levels.run_blocks, dict(levels.task_blocks), dict(levels.task_runs),
+            dict(levels.order), sum(levels.block_tally.outcomes.values()),
+            sum(levels.task_tallies[task_name(FIX)].outcomes.values())) == held
+    assert levels.task_tallies[task_name(CAL)].outcomes[Outcome.FIXATION_BREAK] == 2
+    assert levels.session_tally.outcomes[Outcome.FIXATION_BREAK] == 2
+    position, opened = levels.start_trial()
+    assert (position.trial_number, position.trial_in_task, position.trial_in_run,
+            position.trial_in_block, opened) == (10, 5, 5, 5, False)
+
+
+def test_a_trial_stepped_aside_into_names_a_task_that_has_not_run():
+    """An aside of a task with no run of its own this session is counted as that task's first."""
+    levels = Levels()
+    levels.start_run(FIX)
+    levels.start_trial()
+    levels.end_trial(_result())
+    assert levels.start_aside(CAL) == Position(2, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+    levels.end_aside(_result())
+    assert sum(levels.task_tallies[task_name(CAL)].outcomes.values()) == 1
+    assert task_name(CAL) not in levels.order and task_name(CAL) not in levels.task_runs
+
+
+def test_no_trial_steps_aside_before_a_run_and_none_ends_unstarted():
+    levels = Levels()
+    with pytest.raises(RuntimeError, match="start_run comes first"):
+        levels.start_aside(CAL)
+    with pytest.raises(RuntimeError, match="start_aside comes first"):
+        levels.end_aside(_result())

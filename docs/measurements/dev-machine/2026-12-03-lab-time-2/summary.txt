@@ -7,7 +7,7 @@ command: python tools/measure_lab_time.py --out /private/tmp/claude-501/-Users-j
 commit: 879db2d6701d36b7e54e017d55b48d51667109d3 (--commit 879db2d6 was given and differs)
 git status --short: (clean)
 script sha256: a64a8c51c73ed3ea820f65ab5cbe6e353c328fde400419e1910dd4c16e14f826
-wl_xcon: /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
+wl_xcon: ~/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
 codelog.py sha256: 7ee044a4861ea92bbe06fc77e4b26d8490b91a585e6b45c7295caec4667ca529
 hostclock.py sha256: 21abc8aabb9a533fde7d2eab3b4128dbc43c72dcdb5832b903f11a1c142bbe43
 machine (platform.uname, its node name left out): system='Darwin', release='27.3.0', version='Darwin Kernel Version 27.3.0: Mon Nov  9 23:52:11 PST 2026; root:xnu-13432.60.70.0.3~25/RELEASE_ARM64_T6031', machine='arm64'

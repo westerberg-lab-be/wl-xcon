@@ -20,9 +20,8 @@ a capitalized animal's session from resuming. The ID is derived wherever a name 
 is shown, never stored in place of the folder's.
 
 **Its consumers**: `/health`'s `subject` reading (`health.py`, the rig readings build's Task 3),
-and the session manifest's `subject`, which wl-preproc files a session under: the manifest writer
-is XC-356 (`docs/backlog.md`), not yet written, and its backlog line names `animal_id` as the
-subject's source. **Pure but for `read_nickname`**, which reads one small file and never raises; it
+and the session manifest's `subject`, which wl-xpreproc files a session under
+(`taskd.Session._manifest`; `handoff.py`). **Pure but for `read_nickname`**, which reads one small file and never raises; it
 runs at a session's open and in the idle housekeeping pass, never in a trial's frames.
 """
 
@@ -152,8 +151,7 @@ def read_nickname(folder: Path) -> Nickname:
     return Nickname(None, why) if why is not None else Nickname(text, None)
 
 
-def shown(folder: str, nickname: str | None, offered: tuple[str, ...] = (), *,
-          as_folder: bool = False) -> str:
+def shown(folder: str, nickname: str | None, offered: tuple[str, ...] = ()) -> str:
     """How the console names the animal (the design §4.2, "Show both"): its ID, then its Nickname
     in parentheses, `ziggy (Ziggy Stardust)`; with no Nickname, the ID alone.
 
@@ -161,10 +159,10 @@ def shown(folder: str, nickname: str | None, offered: tuple[str, ...] = (), *,
       (the rig readings review, I2): `ab1 (folder Ab1)`, or with a Nickname
       `ab1 (Nickname) · folder Ab1`. Two folders `Ab1/` and `ab1/` (a case-sensitive host's) would
       otherwise both read `ab1`, at the moment one of them is chosen for a session.
-    - **`as_folder`** names it by the folder's own spelling in place of its ID: the test monkey
-      `REFERENCE`, which is no animal of wl.works' and whose folder gives no ID (the review, M1);
-      its caller says which folder that is."""
-    given = folder if as_folder else animal_id(folder)
+
+    The test monkey, `service.TEST_MONKEY`, is named so too: its folder is its ID, `testmonk`
+    (XC-639, 2026-12-09), where `REFERENCE` gave none and was named by its folder's spelling."""
+    given = animal_id(folder)
     named = f"{given} ({nickname})" if nickname else given
     if not any(other != folder and animal_id(other) == animal_id(folder) for other in offered):
         return named

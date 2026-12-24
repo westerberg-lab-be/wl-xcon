@@ -10,6 +10,19 @@ sibling repositories ("Send all now"). They come from the engine spec
 This file did not exist before 2026-10-11; wl-xtasks had been asked nothing in writing except the earlier
 citation convention (XC-293, done by wl-xtasks in `ffeb62f`, 2026-10-08, and not re-asked).
 
+**A third, opened 2026-12-06 and not yet delivered: a code for `RESPONSE_TOUCH`** (the kiosk plan's Call 10), the
+section after the build F codes. It goes with the kiosk's other cross-repo asks (the kiosk plan's Task 20).
+
+**A fourth, opened 2026-12-20, is answered: four token codes** (`TOKEN_GAINED`, `TOKEN_LOST`,
+`TOKEN_EXCHANGED`, `HAND_TOKEN`; the token economy design's §10 and §16), the section after `RESPONSE_TOUCH`.
+wl-xtasks numbered them 4146 to 4149 on 2026-12-21 (XC-873), on its paired branch `reward-structure-design`, which
+merges with wl-xcon's branch of that name.
+
+**A fifth, opened and answered 2026-12-23: the gaze calibration's task code** (the eye-calibration block's design, §12):
+101, the next free, declared by `tasks/gaze_calibration.py` on wl-xtasks' branch `calibration-block`, which merges with
+wl-xcon's branch of that name. Its home paradigm, `calibration`, is new; the PI approved its title and
+one line as written (2026-12-23).
+
 **Read against** wl-xtasks `main` at `ffeb62f` (its `wl.yaml`: `lifecycle: scaffolded`, "The repository holds no
 code yet"; `task-event-vocabulary` published with stability `planned`). That is wl-xtasks' own state as its
 2026-10-11 handover read it, not rechecked here.
@@ -140,9 +153,101 @@ are allocated and never renumbered. wl-xcon's `tasks/allocation.py` holds a prov
 No renumbering of anything allocated. No change to wl-preproc's frozen codec: the codes ride the existing
 framing. No codes for the XC-288 training records, which are not strobed. No review of the provisional
 4096-32767 allocation. The token codes S2 §5.1 lists as proposed (`TOKEN_AWARDED`, `TOKEN_LOST`, `TOKEN_CASHED`;
-XC-289) are **not** to be allocated yet.
+XC-289) are **not** to be allocated here; since 2026-12-20 they are asked, under the token economy's names, in
+"ANSWERED — four token codes" below, and numbered 4146 to 4149 since 2026-12-21.
 **Blocks** wl-xcon build F (the stimulus codes) and build K (the anchor). Neither is the next build; C comes first.
 Backlog XC-330.
+
+---
+
+# OPEN — a code for RESPONSE_TOUCH
+
+*The kiosk plan's Task 2, 2026-12-06* ([`superpowers/plans/2026-12-06-kiosk-several-animals.md`](superpowers/plans/2026-12-06-kiosk-several-animals.md),
+its Call 10; the kiosk design [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+§5.4). Not yet delivered.
+
+## The ask
+
+Allocate one code, **`RESPONSE_TOUCH`**: the kiosk strobes it each time a task's `Touched(window)` guard decides on a
+touch, once per contact (a finger that rests on the panel strobes once; `wl_xcon/touch.py`, `World`). A touch has no
+hardware line, so this code is its only route to the recording clock (S2 §5.1's Response row:
+[`superpowers/specs/2026-08-31-S2-event-vocabulary-design.md`](superpowers/specs/2026-08-31-S2-event-vocabulary-design.md)).
+S2 §5.1 lists it with `RESPONSE_JOYSTICK` and `RESPONSE_LEVER` among the lab-wide `TaskEvent`s, 256-4095, whose
+numbering ADR-0007 gives to wl-xtasks. wl-xcon asks only for `RESPONSE_TOUCH`; whether its two neighbours are
+allocated in the same commit is wl-xtasks' to say.
+
+## What wl-xcon does meanwhile
+
+- **It writes no number.** The name is in `codes.FRAMEWORK_EVENTS` (the events the framework strobes itself), and
+  `codes.UNNUMBERED` points to this section. Neither `tasks/allocation.py` nor the provisional allocation gives it a
+  code, and a test holds it there (`tests/test_allocation_codes.py`).
+- **The strobe refuses until an allocation gives it.** `touch.response_touch(card, allocation)` looks the code up by
+  name and refuses (`touch.NotAllocated`), naming this ask. `service.KIOSK_CODES` names it as what a kiosk's
+  allocation must give. A kiosk's open is to check that list and refuse without it (the kiosk plan's Task 7, not
+  built on 2026-12-06).
+- **How a touch is timed does not rest on this code alone.** Each touch keeps its kernel stamp on `CLOCK_MONOTONIC`, and
+  each word's monotonic send instant is logged beside its anchored stamp (`words.jsonl`'s `mono`; agreed with
+  wl-touchtrain on 2026-12-06). So a fit over every strobe in a session places touches on the recorder's clock, and the
+  code also checks that fit (wl-touchtrain's interface note §6, branch `kiosk-design` at `f80f1b9`).
+
+## Not asked
+
+No renumbering. No range outside 256-4095 unless wl-xtasks places it elsewhere and says why. No codes for the
+kiosk's other new outcomes (`animal_changed`, `left`): the kiosk plan makes them `Outcome`s marked by wl-preproc's
+`TRIAL_ABORT` (its Call 4), not new `TaskEvent`s. Backlog XC-654.
+
+---
+
+# ANSWERED — four token codes: `TOKEN_GAINED`, `TOKEN_LOST`, `TOKEN_EXCHANGED`, `HAND_TOKEN`
+
+*The reward structure plan's Task 14, 2026-12-20* ([`superpowers/plans/2026-12-19-reward-structure.md`](superpowers/plans/2026-12-19-reward-structure.md);
+the token economy design [`superpowers/specs/2026-12-19-token-economy-design.md`](superpowers/specs/2026-12-19-token-economy-design.md)
+§10 and §16, approved by the PI 2026-12-19). **Answered 2026-12-21** (XC-873), below.
+
+## The ask
+
+Allocate four codes, once and in one commit, **in the task-specific range 4096-32767**, on the paired wl-xtasks
+branch `reward-structure-design` (which merges together with wl-xcon's branch of that name):
+
+1. **`TOKEN_GAINED`**: strobed on the frame a trial's tokens are gained (a `Token(+n)` on an edge, or an outcome's
+   gain at the trial's end).
+2. **`TOKEN_LOST`**: strobed on the frame tokens are lost (a `Token(-n)`, or an outcome's loss).
+3. **`TOKEN_EXCHANGED`**: strobed on the frame tokens are exchanged for fluid (a full row, the animal's cash-out,
+   or at the boundary for every N trials and the end of a block).
+4. **`HAND_TOKEN`**: strobed at the trial boundary where tokens a person gave or took from the console apply.
+
+**The count is not strobed**: each trial line holds the balance at its start and end and each change with its
+frame (the design's §10). A payload carrying the count would be an ask of wl-xpreproc (a payload escape), not of
+wl-xtasks, and the design does not need it.
+
+**Names.** S2 §5.1 listed `TOKEN_AWARDED`, `TOKEN_LOST` and `TOKEN_CASHED` as proposed (2026-08-31). The token
+economy design (2026-12-19) names them `TOKEN_GAINED` and `TOKEN_EXCHANGED`, because a token is gained by a rule or
+an action rather than awarded by a person, and an exchange is the word the design uses throughout; `HAND_TOKEN` is
+new. wl-xcon asks for the design's four names; wl-xtasks is asked to say otherwise if it would keep S2's.
+
+## The answer (2026-12-21, XC-873)
+
+wl-xtasks keeps the design's four names and numbers them at the next free codes after the pop-out's 4145, recorded
+on its branch `reward-structure-design` in its `HANDOVER-wl-xcon.md` (under XC-289):
+
+| Code | Name |
+|---|---|
+| 4146 | `TOKEN_GAINED` |
+| 4147 | `TOKEN_LOST` |
+| 4148 | `TOKEN_EXCHANGED` |
+| 4149 | `HAND_TOKEN` |
+
+As wl-xtasks' `CLAUDE.md` has it ("Event codes"), they are written by name in wl-xcon's `tasks/allocation.py` until
+wl-xtasks publishes its own allocation (XC-108). `tests/test_allocation_codes.py` holds them there, fixed and
+unique; they left `codes.UNNUMBERED` in the same commit, and the tests' stand-ins (4210-4213, `tests/_token_codes.py`)
+went with it. A task declaring tokens is still refused at load against an allocation lacking any of the four
+(`check`'s `unallocated-token-code`). wl-xpreproc is told the four in its reward-structure section of
+`pending-wl-preproc-amendments.md`.
+
+## Not asked
+
+No renumbering. No range outside 4096-32767. No token tasks: a task that uses tokens is written with the PI
+(tasks are curated with him). Backlog XC-289.
 
 ---
 
@@ -151,7 +256,7 @@ Backlog XC-330.
 The 2026-10-11 handover lists these against wl-xtasks without asking anything new: XC-108 (move `tasks/` and
 `tasks/allocation.py` there; follows the first ask), XC-150 (the library pull before a session's first run;
 wl-xcon's to build, waits on tasks existing there), XC-207 (block plans and conditions; waits on tasks there and
-on the format), XC-289 (the token economy; do not allocate its codes yet), XC-142 (wl-xcon's own documents still
+on the format), XC-289 (the token economy; its four codes numbered 2026-12-21, above), XC-142 (wl-xcon's own documents still
 say `wl-exptasks` or `wl-mllib` in places; wl-xcon's to fix), and XC-294 and XC-295 (the reference library's
 round trip and citation scan; wl-xcon's, though the library is shared).
 

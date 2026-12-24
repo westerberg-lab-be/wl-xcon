@@ -15,6 +15,13 @@ already runs, so no new dependency:
   carries `live` and `age` -- how long this process has held the latest frame, `null`
   before any -- which the page's stale timer runs on (Ruling 12, 2026-09-27).
 - `GET /health` -- `health.py`'s body for wl-works, behind a bearer token.
+- `GET /sessions?since=&limit=` (the kiosk plan's Task 19) -- **a kiosk host's sessions**, as
+  wl.works files each animal's water from them (`listing.Listing`), behind the same token, served
+  only by a console given `--kiosk-root`, the folder `wlx taskd` keeps the kiosk's sessions in; a
+  rig's console answers `404`, as before (XC-394). `/health` reads an open kiosk's water from the
+  same reader, so the two never disagree, and **holds `down` for one answer** after a pause that
+  opened and cleared since its last answer, of any kind (the field draft §1.3, row 4; wl.works'
+  answer 4, 2026-12-11).
 
 - `POST /commands` (P4d-2b b2a, spec §5.3) -- one JSON command, validated before
   anything is queued (`parse_command`) and answered *sent*, *not delivered* or *busy*,
@@ -111,6 +118,7 @@ from wl_xcon import actor as actors
 from wl_xcon import demoscreen as _demoscreen
 from wl_xcon import health as _health
 from wl_xcon import link as _link
+from wl_xcon import listing as _listing
 from wl_xcon import pointer as _pointer
 from wl_xcon import web as _web
 from wl_xcon import welfare as _welfare
@@ -137,6 +145,11 @@ CLOSED = object()
 #: What `Hub.take` returns when only a new drawing woke a stream (demo mode §4.4): the stream
 #: sends the drawing, and no frame event.
 DRAWN = object()
+#: What `Hub.take` returns when only where the eyes are now woke a stream (`link.GazeNow`; the
+#: eye-calibration block's Task 12): the stream sends it, and no frame event.
+GAZED = object()
+#: The wake-ups that are no frame's: a frame outranks either (`Hub.take`).
+_ASIDE = (DRAWN, GAZED)
 #: What a handler's write checks return once they have refused a request (`_writer`).
 _REFUSED = object()
 
@@ -156,12 +169,13 @@ def _put_dropping_oldest(subscriber: queue.Queue, item: object) -> None:
                 pass
 
 
-def _wake(subscriber: queue.Queue) -> None:
-    """Wake a stream to send the newest drawing (demo mode §4.4), **evicting nothing**: a full
-    queue wakes its stream anyway, and every wake-up looks for a newer drawing, so a drawing never
-    pushes out the frame or the `CLOSED` waiting there."""
+def _wake(subscriber: queue.Queue, why: object = DRAWN) -> None:
+    """Wake a stream to send the newest drawing (demo mode §4.4), or where the eyes are now
+    (`GAZED`), **evicting nothing**: a full queue wakes its stream anyway, and every wake-up looks
+    for a newer drawing and a newer gaze, so neither ever pushes out the frame or the `CLOSED`
+    waiting there."""
     try:
-        subscriber.put_nowait(DRAWN)
+        subscriber.put_nowait(why)
     except queue.Full:
         pass
 
@@ -200,6 +214,12 @@ class Hub:
     the first and closed with the hub, which draws on its own thread and gives each drawing to
     `_drawn`: kept as the latest, numbered, and every stream woken (`_wake`) to send it as its
     own event. A drawing never enters the frame, the rate window or `/health`.
+
+    **Where the eyes are now is kept apart too** (`link.GazeNow`; the eye-calibration block's Task
+    12): `offer_gaze` keeps the newest alone, numbered, and wakes every stream (`_wake`, `GAZED`) to
+    send it as its own event, `event: gaze`. **Only the newest is ever sent**: one a stream had not
+    sent before a newer came is dropped, never queued, so a page that falls behind skips to where
+    the eyes are, as telemetry does. A gaze never enters the frame, the rate window or `/health`.
     """
 
     def __init__(
@@ -241,6 +261,23 @@ class Hub:
         #: The latest drawing's keys, `Drawn.keys` (key `k`'s input at index `k - 1`), which the
         #: page's key list names beside B (demo mode §3.4, §4.3); `()` before any.
         self._drawing_keys: tuple = ()
+        #: The newest gaze, `(its number, the GazeNow)`, counted from 1; `(0, None)` before any.
+        self._gazed: tuple = (0, None)
+        #: **An open kiosk's pauses at the last `/health` answer** (the kiosk plan's Task 19):
+        #: `(session, KioskFrame.pauses)`, or `None` before any; and the lock one answer holds from
+        #: reading it to writing it, so two answers at once hold `down` for one of them alone.
+        self._pauses_answered: tuple[str, int] | None = None
+        self.health_lock = threading.Lock()
+        #: **The pauses in the first frame of the open kiosk session this console received**,
+        #: `(session, KioskFrame.pauses)`: before `/health` has answered for a session, the count
+        #: its first answer compares with, so a pause that opened and cleared before that answer is
+        #: `down` too (the Task 19 review, I2). 0 for a session opened while this console ran.
+        self._pauses_first_seen: tuple[str, int] | None = None
+        #: **When this process started**, on `steady`, and **since when a kiosk session open on disk
+        #: has gone unnamed by any frame** (`unnamed_for`; XC-679, the Task 20 re-review, R1), or
+        #: `None` while none has.
+        self._started = steady()
+        self._unnamed_since: float | None = None
 
     def offer(self, frame: _link.Telemetry | _link.Idle) -> None:
         """Keep `frame` as the latest and hand it to every open stream.
@@ -272,6 +309,14 @@ class Hub:
                     self._points.popleft()
                 self._newest = (now, frame.trial_index)
             self._frame, self._received, self._rejected = frame, now, None
+            kiosk = frame.kiosk_frame if isinstance(frame, _link.Idle) else None
+            if kiosk is not None and (self._pauses_first_seen is None
+                                      or self._pauses_first_seen[0] != kiosk.session_id):
+                self._pauses_first_seen = (kiosk.session_id, kiosk.pauses)
+            if kiosk is not None and not frame.demo:
+                # **A frame naming an open kiosk ends row 0's count** (`unnamed_for`), whether or not
+                # `/health` is asked while it is held (the Task 20 re-review 2, S1).
+                self._unnamed_since = None
             subscribers = list(self._subscribers)
         for subscriber in subscribers:
             _put_dropping_oldest(subscriber, frame)
@@ -312,6 +357,24 @@ class Hub:
         for subscriber in subscribers:
             _wake(subscriber)
 
+    def offer_gaze(self, gaze: _link.GazeNow) -> None:
+        """**Where the eyes are now** (`link.GazeNow`), from the telemetry thread: kept as the newest
+        under the next number, the one before it dropped, and every stream woken to send it
+        (`_wake`, `GAZED`). Never a frame. Dropped once the hub is closed."""
+        with self._lock:
+            if self._closed:
+                return
+            self._gazed = (self._gazed[0] + 1, gaze)
+            subscribers = list(self._subscribers)
+        for subscriber in subscribers:
+            _wake(subscriber, GAZED)
+
+    def gazed(self) -> tuple:
+        """The newest gaze, `(its number, the GazeNow)`, numbered from 1 in the order offered, so a
+        stream sends one only when it is newer than the last it sent; `(0, None)` before any."""
+        with self._lock:
+            return self._gazed
+
     def drawing(self) -> tuple[int, str | None]:
         """The latest drawing, `(its number, its SVG)`, numbered from 1 in the order drawn, so a
         stream sends one only when it is newer than the last it sent; `(0, None)` before any."""
@@ -326,9 +389,13 @@ class Hub:
 
     def demo_running(self) -> bool:
         """**Whether the latest frame is a demo session's** (`Telemetry.demo`; demo mode §4.5),
-        the one a page steers. An idle frame is no session's, a demo service's included."""
+        the one a page steers, **or a demo kiosk's**: a demo service's idle frame naming the kiosk
+        open in it (`Idle.demo`, `Idle.kiosk`; the kiosk plan's Task 13), whose keys and touch are
+        the page's pointer. Any other idle frame is no session's, a demo service's included."""
         with self._lock:
             latest = self._frame
+        if isinstance(latest, _link.Idle):
+            return latest.demo and latest.kiosk is not None
         return isinstance(latest, _link.Telemetry) and latest.demo
 
     def _rate(self) -> float | None:
@@ -385,6 +452,36 @@ class Hub:
             streams=None if streams_max is None else (streams, streams_max),
         )
 
+    def pauses_answered(self) -> tuple[str, int] | None:
+        """`(session, pauses)` at the last `/health` answer for an open kiosk, or `None`."""
+        return self._pauses_answered
+
+    def pauses_first_seen(self) -> tuple[str, int] | None:
+        """`(session, pauses)` in the first frame of the latest kiosk session received, or `None`."""
+        with self._lock:
+            return self._pauses_first_seen
+
+    def answered_pauses(self, session: str, pauses: int) -> None:
+        """`/health` answered with `pauses` for kiosk `session` (under `health_lock`)."""
+        self._pauses_answered = (session, pauses)
+
+    def unnamed_for(self, unnamed: bool) -> float | None:
+        """**How long a kiosk session open on disk has gone unnamed by any frame**, on `steady`, as
+        `/health` asks (under `health_lock`; XC-679, the Task 20 re-review, R1), or `None` when
+        `unnamed` is false -- a frame names a kiosk, or none is open on disk -- which ends the
+        count, as a frame naming one does when it arrives (`offer`). Counted **from this process's start while it has received no frame**, so a `wlx
+        serve` restarted beside a `wlx taskd` that does not come back is `down` after the stale
+        wait, as row 1 is; **otherwise from the first answer that saw it unnamed**, so a kiosk
+        opened between two publishes is not `down` before the next frame names it."""
+        now = self._steady()
+        with self._lock:
+            if not unnamed:
+                self._unnamed_since = None
+                return None
+            if self._unnamed_since is None:
+                self._unnamed_since = self._started if self._frame is None else now
+            return now - self._unnamed_since
+
     def subscribe(self, *, on_box: bool, limit: int | None = None) -> queue.Queue:
         """A new stream's bounded queue. After `close`, one that is already closed.
         Raises `StreamsFull` when `limit` streams are already open: counted under the
@@ -412,8 +509,9 @@ class Hub:
 
     def take(self, subscriber: queue.Queue, timeout: float) -> object:
         """The newest item waiting on `subscriber` -- a frame, `None` when a refusal
-        woke it before any frame arrived, `DRAWN` when only a new drawing did, or
-        `CLOSED` -- waiting up to `timeout` seconds and raising `queue.Empty` after that.
+        woke it before any frame arrived, `DRAWN` when only a new drawing did, `GAZED` when only
+        where the eyes are now did, or `CLOSED` -- waiting up to `timeout` seconds and raising
+        `queue.Empty` after that.
 
         **Older frames are skipped, not rendered**: telemetry is latest-wins, so a
         browser that fell behind catches up in one render rather than replaying what
@@ -427,7 +525,7 @@ class Hub:
                 later = subscriber.get_nowait()
             except queue.Empty:
                 break
-            if later is not DRAWN or item is DRAWN:
+            if later not in _ASIDE or item in _ASIDE:
                 item = later
         return item
 
@@ -622,7 +720,8 @@ def _console_at(host: str, port: int, name: str) -> str:
 
 def event(payload: dict, *, name: str = "frame") -> bytes:
     """One server-sent event named `name`: `frame`, or since demo mode `drawn`, a demo's
-    screen drawn (§4.4), its own kind so a page never takes one for the other. `json.dumps`
+    screen drawn (§4.4), or since the eye-calibration block's Task 12 `gaze`, where the eyes are
+    now, each its own kind so a page never takes one for another. `json.dumps`
     escapes every newline and control character, so the payload is one `data:` line
     whatever telemetry held."""
     return f"event: {name}\ndata: ".encode("ascii") + json.dumps(payload).encode("utf-8") + b"\n\n"
@@ -737,6 +836,16 @@ REWARD_UNKNOWN = (
 #: the frames that follow, as a session, a pre-flight, a run, the question a far mark
 #: raises, or a refusal with its sentence. `SENT`'s "at its next trial boundary" is a
 #: run's command's, and not true of an open between runs.
+#: **What a signed-in page is told when it sends a kiosk a command** (XC-666; the Task 18 review,
+#: M1): the kiosk's commands are the box's own page's until a signed-in page may send them.
+KIOSK_AT_THE_BOX = (
+    "not sent: a kiosk's commands are sent from the box's own page; a page signed in to wl.works "
+    "shows the kiosk and sends it nothing yet"
+)
+#: The kiosk's own commands, which only a kiosk takes.
+_KIOSK_ONLY = (_link.ToLane, _link.Enroll, _link.AssertAnimal, _link.EndAssertion,
+               _link.EditAssignment, _link.ApproveAssignment, _link.AcknowledgeRestart)
+
 SERVICE_SENT = (
     "sent: the rig has it; the page shows what it did -- a session, a pre-flight, a run, "
     "a question to answer, or a refusal with its reason"
@@ -758,6 +867,24 @@ class MarkSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class ByHandSignal:
+    """**The calibration key pressed at the box** (`task.ByHand`; the eye-calibration block's
+    design §3): `link.BY_HAND`, sent now on the mark socket as a mark's signal is, ahead of every
+    command. Nothing else rides with it: the rig takes it in the frame it arrives, or says it paid
+    nothing (`taskd.Session._stamp`)."""
+
+    by: Actor
+
+
+#: What the page is told once the calibration key reached the rig's mark socket: whether it paid is
+#: the rig's to say, on its changes feed.
+BY_HAND_SENT = (
+    "the calibration key reached the rig: it accepts the hold on the dot up now, or the rig says "
+    "it paid nothing"
+)
+
+
+@dataclass(frozen=True, slots=True)
 class MarkNote:
     """The note typed after M -- empty after Esc -- for mark `mark`: sent to the rig as
     a `link.Mark` command, with the instants `wlx serve` kept for that mark."""
@@ -775,18 +902,35 @@ _SHAPES = {
     "pause": frozenset(),
     "resume": frozenset(),
     "cancel": frozenset(),
-    "reward": frozenset(),
+    # The size a press names (the reward structure's §11, item 8; `link.ManualReward.size`), none
+    # for the button.
+    "reward": frozenset({"size"}),
     "schedule": frozenset({"at", "trials", "ml"}),
     "mark": frozenset({"pressed_at"}),
     "note": frozenset({"mark", "note"}),
+    # The calibration key (the eye-calibration block's Task 7): nothing but itself.
+    "by_hand": frozenset(),
     # P4d-2b b3a-2: `wlx taskd`'s own, by the wire's field names (`link._command_from`).
     # And since demo mode's Task 9 whether the session is a demo (`link.OpenSession.demo`).
     "open": frozenset({
         "session_id", "animal", "deployment", "view", "session_kind", "departure",
         "delivered_today", "answer", "amend_to", "amend_reason", "accepted", "demo",
+        # The kiosk plan's Task 18: a kiosk's open, its block decoded by the wire's own rule
+        # (`link._kiosk`).
+        "kiosk",
+        # XC-356: the systems recording the session, as ticked.
+        "systems",
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
+    # The reward structure's Task 11 (its design's §8, item 10): a person's answer to the ask for a
+    # size the run's task pays and the animal's limits lack (`link.AddSize`).
+    "add_size": frozenset({"name", "value", "maximum", "accept_high"}),
+    # The reward structure's Task 17 (the token design's §9, item T4): a person's hand tokens, a
+    # count above 0 to give and below to take (`link.HandTokens`); and the pay-out of the tokens
+    # held, which carries nothing (`link.PayOut`; the PI, 2026-12-20).
+    "tokens": frozenset({"count"}),
+    "pay_out": frozenset(),
     # And the config it starts from, by its name in its task, absent for none (`StartRun.config`;
     # the paradigms build's Tasks 7 and 9).
     "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block",
@@ -829,6 +973,19 @@ _SHAPES = {
     # `cid`.
     "apply_many": frozenset({"changes"}),
     "withdraw": frozenset(),
+    # The kiosk page (the kiosk plan's Task 18): a command for one animal's lane, its own command by
+    # its own kind's fields (its `_SHAPES`), and the kiosk's own (XC-686), by the wire's names.
+    "lane": frozenset({"animal", "command"}),
+    "enroll": frozenset({"on"}),
+    "assert_animal": frozenset({"animal"}),
+    "end_assertion": frozenset(),
+    "edit_assignment": frozenset({"animal", "fields"}),
+    "approve_assignment": frozenset({"animal", "acknowledged"}),
+    # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
+    "acknowledge_restart": frozenset(),
+    # The eye-calibration block's say (its Task 8; `link.EyeCommand`): a dot skipped or repeated,
+    # the block ended, a map's kind picked, a poor result's choice, one of the block's settings.
+    "eye": frozenset({"act", "dot", "eye", "model", "choice", "name", "value"}),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -850,7 +1007,18 @@ _SERVICE_KINDS = frozenset({"open", "check", "start", "end", "resume_session"})
 #: (`link._word`).
 _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range", "revert",
                                 "next_block", "back_block", "decline", "form", "color", "choice",
-                                "define_color", "shaping", "apply_many", "withdraw"}
+                                "define_color", "shaping", "apply_many", "withdraw",
+                                # The kiosk page's (the kiosk plan's Task 18; XC-686).
+                                "enroll", "assert_animal", "end_assertion", "edit_assignment",
+                                "approve_assignment", "acknowledge_restart",
+                                # The eye-calibration block's (its Task 8).
+                                "eye",
+                                # The ask for a missing size (the reward structure's §8, item 10):
+                                # its shape checked by the wire's rule (`link._add_size`).
+                                "add_size",
+                                # Hand tokens and the pay-out (the reward structure's Task 17): a
+                                # count checked by the wire's rule (`link._hand_count`).
+                                "tokens", "pay_out"}
 
 
 def _finite(value: int | float) -> bool:
@@ -1070,6 +1238,13 @@ def parse_command(data: object, actor: Member | None = None):
     extra = set(data) - allowed - _SHAPES[kind]
     if extra:
         raise BadCommand(f"a {kind} command takes no {', '.join(sorted(extra))}")
+    if kind == "reward":
+        # **The size a press names, by the wire's own rule** (`link._hand_size`): `None` for the
+        # button, else a name, so the page hears a malformed one at once and the rig never sees it.
+        try:
+            return _link.ManualReward(by=by, size=_link._hand_size(data.get("size"), by))
+        except _link.CommandRefused as refused:
+            raise BadCommand(refused.why) from refused
     if kind == "apply_many" and isinstance(data.get("changes"), list):
         # Each change by its own kind's fields, as a command of that kind is refused one it does
         # not take; what each is, and how many, the wire's rule says (`link._changes`).
@@ -1079,6 +1254,22 @@ def parse_command(data: object, actor: Member | None = None):
             if taken is not None and set(change) - taken:
                 raise BadCommand(f"a {change['kind']} change in an apply_many takes no "
                                  f"{', '.join(sorted(set(change) - taken))}")
+    if kind == "lane":
+        # **One animal's lane, its command by its own kind's fields** (the kiosk plan's Task 18):
+        # the person is the lane command's, carried inside, as the wire's `ToLane` holds it.
+        inner = data.get("command")
+        named = inner.get("kind") if isinstance(inner, dict) else None
+        if not isinstance(named, str) or named not in _link.LANE_KINDS or named not in _SHAPES:
+            raise BadCommand("a lane command carries a command for one animal's run, by its kind")
+        stray = set(inner) - {"kind"} - _SHAPES[named] - ({"cid"} if named in _link.CID_KINDS
+                                                          else set())
+        if stray:
+            raise BadCommand(f"a {named} command takes no {', '.join(sorted(stray))}")
+        try:
+            return _link._command_from({"kind": "lane", "animal": data.get("animal"),
+                                        "command": {**inner, "by": actors.to_map(by)}})
+        except _link.CommandRefused as refused:
+            raise BadCommand(refused.why) from refused
     if kind in _WIRE_KINDS:
         try:
             return _link._command_from({**data, "by": actors.to_map(by)})
@@ -1112,6 +1303,8 @@ def parse_command(data: object, actor: Member | None = None):
         ):
             raise BadCommand("a mark's pressed_at is the browser's clock, in seconds")
         return MarkSignal(by=by, pressed_at=None if pressed is None else float(pressed))
+    if kind == "by_hand":
+        return ByHandSignal(by=by)
     if kind == "note":
         number, note = data.get("mark"), data.get("note")
         if (
@@ -1128,7 +1321,6 @@ def parse_command(data: object, actor: Member | None = None):
         "pause": _link.Pause,
         "resume": _link.Resume,
         "cancel": _link.CancelScheduledStop,
-        "reward": _link.ManualReward,
     }[kind](by=by)
 
 
@@ -1692,6 +1884,7 @@ def make_handler(
     https_off: str | None = None,
     max_streams: int = MAX_EVENT_STREAMS,
     steer: Callable[[object], tuple[int, dict]] | None = None,
+    listing: "_listing.Listing | None" = None,
 ) -> type[BaseHTTPRequestHandler]:
     """A handler class closing over `hub` and the token, built the way wl-preproc's
     `make_handler` is and for its reason: `BaseHTTPRequestHandler` handles the whole
@@ -1710,6 +1903,10 @@ def make_handler(
     **Demo mode §4.5.** `steer` takes each `POST /gaze` body past the write checks and
     `parse_gaze`, and says what became of it (`Server.steer`); a handler given none answers every
     report *not delivered*.
+
+    **The kiosk plan's Task 19.** `listing` is a kiosk host's sessions (`--kiosk-root`), which
+    `GET /sessions` lists and `/health` reads an open kiosk's water from; `None` on a rig, whose
+    `GET /sessions` stays `404`.
     """
     if not token or not token.isascii():
         raise ValueError(
@@ -1735,6 +1932,7 @@ def make_handler(
         # plain callable it was given.
         _dispatch = None if dispatch is None else staticmethod(dispatch)
         _steer = None if steer is None else staticmethod(steer)
+        _listing = listing
         # No interpreter version in any `Server` header (wl-preproc's Important 5).
         server_version = ""
         sys_version = ""
@@ -2096,11 +2294,27 @@ def make_handler(
                     },
                 )
                 return
+            if member is not None and self._kiosk_command(request):
+                # **A signed-in page sends the kiosk nothing yet** (XC-666; the Task 18 review,
+                # M1): the kiosk page greys its controls there, and the server holds to it.
+                self._send_json(403, {"status": "refused", "said": KIOSK_AT_THE_BOX})
+                return
             if self._dispatch is None:
                 code, answer = not_delivered("this console has no command path")
             else:
                 code, answer = self._dispatch(request)
             self._send_json(code, answer)
+
+        def _kiosk_command(self, request) -> bool:
+            """Whether `request` acts on a kiosk: one of the kiosk's own commands, an open with a
+            kiosk block, or any command while the latest frame is a kiosk's (`web.page_kind`)."""
+            if isinstance(request, _KIOSK_ONLY):
+                return True
+            if isinstance(request, _link.OpenSession) and request.kiosk is not None:
+                return True
+            latest, _ = self._hub.snapshot(on_box=on_box(self.client_address[0]),
+                                           stale_after_s=self._stale_after_s)
+            return _web.page_kind(latest) == "kiosk"
 
         def _own_page(self) -> bool:
             """**This console's own page sent it**: on the https listener, `_from_the_page`; on
@@ -2201,6 +2415,13 @@ def make_handler(
                 # A look's swatch (the setting drawings build's Task 9), as a new color's preview:
                 # it writes nothing, so any viewer may ask, and its fields are its query string.
                 self._look_preview()
+            elif path == "/sessions" and self._listing is not None:
+                # A kiosk host's listing (the kiosk plan's Task 19), behind `/health`'s token; on a
+                # rig it is 404, as before.
+                if not self._authorized():
+                    self._send_json(401, _UNAUTHORIZED)
+                    return
+                self._sessions()
             elif "?" in self.path:
                 self._refuse_method()  # only the page and the previews take a query string
             elif path == "/events":
@@ -2294,6 +2515,14 @@ def make_handler(
                 streams_max=self._max_streams,
             )
             nonce = secrets.token_urlsafe(16)
+            if _web.page_kind(latest) != "console":
+                # **The kiosk's page** (the kiosk plan's Task 18): while a kiosk is open in the
+                # service, or on a service that can open one with none open.
+                body = _web.kiosk_page(_web.kiosk_fragments(latest, view), latest, view,
+                                       nonce=nonce, stale_after_s=self._stale_after_s)
+                self._write(200, body.encode("utf-8"), "text/html; charset=utf-8",
+                            (("Content-Security-Policy", _csp(nonce)),))
+                return
             body = _web.page(
                 _web.fragments(latest, view),
                 stale_after_s=self._stale_after_s,
@@ -2317,19 +2546,65 @@ def make_handler(
 
         def _health(self) -> None:
             """`health.response` from one snapshot, the refusal included (Ruling 11,
-            2026-09-27): a console refusing every frame is `degraded`, never `ok`."""
-            latest, view = self._hub.snapshot(
-                on_box=False, stale_after_s=self._stale_after_s, streams_max=self._max_streams
-            )
-            body = _health.response(
-                latest,
-                frame_age_s=view.frame_age_s,
-                stale_after_s=view.stale_after_s,
-                rejected=view.rejected,
-                endpoint=view.endpoint,
-                streams=view.streams,
-            )
-            self._send_json(200, body)
+            2026-09-27): a console refusing every frame is `degraded`, never `ok`.
+
+            **An open kiosk** (the kiosk plan's Task 19): its session's entry read from the
+            listing's reader, and the pauses its last answer saw (or, before any, its first frame
+            received), so a pause that opened and cleared since is `down` for this one answer;
+            then, **once the answer is sent**, this answer's count is kept: an answer that could
+            not be sent spends no `down` (the Task 19 review, m3). The lock is held through the
+            send, which the request's timeout bounds (`REQUEST_TIMEOUT_S`). **With no frame naming
+            a kiosk**, a console given `--kiosk-root` asks its listing for sessions open on disk,
+            `down` once they have gone unnamed for the stale wait (`Hub.unnamed_for`; XC-679)."""
+            hub = self._hub
+            with hub.health_lock:
+                latest, view = hub.snapshot(
+                    on_box=False, stale_after_s=self._stale_after_s, streams_max=self._max_streams
+                )
+                k = _health.kiosk_open(latest)
+                kiosk = None
+                if k is not None:
+                    hub.unnamed_for(False)
+                    answered = hub.pauses_answered()
+                    first = hub.pauses_first_seen()
+                    kiosk = _health.Kiosk(
+                        entry=None if self._listing is None else self._listing.entry(k.session_id),
+                        reads_water=self._listing is not None,
+                        root=None if self._listing is None else str(self._listing.root),
+                        pauses_answered=None if answered is None else answered[1],
+                        answered_session=None if answered is None else answered[0],
+                        pauses_first_seen=None if first is None else first[1],
+                        first_seen_session=None if first is None else first[0])
+                elif self._listing is not None:
+                    # **No frame names a kiosk** (XC-679; the Task 20 review): one open on disk is
+                    # a kiosk nothing runs, `down`, never the `ok` of a host with none attached.
+                    unsent = tuple(self._listing.open_sessions())
+                    unnamed_s = hub.unnamed_for(bool(unsent))
+                    if unsent:
+                        kiosk = _health.Kiosk(root=str(self._listing.root), open_on_disk=unsent,
+                                              unnamed_s=unnamed_s)
+                body = _health.response(
+                    latest,
+                    frame_age_s=view.frame_age_s,
+                    stale_after_s=view.stale_after_s,
+                    rejected=view.rejected,
+                    endpoint=view.endpoint,
+                    streams=view.streams,
+                    **({} if kiosk is None else {"kiosk": kiosk}),
+                )
+                self._send_json(200, body)
+                if k is not None:
+                    hub.answered_pauses(k.session_id, k.pauses)
+
+        def _sessions(self) -> None:
+            """**`GET /sessions?since=&limit=`** (the kiosk plan's Task 19; the field draft §2.1):
+            the listing's page, or a `422` naming what is wrong with the query."""
+            try:
+                since, limit = _listing.query(self.path.partition("?")[2])
+            except _listing.BadQuery as bad:
+                self._send_json(422, {"error": "unprocessable query", "said": str(bad)})
+                return
+            self._send_json(200, self._listing.page(since, limit))
 
         def _events(self) -> None:
             """One browser's stream (spec §4.3): a full render on connect, then an
@@ -2352,7 +2627,9 @@ def make_handler(
             render on connect, the latest drawing if there is one; then after every wake-up
             the latest drawing if it is newer than the last this stream sent, so they arrive
             in order, the newest winning. A wake-up only a drawing made (`DRAWN`) sends no
-            frame event."""
+            frame event. **And where the eyes are now** (`Hub.offer_gaze`; the eye-calibration
+            block's Task 12), likewise its own event, `gaze`, the newest only; a wake-up only a
+            gaze made (`GAZED`) sends no frame event either."""
             box = on_box(self.client_address[0])
             can_write = self.may_write()
             try:
@@ -2370,6 +2647,7 @@ def make_handler(
                 answered: dict = {}
                 self._send_frame(box, can_write, sent, answered)
                 drawn = self._send_drawing(0)
+                gazed = self._send_gaze(0)
                 while True:
                     try:
                         item = self._hub.take(subscriber, timeout=self._keepalive_s)
@@ -2378,9 +2656,10 @@ def make_handler(
                         continue
                     if item is CLOSED:
                         return
-                    if item is not DRAWN:
+                    if item not in _ASIDE:
                         self._send_frame(box, can_write, sent, answered)
                     drawn = self._send_drawing(drawn)
+                    gazed = self._send_gaze(gazed)
             except OSError:
                 # A broken pipe, a reset, or a write that timed out: the browser went
                 # away. There is nobody to tell; `finally` forgets it.
@@ -2423,7 +2702,11 @@ def make_handler(
                 https_page=self._https_page,
                 streams_max=self._max_streams,
             )
-            parts = _web.fragments(latest, view)
+            # **Which page the frame is for** (`web.page_kind`; the kiosk plan's Task 18): a page of
+            # another kind loads again when told, so a kiosk's opening or ending moves every page.
+            kind = _web.page_kind(latest)
+            parts = (_web.fragments(latest, view) if kind == "console"
+                     else _web.kiosk_fragments(latest, view))
             changed = {key: html for key, html in parts.items() if sent.get(key) != html}
             sent.update(changed)
             answered = {} if answered is None else answered
@@ -2437,12 +2720,24 @@ def make_handler(
                 event(
                     {
                         "frags": changed,
+                        "page": kind,
                         "live": _health.expects_frames(latest),
                         "age": view.frame_age_s,
                         "judged": [_web.judged_words(answer) for answer in judged],
                     }
                 )
             )
+
+        def _send_gaze(self, after: int) -> int:
+            """**Where the eyes are now** as its own event, `gaze` (`link.GazeNow`; the
+            eye-calibration block's Task 12), if it is newer than gaze `after`, the last this stream
+            sent; the number of the last sent. Its payload is the page's: each position a pair of
+            degrees or `null`, the eyes in use, the hold's seconds and when (`web.gaze_payload`)."""
+            number, gaze = self._hub.gazed()
+            if number <= after or gaze is None:
+                return after
+            self.wfile.write(event(_web.gaze_payload(gaze), name="gaze"))
+            return number
 
         def _send_drawing(self, after: int) -> int:
             """The hub's latest drawing as its own event, `drawn`, its payload `{"svg": ...,
@@ -2546,6 +2841,7 @@ class Server:
         https_off: str | None = None,
         gaze: str | None = None,
         steady: Callable[[], float] = _welfare.steady_seconds,
+        kiosk_root: Path | None = None,
     ) -> None:
         if (https is None) != (tls is None) or (https is None) != (remote is None):
             raise ValueError(
@@ -2555,6 +2851,8 @@ class Server:
         if https is not None and https_off is not None:
             raise ValueError("an https page cannot be both given and off")
         self.hub = Hub(endpoint=sub, marks=mark is not None, gaze=gaze is not None)
+        #: **A kiosk host's sessions** (`--kiosk-root`; the kiosk plan's Task 19), or `None`.
+        self.listing = None if kiosk_root is None else _listing.Listing(kiosk_root)
         self._sub = sub
         # `req` is not kept on `self`: nothing reads it after this constructor --
         # the command thread's `Outbox` closes over it directly (fix round 1,
@@ -2643,6 +2941,7 @@ class Server:
                 https_page=https is not None,
                 https_off=https_off,
                 steer=self.steer,
+                listing=self.listing,
             ),
         )
         page_http = None
@@ -2653,7 +2952,7 @@ class Server:
                     make_handler(
                         self.hub, token=token, stale_after_s=stale_after_s,
                         keepalive_s=keepalive_s, dispatch=self.dispatch, remote=remote,
-                        steer=self.steer,
+                        steer=self.steer, listing=self.listing,
                     ),
                     tls,
                 )
@@ -2721,12 +3020,15 @@ class Server:
     def dispatch(self, request) -> tuple[int, dict]:
         """Send one parsed command (`parse_command`) and say what became of it.
 
-        A `MarkSignal` goes to the mark thread, ahead of every command; the rest go
+        A `MarkSignal` goes to the mark thread, ahead of every command, and so does a
+        `ByHandSignal`, the calibration key (`link.BY_HAND`); the rest go
         to the command thread's queue (`wlx taskd`'s own -- `open`, `check`, `start`, `end` and
         `resume_session` -- answered with `SERVICE_SENT`), a `MarkNote` as the `link.Mark` it is, with
         the instants this process kept for that mark."""
         if isinstance(request, MarkSignal):
             return self._signal(request)
+        if isinstance(request, ByHandSignal):
+            return self._by_hand()
         if isinstance(request, _link.ManualReward):
             # Its own answers, never a re-send (PI, 2026-09-28): see `_rewarded`.
             return self._commands.submit(_rewarded(request))
@@ -2738,6 +3040,13 @@ class Server:
                 _link.StartRun,
                 _link.EndSession,
                 _link.ResumeSession,
+                # The kiosk's own (XC-686; the kiosk plan's Task 18), `wlx taskd`'s alone.
+                _link.Enroll,
+                _link.AssertAnimal,
+                _link.EndAssertion,
+                _link.EditAssignment,
+                _link.ApproveAssignment,
+                _link.AcknowledgeRestart,
             ),
         ):
             return self._commands.submit(_delivered(request, SERVICE_SENT))
@@ -2790,6 +3099,22 @@ class Server:
                 "mark": number,
                 "said": "mark sent to the rig: type a note and press Enter, or Esc",
             }
+
+        return self._marks.submit(work)
+
+    def _by_hand(self) -> tuple[int, dict]:
+        """**The calibration key** (`link.BY_HAND`; the eye-calibration block's design §3): sent on
+        the mark thread, as a mark's signal is, ahead of every command; answered *pressed*, or *not
+        delivered* with no rig listening."""
+        if self._marks is None:
+            return not_delivered(_web.NO_MARK_ENDPOINT)
+
+        def work(marks) -> tuple[int, dict]:
+            try:
+                marks.signal(_link.BY_HAND)
+            except _link.NotDelivered as exc:
+                return not_delivered(str(exc))
+            return 200, {"status": "pressed", "said": BY_HAND_SENT}
 
         return self._marks.submit(work)
 
@@ -2848,6 +3173,10 @@ class Server:
                         continue
                     if isinstance(frame, _link.Drawn):
                         self.hub.offer_drawn(frame)
+                    elif isinstance(frame, _link.GazeNow):
+                        # Where the eyes are now (the eye-calibration block's Task 12): never a
+                        # frame, which `offer` would raise on.
+                        self.hub.offer_gaze(frame)
                     else:
                         self.hub.offer(frame)
         except Exception as exc:  # noqa: BLE001 -- ends the process, never hidden (I1)
@@ -3221,6 +3550,7 @@ def run(args) -> int:
             allow_hosts=tuple(args.allow_host),
             https_off=https_off,
             gaze=gaze,
+            kiosk_root=getattr(args, "kiosk_root", None),
             **listener,
         )
     except OSError as exc:

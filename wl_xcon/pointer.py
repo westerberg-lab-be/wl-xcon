@@ -58,8 +58,10 @@ release between two frames is seen once.
 they first name them; a task naming more is refused (`TooManyInputs`), naming those past it.
 `Pressed` and `Response` fire on a key's down edge, `Released` on its up edge, `FeatureAbove` holds
 while its key is held and `ChairStill` while its key is not, `Touched(window)` while the mouse
-button is down with the pointer in the window (the mouse is both the eye and the hand), and
-`Onscreen` on the first frame after the display changed, as a light sensor would see it.
+button is down with the pointer in the window (the mouse is both the eye and the hand) on a press
+begun since the state began (a button held from before must be let go and pressed again: the PI,
+2026-12-07, as `touch.World` keeps it), `Touching(window)`, a touch hold's question, on any press,
+and `Onscreen` on the first frame after the display changed, as a light sensor would see it.
 
 **Real time** (§3.5): `Pace` waits each frame until its moment on `time.perf_counter`, in
 `Pointing.display`, where a rig's display blocks on its flip; a frame already late runs at once and
@@ -112,6 +114,7 @@ from typing import Callable
 
 from wl_xcon import screen, simeye, viewport
 from wl_xcon.eye import EyeReading, Sample, Tracker
+from wl_xcon.eyes import Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.link import SCHEMA, Drawn, DrawnOutline, DrawnWindow
 from wl_xcon.look import GABOR_CUTOFF_SIGMAS
@@ -128,6 +131,7 @@ from wl_xcon.task import (
     Released,
     Response,
     Touched,
+    Touching,
     Trial,
     Window,
     _value,
@@ -292,6 +296,8 @@ class Source:
         self._up = 0
         #: The next poll is a trial's first frame (`new_trial`); a new source's first poll is one.
         self._rebase = True
+        #: **A trial is under way** (`new_trial` to `trial_over`), when `look` reads nothing.
+        self._in_trial = False
         self._samples = 0
 
     # --- Between trials ---------------------------------------------------------------------
@@ -305,6 +311,32 @@ class Source:
         while self._drain(floor) == DRAIN:
             pass
         self._rebase = True
+        self._in_trial = True
+
+    def trial_over(self) -> None:
+        """**The trial has ended** (`KioskScreen.ended`, at its boundary): from here `look` reads the
+        keys again, until the next trial's `new_trial`."""
+        self._in_trial = False
+
+    def look(self) -> None:
+        """**The keys read between trials** (the demo kiosk's identity, `Keyed`; XC-653's carry,
+        "Keys polled only in trials"): what waits read, the newest taken where the pointer is, and
+        the key edges since the last look or the last trial's last frame, so a key pressed while no
+        trial runs is seen at the kiosk's next boundary. **Nothing while a trial is under way**
+        (from `new_trial` to `trial_over`): there the trial's frames poll the source, and a second
+        reading in a frame would take the frame's edges away from its guards. The source's own
+        clock stands still between trials, so a report taken here arrives at the last frame's
+        moment. The first look rebases the key counts, as a trial's first frame does, so the presses
+        a page counted before it are none."""
+        if self._in_trial:
+            return
+        floor = self._seq if self._live(self._last) else -1
+        while self._drain(floor) == DRAIN:
+            pass
+        if self._pending:
+            self._adopt(self._last)
+        self._edges(self._rebase)
+        self._rebase = False
 
     def steered(self) -> bool:
         """**Whether a page steers the eye now**: everything waiting read, as between trials
@@ -848,9 +880,13 @@ class Pointing(Tracked):
 
     def __init__(self, source: Source, trial: Trial, frame_period: float,
                  values: "dict | None", *, pace: Pace, keys: "tuple[Input, ...]", index: int = 0,
-                 drawing: "Drawing | None" = None, publish=None) -> None:
+                 drawing: "Drawing | None" = None, publish=None,
+                 eyes: "Eyes | None" = None) -> None:
         _paired(drawing, publish)
-        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=source)
+        # **And the session's choice of eyes** (`eyes.Eyes`; the eye-calibration block's Task 8),
+        # handed to `Tracked`: the mouse is both eyes at once, so the choice is the rig's own rule.
+        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=source,
+                         eyes=eyes)
         self.pace = pace
         self.keys = keys
         self.index = index
@@ -891,6 +927,14 @@ class Pointing(Tracked):
         self._names: list = []
         self._stimuli: list = []
         self._onscreen = 0
+        #: Whether the button has been seen up since the state began (`Touched`'s edge, as
+        #: `touch.World` keeps it: the PI, 2026-12-07, a resting finger must lift and touch again),
+        #: followed only in a trial that waits on a touch (`_touches`), as a guard or as the start
+        #: of a wait (`After(since=Touched(...))`).
+        self._lifted = True
+        self._touches = any(isinstance(edge.guard, Touched)
+                            or isinstance(getattr(edge.guard, "since", None), Touched)
+                            for state in trial.states for edge in state.go)
 
     def display(self, visible, frame: int) -> None:
         """**The frame**: paced first (`Pace.start` on the trial's first frame, `wait` on every
@@ -904,6 +948,15 @@ class Pointing(Tracked):
         else:
             self.pace.wait(frame)
         Tracked.display(self, visible, frame)
+        if self._touches:
+            if frame == 1:
+                # The start state's `began` ran before this, the trial's first poll, on the report
+                # in hand -- the last trial's, since nothing between trials takes a newer one in --
+                # so the button is judged again here: held now, it was down before the dot
+                # appeared, and must lift and press again (the Task 13b review, I1).
+                self._lifted = not self.source.button
+            elif not self.source.button:
+                self._lifted = True
         self._frame = frame
         changed = self._changed(visible)
         if changed:
@@ -929,9 +982,10 @@ class Pointing(Tracked):
     def happened(self, guard: Guard, state: str, frame: int) -> bool:
         """`Pressed` and `Response` on their key's down edge, `Released` on its up edge,
         `FeatureAbove` while its key is held, `ChairStill` while its key is not, `Touched(window)`
-        while the mouse button is down with the pointer in the window, `Onscreen` on the first frame
-        after the display changed; every other guard `Tracked.happened`'s. **On the trial loop's
-        path**, so nothing is built."""
+        while the mouse button is down with the pointer in the window on a press begun since the
+        state began, `Touching(window)` on any press, `Onscreen` on the first frame after the
+        display changed; every other guard `Tracked.happened`'s. **On the trial loop's path**, so
+        nothing is built."""
         source = self.source
         if isinstance(guard, Pressed):
             return source.went_down(self._devices[guard.device])
@@ -944,10 +998,19 @@ class Pointing(Tracked):
         if isinstance(guard, ChairStill):
             return not source.held(self._chair)
         if isinstance(guard, Touched):
+            return self._lifted and source.button and self._touching(guard.window, frame)
+        if isinstance(guard, Touching):
             return source.button and self._touching(guard.window, frame)
         if isinstance(guard, Onscreen):
             return frame == self._onscreen
         return Tracked.happened(self, guard, state, frame)
+
+    def began(self, state: str, frame: int) -> None:
+        """`Tracked.began`, and the button held now is a touch from before the state: `Touched`
+        waits for it to lift and come down again."""
+        if self._touches:
+            self._lifted = not self.source.button
+        Tracked.began(self, state, frame)
 
     def _touching(self, window: str, frame: int) -> bool:
         """Whether the pointer is in `window`, an array's alias at any of its objects, as
@@ -1007,11 +1070,12 @@ class Worlds:
         self.drawing = drawing
         self.publish = publish
 
-    def __call__(self, trial: Trial, values: dict, index: int) -> Pointing:
+    def __call__(self, trial: Trial, values: dict, index: int, *,
+                 eyes: "Eyes | None" = None) -> Pointing:
         self.source.new_trial()
         return Pointing(self.source, trial, self.pace.frame_period, values, pace=self.pace,
                         keys=inputs(trial), index=index, drawing=self.drawing,
-                        publish=self.publish)
+                        publish=self.publish, eyes=eyes)
 
     def waiting(self, index: int) -> bool:
         """**Whether trial `index` waits for a page's pointer**: true while no page steers the eye
@@ -1034,3 +1098,172 @@ def worlds(source: Source, *, pace: Pace, drawing: "Drawing | None" = None,
     `taskd.Session.world` takes them, and `waiting`, which the trial loop asks before each
     trial."""
     return Worlds(source, pace=pace, drawing=drawing, publish=publish)
+
+
+# --- The demo kiosk: the mouse as the touch panel, the keys as the camera ----------------------
+
+
+class Panel:
+    """**The mouse as the kiosk's touch panel** (`touch.Panel`; the kiosk plan's Task 13): the finger
+    is where the pointer is, on the panel's pixel that shows that direction, forward through
+    `D · tan` per axis as the drawer places a stimulus (`viewport`; never a mean pixels-per-degree,
+    the PI, 2026-10-19), and down while the mouse button is held over the drawing with B up and the
+    report in hand current (`LIVE_S`). **Where the pointer is, not where the eye is drawn**: the
+    report's own position, neither eased nor noised, since a finger lands where the hand puts it.
+    `at` is `clock`'s, the host's monotonic clock by default: when the touch was first read as it
+    is, as a kernel's stamp is when the event came. **A reference to a touch already built**
+    (`touch.Panel`'s rule): a new one only when the pixel or the button changes. A kiosk reads it
+    each frame of a trial, after the frame's poll (`KioskScreen.display`), and at its boundary."""
+
+    def __init__(self, source: Source, view, *, clock: Callable[[], float] = time.monotonic) -> None:
+        if view.eye != "both":
+            raise ValueError(f"a touch panel is seen whole, in direct view; the {view.eye} eye's "
+                             f"viewport is one half of a stereoscope's")
+        from wl_xcon.touch import Touch
+
+        self._touch_type = Touch
+        self._source = source
+        self._clock = clock
+        self._distance = view.distance_cm
+        self._ahead_x, self._ahead_y = view.ahead_cm
+        self._pitch_x, self._pitch_y = view.pitch_cm
+        self._half_w = view.width_px / 2 - 0.5
+        self._half_h = view.height_px / 2 - 0.5
+        self._touch = None
+        #: What the last read was made from (`latest`): its flags and position, in degrees.
+        self._flags, self._to_x, self._to_y = -1, math.nan, math.nan
+
+    def pixel(self, x_deg: float, y_deg: float) -> "tuple[int, int]":
+        """The panel's pixel showing `(x_deg, y_deg)`: rows run top to bottom, y is up."""
+        x_cm = self._distance * math.tan(math.radians(x_deg))
+        y_cm = self._distance * math.tan(math.radians(y_deg))
+        return (round((x_cm + self._ahead_x) / self._pitch_x + self._half_w),
+                round(self._half_h - (y_cm + self._ahead_y) / self._pitch_y))
+
+    def latest(self):
+        source = self._source
+        if not source._current:
+            return self._touch
+        flags = source._flags
+        down = (flags & BUTTON != 0 and flags & OVER != 0 and not flags & B_HELD
+                and source._live(source._last))
+        touch = self._touch
+        # **Nothing built while nothing changed** (the Task 13 review, M6): the report in hand's
+        # position and flags, and the touch's `down`, as the last read left them.
+        if (touch is not None and touch.down == down and flags == self._flags
+                and source._to_x == self._to_x and source._to_y == self._to_y):
+            return touch
+        self._flags, self._to_x, self._to_y = flags, source._to_x, source._to_y
+        # The report in hand's own position (`Source._adopt`'s `_to`), never one kept and not yet
+        # taken.
+        x_px, y_px = self.pixel(source._to_x, source._to_y) if flags & OVER else (-1, -1)
+        if touch is None or touch.down != down or touch.x_px != x_px or touch.y_px != y_px:
+            self._touch = self._touch_type(x_px, y_px, down, self._clock())
+        return self._touch
+
+    def alive(self) -> bool:
+        return True
+
+
+class Keyed:
+    """**The demo kiosk's camera: the number keys say who is at the screen** (`identity.Keys`, the
+    kiosk plan's Task 1), **read between trials too** (`Source.look`): a kiosk reads who is there
+    once at each boundary, where no trial's frame polls the source, so each reading first looks
+    (nothing, while a trial is under way, whose frames have polled it). Key `k` confirms the `k`th
+    animal; `0`, `u` and `s` reach only `self.keys.press`, `identity.Keys.press` (XC-653)."""
+
+    def __init__(self, source: Source, animals: "tuple[str, ...]", *,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        from wl_xcon.identity import Keys
+
+        self._source = source
+        self.keys = Keys(source, animals, clock=clock)
+        #: Its animals, key k the k-th (`preflight.demo_inputs` names them).
+        self.animals = tuple(animals)
+
+    def latest(self):
+        self._source.look()
+        return self.keys.latest()
+
+    def drank(self, dose: int):
+        return self.keys.drank(dose)
+
+    def frame(self) -> "bytes | None":
+        return self.keys.frame()
+
+    def alive(self) -> bool:
+        return True
+
+
+class KioskScreen(Pointing):
+    """**A demo kiosk trial's inner world** (the kiosk plan's Task 13; named `Touching` until Task
+    13b, renamed apart from `task.Touching`, the loop's touch-hold guard, whose name it hid here):
+    `Pointing`, so each frame is paced to the wall clock, the source polled -- the keys and the
+    button the kiosk reads -- and the screen published for the page; but **no eye**: a kiosk's animal is head-free and nothing tracks
+    its gaze (the fixture task's own docstring), so its signal is always `"ok"`, never the tracker
+    loss an unsteered pointer would be. `Touched` is the touch world's (`touch.World`, over `Panel`),
+    never this one's. `ended` blanks the page's screen and tells the source the trial is over, so
+    the keys are read between trials again (`Source.look`)."""
+
+    def signal(self, frame: int) -> str:
+        return "ok"
+
+    def ended(self) -> None:
+        Pointing.ended(self)
+        self.source.trial_over()
+
+
+def _touch_world():
+    """`touch.World` with `ended`, which a session asks of the world it was given at a trial's
+    boundary (demo mode §3.9): handed to the inner world. Made here, once, so `pointer` imports
+    `touch` only where a demo kiosk is built."""
+    from wl_xcon.touch import World
+
+    class TouchWorld(World):
+        def ended(self) -> None:
+            ended = getattr(self.inner, "ended", None)
+            if ended is not None:
+                ended()
+
+    return TouchWorld
+
+
+def placed_windows(trial: Trial, values: dict) -> dict:
+    """**Each window a trial declares, where its values place it**: name to its center `(x, y)` and
+    radius, degrees, as `touch.OnPanel` takes them; read between trials. An array's object windows
+    are among them, each where the array's last `Show` puts it (`expand_windows`). **Not yet, until
+    XC-649**: `expand_windows`' aliases are dropped, so a touch on an alias scores as no response,
+    and a window an `Update` moves is judged where it began."""
+    from wl_xcon.task import expand_windows
+
+    declared, _ = expand_windows(trial, values)
+    return {window.name: (*position_of(window.at, values), float(_value(window.radius, values)))
+            for window in declared}
+
+
+class KioskWorlds:
+    """**A demo kiosk lane's worlds**, one a trial, as `taskd.Session.world` takes them, `(trial,
+    values, index) -> touch.World` (the kiosk plan's Task 13): the kiosk's touch world over the
+    mouse (`Panel`), its windows each trial's at its values (`placed_windows`, `touch.OnPanel`),
+    strobing `strobe` once per decided touch; its inner world `KioskScreen`, paced by `pace`, its
+    screen drawn by `drawing` and published through `publish`. **No `waiting`**: a lane's trial
+    starts only once the keys confirm an animal (`kiosk.Kiosk.step`), which is the demo's person
+    choosing to play, and a lane never holds the kiosk's loop at a boundary."""
+
+    def __init__(self, source: Source, panel: Panel, view, *, pace: Pace, strobe,
+                 drawing: "Drawing | None" = None, publish=None) -> None:
+        _paired(drawing, publish)
+        self.source, self.panel, self.view = source, panel, view
+        self.pace, self.strobe = pace, strobe
+        self.drawing, self.publish = drawing, publish
+        self._world = _touch_world()
+
+    def __call__(self, trial: Trial, values: dict, index: int):
+        from wl_xcon.touch import OnPanel
+
+        self.source.new_trial()
+        inner = KioskScreen(self.source, trial, self.pace.frame_period, values, pace=self.pace,
+                         keys=inputs(trial), index=index, drawing=self.drawing,
+                         publish=self.publish)
+        return self._world(self.panel, OnPanel(self.view, placed_windows(trial, values)), inner,
+                           strobe=self.strobe)

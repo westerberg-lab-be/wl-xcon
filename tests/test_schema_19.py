@@ -204,6 +204,8 @@ def test_each_card_says_where_its_value_comes_from_and_which_conditions_set_or_d
         # Every task's own (the screen between trials, DISP-35), from their starts.
         "between_trials": ("task", (), None, None),
         "between_trials_gray": ("task", (), None, None),
+        # And the settle before FIXATION_ACQUIRED, every fixating task's own (EYE-31).
+        "fixation_settle": ("task", (), None, None),
         "reward_correct": (None, (), None, None),
     }
     assert {name: where for name, where in after.items() if where != before[name]} == {
@@ -379,11 +381,11 @@ def test_a_reader_of_18_refuses_a_later_frame_and_a_later_reader_refuses_18_by_n
     value."""
     sent = frame()
 
-    assert SCHEMA == sent.schema == 27
-    with pytest.raises(SchemaMismatch, match="carried schema 18 and this console reads schema 27"):
+    assert SCHEMA == sent.schema == 33
+    with pytest.raises(SchemaMismatch, match="carried schema 18 and this console reads schema 33"):
         decode(encode(replace(sent, schema=18)))
     monkeypatch.setattr(wire, "SCHEMA", 18)
-    with pytest.raises(SchemaMismatch, match="carried schema 27 and this console reads schema 18"):
+    with pytest.raises(SchemaMismatch, match="carried schema 33 and this console reads schema 18"):
         decode(encode(sent))
 
 

@@ -40,7 +40,7 @@ Between runs, at load, at a pre-flight, at a run's start or end, or once per hou
 never in a frame or a trial. **Not welfare-critical**: nothing here reaches reward, the session's
 clocks or stimulation; a config's refusal of a bounded setting keeps a config away from them, and
 `offered_configs` leaves out a config naming one of the session's capped settings (the rig calls it
-from the paradigms plan's Task 7, `Service._start_offers` and `Service._route`, not yet built).
+for a pre-flight, `Service._start_offers`, and a start, `Service._start_from_config`).
 """
 
 from __future__ import annotations
@@ -429,7 +429,8 @@ def offered_title(path: Path) -> tuple[str, str, str]:
     """**An offered task file as the console's picker names it** (the plan's Ruling 3; §5.8):
     `(file name, declared name, title)`, read with the parser (`declared`), `""` for a name or a
     title the file does not declare as a literal, and for a name breaking the rule, which no load
-    accepts. Never raises; read once per housekeeping pass, never cached."""
+    accepts. Never raises, never cached here: `Service._titles` keeps each while its file's
+    stamp stands."""
     found = declared(path)
     name = found.name if found.name is not None and valid_name(found.name) else ""
     return Path(path).name, name, found.title or ""
@@ -442,6 +443,31 @@ def library_root(task_path: Path) -> Path:
     resolving links, where `parts/`, `paradigms/` and `designing.py` sit. wl-xcon's own `tasks/`
     fixtures have none of them and import no part."""
     return Path(task_path).resolve().parent.parent
+
+
+def file_stamp(path: Path) -> tuple | None:
+    """A file as a cache sees it changed: its size and time of change, or `None` where it is not."""
+    try:
+        found = Path(path).stat()
+    except OSError:
+        return None
+    return (found.st_size, found.st_mtime_ns)
+
+
+def library_stamp(task_path: Path) -> tuple:
+    """**Everything beside `task_path` its pre-flight reads, as a cache sees it changed**: the path
+    and `file_stamp` of each `*.py` in its own folder (the neighbors `rig_findings` judges its name
+    and code against), in its library's `tasks/<name>/` folders (its configs), in `paradigms/`, and
+    in `parts/`, and of everything under `stimuli/`, whatever its kind (a task or part loads its
+    color sets there) -- whichever task reads them, so a neighbor's change takes a pre-flight again
+    that may not have needed it, and never leaves a stale one standing. Stamps alone: nothing is opened.
+    Read between trials (the kiosk page's kept pre-flights, `kiosk.Kiosk._preview`)."""
+    task_path = Path(task_path)
+    root = library_root(task_path)
+    files = {*task_path.parent.glob("*.py"), *(root / "tasks").glob("*/*.py"),
+             *(root / "paradigms").glob("*.py"), *(root / "parts").glob("*.py"),
+             *(root / "stimuli").rglob("*")}
+    return tuple((str(path), file_stamp(path)) for path in sorted(files))
 
 
 @dataclass(frozen=True)

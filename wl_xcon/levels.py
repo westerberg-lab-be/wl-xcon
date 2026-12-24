@@ -96,6 +96,8 @@ class Levels:
     session_tally: Tally = field(default_factory=Tally)
     task_tallies: dict = field(default_factory=dict)
     block_tally: Tally | None = None
+    #: The task of the last trial stepped aside into (`start_aside`), by name; `None` before any.
+    aside: str | None = None
 
     def start_run(self, task: str) -> None:
         """A run of `task` begins. Any block still open is closed: a run ending mid-block
@@ -152,6 +154,46 @@ class Levels:
         self.session_tally.add(result, drummed)
         self.task_tallies[self.task].add(result, drummed)
         self.block_tally.add(result, drummed)
+
+    def start_aside(self, task: str) -> Position:
+        """**A trial stepped aside into, in the middle of a run of another task** (the
+        eye-calibration block's design §9: a rerun of the calibration dots;
+        `taskd.Session._step_aside`): its position, taken as it starts. **The session's count and
+        `task`'s own move**, so its `trial_number` is the session's next and its `trial_in_task` the
+        next of `task`, whose name names it; **the eight others read 0**, since it belongs to no
+        block, run or place in the session's order of `task`: the run it stepped aside from keeps
+        its counts, its open block its trials, and no block opens, so no `BLOCK_START` goes out for
+        it. `end_aside` counts it."""
+        if self.task is None:
+            raise RuntimeError(
+                "no run has started, so no trial can step aside from one: start_run comes first"
+            )
+        name = task_name(task)
+        self.trials += 1
+        self.task_trials[name] = self.task_trials.get(name, 0) + 1
+        self.task_tallies.setdefault(name, Tally())
+        self.aside = name
+        return Position(
+            trial_number=self.trials,
+            trial_in_task=self.task_trials[name],
+            trial_in_run=0,
+            trial_in_block=0,
+            block_in_session=0,
+            block_in_task=0,
+            block_in_run=0,
+            run_in_session=0,
+            run_in_task=0,
+            task_in_session=0,
+        )
+
+    def end_aside(self, result) -> None:
+        """Count a trial stepped aside into (`start_aside`) at the session and its own task: never
+        at the open block, which it is no trial of, nor at the task whose run it stepped aside from.
+        A trial that faulted is never ended, as `end_trial` says."""
+        if self.aside is None:
+            raise RuntimeError("no trial stepped aside, so none ends: start_aside comes first")
+        self.session_tally.add(result, False)
+        self.task_tallies[self.aside].add(result, False)
 
     def end_block(self) -> bool:
         """Close the open block, and say whether one was open (so `BLOCK_END` goes out)."""

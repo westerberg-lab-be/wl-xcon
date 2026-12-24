@@ -31,16 +31,15 @@ ALLOCATION: Allocation = replace(
         4102: "REWARD_COMMANDED",
         4103: "ARRAY_ON",
         4104: "DISTRACTOR_ACQUIRED",
-        # The calibration block (S5 sec 7). START/END bound the block; the per-trial
-        # pair marks each target. `TaskEvent.CALIBRATION_START` is what S5 names, but
-        # 256-4095 is not ours to allocate into until wl-preproc agrees ADR-0007, so
-        # these live in the undisputed range like everything else here.
+        # The calibration block (S5 sec 7): the per-trial pair marks each target. 4107
+        # and 4108 (CALIBRATION_START, CALIBRATION_END) were strobed by nothing and are
+        # gone (the eye-calibration block's design §12): a rerun is bounded by
+        # wl-preproc's own 258 and 259. Never to be given another name.
         4105: "CALIBRATION_TARGET_ON",
         4106: "CALIBRATION_TARGET_HELD",
-        4107: "CALIBRATION_START",
-        4108: "CALIBRATION_END",
-        # Outcome reasons. Eighteen outcomes share five markers, so these are what
-        # distinguish them in a recording -- strobed immediately before the marker.
+        # Outcome reasons. A task's eighteen outcomes share five markers, so these are
+        # what distinguish them in a recording -- strobed immediately before the marker.
+        # A kiosk's two (`animal_changed`, `left`) are the framework's and have none.
         4110: "OUTCOME_CORRECT",
         4111: "OUTCOME_EARLY_RESPONSE",
         4112: "OUTCOME_LATE_RESPONSE",
@@ -121,5 +120,19 @@ ALLOCATION: Allocation = replace(
         4143: "SPECIAL_ODD_PLACE_EMPTY",
         4144: "SPECIAL_DISTRACTOR_ALONE",
         4145: "SPECIAL_ODD_ONE_ALONE",
+        # The four token codes (the token economy design's §10; XC-873), numbered by wl-xtasks on
+        # its branch `reward-structure-design` (its HANDOVER-wl-xcon.md, XC-289's answer) and
+        # written here, by name, until it publishes its allocation (ADR-0007; XC-108). The framework
+        # strobes them for a task declaring tokens (`codes.TOKEN_EVENTS`); the count is not strobed,
+        # the trial line holds it. Named to wl-xpreproc in the reward structure's section of
+        # docs/pending-wl-preproc-amendments.md.
+        # A gain, on the frame the bank takes it (a `Token(+n)`, or an outcome's at the trial's end).
+        4146: "TOKEN_GAINED",
+        # A loss, likewise (a `Token(-n)`, or an outcome's).
+        4147: "TOKEN_LOST",
+        # An exchange of tokens for fluid, with its row.
+        4148: "TOKEN_EXCHANGED",
+        # Tokens a person gave or took from the console, at the trial boundary they apply.
+        4149: "HAND_TOKEN",
     },
 )

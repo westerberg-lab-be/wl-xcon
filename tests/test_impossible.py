@@ -44,6 +44,7 @@ from wl_xcon.task import (
     Param,
     Plan,
     Polar,
+    Pool,
     SaccadeTo,
     Show,
     Square,
@@ -256,6 +257,103 @@ def test_two_objects_whose_looks_swap_within_a_block_are_refused_and_across_bloc
     # One trial's own look, the same as its distractors', is the second combination alone.
     (alone,) = _refused(_searched(p=Plan([Block("b", [shown("same", GREEN, GREEN)])])))
     assert "can look the same" in alone.detail
+
+
+#: **The reference search with a pool of pairings over its two looks** (`task.Pool`; XC-475): a red
+#: disc among green and a green disc among red swap, a green square among red does not.
+RED_AMONG_GREEN, GREEN_AMONG_RED, SQUARE_AMONG_RED = (RED, GREEN), (GREEN, RED), (GREEN_SQUARE, RED)
+
+
+def _pooled(*pairings: tuple, start: int) -> Task:
+    """`visual_search` with a pool of `pairings` over `target_appearance` and
+    `distractor_appearance`, its setting `pairings` starting at `start`."""
+    pool = Pool("pairings", pairings, odd="target_appearance", distractor="distractor_appearance")
+    search = SEARCH.structures[SEARCH.default]
+    search = dataclasses.replace(search, params=[
+        *search.params, Param("pairings", unit="pairings", low=1, high=(1 << len(pairings)) - 1,
+                              start=start)])
+    return dataclasses.replace(SEARCH, structures={SEARCH.default: search}, pool=pool)
+
+
+def test_a_set_size_of_2_under_a_pool_that_swaps_is_warned_never_refused():
+    """XC-475, the PI's answer of 2026-12-03, "Check the actual settings, warn": **at the run's
+    values**, an array that can show exactly two objects under a pool holding two pairings that
+    swap -- a red disc among green and a green disc among red -- shows, on some trial, one red disc
+    and one green disc, which has no right answer. **A warning, never a refusal**
+    (`check.pool_swaps`, `pool-swaps-at-two-objects`, accepted in every kind), naming the block,
+    the condition, the settings that give two objects and the pool's two pairings; XC-343's
+    refusal (`check.impossible`) is unchanged and gives nothing here, and the task loads. Not
+    warned: four objects; either pairing alone; a pool whose pairings do not swap; both looks held
+    by a person, which the pool then gives neither of. **At the run's start** the pre-flight's
+    layout gives it (`preflight.laid_out`), said in the plain run."""
+    from wl_xcon import preflight
+    from wl_xcon.check import POOL_SWAPS_AT_TWO, pool_swaps
+
+    swapping = _pooled(RED_AMONG_GREEN, GREEN_AMONG_RED, start=3)
+    starts = {param.name: param.start for param in swapping.params if param.start is not None}
+    two = {**starts, "set_size": 2}
+
+    assert POOL_SWAPS_AT_TWO == "pool-swaps-at-two-objects"
+    (warned,) = pool_swaps(swapping, [PLAIN], two)
+    assert (warned.code, warned.blocking, warned.accepted_in, warned.subjects) == (
+        POOL_SWAPS_AT_TWO, False, SESSION_KINDS, ("session: session",))
+    assert warned.detail == (
+        "block 'session', condition 'session': at the values set, an array can show exactly two "
+        "objects ('set_size' at 2), and the pool 'pairings' holds pairings that swap, each one's "
+        "odd look the other's distractors' (pairing 1 and pairing 2): a trial showing two "
+        "objects, one in each look (two discs, one of each color), has no right answer, since "
+        "neither is the odd one out; show three objects or more, or keep only one of each two "
+        "pairings that swap in 'pairings'")
+    # Never a refusal: XC-343's check reads no pool and is unchanged, and the task loads.
+    assert [f for f in impossible(swapping, [PLAIN], two) if "no odd one out" in f.detail] == []
+    loaded = check_task(swapping)
+    assert [f for f in loaded if f.code == IMPOSSIBLE] == []
+    assert POOL_SWAPS_AT_TWO not in {f.code for f in loaded}
+
+    # Not warned: four objects; either pairing alone; a pool that does not swap; both looks held.
+    assert pool_swaps(swapping, [PLAIN], {**two, "set_size": 4}) == []
+    assert pool_swaps(swapping, [PLAIN], {**two, "pairings": 1}) == []
+    assert pool_swaps(swapping, [PLAIN], {**two, "pairings": 2}) == []
+    chain = _pooled(RED_AMONG_GREEN, SQUARE_AMONG_RED, start=3)
+    assert pool_swaps(chain, [PLAIN], {**two, "pairings": 3}) == []
+    held = {"target_appearance": RED, "distractor_appearance": GREEN}
+    assert pool_swaps(swapping, [PLAIN], {**two, **held}, held=frozenset(held)) == []
+
+    # A swap the pool does not give -- a block's conditions swapping the looks, under a pool of
+    # two other settings -- is XC-343's refusal alone, never warned beside it.
+    def shown(name: str, target, distractor) -> Condition:
+        return Condition(name, {"target_appearance": target, "distractor_appearance": distractor,
+                                "set_size": 2}, target=1)
+
+    aside = dataclasses.replace(swapping, pool=Pool(
+        "pairings", (RED_AMONG_GREEN, GREEN_AMONG_RED), odd="spare_target",
+        distractor="spare_distractor"))
+    conditions = Block("swap", [shown("red", RED, GREEN), shown("green", GREEN, RED)])
+    assert [f.code for f in impossible(aside, [conditions], starts)] == [IMPOSSIBLE]
+    assert pool_swaps(aside, [conditions], starts) == []
+
+    # An array a cue names the target of has its answer in the cue: `cued-target`'s, not warned
+    # here. The same array found by its look is.
+    def ringed(found_by: str) -> Task:
+        return dataclasses.replace(
+            _ring(P("target_appearance"), P("distractor_appearance"), n=2, found_by=found_by),
+            pool=swapping.pool)
+
+    looks = {"target_appearance": RED, "distractor_appearance": GREEN, "pairings": 3}
+    assert pool_swaps(ringed("cue"), [PLAIN], looks) == []
+    assert [f.code for f in pool_swaps(ringed("look"), [PLAIN], looks)] == [POOL_SWAPS_AT_TWO]
+
+    # At the run's start: the pre-flight's layout at the run's values.
+    from _rig import DIRECT
+    from wl_xcon.cli import _load_allocation
+    from wl_xcon.photometry import SRGB
+
+    allocation = _load_allocation(Path("tasks/allocation.py"))
+    laid = [f for f in preflight.laid_out(swapping, {"set_size": 2}, None, allocation, DIRECT,
+                                          SRGB, None) if f.code == POOL_SWAPS_AT_TWO]
+    assert [f.detail for f in laid] == [f"in the plain run, {warned.detail}"]
+    assert [f for f in preflight.laid_out(swapping, {}, None, allocation, DIRECT, SRGB, None)
+            if f.code == POOL_SWAPS_AT_TWO] == []
 
 
 def test_a_cued_array_is_warned_where_an_odd_one_out_is_refused():

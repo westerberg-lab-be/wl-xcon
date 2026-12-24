@@ -29,7 +29,7 @@ Contracts here are proposals until frozen at milestone M0.
 ```
    OpenIris PC (Windows)          Task PC (Linux)              Acquisition PC (Windows)
    OpenIris + OpenIrisDPI         taskd + console              SpikeGLX <- Neuropixels
-   500 Hz binocular dDPI          NI PCIe-6343                 NI PXIe-6353 (nidq)
+   500 Hz binocular dDPI          NI PCIe-6353                 NI PXIe-6353 (nidq)
         |         \                    |                             ^
         | UDP:9003 \ ACCES DAC         | MDR68 x2                    |
         | (control) \ (recorded copy)  |                             |
@@ -39,13 +39,23 @@ Contracts here are proposals until frozen at milestone M0.
    +---+--------------------+---------------------+------------------+
        |                    |                     |
        v                    v                     v
-   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-shook /
+   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-xtilt / 
    barcode, session     record + stimulate   cameras / speakers / mic
    identity, log
 ```
 
-**Two rigs in v1** (the breakout spec budgets cabling for two; five boards are fabbed, so
-headroom exists). One config file per rig.
+**Three rigs in v1** (PI, 2026-12-23): two recording rigs and a training rig, bought after rig 1 passes its
+checks and before the second recording rig. The training rig has no neural recording at first, but may gain it
+later. Otherwise it is the same: both NI cards, and an acquisition PC to save the signal card's data. The breakout
+spec budgets cabling for two rigs, and five boards are fabbed. One config file per rig.
+
+**The live-analysis PC** (`wl-xonline`, its design and plan of 2026-12-06, approved by the PI):
+one more lab host beside each rig, reading the task PC's **trial stream** over the lab network
+(Message contracts below), running each task's declared live analyses on the trials seen so far,
+and serving the results read-only, for the console's Live analysis pane (wl-xonline's plan, Task
+8, on wl-xcon's `live-pane` branch; not built) and for wl.works (asked, its W1). It reads only: it never reaches the console link, its command (REP) socket or its mark socket, and sends
+the rig nothing. Only a reader the rig's key file lists can read the stream, and the rig's host
+firewall lets only the live PC's address reach its port.
 
 ## The task PC's interface
 
@@ -55,7 +65,7 @@ breakout spec §3 and §9.2.
 - **Digital out (19):** 16 event-code bits on **P0.8–P0.23** (not zero-based), event
   strobe, reward commanded, stim trigger.
 - **Digital in (4):** task-patch photodiode comparator, flip-patch photodiode comparator
-  (a frame clock), chair-motion trigger from `wl-shook`, RHS stim output.
+  (a frame clock), chair-motion trigger from `wl-xtilt`, RHS stim output.
 - **Analog in (9):** eye X/Y both eyes (from the ACCES DAC), joystick X/Y, 3 misc BNC.
 - **Not in copper:** touchscreen and audio output. Both are host-side, and touch events
   reach the recording clock only as strobed event codes.
@@ -68,12 +78,21 @@ are detected at the display surface.
 
 | Component | Runs on | Language | Job | Simulator |
 |---|---|---|---|---|
-| `taskd` | Task PC (Linux) | Python | Trial execution, the display's client (`display.py`, `shm.py`: it decides each screen and hands it to `wlx-display`, below; since build E), gaze logic, DIO, session record, and since the lab-time build (2026-11-29) its word log and clock log (`codelog.py`, `hostclock.py`; Data outputs below); since P4d-2b b3a also `wlx taskd`, the rig service that holds one animal's session across runs, opened, run and ended from a console (`service.py`); and since engine build B, what a session is for and its warnings list: the imperfections it runs with, each acceptable in some session kinds, accepted once a session and recorded in `warnings.jsonl` (`warnlist.py`); since the rig readings build (2026-11-21; REC-29) each animal's two names (`animals.py`): its **animal ID**, at most 8 lowercase letters or digits, its folder's name lowercased, which is what leaves the rig, and its **Nickname**, up to 64 characters in `nickname.txt` beside its `bounds.py`, kept on the rig and shown beside the ID, the folder keeping its name in every record row; a folder that gives no ID, two that give one, and a Nickname file not used are warnings its first run asks (`SessionSpec.setup_warnings`), never for a demo or `REFERENCE`; and since demo mode (2026-11-14) its demo sessions, the mouse on a page as the eye (`pointer.py`): `wlx taskd --demo DIR`, a demo service, makes `DIR` new holding the test monkey `REFERENCE` alone (the checkout's eight-hour file and reference settings) and its sessions' folder, refuses `--subjects`, `--root` and `--demo-root` beside it, needs `--link`'s fourth endpoint (the pointer reports' PULL socket, loopback only) and prints its four bound endpoints on one line, and makes every open a demo on the simulated card and pump, which it refuses anything but; a rig service opens a demo only with `--demo-root DIR`, a demo folder of its own, never inside `--root` nor holding it (the PI, 2026-11-14), where the demo is written and where a crashed one is found at start, offered only *end*, holding up another demo and never a real animal's open, its End taken against the demo folder by the stranded rule's own code and refused, ending nothing, while a session under `--root` has its id. A demo session's spec carries `taskd.Demo`, which `config.json` writes as `demo` (no other session has the key) and every frame says; it takes `geometry.stand_in_housings` in direct view where the rig's are unmeasured; its worlds are made for each run (`Session.run_world`), the mouse's noise from the run's seed, paced to the wall clock and publishing the screen it shows; its pre-flight names the mouse as its gaze and fails a task waiting on more than nine inputs; it is never resumed, only ended. **A demo run's trial waits for its page's pointer** (demo mode's Task 10; every trial since the whole-build review's I3, 2026-11-16; `pointer.Worlds.waiting`): before the first screen a page has nothing to point at and an eye nobody steers is tracker loss, so while no page steers (`pointer.Source.steered`: no report yet, or the last past `LIVE_S`) the run holds at the boundary before the next trial, each pass the boundary's own (commands drained, a frame published, `_ends` asked) with the field published blank for the page (`pointer.Drawing.field`); the trial under way when the reports stop (Escape, a tab closed) ends as tracker lost, and the next waits. **`wlx demo TASK`** (`demo.py`, demo mode §5) checks the task as `wlx check` does against the demo's field, then runs `wlx taskd --demo` and `wlx serve` as its children on loopback ports they bind and print, opens a session for `REFERENCE` and starts a run as the page would, accepting the open's warnings and the pre-flight's unknowns, each printed, and opens the browser at `/#demo`; Ctrl-C ends the session with its return now, stops both children and deletes its temporary folder (`--keep DIR` copying the session's first), and a child that dies ends the other, said; each child stops itself when `wlx demo` goes. **The rig lock** (`service.RIG_LOCK`, in the temporary folder): every `wlx taskd` without `--demo` holds it shared for its life, and while a demo holds it says so and waits; `wlx demo` takes it exclusive without waiting, refused beside a rig service, and its children hold it with it. **It opens only through `Service._open`'s demo path** (`Service._session_for` refuses any other): `_open` refuses a demo for any animal but `REFERENCE` before anything is written, and builds a demo on the simulated card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with (the PI's two approved changes, 2026-11-07; the welfare section below) | Full headless run against replayed/synthetic inputs |
+| `taskd` | Task PC (Linux) | Python | Trial execution, the display's client (`display.py`, `shm.py`: it decides each screen and hands it to `wlx-display`, below; since build E), gaze logic, DIO, session record, and since the lab-time build (2026-11-29) its word log and clock log (`codelog.py`, `hostclock.py`; Data outputs below); since P4d-2b b3a also `wlx taskd`, the rig service that holds one animal's session across runs, opened, run and ended from a console (`service.py`); and since engine build B, what a session is for and its warnings list: the imperfections it runs with, each acceptable in some session kinds, accepted once a session and recorded in `warnings.jsonl` (`warnlist.py`); since the rig readings build (2026-11-21; REC-29) each animal's two names (`animals.py`): its **animal ID**, at most 8 lowercase letters or digits, its folder's name lowercased, which is what leaves the rig, and its **Nickname**, up to 64 characters in `nickname.txt` beside its `bounds.py`, kept on the rig and shown beside the ID, the folder keeping its name in every record row; a folder that gives no ID, two that give one, and a Nickname file not used are warnings its first run asks (`SessionSpec.setup_warnings`), never for a demo or the test monkey; and since demo mode (2026-11-14) its demo sessions, the mouse on a page as the eye (`pointer.py`): `wlx taskd --demo DIR`, a demo service, makes `DIR` new holding the test monkey `testmonk` alone (the checkout's eight-hour file and reference settings; `service.TEST_MONKEY`, its folder its animal ID, so a demo's `subject` is one and its session can land in wl-xpreproc; `REFERENCE`, nine capitals, until XC-639, 2026-12-09) and its sessions' folder, refuses `--subjects`, `--root` and `--demo-root` beside it, needs `--link`'s fourth endpoint (the pointer reports' PULL socket, loopback only) and prints its four bound endpoints on one line, and makes every open a demo on the simulated card and pump, which it refuses anything but; a rig service opens a demo only with `--demo-root DIR`, a demo folder of its own, never inside `--root` nor holding it (the PI, 2026-11-14), where the demo is written and where a crashed one is found at start, offered only *end*, holding up another demo and never a real animal's open, its End taken against the demo folder by the stranded rule's own code and refused, ending nothing, while a session under `--root` has its id. A demo session's spec carries `taskd.Demo`, which `config.json` writes as `demo` (no other session has the key) and every frame says; it takes `geometry.stand_in_housings` in direct view where the rig's are unmeasured; its worlds are made for each run (`Session.run_world`), the mouse's noise from the run's seed, paced to the wall clock and publishing the screen it shows; its pre-flight names the mouse as its gaze and fails a task waiting on more than nine inputs; it is never resumed, only ended. **A demo run's trial waits for its page's pointer** (demo mode's Task 10; every trial since the whole-build review's I3, 2026-11-16; `pointer.Worlds.waiting`): before the first screen a page has nothing to point at and an eye nobody steers is tracker loss, so while no page steers (`pointer.Source.steered`: no report yet, or the last past `LIVE_S`) the run holds at the boundary before the next trial, each pass the boundary's own (commands drained, a frame published, `_ends` asked) with the field published blank for the page (`pointer.Drawing.field`); the trial under way when the reports stop (Escape, a tab closed) ends as tracker lost, and the next waits. **`wlx demo TASK`** (`demo.py`, demo mode §5) checks the task as `wlx check` does against the demo's field, then runs `wlx taskd --demo` and `wlx serve` as its children on loopback ports they bind and print, opens a session for `testmonk` and starts a run as the page would, accepting the open's warnings and the pre-flight's unknowns, each printed, and opens the browser at `/#demo`; Ctrl-C ends the session with its return now, stops both children and deletes its temporary folder (`--keep DIR` copying the session's first), and a child that dies ends the other, said; each child stops itself when `wlx demo` goes. **The rig lock** (`service.RIG_LOCK`, in the temporary folder): every `wlx taskd` without `--demo` holds it shared for its life, and while a demo holds it says so and waits; `wlx demo` takes it exclusive without waiting, refused beside a rig service, and its children hold it with it. **It opens only through `Service._open`'s demo path** (`Service._session_for` refuses any other): `_open` refuses a demo for any animal but `testmonk` before anything is written, and builds a demo on the simulated card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with (the PI's two approved changes, 2026-11-07; the welfare section below). **Since the kiosk plan's Task 4 (2026-12-06), a session can be one animal's lane of a kiosk session** (the kiosk design §5.2; its Calls 1-4): `SessionSpec.lane` names the animal, which is its subject, and the lane writes under `<sid>/<animal>/xcon/`, its `config.json` holding the animal's assignment as it stood (`SessionSpec.assignment`, under `assignment.CONFIG_KEY`); it is given the kiosk's word log, anchored clock and trial counter (`Session(words=, anchored=, next_index=)`, all three, and only a lane), writes neither `words.jsonl` nor `clock.jsonl`, and takes each trial's number from the counter as it starts. **The trial loop is a generator**, `Session.trials`, which yields at the top of each pass, before its drain, the index of the trial that pass runs, is resumed with `Turn.RUN`, and returns the run's census; `Session.run` drives it to the end and plays as before (`tests/test_taskd_lane.py`'s fixture, from `main`'s `a5f1b819`), and a Ctrl-C arriving between two passes is thrown into the loop at its boundary. A kiosk resumes only the lane of the animal at the screen; a parked lane keeps its values, scheduler, staircase and staged edits. **`Session.each_frame_also`** is called in each frame after the mark check; raising a prebuilt `run.Interrupted(outcome)` there ends the trial on that frame, nothing drawn and no guard judged, as a display's `run.Fault` does, with `Outcome.ANIMAL_CHANGED` (`Family.RIG`) or `Outcome.LEFT` (no engagement), each strobing `TRIAL_ABORT` and owed (`task.REPEATED`). **Since the kiosk plan's Task 7 (2026-12-06; the PI's welfare approval of that day, items 1 and 7), `Service` holds a kiosk session beside its one-animal session** (`Service.kiosk`, a `kiosk.Kiosk`; `wl_xcon/kiosk.py`): an open carrying a kiosk block (`link.KioskOpen`: the cage, the group, its enrolled animals and roster, the threshold, the grace, the unknown-face frame bounds, and since XC-643 the doses a manual press gives, `manual_doses`) is the whole kiosk's. **On the wire `cage_side` decodes only with a kiosk block, and a kiosk block only with `cage_side`** (`link._command_from`, not welfare-listed), and a kiosk open names no animal, departure, fluid or answer. `Service._open` refuses it while a session or a kiosk is open or an animal is stranded, and every open while a kiosk is open; then, before the box is asked and with nothing written, as a demo, with a typed number, while the allocation numbers no `RESPONSE_TOUCH` (`service.KIOSK_CODES`, naming the ask), on a service given no camera or no touch panel (`Service(identity=, panel=)`; a rig's has neither), with a group or settings that cannot be, and with its warnings not accepted; then its number is the box's, asked as a rig open asks, and only then is `<sid>/kiosk/` made with its session log `session.jsonl` (`kiosk.SessionLog`, rows of `kiosk.KINDS`) starting `opened`; a folder that cannot be made refuses the open and releases the number. `Service._end` ends it, an End naming another session ending nothing: `closed` is written and the box told, as for any session (`Service._ended`); a kiosk has no return, so a return time sent is not recorded, said on the idle feed. While it is open the service publishes idle frames naming it (`Idle.kiosk`, telemetry schema 28), refuses every command of one session's run, and takes one kiosk boundary per pass (`Kiosk.step`: the display refreshes once and identity is read once, a `seen` row each time who is at the kiosk changes, then at most one trial, below), a pass that will run a trial draining the link without waiting (`Kiosk.ready`; closes XC-687); `Kiosk.next_index` is the session's one trial counter; `kiosk.Settings` holds the threshold (0.90), grace (2.0 s), frames (200; 64 MiB) and heartbeat (0.25 s; timeout 1.0 s), each an engineering default, unmeasured, and the doses a manual reward gives (`manual_doses`, three to start, the PI's; since the plan's Task 11, and since XC-643 set at the kiosk's open from its block, as the others are: a console setting, the PI's of 2026-12-07); `kiosk.lab_day` is the date in `Europe/Brussels` (`kiosk.LAB_ZONE`, the plan's Call 7; `welfare`'s since Task 11, whose daily figures reset on it). **Since its Task 8 (the PI's welfare approval of 2026-12-06, item 2), each animal's first confirmation opens its lane** (`Kiosk.open_lane`; `kiosk.Lane`): its bounds (`bounds.subject == animal`; a kiosk reward a whole number of doses, `kiosk.DOSES`, the PI's item 12), a cage-side `Welfare`, and its approved assignment, whose acknowledged items `preflight.gate` asks of the pre-flight taken then (`Service._preflight`, through `kiosk.LaneParts`, which the service gives the kiosk as it opens); the lane's session (`Service._lane_session`: direct view, the kiosk's pump, word log over the shared card, wall and counter, and an `kiosk.Inbox` for a link) opens and its run starts, parked at its first boundary, where the animal's last kiosk session under the same assignment left it (`assignment.carried`, `Session.carried_on`) or from the assignment as it stands, a record that cannot be read warned by name (a torn last line is read past with a warning naming it, and the lane goes on from the record: the Task 8 ruling as revised, 2026-12-08); a `lane_opened` row says which. An animal refused a lane gets a `lane_refused` row and one warning by name for each reason, its arrivals still `seen` rows, and asks again at each arrival; a console's start or check is refused, naming the assignment. **Since its Task 10 (the PI's welfare approval of 2026-12-06, items 10 and 11), each boundary binds at most one trial** (`kiosk.bind`, `kiosk.Binding`): exactly one animal confirmed, by the camera or a staff assertion, that may work, with a running lane; that lane is turned, its `kiosk.Watch` (the session's `each_frame_also`, built at the lane's open and armed each turn) ending the trial `animal_changed` (a `swap` row) or `left` after the grace, and its line carrying `identity_source` and `asserted_by` (`Session.trial_identity`, `record.trial(identity_source=, asserted_by=)` since Task 14); its reward goes only through `Kiosk.charge`. An unknown face between trials is an `unknown_face` row with its camera frame in `<sid>/kiosk/faces/`, bounded per session (`Settings.frames`, `Settings.frame_bytes`), warned once past them; a staff assertion's changes are `assertion` rows. **A lane plays the kiosk's touch panel**, whose world is not built (XC-640): a lane session with no world is refused (`kiosk.NO_WORLD`), never played by the simulated animal. **The lanes share one display client**: each lane's run begins it once with its setup, at the lane's open, so the client holds the last-opened lane's setup; every lane's is built alike today (`Service._lane_session`), and the display's reports are read at each lane's own boundaries, so each trial's counts are its own (XC-641). No trial reaches an animal yet: `wlx taskd --kiosk` still refuses before anything is loaded, naming its lanes, its camera and its bridge (`service.KIOSK_WAITS_FOR`). **Since its Task 13 (2026-12-07), the demo-mode kiosk**: `wlx demo --kiosk ab01 cd02 TASK` runs `wlx taskd --demo DIR --demo-kiosk ab01 cd02 --demo-kiosk-task TASK` (refused beside anything but `--demo`) beside `wlx serve`, as `wlx demo` runs a demo; each animal is a demo subject in the demo's own folder (`service.demo_kiosk_animals`: placeholder cage-side bounds in doses and an approved assignment naming TASK, by `wlx demo`), with a placeholder dose calibration record; the page's pointer reports are one `pointer.Source` (`service.demo_kiosk_parts`) read as the kiosk's camera, the number keys confirming the `k`th animal (`pointer.Keyed`, which reads the keys between trials too, `Source.look`, and `0`, `u` and `s` still only through `identity.Keys.press`, XC-653), and as its touch panel, the pointer's own position forward through `D · tan` to a pixel and the button the finger (`pointer.Panel`); each lane plays the mouse through the kiosk's own touch world (`pointer.KioskWorlds`: `touch.World` over the mouse, each trial's windows at its values, its inner world `pointer.KioskScreen`, paced, drawing for the page, with no eye), its touches strobing nothing while no allocation numbers `RESPONSE_TOUCH` (`service.DEMO_UNSTROBED`, said as it opens). It opens by its own path (`Service._open_demo_kiosk`, never `_open`): on a demo service, on the simulated card and pump, numbered by the demo (`demo-YYYYMMDD-HHMMSS`), never asking a box, its `opened` row carrying `demo`; it ends as a kiosk ends. Its lanes start only once a key confirms an animal, so a lane's world has no `waiting`. **Since its Task 9 (the PI's welfare approval of 2026-12-06, items 4, 5 and 6), each animal's controls** (`Kiosk.route`, `Kiosk.turn`; the welfare section below): a command for one animal's run comes inside `link.ToLane`, the one kiosk command with a wire form (`kind` `lane`, its inner command whole); `Pause`, `Resume` and `Stop` are the lane's, each a `lane_paused`, `lane_resumed` or `lane_stopped` row, an `EditAssignment` an `assignment_edit` row saying whether it applies from the lane's next trial or its next session; `Kiosk.turn` runs one pass of a running lane, which `Kiosk.step` calls for the animal bound. The other kiosk commands (`Enroll`, `AssertAnimal`, `EndAssertion`, `EditAssignment`, `ApproveAssignment`) still have no wire form of their own (XC-686). **Since its Task 12, a kiosk found open as `wlx taskd` starts is resumed with its number** (`kiosk.open_kiosks`, `Kiosk.resume`; the welfare section below), each lane rebuilt from its own record as its animal next arrives. **Since its Task 14 (2026-12-07), each animal's record says what came between its trials** (the design §5.7; the PI, 2026-12-06: "split record per animal, but ensure there is information on what was done between trials"): before a lane's trial that follows a break -- other animals' trials, a spell with nobody confirmed, a fault, a pause of its own, a restart, a lab day entered -- its `trials.jsonl` gets one `{"kind": "gap"}` row (`record.Gap`, `SessionRecord.gap`, written by `Session.trials` at the trial's start boundary from `Session.trial_gap`, which `Kiosk.turn` sets), naming when it began and ended, the trials it lay between, each other animal's count, the idle seconds, the faults, the lane's pauses, the restarts and the lab days; back-to-back trials of one animal get none, and a pass that runs no trial writes none. Each lane line carries `trial_in_animal` (the animal's own count, null for `animal_changed`, which counts for neither) beside `identity_source` and `asserted_by` (`record.trial(trial_in_animal=, identity_source=, asserted_by=)`, and since Task 15 `lab_day=`: all four or none). On the card a kiosk's runs and blocks take session-wide numbers, one counter each across its lanes and a restart, which skips one at each level (`Kiosk._wire_number`, `Session.wire_number`; XC-685, the ledger's Task 4 ruling), each lane's record keeping its own and a `numbered` row of `session.jsonl` mapping the two, written at a boundary. A lane's trial files are read by one rule wherever they are read (`resume.lane_rows`: its resume, the next session's carry, the kiosk's counts): a torn line a resumed lane passed over is read past, the resume ending it on disk at once so it never stays the last line (the re-review's R1), and a torn last line no resume ended -- an animal that never came back after a restart -- is read past by the carry with a warning naming it (the Task 8 ruling as revised, 2026-12-08); each line read past is on the `lane_opened` row (`passed`), and one no crash explains is a warning in plain words (its R2). The kiosk writes its word log and clock log into `<sid>/kiosk/` (`words.jsonl` at each boundary, `clock.jsonl` `open`, `pair` and `close` rows), and an animal enrolled as `kiosk`, its shared folder's name, is refused a lane (XC-683). **Since its Task 15 (2026-12-08), each animal's water is filed per lab day, each dose counted once** (the design §5.5 and §5.7; no welfare-listed code changed): `<sid>/<animal>/xcon/doses.jsonl` (`record.DOSE_ROWS`, `SessionRecord.dose`) holds a `charged` row in the earner's record, written at the end of the trial that earned it as the session log's is (the PI, 2026-12-07), and an `attributed` row in the earner's and, when another animal drank it, the drinker's (a drinker with no lane gets a folder holding that file alone), each with its mL, doses and the lab day it was charged on; earned is read from `charged` rows and received from `attributed` rows naming the file's own animal, so a dose two records hold counts once. The rows are kept and written at boundaries (`Kiosk._flush_doses`), a failed write keeping them for the next; **a file that cannot be written stops nothing** (the PI, 2026-12-09: "Warn loudly, keep going"; WEL-26): every animal's trials and water go on, staff are warned once by name with a `fault` row (`fault_cleared` once it writes again), other animals' rows are written past it, and neither a restart nor the End is held or refused over it, while a failed write of `session.jsonl` still stops trials; a restart writes from the session log any the stopped process never wrote (`Kiosk._mend_doses`); **a dose the ledger charged keeps its `charged` row whatever the pump does** (the Task 15 review, I1): a pump that raises after the charge, or a manual press whose log write fails, still has it written, at the trial's end or the next boundary, with its `manual_reward` row; an animal named `kiosk`, or a name that is no ID, gets none, warned once (the Task 14 review's M6). **Since its Task 15b (2026-12-09), a lane's own record that cannot be written stops nothing either** (the PI, 2026-12-09, asked in the UI: "Keep going, rebuild later"; WEL-27; the design §5.7; no welfare-listed code changed): every row a lane writes to `<sid>/<animal>/xcon/` but `doses.jsonl` (`record.LANE_FILES`) goes through `SessionRecord._row`, and a lane's `SessionRecord.keeper` and `taskd.Session.keeper` (`kiosk._LaneFiles`, one per animal; a rig's is `None`, so its run still ends on a refused write) writes it or, the file refusing it, keeps it and every later row of that file in order and carries each on `session.jsonl` as a `lane_row` row at the boundary, warned once by name, the animal and that it goes on first, with a `fault` row; the file gets them back, each once, a half-written row cut first (`record.catch_up`, `record.unwritten`), at the first boundary it takes them, with a `fault_cleared` row (`Kiosk._catch_up`), or at a restart before the lane is rebuilt (`record.behind`, `record.mend`, `Kiosk._mend_lane`); a file that still refuses is read with its carried rows (`resume.read(extra=)`, `Kiosk._record_rows`); an End lists the files left behind in a warning and the `closed` row's `behind`, and the animal's next kiosk lane makes that closed record whole from its session's log as it reads its carry (`assignment._mended`), a `mended` row in the new session's log saying which session, files and rows (`Kiosk._said_mended`); a trial's start and gap rows are carried to the log at once, before its first strobe, so a kill in the trial never lets the restart give its number out again; and a reader takes a file's rows by `record.whole_lines`. A carried trial adds about 2.8 kB to the session log on the reference touch task (`docs/measurements/dev-machine/2026-12-09-lane-row-size.md`). A `charged` row's instant is the charge's (`Welfare.last_delivery_wall_at`), so its lab day is the ledger's however long the pump takes. Each lane line carries `lab_day`, the day its trial started on; the session log gets a `lab_day` row (`day`, `was`, `entered`) at the first boundary past Brussels midnight, a restart's down days included; `Kiosk.day_figures(animal, lab_day)` is the ledger's `welfare.DayFigures` for that day; and `Kiosk.reconciliation(lab_day)` reconciles the shared reservoir's water for the session as a whole per lab day by `Welfare.report`'s rule, every dose charged that day against the delivered line's figure `Kiosk.reconcile` takes (read from nowhere yet, XC-384; the reservoir's own reading waits on XC-389). wl-xpreproc reads none of this yet: a gap row would be one of its problem notes (`events/rigtrials.py`), and the kiosk layout is the plan's Task 20 ask. **Since its Task 16 (2026-12-09), a fault pauses the whole kiosk, which resumes by itself when the fault clears** (the design §5.6; no welfare-listed code changed). The faults are identity refusing to answer, the camera stopping, the touch panel stopping, a pump fault and the reservoir reading empty (`kiosk.FAULT_SOURCES`, read by `kiosk._Faults`). Each is read at every boundary (`Kiosk._sense`) and in every frame of a trial by the lane's `Watch`, which ends the trial `fault`, unpaid, on the first frame one shows. While any is open, `Kiosk.paused_for` says why, `Kiosk.turn` runs no trial, `Kiosk.ready` is false, and each boundary still refreshes the display between trials and logs arrivals and staff assertions. Each pause is a `fault` row by the source's own system actor (`kiosk.PAUSED_BY`) with `source` and `pauses`, and each end of one is a `fault_cleared` row; both are also console warnings, and the rows never carry the `animal` and `file` of an animal's own record's fault rows. A pump that raises giving a charged dose, a trial's or a manual press's, now pauses the kiosk rather than stopping that animal's lane, and the dose keeps its `charged` row, marked `pump_raised`; **since Task 19 it is never received water** (the PI, 2026-12-11, asked in the UI: "Don't count it"; decisions WEL-30; welfare.py changed with that approval): `Ledger.pump_raised` marks it and `Ledger.day` lists it apart as `DayFigures.pump_raised_ml`, in neither received figure, as the console's row and the listing do. A pump with no `fault()` reading cannot say it is clear, so its pause holds for the console's wait, `Settings.pump_retry_s` (ten minutes to start, set at the kiosk's open; the PI, 2026-12-10, decisions WEL-28), and the next dose then tests it. A pump is otherwise read through its optional `fault()`; the reservoir through the service's `reservoir` (`Service(reservoir=)`, none yet: XC-389). A pause the process left open is restored at a restart, with no second row. A lane a person paused stays paused after a pause ends. **Since its Task 19 (2026-12-11), a kiosk host tells wl.works of its animals, faults and restarts** (its field draft, which wl.works accepted as a whole that day; the `labhost` row below): a restart is published until a person acknowledges it from the kiosk page (`link.AcknowledgeRestart`, the thirteenth command only `wlx taskd` acts on; `Kiosk.acknowledge_restart`, a `restart_acknowledged` row); the kiosk frame carries `restarted_at`, the count of pauses the log holds (`pauses`), why the log cannot be written (`log_refused`), and each lane row whether a fault stopped it (`faulted`, from a `lane_stopped` row's `fault`) and its pump-raised water; and a lane's `trial_starts.jsonl` rows carry their instant and lab day (`record.trial_start(started=)`; a rig's are unchanged). Every kiosk test runs on the simulated cage, `tests/_cage.py`: scripted arrivals, departures, swaps, unsure spells, unknown faces, staff assertions, shared drinking, a camera or panel stopping, identity gone, a pump faulting and the reservoir reading empty, on one clock the cage's display moves, with a panel touching for whoever is at the screen at its accuracy | Full headless run against replayed/synthetic inputs |
 | `wlx-display` | Task PC (Linux) | Rust (Vulkan through `ash`; WGSL compiled by `naga` at build time) | **The display process, its own program since build E** (design `docs/superpowers/specs/2026-11-20-build-e-display-design.md`; `display/`, a cargo workspace: `shm`, `scene`, `gpu`, `wlx-display`, the test peer `wlx-peer`): owns the animal's screen and draws, every refresh, exactly the screen `taskd` decides, held to `exact` within one 10-bit level on every pixel by the match tests (`tests/test_display_match.py`, on wh-dws0's NVIDIA card and on lavapipe); no task logic and no randomness in Rust. It takes the layout on change and the live numbers per frame through one shared-memory region (ADR-0013), writes the output's mode there, posts a tick per refresh and reports each refresh back. Modes: `direct` (an output through `VK_KHR_display`, the only timing-valid one), `window` (development, labeled), `offscreen` (the match tests; `--paced` for headless pacing), `list`. A crash or stall ends the trial as `FAULT` and pauses the session as the rig (the display section below). On the rig a boot unit starts it (XC-585); on the desktop it is started by hand. **On a screen since 2026-11-24**: its 120 Hz desktop proof passed on the PI's G8 at wh-dws0 with the clocks locked (the display section below); its fallback without present timing does not run yet | `wlx-display offscreen --paced` (headless) and `wlx-peer`; `display.NoOp` in Python for every simulated session |
-| `console` | The control box, in a browser on the LAN | Python server + web client | Experimenter UI, live plots, parameter writes, preflight, test screens. **The box authenticates and records the actor** — anybody attached has full access, with visibility rather than a lock (S9a §8); `wl-works` lists devices and links to them, and carries no welfare-affecting action (ADR-0008). **The link exists** (`wl_xcon/link.py`, P4d-1, 2026-09-19): `taskd` holds a `Link` port, drained and published once per trial boundary and never per frame (but for a demo's world, which publishes its screen inside a trial, below), whose live implementation (`ZmqLink`) binds a ZMQ PUB socket for `Telemetry`, a REP socket for its commands — `SetParameter` and `Stop`, and since P4d-2b b2a `Pause`, `Resume`, `Mark` (a mark's note), `ScheduleStop`, `CancelScheduledStop` and `ManualReward` (a manual reward: while paused and, in a `wlx taskd` session, between runs and while the return is awaited), and since P4d-2b b3a `OpenSession`, `CheckRun`, `StartRun` and `EndSession`, and since XC-026 (2026-10-01) `ResumeSession` (wire kind `resume_session`: a stranded session resumed from its record), which `wlx taskd` acts on and a `wlx run` session refuses — which the page sends since b3a-2 — from its forms, and since XC-026 from the stranded banner's *resume session* button, and since engine build C2a, from its Still-needed pane, `ClearOwed` (`clear`: one trial, or the rest, cleared from a condition's count), `Drum` (`drum`: drumming switched for a block or a run) and `Training` (`training`: the training aid *clear*, or the setting that judges only each drummed trial's first answer for a percentage, switched on or off), and since engine build C2b `NextBlock` (`next_block`) and `BackBlock` (`back_block`: the run moved on a block, or back one, by hand), and since engine build C3 `HandBack` (`hand_back`: a setting a person holds handed back to what gives it in the open block), `SetRange` (`range`: new numbers for the draw the open block uses) and `Revert` (`revert`: the run's task settings and drawn ranges taken back to an earlier change of the run, or to its start), and since the pop-out search build (2026-11-07) `Decline` (`decline`: the trainer's hold of the rig's suggestion under a confirmed progression, named by its row's id) and a `NextBlock` or `BackBlock` naming the suggestion it confirms, and since the console settings build (2026-11-17) `SetForm` (`form`: a timing setting switched to drawn on its card, a person's draw of one of five shapes, `task.SHAPES`, staged to the next trial, or a size setting scaled by eccentricity, shape `scaled` with its `factor`) and `SetColor` (`color`: a color setting's hue picked by its set on its card, the one declared choice it names set through `Session.set`), and since its Task 10 `Shaping` (`shaping`: the training switch, on, frozen or the plan's full task, staged to the next trial), and since the console interface rework's Task 4 `ApplyMany` (`apply_many`: 1 to `link.APPLY_LIMIT` values, ranges, draws and color picks, `link.APPLY_KINDS`, each by its own kind's fields with no `by` or `cid` of its own, judged and staged together under the command's required `cid`, or refused whole, a reward size among them refusing it; `Session._apply_many`) and `Withdraw` (`withdraw`: the act of a `cid` taken back while it waits, a `withdrawn` change row for each setting it covered, refused "already in force from trial N" once applied and for a reward size; `Session._withdraw`), and since the pop-out revision's Task 5b `SetChoice` (`choice`: one of a setting's declared choices picked among its box's segments by its words, `link.choice_words`, the one declared choice they name set through `Session.set`; a look's shape among them), and beside them since the setting drawings build's Task 3 `Judge` (`judge`: **not a command** -- an unsent draft's changes, as an `apply_many`'s are, each value through `link._setting` unchanged, with the page's asker id (`link.ASKER`) and its count of drafts and no `by` or `cid`, refused if it carries one; never recorded, staged, fed or written to `warnings.jsonl`; `Session._command` keeps it (`_asked`, the newest per asker, at most `taskd.JUDGE_ASKERS`) right after its listed pass-through, which is unchanged, and `Session._publish` judges one a frame, the oldest-asked asker's, by `Session._judge`, at the next boundary or paused pass after that drain's commands, never inside a trial, and never delaying a command; a running rig answers `paused-only` while `Session.JUDGE_WHILE_RUNNING` is false, as measured; `Service._route` hands one to the open session, and drops one with none open, refusing nothing) — through `POST /commands`, built by the wire's own rules (`link._command_from`), and whose closed session's summary `wlx taskd`'s idle frame carries until the next session opens (telemetry schema 27, `link.SCHEMA`; the summary since 11; since 27 (the paradigms build's Task 7, 2026-12-03; at its merge it takes the next number main does not hold) a start's config (`StartRun.config`), the pre-flight's offered configs, each with what the page shows its settings by, and those left out (`Preflight.configs`, each a `link.ConfigRow`, and `Preflight.configs_unread`), the config a run going on from a stopped one would preselect (`Preflight.continues_config`), and the offered task files' declared names and titles (`Telemetry.offered_titles`, `Idle.offered_titles`); since 26 (the setting drawings build, 2026-11-24, 24 on its branch) each asker's latest answer to an unsent draft on every frame (`Telemetry.judged`, each a `link.Judged`: its asker and count, the trial it was judged before, its state, `judged`, `no-run` or `paused-only`, the warnings applying it would give and clear, and the sentence it would be refused with), at most `taskd.JUDGE_ASKERS`, the oldest answered dropped, and the run's description for the setting drawings (`Telemetry.drawings`, below the Components table); since 25 (build E's Task 6, 2026-11-21, 24 on its branch) a session's frames carry what the display showed (`Telemetry.display`, a `DisplayRow`: the refresh and format the run began on, the late refreshes, the reports lost and the frames never taken, in the last trial and the session, and whether the display is alive); since 24 (the rig readings build, 2026-11-21) a session's frames carry its departure's instant (`Telemetry.left_cage_at`) and the animal's Nickname, and an idle frame the offered animals' Nicknames and whether each stranded session is a demo's (`Stranded.demo`); since 23 (the console interface rework, 2026-11-19) each row says what its box needs -- whether it is whole, its step (`task.step_of`), its choices as words (at most `link.CHOICES_LIMIT`, else none), its start, its plain name and sentence, the group whose box holds it, whether it shows as a percent, on the pool's setting its pairings as data (`ParamRow.members`, each a `link.PoolMember`: bit, the odd and distractor colors by name with their sRGB swatches, and whether the value holds it; `taskd.pool_members`), and the change in force on it, the trial it took effect at and who made it, with the warnings it carried (`ParamRow.applied`, a `link.Applied`, and `ParamRow.warned`) -- and every verdict names the command id the page made for the press it answers: a box's command (`set`, `hand_back`, `range`, `form`, `color`; `link.CID_KINDS`) carries a `cid` beside its fields, printable text of 1 to 64 characters decoded by `link._cid`, never by `link._setting`, and `Staged.cid` and `Refused.cid` echo it (`Session._answering_for`, `_answered`, beside `_command`'s listed lines), a staged change carrying the warnings judging it gave (`Staged.warnings`) and a refusal the value refused (`Refused.value`), and the page draws each setting as a **box** (the console interface rework's Task 5, `web._box`; the PI, 2026-11-19, "Small boxes"): `div.box[data-card]` of a head (the plain name with the code name small, or the code name alone; the value in force, and what waits for the next trial after an arrow), an editor (the field between − and + with its unit beside it, every field's unit shown, the drawn side's too, a weighted list's weights `relative`; or the fixed/drawn or fixed/scaled switch and its sides; or a color's set and swatches; or, since the pop-out revision's Task 5b, a setting's declared choices as segments by their words, `ParamRow.choices`, a look's among them, pressed as a draft as a swatch is and sent as `choice`), one status line (what waits and who, the last refusal's value and gist, the change in force from trial N, with a warning, or at rest the limits in short), with Apply and Discard at its right hidden by `visibility` until the script marks a draft, and a `<details class="more">` opened in place, kept open across frames, holding the sentence, the limits with their reasons, where the value comes from, *hand back* and a draw's live numbers, the staged change, the warnings and the whole refusal, and a draw's profile; a box shows a number at its step's decimals or more where the value holds more, a whole setting's with none, and no text passes a box's edge at 1024, 1280 or 1440 wide in Chromium or WebKit (`test_no_text_passes_its_box_at_three_widths`); and since the rework's Task 6 (the PI, 2026-11-19: "i prefer an apply button in each box for making a change") **a box sends nothing until its Apply**: typing, −/+ (Shift ten steps), a switch's segment and a swatch each make a draft the box says is *not sent*, Enter in a field is Apply and Esc Discard, a whole setting's field takes no decimal point, nor the digits after one refused ("12.5" stays "12", *cannot send · whole numbers only* until the field is edited otherwise or left), and a fraction pasted is *cannot send · whole numbers only*; Apply sends the box's one change, or several as `apply_many`, under a command id the page makes, and the box says *sending…*, then the rig's *waiting · you* (its title *waiting for the next trial · you*; another console's *waiting · NAME*), *in force from trial N*, *in force, with a warning*, or *refused <value> · <reason>* with the draft back (an act refused whole by any refusal carrying its id) -- or, an act answered *sent* that three frames (`ANSWER_FRAMES`) pass without the rig's word, *not confirmed by the rig · check the value in force*, the edit a draft again, Discard and Esc letting an answered act go once a frame has come since without the rig's word (never before: Enter then Esc to leave the field keeps the change on its way) -- a refusal cleared once a later change of the setting is accepted; a draft equal to what the box is headed to is none; a draft under someone else's change keeps its value and says who (`data-under`); a bar at the window's foot says "N edits not sent: names · Discard all · Apply all", Apply all one `apply_many` of at most `web.APPLY_ALL_LIMIT` (50, the frame's refusal history) changes, a reward size left out and said to be sent alone; a waiting act offers *withdraw* on each of its boxes, "withdraw all N" where it holds more, its box saying *withdrawing…* until the rig answers, *withdrawn · it never applied* only on a frame that lists the act (`Telemetry.withdrawals`), a refused withdrawal said on them, and a waiting box's head gives what waits its room ("0.30 → 0.50 s", the unit once, after the new value); drafts are kept across frames and tab switches, dropped at the run's end (`data-run`) and on a reload, closing the page with drafts asking once; *hand back*, the training switch, *revert to this* and *lock at* still act at once; since the rework's Task 7 the pool's setting is a **grid** of its pairs (`web._pairings`: the odd one's color down, the distractors' across, each with the rig's swatch, the diagonal empty, a tick per pair carrying its `PoolMember.bit`), its ticks a draft its Apply sends as one `set` of the pool's number, the bits summed, a pair added or taken away live, the box two columns wide and its head saying how many pairs it holds; a task's **group** (`Telemetry.groups`) is one box, `data-card` its title, standing where its first setting would, its editor the group's sentence with each setting's field in place (a percent's `%` beside it, other units left to the sentence) or each field under its plain name, its one Apply always one `apply_many` under one command id, so its *withdraw* takes back the whole group ("withdraw all N"), its draft named by the title in the drafts bar and its section counting each of its settings (`web._group_box`), and since the pop-out revision's Task 7 a group holding special trials' shares (settings in `task.SPECIAL_UNIT`) saying after its sentence the trials it leaves normal, "N normal search", "none normal search" at 100 and the `specials-over-100` warning's words past it (`web._rest`, from the values in force, and while a draft is open from its own fields, `restOf`); a **percent** setting's box (`ParamRow.percent`) shows its value, step and limits ×100 with `%` and the rig's sentences about it in percent (`web._hundred`, a float's noise taken off at twelve significant digits, and `web._in_percent`), its field sending the fraction, the typed decimal's point moved two places (`80` is `80e-2`, 0.8); and each section holding a color card has one **New color…** panel after its boxes, keyed by the section (`web._new_colors`), no color card its own; since the rework's Task 8 the page's top is **one bar that stays in view** (`#bar`, sticky: the state, the trial, the session's right answers, the fluid today and the cage time, `web._bar_nums`, each the strip's own figure, the run's buttons as they were, the last command's answer, the stop's confirm and the mark's note), the session's details -- who, the strip, the signed-in member or the box's name, the next run's task, plan and pre-flight, a scheduled stop -- behind its *session* button, hidden on the Task parameters and Training tabs and shown on the others; the find box, on both settings tabs (`#pfind`, `#tfind`), finds a box by its plain name, its code name, a group's settings' names or a section it stands in; each section's header and each settings tab's label say how many edits are not sent ("· 2 not sent", the page's own, after the rig's counts); every box's *more* opens from a ⋯ in its head's corner, the head says the value in force only while it differs from the field (`data-echo`, `web._echoes`) and a plain name wraps rather than being cut, so a box at rest is three lines and keeps its height as its status changes (`test_a_box_keeps_its_height_as_its_status_changes`); *pin to Runtime*, first in a box's *more*, puts a working copy of it in Runtime's Pinned strip, kept per task in `localStorage` (`wlx.pins.<task>`, every access guarded, nothing pinned until a person pins), the copy `data-pin`, outside every box lookup, a mirror of its box that passes each press and key to it, so a setting keeps one box, one draft and one act; and the demo screen's keys and limits fold to one line, *keys and demo limits*, open the first time this browser shows a demo (`wlx.demo-keys-seen`, every visit a first where the store throws); since the summary and editor rework's Task 1 (the PI, 2026-11-19: "go A") each settings tab is a **summary** of every setting above one **editor**: one line per box (`web._summary`; a group's one, its settings' values joined, but a group of special trials' shares saying only those on in short words, "none" at rest, or "N kinds · M% of trials" where those would not fit, never cut, `web._shares_said`; the PI, 2026-11-20), its plain name and the rig's value as its box shows it (`web._summary_value`: "1.00 s", a whole number's "4", "80%", a draw's "0.5–1.25 s", a pool's "2 of 12", a color's hue or "from pairings", and since the pop-out revision's Task 7 a choice among segments as its segment says it, "Ring" (a look by its kind in people's words, `task.kind_words`; the PI, 2026-11-20), in force and waiting alike, its words whole in the line's title), what waits after an arrow, the marks the rig knows (◆ drawn each trial, ◷ waiting, ! refused, ⚠ a warning; `changed`, `ceiling`) and every state in its title, in its sections in columns, Ceilings last, the sections no longer folding (`wlx.sections.<task>` retired), a section holding a color card ending in a *New color…* line, then a legend; the editor holds every box and each New color… panel, `hidden` but the one a line opens (`openSetting`), with "click a setting above to change it" while none is, the opened setting kept per task and tab in `localStorage` (`wlx.opened.<task>`, `wlx.training-opened.<task>`, every access guarded, dropped once the setting is gone), nothing above the editor moving as a setting opens, a frame patching each line in place, the find box dimming the lines it does not find, the first line within 260 px of the top and every pop-out line above 800 px at 1280 × 800; since its Task 2 the page adds to each line what it alone knows (`markLine`, from the rig's line as the frame drew it, its `data-now`, `data-said` and `data-unit`): ● a draft, the value "in force → draft" read from the box's own fields (`draftText`: a number as typed with its unit once, a draw's two ends, a pool's "N of 12", else "edited"), … sending or withdrawing, ? not confirmed by the rig, ! a draft that cannot send or an act refused together, the rig's ! dropped once a later change clears it, at most two marks in precedence (! ● … ? ◷ ⚠) and then ◆, every state in its title; the columns as wide as the longest plain name a task may declare with a value beside it (two at 1280 beside the demo screen, three at 1440; no pop-out name cut), the lines saying degrees and cd/m² short ("°", "cd/m²"; the box keeps the setting's unit); the find box highlights what it finds, Enter in it opens the first found and "no setting matches" is said where nothing is; ↑ and ↓ step the lines, Enter opens one with its first field focused, and a second Esc returns from a field to its line; the editor area is `div.editing`; since its Task 3 the columns are as wide as the tab's own longest line, its plain name and value in force (`web._line_width`, an estimate in `ch` of its characters' measured widths, never under `web.SUMMARY_FLOOR_CH`), so the pop-out's own settings take three columns at 1280 and the longest plain names two, a section holding subsections breaking between them; where the find box hides the setting opened the editor says "the opened setting is hidden by find · clear find to see it"; and Runtime's Pinned strip is a summary of the pinned settings' lines (`#pinned`, each its tab's line's mirror, marks and draft included) above an editor of its own (`#pinned-editing`), a click opening the setting's mirror box there, one at a time, kept per task (`wlx.pinned-opened.<task>`); and the page patches box by box (`patchCards`), a box with a draft, its act out or a field focused keeping its editor's nodes, its untouched controls following the frame, its head, status line and *more* taking the news, and a frame waiting whole only while a pointer is down (the 600 ms sends of a field and the arrows, *change the range*, a drawn side's *apply* and a swatch's send on its click are gone; `test_a_press_during_frames_acts_once`, in Chromium and WebKit); since 22 each card says whether it offers the timing switch, *fixed* or *drawn*, on a live setting in seconds (`ParamRow.switch`), and since the drawings' try-out revision's Task 2 (2026-11-28; its plan's Ruling 4) on a live setting of numbers the task or a block of any of its plans draws, whatever its unit, and on a ring's turn (`task.turn_settings`, an array's `phase`) whatever gives it, a fixed start included (the PI's answer 1 of 2026-11-28) (`Session._drawable`), so "Array layouts" (`array_rotation`) holds a list of ring turns a person sets, its drawn side offering every shape but non-aging, a wait's shape, which only a setting in seconds is offered and accepted (`web._drawn_side`, `Session._form_new`), a person's draw keeping on a repeat the repeat of the draw it replaces, the open block's or the task's (`Session._replaced_repeat`), a ring's turn no draw gives kept, a timing setting's fresh whatever its task declares, and a direction's written, judged and said from 0 to 360 as a declared draw of one is, and the shape in force for its drawn side, a person's draw or the open block's (`ParamRow.shape`), a person's draw is a card's source `form`, and a staged row may be of kind `form`, and a card whose shape is in force carries its draw's profile, the density as bars and the hazard against flat (`ParamRow.profile`, `variation.profile`: arithmetic of the declared distribution, not a measurement, cached by distribution and built between trials; drawn on the card as inline SVG, `web._profile`) (the console settings design's §3), and each card says why each limit its setting declares stands, in one line beside its range, a fraction's "a fraction is at most 1", or *no limit* (`ParamRow.why`, `task.limit_reason`; the design's §4), and a size's card offers *fixed* or *scaled* (`ParamRow.switch` `scaled`, a factor field sending `form`) and a scaled size's or an object window ratio's card what it gives each object in degrees, made by the rig (`ParamRow.gives`; the design's §5), and a color setting's card its set, its hues as named swatches on the sRGB standard, approximate and saying so, and its saturation and luminance levels, each by its setting with the light's cd/m² (`ParamRow.color`; the design's §6), and a value that is a look or a color travels as the rig's words for it, `value` null, on its card and a staged row (`ParamRow.words`, `review.appearance_words`; XC-420), and each card its section and whether it differs from the task's start (`ParamRow.section`, `task.section_of`, `ParamRow.changed`), which the page lays out in sections with a find box on top, since the summary and editor rework the sections of each settings tab's summary, which no longer fold (`web._sections`; the design's §7; TSK-76), and the training switch (`Telemetry.shaping`, `""` for a run with none, and `Telemetry.full_task`, whether the plan declares a full task; a card the switch holds says `frozen at` or `full task at` its value, source `frozen` or `full`) on a **Training** tab of its own, holding the switch, *on · frozen · full task* (*full task* grayed saying why where the plan declares none), the trainer's panel and the cards of every section under `Training` (`task.TRAINING_SECTION`), which the Task parameters tab no longer holds, the Runtime tab keeping one line, `training frozen · stage Crowd · Training tab` (`web._shaping`, `_training_params`, `_runtime_shaping`; the design's §8; TSK-77); since 21 every frame, idle or running, says whether it is a demo's (`Telemetry.demo`; `Idle.demo`, a demo service's), an idle frame whether a demo can be opened there (`Idle.gaze`), and a third kind of message, `Drawn` (phase `drawn`), carries a demo session's screen whole, published by its world inside a trial on the trial's first frame, on a change and at least once a second, and blank at its end: the `screen.Screen` in its wire form (`screen.to_wire`, each block by its class name from a closed list), the windows as the trial placed them with an array's target's flagged, what could not be drawn outlined saying why, the setup's viewports, housings and field edge, each eye's share of the vergence offset, and the keys (demo mode §3.7-§3.9); `wlx console` skips a `Drawn`, counting it alive, and says DEMO on a demo's frame; since 20 the rig's suggestion under a confirmed progression (`Telemetry.suggestion`: its `suggested` row's id, which an answer names, the move, the stage it was judged in and the one it suggests, and the bar's numbers as they read now), and beside it its suggestion to widen the task's pool of pairings (`Telemetry.widen`, a suggestion of move `"widen"` with no stage to go to), and, for the trainer, the open block's staircase at its level and whether a person holds its setting (`Telemetry.staircase`), the stage's last answers, in a window only a stage change starts afresh (no hold and no change of the pool clears it; the build's final fixes), the wrong ones and the trials left out of them by outcome, and the bar to move up as it reads (`Telemetry.bars`), and the pool's pairings in its declared order with its value (`Telemetry.pool`), all shown since the pop-out search build's Task 7 on the *Training* panel, the Runtime tab's until the console settings build's Task 10 moved it to the Training tab, whose *Move up* and *Move back* send `next_block` and `back_block` naming the suggestion they confirm and *Hold* a `decline` naming it, *lock at* holds the staircase's setting with a person's `set` (*hand back* resumes it) and *add* widens the pool with a `set` of its value plus the pairings ticked, and whose pre-flight check sends the stage picked, as the start does; since 19 each setting's card says where its value comes from in the open block (the task, the run, its conditions, a draw, in the rig's words with the numbers a person may change live, or a person) and names the conditions of the run's plan that set or draw it, each staged change, a hand-back, a live range and a revert's among them, says its kind and names the conditions it will override, or a range the blocks it reaches, before it applies, the frame lists the moments of the run a revert can go back to, the run's start always among them, each with what a revert to it changes, and it says which settings a person's change keeps trials out of moving up by (engine build C3's spec §6; XC-418); since 18 a setting whose value is a whole position, a `task.Polar`, or an (x, y) pair where the setting's choices declare one, travels as the rig's words for it, eccentricity and direction first with its (x, y) beside them, `27.236° at 45° · (x, y) (20, 20)`, the review report's (`review.position_words`; since 2026-10-30 every direction from 0° to 360° and none at eccentricity 0, `0° · (x, y) (0, 0)`, the PI's "0 to 360 everywhere" and "Empty at center", in the same words and schema; a setting whose value is a number is shown as the number it holds, even one a task uses as a direction, which the load check warns of outside 0 to 360, `direction-outside-0-360`), on its parameter card with no input, on a staged change and on the changes feed (any other value that is neither a number nor a word is shown as written with no input, so the page and its controls always render), and on the parameter and staged lines `wlx console` already had, which still shows none of schema 16's, 17's and 19's additions (XC-387); the PI, 2026-10-19, "Polar first, x-y allowed", STE-30; each stimulus's and window's position is XC-401, after XC-399) — each checked where it is decoded — and, given a third endpoint, a PULL socket for an operator's mark signal, which the trial loop checks once per frame (ADR-0003's transport, untouched: a third socket on the same link), and, given a fourth (demo mode §3.8), a PULL socket for a demo's pointer reports, bound on loopback whatever `--link-allow-remote` says and keeping only the newest waiting (ZeroMQ's `CONFLATE`, at both ends, since the demo build's review, M1), which a demo's world reads up to `pointer.DRAIN` a frame into one buffer (`ZmqLink.gaze_into`; `ZmqGaze`, its PUSH sender, never blocks). `ZmqConsole` is the other end. Reached today by `wlx run --link PUB,REP` or `wlx taskd --link PUB,REP` and a terminal client, `wlx console --sub PUB --req REP --as WHO`. **The browser console exists** (P4d-2b slice b1, 2026-09-26, read-only then; the box's writes since b2a and its session forms since b3a-2, below): `wlx serve --link PUB,REP --http HOST:PORT --health-token-file PATH` is its own process — a stdlib `ThreadingHTTPServer`, one `ZmqConsole` on a telemetry thread, server-sent events to each browser from a bounded queue, and every pane rendered in Python (`web.py`) so the page's script only swaps fragments. The wl-works fonts are bundled and served by the box, so the page never reaches the internet (PI, 2026-09-26). Reads are open to the LAN. **Writes come from the box** (P4d-2b slice b2a, 2026-09-28): `POST /commands` is accepted only from a loopback peer, with a `Host` naming loopback, the page's own `Origin` and `Content-Type: application/json` (spec §2), and recorded as the box's actor map (`{"kind": "box", "name": …}`) and shown as `NAME (box, unverified)`; every request is answered only when its `Host` names this console (`--allow-host` adds names). `wlx serve` owns each socket on one thread — a read-only telemetry thread, a command thread whose REQ socket waits for `taskd`'s acknowledgment (*sent*, *not delivered*, *busy*), and a mark thread that sends the signal ahead of every command. **A demo is steered and drawn here** (demo mode §4.4-§4.5, 2026-11-14): given `--link`'s fourth endpoint, `wlx serve --link PUB,REP,MARK,GAZE` takes a demo's pointer reports, `POST /gaze`, gated exactly as `/commands` is (`_writer`, the write checks factored out of `_command`, never `may_write` alone), answered 409 while no demo session runs; one page steers at a time, kept until it lets go or is quiet for `serve.STEER_HOLD_S`, and a gaze thread of its own owning a `link.ZmqGaze` pushes each report, packed as `pointer.MESSAGE` and numbered with `wlx serve`'s own rising count, with the non-blocking send. Each `Drawn` the telemetry thread reads goes to `Hub.offer_drawn`, never `offer`, and is drawn with the exact drawer on a thread of its own (`demoscreen.Drawer`), each drawing sent to every stream as its own server-sent event, `drawn`, in order and apart from the frames, with the key list for its screen's keys (`web.demo_keys`), a stream that connects being sent the latest. **The page shows and plays a demo** (demo mode §4.1-§4.3, §4.6, its Task 9): DEMO in the header on every demo frame; while the frame says demo, the demo screen in place of the replica pane, showing only a drawing of the session the frame is, opened full-window by F, a click or `#demo` and closed by Escape, under it the last trial's outcome and the key list (the number keys' inputs, B, Escape and §3.3's limits, `web.DEMO_LIMITS`); the pointer turned into degrees from the drawing's own eye group, `atan(x_cm / D)` per axis, and posted to `/gaze` at most once an animation frame while it moves and at least every `web.GAZE_EVERY_MS` (`demoscreen`'s one definition) while still, one in flight, with the page's random id and a rising `seq`, a 504 or 503 (no rig connected to the gaze endpoint, or the gaze thread busy; never between runs since the demo build's review, M1) said quietly and the reports kept going; the number keys and B only over the drawing or in the full window, never while typing in a box; Escape or the page going away a `release` (`fetch` with `keepalive`); a page that may not write sees the drawing and no dot; the CSP admits `data:` images, the drawing's PNGs, and nothing else. Its New session dialog offers a demo service `REFERENCE` alone, the departure and the id (`demo-YYYYMMDD-HHMMSS`) filled with the clock's now, and on a rig service whose idle frame says `gaze` and offers `REFERENCE` a **demo** box that fills the same and locks the subject, grayed saying why otherwise; the open sends `demo`, a boolean on the wire since this build (`link._command_from`, absent false). A stranded demo in a rig's demo folder says so (`Stranded.demo_folder`, schema 21, XC-504): the page and `wlx console` say it holds up only another demo, and *new session* stays live beside it. Writes from people signed in to wl-works are b2b slice 2, below | Runs against a fake `taskd` (`link.Simulated`), or a real one over loopback sockets |
+| `console` | The control box, in a browser on the LAN | Python server + web client | Experimenter UI, live plots, parameter writes, preflight, test screens. **The box authenticates and records the actor** — anybody attached has full access, with visibility rather than a lock (S9a §8); `wl-works` lists devices and links to them, and carries no welfare-affecting action (ADR-0008). **The link exists** (`wl_xcon/link.py`, P4d-1, 2026-09-19): `taskd` holds a `Link` port, drained and published once per trial boundary and never per frame (but for a demo's world, which publishes its screen inside a trial, below, and since the eye-calibration block's Task 12, 2026-12-13, `link.GazeNow`, where the eyes are now, sent from a trial's frames at most every 0.05 s as a copy into a packet made once, never recorded, which `wlx serve` keeps the newest of and sends as its own event, `gaze`: S9a §4.1), whose live implementation (`ZmqLink`) binds a ZMQ PUB socket for `Telemetry`, a REP socket for its commands — `SetParameter` and `Stop`, and since P4d-2b b2a `Pause`, `Resume`, `Mark` (a mark's note), `ScheduleStop`, `CancelScheduledStop` and `ManualReward` (a manual reward: while paused and, in a `wlx taskd` session, between runs and while the return is awaited; since link schema 31 naming one of the sizes the session uses, or none for `reward_correct`), and since P4d-2b b3a `OpenSession`, `CheckRun`, `StartRun` and `EndSession`, and since XC-026 (2026-10-01) `ResumeSession` (wire kind `resume_session`: a stranded session resumed from its record), which `wlx taskd` acts on and a `wlx run` session refuses — which the page sends since b3a-2 — from its forms, and since XC-026 from the stranded banner's *resume session* button, and since engine build C2a, from its Still-needed pane, `ClearOwed` (`clear`: one trial, or the rest, cleared from a condition's count), `Drum` (`drum`: drumming switched for a block or a run) and `Training` (`training`: the training aid *clear*, or the setting that judges only each drummed trial's first answer for a percentage, switched on or off), and since engine build C2b `NextBlock` (`next_block`) and `BackBlock` (`back_block`: the run moved on a block, or back one, by hand), and since engine build C3 `HandBack` (`hand_back`: a setting a person holds handed back to what gives it in the open block), `SetRange` (`range`: new numbers for the draw the open block uses) and `Revert` (`revert`: the run's task settings and drawn ranges taken back to an earlier change of the run, or to its start), and since the pop-out search build (2026-11-07) `Decline` (`decline`: the trainer's hold of the rig's suggestion under a confirmed progression, named by its row's id) and a `NextBlock` or `BackBlock` naming the suggestion it confirms, and since the console settings build (2026-11-17) `SetForm` (`form`: a timing setting switched to drawn on its card, a person's draw of one of five shapes, `task.SHAPES`, staged to the next trial, or a size setting scaled by eccentricity, shape `scaled` with its `factor`) and `SetColor` (`color`: a color setting's hue picked by its set on its card, the one declared choice it names set through `Session.set`), and since its Task 10 `Shaping` (`shaping`: the training switch, on, frozen or the plan's full task, staged to the next trial), and since the console interface rework's Task 4 `ApplyMany` (`apply_many`: 1 to `link.APPLY_LIMIT` values, ranges, draws and color picks, `link.APPLY_KINDS`, each by its own kind's fields with no `by` or `cid` of its own, judged and staged together under the command's required `cid`, or refused whole, a reward size among them refusing it; `Session._apply_many`) and `Withdraw` (`withdraw`: the act of a `cid` taken back while it waits, a `withdrawn` change row for each setting it covered, refused "already in force from trial N" once applied and for a reward size; `Session._withdraw`), and since the pop-out revision's Task 5b `SetChoice` (`choice`: one of a setting's declared choices picked among its box's segments by its words, `link.choice_words`, the one declared choice they name set through `Session.set`; a look's shape among them), and beside them since the setting drawings build's Task 3 `Judge` (`judge`: **not a command** -- an unsent draft's changes, as an `apply_many`'s are, each value through `link._setting` unchanged, with the page's asker id (`link.ASKER`) and its count of drafts and no `by` or `cid`, refused if it carries one; never recorded, staged, fed or written to `warnings.jsonl`; `Session._command` keeps it (`_asked`, the newest per asker, at most `taskd.JUDGE_ASKERS`) right after its listed pass-through, which is unchanged, and `Session._publish` judges one a frame, the oldest-asked asker's, by `Session._judge`, at the next boundary or paused pass after that drain's commands, never inside a trial, and never delaying a command; a running rig answers `paused-only` while `Session.JUDGE_WHILE_RUNNING` is false, as measured; `Service._route` hands one to the open session, and drops one with none open, refusing nothing) — through `POST /commands`, built by the wire's own rules (`link._command_from`), and whose closed session's summary `wlx taskd`'s idle frame carries until the next session opens (telemetry schema 33, `link.SCHEMA`; the summary since 11; since 33 the eye maps and the calibration block, `Telemetry.eye`; since 32 (the paradigms build's Task 7, 2026-12-03; 27 on its branch, and 32 at its merge after the reward structure's 31; the kiosk's 28 and 29 being `Idle.kiosk`, `Idle.kiosk_frame` and `Idle.kiosk_host`) a start's config (`StartRun.config`), the pre-flight's offered configs, each with what the page shows its settings by, and those left out (`Preflight.configs`, each a `link.ConfigRow`, and `Preflight.configs_unread`), the config a run going on from a stopped one would preselect (`Preflight.continues_config`), and the offered task files' declared names and titles (`Telemetry.offered_titles`, `Idle.offered_titles`); since 27 (the setting drawings build, 2026-11-24, 24 on its branch, then 26, and 27 at its merge after the sync box client's 26) each asker's latest answer to an unsent draft on every frame (`Telemetry.judged`, each a `link.Judged`: its asker and count, the trial it was judged before, its state, `judged`, `no-run` or `paused-only`, the warnings applying it would give and clear, and the sentence it would be refused with), at most `taskd.JUDGE_ASKERS`, the oldest answered dropped, and the run's description for the setting drawings (`Telemetry.drawings`, below the Components table); since 26 (the sync box client, XC-460, 2026-12-03) the idle frame says which sync box the rig's sessions take their number from (`Idle.sync_box`: `none`, `simulated` or `HOST:PORT`); since 25 (build E's Task 6, 2026-11-21, 24 on its branch) a session's frames carry what the display showed (`Telemetry.display`, a `DisplayRow`: the refresh and format the run began on, the late refreshes, the reports lost and the frames never taken, in the last trial and the session, and whether the display is alive); since 24 (the rig readings build, 2026-11-21) a session's frames carry its departure's instant (`Telemetry.left_cage_at`) and the animal's Nickname, and an idle frame the offered animals' Nicknames and whether each stranded session is a demo's (`Stranded.demo`); since 23 (the console interface rework, 2026-11-19) each row says what its box needs -- whether it is whole, its step (`task.step_of`), its choices as words (at most `link.CHOICES_LIMIT`, else none), its start, its plain name and sentence, the group whose box holds it, whether it shows as a percent, on the pool's setting its pairings as data (`ParamRow.members`, each a `link.PoolMember`: bit, the odd and distractor colors by name with their sRGB swatches, and whether the value holds it; `taskd.pool_members`), and the change in force on it, the trial it took effect at and who made it, with the warnings it carried (`ParamRow.applied`, a `link.Applied`, and `ParamRow.warned`) -- and every verdict names the command id the page made for the press it answers: a box's command (`set`, `hand_back`, `range`, `form`, `color`; `link.CID_KINDS`) carries a `cid` beside its fields, printable text of 1 to 64 characters decoded by `link._cid`, never by `link._setting`, and `Staged.cid` and `Refused.cid` echo it (`Session._answering_for`, `_answered`, beside `_command`'s listed lines), a staged change carrying the warnings judging it gave (`Staged.warnings`) and a refusal the value refused (`Refused.value`), and the page draws each setting as a **box** (the console interface rework's Task 5, `web._box`; the PI, 2026-11-19, "Small boxes"): `div.box[data-card]` of a head (the plain name with the code name small, or the code name alone; the value in force, and what waits for the next trial after an arrow), an editor (the field between − and + with its unit beside it, every field's unit shown, the drawn side's too, a weighted list's weights `relative`; or the fixed/drawn or fixed/scaled switch and its sides; or a color's set and swatches; or, since the pop-out revision's Task 5b, a setting's declared choices as segments by their words, `ParamRow.choices`, a look's among them, pressed as a draft as a swatch is and sent as `choice`), one status line (what waits and who, the last refusal's value and gist, the change in force from trial N, with a warning, or at rest the limits in short), with Apply and Discard at its right hidden by `visibility` until the script marks a draft, and a `<details class="more">` opened in place, kept open across frames, holding the sentence, the limits with their reasons, where the value comes from, *hand back* and a draw's live numbers, the staged change, the warnings and the whole refusal, and a draw's profile; a box shows a number at its step's decimals or more where the value holds more, a whole setting's with none, and no text passes a box's edge at 1024, 1280 or 1440 wide in Chromium or WebKit (`test_no_text_passes_its_box_at_three_widths`); and since the rework's Task 6 (the PI, 2026-11-19: "i prefer an apply button in each box for making a change") **a box sends nothing until its Apply**: typing, −/+ (Shift ten steps), a switch's segment and a swatch each make a draft the box says is *not sent*, Enter in a field is Apply and Esc Discard, a whole setting's field takes no decimal point, nor the digits after one refused ("12.5" stays "12", *cannot send · whole numbers only* until the field is edited otherwise or left), and a fraction pasted is *cannot send · whole numbers only*; Apply sends the box's one change, or several as `apply_many`, under a command id the page makes, and the box says *sending…*, then the rig's *waiting · you* (its title *waiting for the next trial · you*; another console's *waiting · NAME*), *in force from trial N*, *in force, with a warning*, or *refused <value> · <reason>* with the draft back (an act refused whole by any refusal carrying its id) -- or, an act answered *sent* that three frames (`ANSWER_FRAMES`) pass without the rig's word, *not confirmed by the rig · check the value in force*, the edit a draft again, Discard and Esc letting an answered act go once a frame has come since without the rig's word (never before: Enter then Esc to leave the field keeps the change on its way) -- a refusal cleared once a later change of the setting is accepted; a draft equal to what the box is headed to is none; a draft under someone else's change keeps its value and says who (`data-under`); a bar at the window's foot says "N edits not sent: names · Discard all · Apply all", Apply all one `apply_many` of at most `web.APPLY_ALL_LIMIT` (50, the frame's refusal history) changes, a reward size left out and said to be sent alone; a waiting act offers *withdraw* on each of its boxes, "withdraw all N" where it holds more, its box saying *withdrawing…* until the rig answers, *withdrawn · it never applied* only on a frame that lists the act (`Telemetry.withdrawals`), a refused withdrawal said on them, and a waiting box's head gives what waits its room ("0.30 → 0.50 s", the unit once, after the new value); drafts are kept across frames and tab switches, dropped at the run's end (`data-run`) and on a reload, closing the page with drafts asking once; *hand back*, the training switch, *revert to this* and *lock at* still act at once; since the rework's Task 7 the pool's setting is a **grid** of its pairs (`web._pairings`: the odd one's color down, the distractors' across, each with the rig's swatch, the diagonal empty, a tick per pair carrying its `PoolMember.bit`), its ticks a draft its Apply sends as one `set` of the pool's number, the bits summed, a pair added or taken away live, the box two columns wide and its head saying how many pairs it holds; a task's **group** (`Telemetry.groups`) is one box, `data-card` its title, standing where its first setting would, its editor the group's sentence with each setting's field in place (a percent's `%` beside it, other units left to the sentence) or each field under its plain name, its one Apply always one `apply_many` under one command id, so its *withdraw* takes back the whole group ("withdraw all N"), its draft named by the title in the drafts bar and its section counting each of its settings (`web._group_box`), and since the pop-out revision's Task 7 a group holding special trials' shares (settings in `task.SPECIAL_UNIT`) saying after its sentence the trials it leaves normal, "N normal search", "none normal search" at 100 and the `specials-over-100` warning's words past it (`web._rest`, from the values in force, and while a draft is open from its own fields, `restOf`); a **percent** setting's box (`ParamRow.percent`) shows its value, step and limits ×100 with `%` and the rig's sentences about it in percent (`web._hundred`, a float's noise taken off at twelve significant digits, and `web._in_percent`), its field sending the fraction, the typed decimal's point moved two places (`80` is `80e-2`, 0.8); and each section holding a color card has one **New color…** panel after its boxes, keyed by the section (`web._new_colors`), no color card its own; since the rework's Task 8 the page's top is **one bar that stays in view** (`#bar`, sticky: the state, the trial, the session's right answers, the fluid today and the cage time, `web._bar_nums`, each the strip's own figure, the run's buttons as they were, the last command's answer, the stop's confirm and the mark's note), the session's details -- who, the strip, the signed-in member or the box's name, the next run's task, plan and pre-flight, a scheduled stop -- behind its *session* button, hidden on the Task parameters and Training tabs and shown on the others; the find box, on both settings tabs (`#pfind`, `#tfind`), finds a box by its plain name, its code name, a group's settings' names or a section it stands in; each section's header and each settings tab's label say how many edits are not sent ("· 2 not sent", the page's own, after the rig's counts); every box's *more* opens from a ⋯ in its head's corner, the head says the value in force only while it differs from the field (`data-echo`, `web._echoes`) and a plain name wraps rather than being cut, so a box at rest is three lines and keeps its height as its status changes (`test_a_box_keeps_its_height_as_its_status_changes`); *pin to Runtime*, first in a box's *more*, puts a working copy of it in Runtime's Pinned strip, kept per task in `localStorage` (`wlx.pins.<task>`, every access guarded, nothing pinned until a person pins), the copy `data-pin`, outside every box lookup, a mirror of its box that passes each press and key to it, so a setting keeps one box, one draft and one act; and the demo screen's keys and limits fold to one line, *keys and demo limits*, open the first time this browser shows a demo (`wlx.demo-keys-seen`, every visit a first where the store throws); since the summary and editor rework's Task 1 (the PI, 2026-11-19: "go A") each settings tab is a **summary** of every setting above one **editor**: one line per box (`web._summary`; a group's one, its settings' values joined, but a group of special trials' shares saying only those on in short words, "none" at rest, or "N kinds · M% of trials" where those would not fit, never cut, `web._shares_said`; the PI, 2026-11-20), its plain name and the rig's value as its box shows it (`web._summary_value`: "1.00 s", a whole number's "4", "80%", a draw's "0.5–1.25 s", a pool's "2 of 12", a color's hue or "from pairings", and since the pop-out revision's Task 7 a choice among segments as its segment says it, "Ring" (a look by its kind in people's words, `task.kind_words`; the PI, 2026-11-20), in force and waiting alike, its words whole in the line's title), what waits after an arrow, the marks the rig knows (◆ drawn each trial, ◷ waiting, ! refused, ⚠ a warning; `changed`, `ceiling`) and every state in its title, in its sections in columns, Ceilings last, the sections no longer folding (`wlx.sections.<task>` retired), a section holding a color card ending in a *New color…* line, then a legend; the editor holds every box and each New color… panel, `hidden` but the one a line opens (`openSetting`), with "click a setting above to change it" while none is, the opened setting kept per task and tab in `localStorage` (`wlx.opened.<task>`, `wlx.training-opened.<task>`, every access guarded, dropped once the setting is gone), nothing above the editor moving as a setting opens, a frame patching each line in place, the find box dimming the lines it does not find, the first line within 260 px of the top and every pop-out line above 800 px at 1280 × 800; since its Task 2 the page adds to each line what it alone knows (`markLine`, from the rig's line as the frame drew it, its `data-now`, `data-said` and `data-unit`): ● a draft, the value "in force → draft" read from the box's own fields (`draftText`: a number as typed with its unit once, a draw's two ends, a pool's "N of 12", else "edited"), … sending or withdrawing, ? not confirmed by the rig, ! a draft that cannot send or an act refused together, the rig's ! dropped once a later change clears it, at most two marks in precedence (! ● … ? ◷ ⚠) and then ◆, every state in its title; the columns as wide as the longest plain name a task may declare with a value beside it (two at 1280 beside the demo screen, three at 1440; no pop-out name cut), the lines saying degrees and cd/m² short ("°", "cd/m²"; the box keeps the setting's unit); the find box highlights what it finds, Enter in it opens the first found and "no setting matches" is said where nothing is; ↑ and ↓ step the lines, Enter opens one with its first field focused, and a second Esc returns from a field to its line; the editor area is `div.editing`; since its Task 3 the columns are as wide as the tab's own longest line, its plain name and value in force (`web._line_width`, an estimate in `ch` of its characters' measured widths, never under `web.SUMMARY_FLOOR_CH`), so the pop-out's own settings take three columns at 1280 and the longest plain names two, a section holding subsections breaking between them; where the find box hides the setting opened the editor says "the opened setting is hidden by find · clear find to see it"; and Runtime's Pinned strip is a summary of the pinned settings' lines (`#pinned`, each its tab's line's mirror, marks and draft included) above an editor of its own (`#pinned-editing`), a click opening the setting's mirror box there, one at a time, kept per task (`wlx.pinned-opened.<task>`); and the page patches box by box (`patchCards`), a box with a draft, its act out or a field focused keeping its editor's nodes, its untouched controls following the frame, its head, status line and *more* taking the news, and a frame waiting whole only while a pointer is down (the 600 ms sends of a field and the arrows, *change the range*, a drawn side's *apply* and a swatch's send on its click are gone; `test_a_press_during_frames_acts_once`, in Chromium and WebKit); since 22 each card says whether it offers the timing switch, *fixed* or *drawn*, on a live setting in seconds (`ParamRow.switch`), and since the drawings' try-out revision's Task 2 (2026-11-28; its plan's Ruling 4) on a live setting of numbers the task or a block of any of its plans draws, whatever its unit, and on a ring's turn (`task.turn_settings`, an array's `phase`) whatever gives it, a fixed start included (the PI's answer 1 of 2026-11-28) (`Session._drawable`), so "Array layouts" (`array_rotation`) holds a list of ring turns a person sets, its drawn side offering every shape but non-aging, a wait's shape, which only a setting in seconds is offered and accepted (`web._drawn_side`, `Session._form_new`), a person's draw keeping on a repeat the repeat of the draw it replaces, the open block's or the task's (`Session._replaced_repeat`), a ring's turn no draw gives kept, a timing setting's fresh whatever its task declares, and a direction's written, judged and said from 0 to 360 as a declared draw of one is, and the shape in force for its drawn side, a person's draw or the open block's (`ParamRow.shape`), a person's draw is a card's source `form`, and a staged row may be of kind `form`, and a card whose shape is in force carries its draw's profile, the density as bars and the hazard against flat (`ParamRow.profile`, `variation.profile`: arithmetic of the declared distribution, not a measurement, cached by distribution and built between trials; drawn on the card as inline SVG, `web._profile`) (the console settings design's §3), and each card says why each limit its setting declares stands, in one line beside its range, a fraction's "a fraction is at most 1", or *no limit* (`ParamRow.why`, `task.limit_reason`; the design's §4), and a size's card offers *fixed* or *scaled* (`ParamRow.switch` `scaled`, a factor field sending `form`) and a scaled size's or an object window ratio's card what it gives each object in degrees, made by the rig (`ParamRow.gives`; the design's §5), and a color setting's card its set, its hues as named swatches on the sRGB standard, approximate and saying so, and its saturation and luminance levels, each by its setting with the light's cd/m² (`ParamRow.color`; the design's §6), and a value that is a look or a color travels as the rig's words for it, `value` null, on its card and a staged row (`ParamRow.words`, `review.appearance_words`; XC-420), and each card its section and whether it differs from the task's start (`ParamRow.section`, `task.section_of`, `ParamRow.changed`), which the page lays out in sections with a find box on top, since the summary and editor rework the sections of each settings tab's summary, which no longer fold (`web._sections`; the design's §7; TSK-76), and the training switch (`Telemetry.shaping`, `""` for a run with none, and `Telemetry.full_task`, whether the plan declares a full task; a card the switch holds says `frozen at` or `full task at` its value, source `frozen` or `full`) on a **Training** tab of its own, holding the switch, *on · frozen · full task* (*full task* grayed saying why where the plan declares none), the trainer's panel and the cards of every section under `Training` (`task.TRAINING_SECTION`), which the Task parameters tab no longer holds, the Runtime tab keeping one line, `training frozen · stage Crowd · Training tab` (`web._shaping`, `_training_params`, `_runtime_shaping`; the design's §8; TSK-77); since 21 every frame, idle or running, says whether it is a demo's (`Telemetry.demo`; `Idle.demo`, a demo service's), an idle frame whether a demo can be opened there (`Idle.gaze`), and a third kind of message, `Drawn` (phase `drawn`), carries a demo session's screen whole, published by its world inside a trial on the trial's first frame, on a change and at least once a second, and blank at its end: the `screen.Screen` in its wire form (`screen.to_wire`, each block by its class name from a closed list), the windows as the trial placed them with an array's target's flagged, what could not be drawn outlined saying why, the setup's viewports, housings and field edge, each eye's share of the vergence offset, and the keys (demo mode §3.7-§3.9); `wlx console` skips a `Drawn`, counting it alive, and says DEMO on a demo's frame; since 20 the rig's suggestion under a confirmed progression (`Telemetry.suggestion`: its `suggested` row's id, which an answer names, the move, the stage it was judged in and the one it suggests, and the bar's numbers as they read now), and beside it its suggestion to widen the task's pool of pairings (`Telemetry.widen`, a suggestion of move `"widen"` with no stage to go to), and, for the trainer, the open block's staircase at its level and whether a person holds its setting (`Telemetry.staircase`), the stage's last answers, in a window only a stage change starts afresh (no hold and no change of the pool clears it; the build's final fixes), the wrong ones and the trials left out of them by outcome, and the bar to move up as it reads (`Telemetry.bars`), and the pool's pairings in its declared order with its value (`Telemetry.pool`), all shown since the pop-out search build's Task 7 on the *Training* panel, the Runtime tab's until the console settings build's Task 10 moved it to the Training tab, whose *Move up* and *Move back* send `next_block` and `back_block` naming the suggestion they confirm and *Hold* a `decline` naming it, *lock at* holds the staircase's setting with a person's `set` (*hand back* resumes it) and *add* widens the pool with a `set` of its value plus the pairings ticked, and whose pre-flight check sends the stage picked, as the start does; since 19 each setting's card says where its value comes from in the open block (the task, the run, its conditions, a draw, in the rig's words with the numbers a person may change live, or a person) and names the conditions of the run's plan that set or draw it, each staged change, a hand-back, a live range and a revert's among them, says its kind and names the conditions it will override, or a range the blocks it reaches, before it applies, the frame lists the moments of the run a revert can go back to, the run's start always among them, each with what a revert to it changes, and it says which settings a person's change keeps trials out of moving up by (engine build C3's spec §6; XC-418); since 18 a setting whose value is a whole position, a `task.Polar`, or an (x, y) pair where the setting's choices declare one, travels as the rig's words for it, eccentricity and direction first with its (x, y) beside them, `27.236° at 45° · (x, y) (20, 20)`, the review report's (`review.position_words`; since 2026-10-30 every direction from 0° to 360° and none at eccentricity 0, `0° · (x, y) (0, 0)`, the PI's "0 to 360 everywhere" and "Empty at center", in the same words and schema; a setting whose value is a number is shown as the number it holds, even one a task uses as a direction, which the load check warns of outside 0 to 360, `direction-outside-0-360`), on its parameter card with no input, on a staged change and on the changes feed (any other value that is neither a number nor a word is shown as written with no input, so the page and its controls always render), and on the parameter and staged lines `wlx console` already had, which still shows none of schema 16's, 17's and 19's additions (XC-387); the PI, 2026-10-19, "Polar first, x-y allowed", STE-30; each stimulus's and window's position is XC-401, after XC-399) — each checked where it is decoded — and, given a third endpoint, a PULL socket for an operator's mark signal, which the trial loop checks once per frame (ADR-0003's transport, untouched: a third socket on the same link), and, given a fourth (demo mode §3.8), a PULL socket for a demo's pointer reports, bound on loopback whatever `--link-allow-remote` says and keeping only the newest waiting (ZeroMQ's `CONFLATE`, at both ends, since the demo build's review, M1), which a demo's world reads up to `pointer.DRAIN` a frame into one buffer (`ZmqLink.gaze_into`; `ZmqGaze`, its PUSH sender, never blocks). `ZmqConsole` is the other end. Reached today by `wlx run --link PUB,REP` or `wlx taskd --link PUB,REP` and a terminal client, `wlx console --sub PUB --req REP --as WHO`. **The browser console exists** (P4d-2b slice b1, 2026-09-26, read-only then; the box's writes since b2a and its session forms since b3a-2, below): `wlx serve --link PUB,REP --http HOST:PORT --health-token-file PATH` is its own process — a stdlib `ThreadingHTTPServer`, one `ZmqConsole` on a telemetry thread, server-sent events to each browser from a bounded queue, and every pane rendered in Python (`web.py`) so the page's script only swaps fragments. The wl-works fonts are bundled and served by the box, so the page never reaches the internet (PI, 2026-09-26). Reads are open to the LAN. **Writes come from the box** (P4d-2b slice b2a, 2026-09-28): `POST /commands` is accepted only from a loopback peer, with a `Host` naming loopback, the page's own `Origin` and `Content-Type: application/json` (spec §2), and recorded as the box's actor map (`{"kind": "box", "name": …}`) and shown as `NAME (box, unverified)`; every request is answered only when its `Host` names this console (`--allow-host` adds names). `wlx serve` owns each socket on one thread — a read-only telemetry thread, a command thread whose REQ socket waits for `taskd`'s acknowledgment (*sent*, *not delivered*, *busy*), and a mark thread that sends the signal ahead of every command. **A demo is steered and drawn here** (demo mode §4.4-§4.5, 2026-11-14): given `--link`'s fourth endpoint, `wlx serve --link PUB,REP,MARK,GAZE` takes a demo's pointer reports, `POST /gaze`, gated exactly as `/commands` is (`_writer`, the write checks factored out of `_command`, never `may_write` alone), answered 409 while no demo session runs; one page steers at a time, kept until it lets go or is quiet for `serve.STEER_HOLD_S`, and a gaze thread of its own owning a `link.ZmqGaze` pushes each report, packed as `pointer.MESSAGE` and numbered with `wlx serve`'s own rising count, with the non-blocking send. Each `Drawn` the telemetry thread reads goes to `Hub.offer_drawn`, never `offer`, and is drawn with the exact drawer on a thread of its own (`demoscreen.Drawer`), each drawing sent to every stream as its own server-sent event, `drawn`, in order and apart from the frames, with the key list for its screen's keys (`web.demo_keys`), a stream that connects being sent the latest. **The page shows and plays a demo** (demo mode §4.1-§4.3, §4.6, its Task 9): DEMO in the header on every demo frame; while the frame says demo, the demo screen in place of the replica pane, showing only a drawing of the session the frame is, opened full-window by F, a click or `#demo` and closed by Escape, under it the last trial's outcome and the key list (the number keys' inputs, B, Escape and §3.3's limits, `web.DEMO_LIMITS`); the pointer turned into degrees from the drawing's own eye group, `atan(x_cm / D)` per axis, and posted to `/gaze` at most once an animation frame while it moves and at least every `web.GAZE_EVERY_MS` (`demoscreen`'s one definition) while still, one in flight, with the page's random id and a rising `seq`, a 504 or 503 (no rig connected to the gaze endpoint, or the gaze thread busy; never between runs since the demo build's review, M1) said quietly and the reports kept going; the number keys and B only over the drawing or in the full window, never while typing in a box; Escape or the page going away a `release` (`fetch` with `keepalive`); a page that may not write sees the drawing and no dot; the CSP admits `data:` images, the drawing's PNGs, and nothing else. Its New session dialog offers a demo service `testmonk` alone, the departure and the id (`demo-YYYYMMDD-HHMMSS`) filled with the clock's now, and on a rig service whose idle frame says `gaze` and offers `testmonk` a **demo** box that fills the same and locks the subject, grayed saying why otherwise; the open sends `demo`, a boolean on the wire since this build (`link._command_from`, absent false). A stranded demo in a rig's demo folder says so (`Stranded.demo_folder`, schema 21, XC-504): the page and `wlx console` say it holds up only another demo, and *new session* stays live beside it. Writes from people signed in to wl-works are b2b slice 2, below. **The kiosk's page** (the kiosk plan's Task 18; the kiosk design §5.8): `/` serves it in place of the console while the idle frame carries a kiosk (`Idle.kiosk_frame`, wire schema 29, built by `Kiosk.frame` at housekeeping, never in a trial: rebuilt when the session log is written or once a second, the camera image from `Identity.frame()` every 2 s, at most 256 KiB, the animals' own files re-read every 5 s), and its open form, each `KioskOpen` setting a box (`kiosk.SETTING_FORMS`), on a service that can open one (`Idle.kiosk_host`); its own fragments on the same stream, each event saying its page's kind (`web.page_kind`) so a page of another kind loads again. Its presses are the wire's: `lane` (a run command for one animal's lane, the person carried inside), `enroll`, `assert_animal`, `end_assertion`, `edit_assignment`, `approve_assignment`, and `open` with its `kiosk` block; the box's own page sends them, and `wlx serve` refuses them from a page signed in to wl.works (`serve.KIOSK_AT_THE_BOX`, XC-666). An unapproved assignment shows its pre-flight as its lane's start would take it (`Kiosk._preview`, once per version, at housekeeping, on a session built and never opened). The service wraps any kiosk identity in `identity.Asserted`, so staff can say who is at the kiosk on real hardware. It is dark by default with a switch kept in the browser (`wlx.theme`), on the lab's dark surfaces (`web.LAB_DARK_CSS`, which the whole console takes in XC-664) | Runs against a fake `taskd` (`link.Simulated`), or a real one over loopback sockets |
 | `neurofeatd` | Acquisition PC | C++ | SpikeGLX `fetchLatest` on the filtered AP stream -> MUA features -> ZMQ PUB | Synthetic feature publisher |
 | `rhxfeatd` | Intan host | C++/Rust | RHX Spike Output socket -> features -> ZMQ PUB; bounded reader | Synthetic spike-raster publisher |
-| `labhost` | Task PC | Python | The pull-only endpoint wl-works polls — **a surface of `console` since 2026-09-19, not its own process** (S9a §7): same server, separate path, separate auth. Served as `GET /health` by `wlx serve` (`health.py`, P4d-2b b1): `HealthResponse` schema 1, contract-tested against wl-preproc's own model; a bearer token read from a file outside the repository, compared with `hmac.compare_digest`, one `401` for every credential failure — the rules of wl-preproc's `responder/handler.py`. Exactly one reading is featured, the most urgent (PI, 2026-09-26), because wl-works shows only the first. **Five readings are a contract, read by key** (the rig readings design, 2026-11-21): `session` (the bare session id), `subject` (the animal ID, `animals.animal_id` of the folder; the Nickname is never sent), `session_kind`, `task` and `out_since` (the recorded departure, `Telemetry.left_cage_at`, ISO 8601 with its offset); with no session open, a stranded animal's `subject` and `out_since` alone, so nothing attaches; a demo publishes none. The rig's appendix of the lab-host protocol, `docs/ops/lab-host-protocol-rig.md`, says each one's presence and absence; every other reading is display | Contract tests |
+| `labhost` | Task PC | Python | The pull-only endpoint wl-works polls — **a surface of `console` since 2026-09-19, not its own process** (S9a §7): same server, separate path, separate auth. Served as `GET /health` by `wlx serve` (`health.py`, P4d-2b b1): `HealthResponse` schema 1, contract-tested against wl-preproc's own model; a bearer token read from a file outside the repository, compared with `hmac.compare_digest`, one `401` for every credential failure — the rules of wl-preproc's `responder/handler.py`. Exactly one reading is featured, the most urgent (PI, 2026-09-26), because wl-works shows only the first. **Five readings are a contract, read by key** (the rig readings design, 2026-11-21): `session` (the bare session id), `subject` (the animal ID, `animals.animal_id` of the folder; the Nickname is never sent), `session_kind`, `task` and `out_since` (the recorded departure, `Telemetry.left_cage_at`, ISO 8601 with its offset); with no session open, a stranded animal's `subject` and `out_since` alone, so nothing attaches; a demo publishes none. The rig's appendix of the lab-host protocol, `docs/ops/lab-host-protocol-rig.md`, says each one's presence and absence; every other reading is display. **A kiosk host** (the kiosk plan's Task 19, 2026-12-11; its field draft, accepted by wl.works that day): while a kiosk is open, `/health`'s readings are the kiosk's -- `session`, `kind`, `cage`, `group`, `subjects`, `subject`, `state`, `paused_since`, `resumes_at` and `restarted_at` read by key, each open animal-day's water for display -- and its verdict is `health._kiosk_verdict`'s table, `down` for one answer after a pause that opened and cleared since the last (`wlx serve` keeps the count it last answered with, `Hub.pauses_answered`, and before a session's first answer the count in its first frame received, `Hub.pauses_first_seen`), and `down` when the kiosk's water cannot be read for want of `--kiosk-root`, and `down` when `--kiosk-root` holds a kiosk session open on disk that no frame has named for `--stale-after`, counted from serve's start while it has no frame and otherwise from the first answer that saw it unnamed (`listing.Listing.open_sessions`, `serve.Hub.unnamed_for`, `health._kiosk_unsent`; XC-679); a kiosk page that cannot be built gives these rows live state, not the last page built (`kiosk.Kiosk.kept_frame`); a rig's body is unchanged byte for byte (`tests/fixtures/rig_health_a5f1b819.json`). `wlx serve --kiosk-root DIR` serves `GET /sessions?since=&limit=` behind the same token (`listing.py`, `listing.Listing`): wl-xpreproc's `{"cursor", "sessions"}` paging, one entry per kiosk session with a `subjects` entry per (animal, lab day) and a `days` entry per lab day, read from the rows on disk alone -- each session log read on from where it was last read, each lane's `trial_starts.jsonl` by `record.whole_lines` -- so a received total never falls; the cursor is the process's own counter, and a `since` it did not give (an earlier process's, which may number the same changes lower) lists everything again. Without `--kiosk-root`, as on a rig, `GET /sessions` is `404`. **The kiosk's appendix of the lab-host protocol**, `docs/ops/lab-host-protocol-kiosk.md` (the kiosk plan's Task 20, 2026-12-11; wl.works' Appendix C), says each reading's presence and absence, the verdict table with wl-xcon's own `down` rows for water unread (row 7, accepted by wl.works 2026-12-11; `subjects` then absent, read as unknown) and for a kiosk open on disk that no frame has named for the stale wait (row 0, accepted 2026-12-11; its stale wait added after and accepted by wl.works 2026-12-12), the listing's fields, the first listing after a `wlx serve` restart relisting every session, and what a kiosk cannot report: an unreachable kiosk looks idle | Contract tests |
+| `syncbox` | Task PC | Python | **The sync box client** (XC-460; design `docs/superpowers/specs/2026-12-03-sync-box-client-design.md`, approved by the PI 2026-12-03 with its welfare items 1 to 5, and his answer for a resume the box cannot confirm, "Carry on, with a warning"; built on `jan-path`, and the built `Service._open` returns to him for his welfare review before the merge): a real session's number, `YYYY-MM-DD_NN`, comes only from the sync box, which mints it. `wl_xcon/syncbox.py`, standard library only, has three forms with one face (`open(request_id)`, `close(session_id)`, `current()`, `address`), each failure a `Refused` (a plain sentence, the box's status, and `unknown` where the box may have acted): **`Http`**, the real box, wl-sync's endpoint as read in its source (`GET /session`; `POST /session/open` and `/session/close` with the box's bearer token, read from its file at every call and never put in a message), resending on no answer, a 503 or a 500 with the same body, every bound a setting (default, unmeasured), its reply bound a deadline over the whole reply, never a limit on each read (`_Deadline`; the ruling of 2026-12-03), and its connection bound one budget over the name's lookup, run on a worker thread waited on within it, and every address the lookup gives (`_connect`; the ruling of 2026-12-03 on the whole-build review's I1), so a try waits at most `connect_s + reply_s`, the lookup included; a rig is best given the box by IP address, which needs no lookup; **`Simulated`**, wl-sync's rules in process (one above the day's highest folder, a resent open by its `request_id`, a close by its id, `closed` on a missed close, the `_99` limit), with faults to take in order; **`Absent`**, used when no box is named, refusing every call. `usable` is the number's whole check. **The rig talks to the box only when no session is open in the service** (the design's §2): before an open's session exists, after a close, before a resume, and once at startup; nothing in `taskd.Session`, a run or a trial calls `syncbox`, so no frame waits on it, and `POST /session/open`, which closes whatever session the box holds, is never sent while a session is open or stranded here. **On `wlx taskd`** (the plan's Task 2): `--sync-box HOST:PORT` (with `--sync-token-file PATH`, required) or `simulated` names it, `--sync-connect-timeout`, `--sync-reply-timeout`, `--sync-attempts` and `--sync-retry-gap` bound a real one (2 s, 10 s, 3 and 1 s by default, each said "(default, unmeasured)" on the startup lines; `service.SYNC_BOUNDS`), every one refused beside `--demo`, a token file or a bound refused where no real box is named (`service._sync_refused`); `Service.sync_box` is the box, `Absent` by default; the startup lines say which box and ask it once which session is open, a box that cannot be asked a warning, never a refusal, and a session it holds that is not stranded here warned of (`service._say_sync_box`); the idle frame says which box (`Idle.sync_box`, telemetry schema 26). **The open** (the plan's Task 3; welfare-listed, below): a real open sends no number (`OpenSession.session_id` `""`, a typed one refused), and `Service._open` asks the box last (`Service._sync_open`), the number checked whatever the box (`usable`, one folder name, free under `--root` and `--demo-root`, a used one refused and the box told to close it), a lost answer's `request_id` resent by the next open (`Service._sync_request`), a session the box closed to open this one a warning on its feed, and each exchange one row of the session's `xcon/sync_box.jsonl`; a demo never asks; the New session dialog shows which box where the id was, and with none named disables *open session* but for a demo. **The close** (the plan's Task 4): once an End has recorded a real session's return and closed it -- the open one, a stranded one, one astray in the demo folder -- the box is told to close its number (`Service._ended`, `Service._sync_close`), the exchange a row of that session's `sync_box.jsonl`; a box that cannot be told is a warning on the idle feed that its next open closes that session, one that says it was not open a note naming the one it holds, and neither changes the end; an End that ends nothing, an end awaiting its return, `wlx taskd` stopping, a demo and a stranded number no box gives tell it nothing. **The resume** (the plan's Task 5): once every refusal `Service._resume` has is passed, and before `Session.resume` writes, the box is read (`GET /session`, `Service._sync_read`): naming this session, the resume carries on; naming another, it is refused, saying which, nothing written, and End session still offered (*my call*, the design's table); holding none, not answering, or none named, it carries on with a warning on the session's feed that the box cannot confirm it (the PI, 2026-12-03: "Carry on, with a warning"). The exchange is a row of the session's `sync_box.jsonl`. `_resume` is not welfare-listed. | `Simulated`; `Http` against a stub and, in `tests/test_syncbox_contract.py`, against wl-sync's own endpoint |
+| `handoff` | Task PC | Python | **The two files that hand a session to the data pipeline** (XC-356; design `docs/superpowers/specs/2026-12-13-session-manifest-design.md`; the contract is wl-xpreproc's): `session_manifest.yaml` at the session folder's root, written as a session opens or resumes (`Service._announce`, by `Service._routed` after the welfare-listed `_route`, from `config.json`'s `manifest` key), which makes the folder a session to its watcher; and `xcon/DONE`, the size and BLAKE3 of every record file, written once a session has closed (`Service._hand_over`). **`DONE` comes after the record's last row and nothing it lists changes after**: `Service._ended` owes it to each session whose return that End recorded, once the sync box's answer is in `sync_box.jsonl`, a stranded one's too, seen to have left the stranded list after the welfare-listed `_close_stranded` returned; only a closed session gets one, and none is written if a file changed while it was read. SQLite files are left out (XC-357). **Between sessions only, but for a kiosk's whose camera's logs are copied in** (below; that process may run beside a later session's trials, at the lowest priority, its cost unmeasured: XC-937): a slice of at most `SLICE` bytes to a housekeeping pass, in a pass that took no command, with no session or kiosk open, so nothing of it is in a run and an open waits for one slice at most. A refusal (a full disk, a folder gone, no `blake3`) is a warning on the feed saying what to do, changes no open and no end, and is tried again by the next start (`owed`) or by `wlx hand-over FOLDER` (`--again` after a repair by hand). `expected_systems` is the New session dialog's ticks: the rig file's `systems`, its `systems_ticked` ticked, a simulated sync box never, until the box can be asked (XC-740). A demo writes both, with no systems; `wlx run` writes neither. **A kiosk session** (XC-678; wl-xpreproc's kiosk intake design §5) writes a manifest for each animal that had a lane, in its own folder, under the kiosk's one number with `animal_folder` and the kiosk's open as `started_at`; after the close, each animal's `xcon/DONE`, a drinker's too, and `kiosk/DONE` (`write_kiosk`). An animal whose record is behind (`behind`: lane rows the session log carries and its files lack, or a `doses.jsonl` a fault row names that lacks a dose row the log holds) gets no `DONE` until a later lane mends it, said on the feed (`said_behind`). Every regular file is listed, dotfiles too, but SQLite; our own temporary file a power cut left is removed first and said in `handoff.jsonl`; a link is refused, named; the camera's picture logs are copied in just before `kiosk/DONE` (`picturelog`, below), and then the whole hand-over is a process of its own (`Apart`); one process at a time writes to a kiosk session, by a lock on its `kiosk/` folder (`_alone`), and a `DONE` that is there is never written over but by `--again`; the kiosk lists `syncbox` as a rig would (`Service._kiosk_systems`) | `tests/test_handoff.py`: sessions through `Service.step`, read by wl-xpreproc's own watcher and verifier |
+| `picturelog` | Task PC (the kiosk) | Python | **The kiosk camera's logs of its pictures, copied into a closed kiosk session's folder** (XC-933; the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4b; the format is wl-xarcade's): each log whose run overlaps the session, from `wlx taskd --kiosk-pictures`'s folder to `kiosk/pictures/<run>.csv`, up to its last whole line, with a `picture_log` row of the session log for each and one for a folder not given or not readable. **After the `closed` row and before `kiosk/DONE`**, in a process of its own at the lowest priority (`handoff.Apart`), which the service never waits for. It raises nothing: what is wrong is in the row, and a sentence for the console. Bounded by `WORK_S` seconds and by `SPARE` bytes left free | `tests/test_picture_logs.py`, on logs wl-xarcade's own program wrote |
+| `identity` | Task PC (the kiosk) | Python | **The kiosk's input of who is at the screen** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.3, approved 2026-12-06; its plan's Task 1): an apparatus beside the card, the pump and the sync box. `wl_xcon/identity.py`, standard library only, gives every form one face (`Identity`): `latest()`, the newest `Reading` (`seen` one of confirmed, nobody, unknown face, several faces; the confirmed animal and its confidence; `at` on the host's `CLOCK_MONOTONIC`; `source` `camera` or `staff_asserted`, with `by`), **a reference to a reading already built, allocating nothing**, since a kiosk reads it each frame of a trial; `drank(dose)`, who was seen drinking a dose, `None` until answered (§5.5); `frame()`, the latest reading's camera frame; `alive()`. **The forms**: **`Simulated`**, a script of `Step`s played by an injected clock (arrivals, departures, swaps, unsure spells, unknown faces, several faces; an unknown face carries `SYNTHETIC_FRAME`), the simulated cage's camera; **`Keys`**, the demo's, number key *k* confirming the *k*th animal through the pointer's own keys, `0` nobody, `u` unknown, `s` several (the page carries only 1 to 9 today: XC-653); **`Absent`**, used when no source is named, refusing every call (`IdentityAbsent`) and never answering "nobody", which would read as an empty cage; **`Hardware`**, `wl-xarcade`'s camera stream, not built, refusing (`NotBuilt`) and naming what it waits for: wl-xarcade's interface note, identity-sample format (its spec §14). **The staff source (D17)**: `Asserted` wraps any form; during enrollment a staff member's assertion is `latest()` while it holds, the camera still read through `camera()` but not overriding it; an assertion is refused unless enrolling, ends when its staff member ends it or enrollment ends, and is never restored (the plan's Call 9), each change a row of its `log`. **The group (D19)**: `Group(cage, group, enrolled, roster)`, the cage and group a kiosk session serves; `may_work` is enrolled and, when the console's roster names anyone, on it (§5.8). `confirmed(reading, threshold)` is the one rule for which readings name an animal: confirmed at or above the threshold (a console setting, 0.90 by default, an engineering default, unmeasured: the plan's Call 8), or a staff assertion. Not welfare-listed. | `Simulated`; `Keys` |
+| `touch` | Task PC (the kiosk) | Python | **The kiosk's input of where a finger is, as a world** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4 and §5.4a; its plan's Task 2): an apparatus beside the card, the pump and the camera. `wl_xcon/touch.py`, standard library only but for `geometry.separation_deg`, gives every form one face (`Panel`): `latest()`, the newest `Touch` (its pixel, whether it is down, and `at`, **the kernel's own stamp on the host's `CLOCK_MONOTONIC`**), a reference to one already built; `alive()`. **The forms**: **`Simulated`**, a script of touches played by an injected clock, the simulated cage's panel; **`Absent`**, used when no panel is named, refusing every call (`TouchAbsent`) and never answering "no finger"; **`Evdev`**, the panel through the kernel's event interface, which **sets the device's event clock to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`) before its first read** and refuses a device that will not (`ClockRefused`), then decodes `input_event` records (`parse`) on a reader thread into one slot; it reads one contact (`ABS_X`, `ABS_Y`, `BTN_TOUCH`) and takes the axes as pixels (XC-656). **`World(panel, contains, inner, *, strobe)`** is a `run.World` whose `Touched(window)` is the panel down inside the window, judged by `contains` (`OnPanel`: the touch's own pixel through `D · tan` to a direction, and the window's true visual angle at its place, as gaze is judged; never a mean pixels-per-degree), every other guard `inner`'s; it calls `strobe()` once per contact a guard decides on, keeps that touch (`decided`; no record writes it yet, XC-657), and has no default strobe. **Since the kiosk plan's Task 13b (the PI, 2026-12-07; decisions.md TSK-84), `Touched` counts only a contact begun since its state began**: a finger down as a state begins counts for nothing until it lifts and touches again, an edge the world keeps from the panel frame by frame (`World.began`, `World.display`), never a comparison of `Touch.at` with the trial's clock; `pointer.Pointing`, the demo mouse in `wlx demo TASK`, keeps the same edge on its button, judging it again on a trial's first frame, after the trial's first poll, since nothing between demo trials takes the newest report in (the Task 13b review, I1). The world also answers `Touching(window)`, a finger down inside it, never strobed and refused in a task (`check`'s `touch-membership`): the trial loop asks it each frame of each window a `HoldTouch(window, seconds)` or `Untouched(window)` names and derives those two as it derives `Hold` and `Exited` from gaze (`run._Loop`), so a touch hold counts from the frame the finger was first inside in the state and a lift or a slide out is `Untouched`. `width_mm` gives a stimulus's narrower span on the panel at its own place (`D · tan`), and `FINGER_MM`, 15 mm, is the finger's placeholder width, a kiosk setting (`kiosk.Settings.finger_mm`, sent in a kiosk's open, `link.KioskOpen.finger_mm`, `None` where none is sent and `Settings.finger_width_mm` then the placeholder; a real kiosk's open passes it on through the welfare-listed `Service._open`, the PI's approval of 2026-12-07, as a demo kiosk's does); a kiosk lane's pre-flight warns, never refusing, of a dot a `HoldTouch` waits on that is not wider (`preflight.finger`, `dot-under-finger`), at the run's start and again at each change of a value mid-run (`taskd.Session.layout_also`, judged with the layout checks), a dot placed by one setting of whole positions judged at that place, never split as a span (a span told by the setting's declared kind, not its value's shape), and a check that cannot finish warning so in its place (`preflight.finger_judged`, `finger-not-judged`), never refusing the change nor leaving the start silent (the Task 13b re-review's R1), an open that sent no width judged by the 15 mm placeholder and named so there and in the kiosk's `opened` row (`finger_mm_placeholder` true, `finger_width_mm`; a width sent, 15 mm included, is never the placeholder); the warning is recorded in the lane's `warnings.jsonl` and start record, and reaches a console with the kiosk page (the kiosk plan's Task 18, which lists each lane's run warnings and a `finger_mm` box). **`RESPONSE_TOUCH`** is the kiosk's strobe, named in `codes.FRAMEWORK_EVENTS` and `service.KIOSK_CODES` and numbered nowhere here: wl-xtasks is asked (`codes.UNNUMBERED`; XC-654), and `response_touch(card, allocation)` refuses, naming the ask, until an allocation gives it. The demo pointer answers the same guard the same way (`tests/test_touch.py`). Not welfare-listed. | `Simulated` |
+| `bridge` | Task PC (the kiosk) | Python | **The kiosk's USB bridge, `dio`'s first hardware form and the kiosk's pump** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4a; its plan's Task 21, 2026-12-12): `wl-xarcade`'s carrier board on the sync module, which strobes the sixteen code bits, drives wl-juicer's dose line, streams the scale and lights the cage's status light. `wl_xcon/bridge.py`, standard library only (the port is opened with `os` and `termios`), speaks protocol version 1 from `wl-xarcade`'s interface note alone (revision 4, sha256 `51b70a00…735f`), imports nothing of it, and is tested against a stand-in held to the note's own vectors, vendored in `tests/fixtures/wl-touchtrain/`; **the board does not exist yet, so nothing here has run on hardware**. **`Port`** owns the port: its own thread reads the answers, matches each to its frame by sequence number, sends the heartbeat, and makes the link again after a fault; the trial loop's side is `fault()`, every frame, a reference already held, and one write for a word or a dose, waiting for no answer. **`Card`** is `dio.Card` (it has no reward line of its own: the dose line is the pump's), **`Pump`** is `welfare.Pump`, and **`ScaleLog`** writes the scale's raw samples, one file per lab day. Any frame refused, unanswered or not written, the port gone, or a heartbeat loss pauses the whole kiosk (`kiosk.BRIDGE`) until the link is made again. Nothing is ever sent twice. Opened by `wlx taskd --kiosk --bridge PATH`, refused when the port is missing or its protocol version unknown; `--kiosk` then still refuses for its camera (`identity.Hardware`). No latency is claimed: the answer threshold, 0.1 s, is an engineering default, unmeasured (XC-692) |
+| `dosing` | Task PC (the kiosk) | Python | **A kiosk's dose on the disk before its pump is told** (the kiosk design §5.5a; the PI, 2026-12-13): `Recorded` stands in front of the kiosk's pump, whichever it is, and is the only way to it. A trial's frame hands the dose over and waits for nothing; a thread writes it as one line of `<sid>/kiosk/dose_intents.jsonl`, syncs the file, and only then calls the pump, once. A write or sync the disk refuses, or one not done `RECORD_S` (2 s, an engineering default, unmeasured) into the trial's end, gives no water. `kiosk.Kiosk` alone builds one, so a rig has none. **Welfare-listed whole** (the PI, 2026-12-13; "Welfare-critical modules" below) |
+| `assignment` | Task PC (the kiosk) | Python | **Each animal's standing assignment** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.1, approved 2026-12-06; its plan's Task 3): its kiosk task file, plan, starting stage and settings, and the pre-flight items a person acknowledged for it. `wl_xcon/assignment.py` keeps it as `subjects/<animal>/kiosk.json`, beside `bounds.py` (`{"schema": 1, "animal", "current", "history"}`, written to a temporary file and renamed). **Only a person changes it** (a typed name or a wl.works member; the rig's `System` actor is refused), and **each change is one history row** (`Change`: when, who, the version, each changed field's `was` and `now`). `propose` makes a new version, unapproved and acknowledging nothing; `approve` keeps the version and records the acknowledged pre-flight items by name, with who and when; `proposed` judges a proposal and writes nothing. **`trials`** (since the plan's Task 9) is the run's length when the assignment names no plan, `PLAIN_TRIALS` (100,000, an engineering default) until a person sets it. The settings are stored as a run's values are; a kiosk reward is a whole number of doses, as the lane's bounds state it (the PI's item 12, 2026-12-06; `kiosk.DOSES`). **A file that cannot be read is refused naming its path** (`Torn`), never read as no assignment. **`carried(root, animal, assignment, task)`** finds where the lane goes on: the animal's last kiosk record (`<sid>/<animal>/xcon/` beside `<sid>/kiosk/`; a rig's `<sid>/xcon/` never counts) whose `config.json` holds the same version, task, plan, stage and settings under `assignment` (`CONFIG_KEY`, written by the kiosk's record), read with `taskd.went_on`; `None` once the assignment changed; `Torn` for a last record it cannot read. It only stores the acknowledgement: `preflight.gate` is asked of it at a lane's open (the plan's Task 8, after the PI's welfare review). Not welfare-listed. | n/a (files only) |
+| `trialstream` | Task PC | Python | **Each trial's record line, published for the live-analysis PC** (`wl_xcon/trialstream.py`; wl-xonline's plan, Tasks 2 and 3, 2026-12-06): one PUB socket of its own, on a relay thread, beside the console link and never inside it, offered each trial's `trials.jsonl` line at the trial boundary, right after `record.trial` writes and flushes it, and never in a frame; an offer never blocks or raises. Off by default: `wlx run` and `wlx taskd` open it with `--trial-stream ENDPOINT` and `--trial-stream-key PATH`, the rig's key read before anything binds; `wlx trial-stream-key` makes the rig's key and each reader's. `wlx taskd` holds one stream for its life, so every session it holds goes out on one publisher. Readable only by the readers the rig's key lists (CURVE and a ZAP gate of its own; Message contracts below). Not welfare-critical: it reads the record and sends nothing to the trial loop | None needed: the tests read it with a SUB of their own, on the simulated sessions |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
 
 **`wl_xcon/library.py` holds the layer above tasks** (the paradigms design,
@@ -123,11 +142,15 @@ the loaded task's declared name (`Preflight.configs`, each a `link.ConfigRow`, a
 start naming one (`StartRun.config`, held to the name rule on the wire) is judged by the offer's
 own rule (`config_for_start`, `offered_configs`: it loads, belongs to the task, names only settings
 the task declares, none bounded or capped by the session's bounds, each number within the task's
-range) in `Service._route`, refused with one sentence before the welfare-listed `Service._start` is
-called, and attached to the `RunSpec` `_start` built (`taskd.RunConfig`) only after it returns, so
-`_start` judges the values the start sent and never sees the config; and each frame names the
+range) in `Service._start_from_config`, which `Service._routed` calls: refused with one sentence
+before the welfare-listed `Service._route` is called, whose guards and `Service._start` it then
+meets as any start does, and attached to the `RunSpec` `_start` built (`taskd.RunConfig`) only after
+that returns, so both judge the values the start sent and never see the config. A config may set a
+token setting its task declares, and never a reward setting or a size, which name no setting of the
+task's (`tests/test_rewards_paradigms.py`); and each frame names the
 offered task files' declared names and titles (`offered_titles`, `offered_title`, read with the
-parser once per housekeeping pass; schema 27). **The run's record names them (§3.5, §5.9; Task
+parser when the file is new or changed, `Service._titles`, so a kiosk's passes between trials parse
+nothing that stands; schema 32). **The run's record names them (§3.5, §5.9; Task
 8)**: a start row's `task` is the declared name (the file's stem for a task declaring none) and
 `task_file` the path given, whose presence marks the new form; it writes `task_code`,
 `paradigm_home` and `paradigm_also_in` as the version that ran declared them, the config with its
@@ -149,7 +172,13 @@ before a session's first run too, from what the offer carries for each setting
 `Service._start_offers`) -- takes the pre-flight again with them, and a start
 sends them as `StartRun.values` with the config's name (none for None); a continued run's recorded
 config is preselected once. Between runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
-clocks or stimulation.
+clocks or stimulation. **In a kiosk (the merge of 2026-12-13)** each lane's run is named, coded and
+recorded as a rig's is, its code beside the session-wide run and block numbers on the card; its
+config is null, since an assignment names none (XC-712); a duplicate name refuses a lane by name,
+and a shared code or an unread paradigm is a warning its assignment's approval accepts; the kiosk's
+page names each task by its title and declared name; and the pre-flight staff approve from is taken
+again when the library beside the task changes, its `stimuli/` files included (`library_stamp`). **The trial stream's envelope
+names the task as the trial's start row does**: the declared name.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
 design, 2026-11-20, §5.1-§5.3; its build's Task 4, 2026-11-24): a pure module of `taskd`'s side,
@@ -164,7 +193,7 @@ hashes the description and, apart, the viewports. Between runs, never in a trial
 welfare-critical**: nothing it returns reaches reward, the session's clocks or stimulation.
 
 **How the description travels** (the build's Task 6, 2026-11-24): **on every frame**, as
-`Telemetry.drawings` under schema 26 (24 on its branch), so a page that joins late has it. Task 5 measured
+`Telemetry.drawings` under schema 27 (24 on its branch, 26 until the sync box client took 26), so a page that joins late has it. Task 5 measured
 it against the plan's rule (Call 2: at most 64 KiB of msgpack and 1 ms added to the 99th percentile
 of the pop-out frame's `link.encode` plus `link.decode`, both engineering defaults) in direct view
 and through the stereoscope, and both passed; the numbers are in
@@ -266,7 +295,7 @@ come, but it reaches nothing written; the page then keeps its estimate and asks 
 endpoint on **a draft thread with a REQ socket of its own** (`Server._drafts`, `DRAFT_QUEUE_DEPTH`),
 not the command thread's: a REQ socket holds a request until the rig acknowledges it at its next
 boundary, so a draft there would hold every command queued behind it, and the one sent just after
-would miss that boundary's drain (P38). Answered *asked*, *busy* or *not delivered*. The answers ride
+would miss that boundary's drain (P40). Answered *asked*, *busy* or *not delivered*. The answers ride
 every frame (`Telemetry.judged`); `_send_frame` sends each to a stream once, in the page's words
 (`web.judged_words`: each finding's gist by `_gist` and its whole, led by `DRAWING_WORDS["rig"]`).
 The page (`askRig`, `rigHeard`) asks with its own `asker` (16 hex digits from
@@ -299,15 +328,21 @@ Welfare-critical modules requiring human review: reward scheduling and per-deliv
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
 token-to-fluid conversion, stimulation bounds and gating, and the bounded-config loader.
 
-**In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py` and
-`wl_xcon/stranded.py`, two functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`),
-seven in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
-`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`), three functions in
+**In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py`,
+`wl_xcon/stranded.py`, `wl_xcon/dosing.py`, `wl_xcon/sizes.py`, `wl_xcon/pour.py` and
+`wl_xcon/exchange.py`, three functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`,
+`missing_sizes`),
+nine in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
+`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`, `Service._route`,
+`Service._restart_kiosk`), three functions in
 `wl_xcon/cli.py` (`_load_bounds`, `_settle_departure`, `_settle_return`) plus one line inside a
 fourth — and, since
-P4d-2b b2a, five functions in `wl_xcon/taskd.py` plus two parts of a sixth
-(`Session._command`'s `held` pass-through and one `except` line), and one function in
-`wl_xcon/link.py`.** The
+P4d-2b b2a, eleven functions in `wl_xcon/taskd.py` plus two parts of a twelfth
+(`Session._command`'s `held` pass-through and one `except` line), one function in
+`wl_xcon/link.py`, four functions in `wl_xcon/kiosk.py` (`bind`, `Kiosk.charge`, `Kiosk._pays`,
+`Kiosk._room`), and seven functions in
+`wl_xcon/bridge.py` (`Pump.calibrated`, `Pump.deliver`, `Port.dose`, `Port._send`, `Port._answered`,
+`Port._expire`, `Port.settle`).** The
 modules are kept small deliberately: everything in them can hurt an animal if it is
 wrong, and a small file is one a person can actually read before signing it off.
 **`marks.py` is the out-of-cage interval's two marks, decided once for the terminal and
@@ -328,7 +363,14 @@ list"): it loads a subject's bounded config, the file a `wlx run` or `wlx taskd`
 ceilings and floor are read from, and refuses a file that does not define a `Bounds` as
 `BOUNDS`. It reads that file from its source each time, never a bytecode cache that could
 hold the limits as they were before a rewrite of the same size within the same second
-(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the seven
+(changed 2026-11-08; the PI, asked that day: "Approve the fix"). Since the reward structure
+build (the PI's item 9, approved 2026-12-19) it then reads the sizes people added, the animal's
+`sizes_added.jsonl` beside that file (`sizes.read_added`), adding the latest row of each name
+through `Bounds.add` (since 2026-12-21, the PI's ruling R-E: a change of an added size, made on the
+console, is a new row, the latest standing and the history kept), and refuses a row it cannot
+read, a name both files define in any row, and a row `Bounds.add` refuses, each with a sentence
+naming the file and the line. `Bounds.amend` changes an added size in the session's limits, its
+unit kept and its value under its maximum. A change to any of these, or to the two `preflight` functions, the nine
 `service` functions, the `taskd` and `link` functions and the two parts of
 `Session._command` below, is a change requiring review; a change elsewhere is not.
 Since 2026-11-07 the list is also data, and enforced (the PI: "turn the welfare check ... into
@@ -343,7 +385,10 @@ tests/test_welfare_manifest.py tools/welfare_diff.py` is empty, or each changed 
 names the PI's approval with its date and any change to the check itself has been read:
 `tools/welfare_diff.py <base> <head>` prints each item `SAME` or `DIFFERS` between the two, and
 fails on a manifest change whose `approved` does not name the PI and a date or is the base's
-unchanged, on a removed item, and on a change to the check itself.
+unchanged, on a removed item, and on a change to the check itself. **An item whose approval is
+still to come** (its `approved` says `pending`) fails both the suite and that comparison, changed or
+not (XC-703, 2026-12-13): code may join the list before the PI has approved it, but the branch
+holding it stays red until he has.
 
 **`preflight.out_of_cage` and `preflight.gate`** (P4d-2b b3a): the first is what refuses
 a new run once the out-of-cage limit is reached between runs, and the second is S9a
@@ -446,46 +491,353 @@ containment.
 2026-11-07, asked in the UI: "Approve both and the design"; demo mode's design §8 and §15): a demo,
 the mouse on a page as the eye, opens through `_open` as any session does, in a demo service
 (`wlx taskd --demo`) or from a live rig's own page, with two changes. **A demo is refused for any
-animal but the test monkey, `REFERENCE`, before anything is written**: after the open-session and
-stranded refusals and ahead of the departure's question, so no question is posed, nothing is
+animal but the test monkey, `testmonk`, before anything is written** (named by the service's one constant for it
+since XC-639: the PI, 2026-12-09, asked in the UI, "Approve both"; refusal and behavior unchanged):
+after the open-session and stranded refusals and ahead of the departure's question, so no question is
 marked, no folder is made and the id stays free, and nothing simulated enters another animal's
 records. **A demo session gets the simulated card and pump, and on an unmeasured rig the stand-in
 field, whatever the service was built with**: decided in `_open` and passed to `_build`, so no demo
 can open a real valve. Neither touches a reward's size, a limit, the fluid count (a demo's rewards
 are counted as any session's, on the simulated pump) or any clock, and every limit runs against
-`REFERENCE`'s eight-hour file. What else keeps a demo apart is off this list, which the PI kept
+`testmonk`'s eight-hour file. What else keeps a demo apart is off this list, which the PI kept
 unchanged on 2026-09-30: its own folder (`--demo-root`, or a demo service's), never resumed, only
 ended (`Service._resume`), and a demo command reaching `Service._session_for` by any other path
 refused. A stranded demo's return is taken by `_end` and `_close_stranded`, unchanged, with the
 service pointed at the demo folder for that one call (`Service._in_demo_root`), and its End is
 refused, ending nothing, while a session under `--root` has its id. **Only a record saying `demo`
-for `REFERENCE` is a demo there** (2026-11-16, the whole-build review's I1): any other stranded
+for `testmonk` is a demo there** (2026-11-16, the whole-build review's I1): any other stranded
 record in the demo folder -- a real animal's session in a folder later named as `--demo-root` -- is
 the session it is, held in `stranded`, where `_open`'s unchanged rule refuses every open on it,
 published as an animal's (`/health` degraded), resumed or ended in its own folder, and warned of at
 start (`service._demo_folder_split`); every session there that is no demo, stranded or not, is named
 at every start (`service._not_demos`).
 
+**`Service._open` and the sync box** (XC-460; the PI approved the design's five welfare items on
+2026-12-03, asked in the UI: "Approve design and items"; the sync box client's design §7, items 1 to
+4 here, item 5 the close's): a real session's number comes only from the sync box. **The box is asked
+only after every refusal `_open` has and the departure's decision** -- a session open, an animal
+stranded, a demo for another animal, an answer nobody asked for, a session that cannot be built, its
+warnings not accepted, a far departure asked and not yet answered -- **and before the departure is
+marked**, the first thing written: the session is built on a stand-in number, `pending-sync-box`,
+which nothing writes, and given the box's before `marks.depart`. So a refused open never reaches the
+box, and the box, which closes an open session for a new one, is never asked while one is open or
+stranded here. **A box that gives no usable number refuses the open with nothing written**: the
+animal's out-of-cage time is not tracked until an open succeeds, and then counts from the departure
+typed. **A departure refused after the box gave a number is refused as before, and the box told to
+close that number** (`Service._sync_release`). **A typed number is refused on every real open**
+(`Service._session_for`), so a far departure's question is bound to the animal, deployment and setup
+it was asked for (`_unasked`, unchanged), its session `""`, and no longer to a number. None of it
+touches a reward, a limit, the fluid count or a clock; `_unasked`, `_folder_name` and every other
+listed item are unchanged, and no item is added to the list. **Item 5, the close, is told from
+`_end`'s callers** (`Service._route` and `Service.step`, through `Service._ended`), only once `_end`
+or `_close_stranded`, both unchanged, has returned with the return recorded and the session closed;
+the box's answer, or its failure, is said on the idle feed and changes nothing of the end. **The PI
+approved the design's items, not the code**: the built `_open` (`752fac1e`, the one `DIFFERS` in
+`tools/welfare_diff.py b71281be HEAD`) returns to him for his welfare review before the merge.
+
+**`Service._open`, `_end` and the kiosk session** (the kiosk plan's Task 7; the PI approved the
+kiosk design's welfare items 1 and 7 on 2026-12-06, asked in the UI; the design §5.9): **one session
+number for the whole kiosk.** An open carrying a kiosk block takes its number from the sync box
+exactly as a rig open does, only after every refusal it has -- a session or a kiosk open, an animal
+stranded, a demo, a typed number, a deployment other than cage-side, an allocation that numbers no
+touch code, a service with no camera or no touch panel, a group or settings that cannot be, its
+warnings not accepted -- and before anything is written; then `<sid>/kiosk/` is made with `opened`
+its first row, and a folder that cannot be made refuses the open and tells the box to close the
+number. "One open session" and "none while one is stranded" hold for the kiosk as a whole: while it
+is open every other open is refused. Its End writes `closed`, and the box is told from `_ended`, as
+for any session; an End naming another session ends nothing. No departure is marked and no return
+taken: none of a kiosk's animals leaves its cage. Item 7, the wire's refusal of cage-side lifted for
+a kiosk open only, is `link._command_from`'s, which stays off the list (the PI, 2026-12-06). None of
+it touches a reward, a limit, the fluid count or a clock; every other listed item is unchanged, and
+no item is added to the list.
+
+**`Service._open` and the pump retry wait** (the kiosk plan's Task 16; the PI's approval, asked in
+the UI on 2026-12-10: "Approve"). Welfare-listed `Service._open` passes the console's pump retry
+wait to the kiosk's `Settings` (`pump_retry_s=block.pump_retry_s`), one setting beside those it
+already passed: how long a pump that failed a dose keeps the kiosk paused
+before the next dose tests it (ten minutes to start, at least a minute; decisions WEL-28). It rides
+the open's kiosk block (`link.KioskOpen.pump_retry_s`, ten minutes where an open sends none), is
+recorded in the `opened` row and kept across a restart; the demo kiosk's open passes it the same
+way. No limit, dose or check changes, and no item is added to the list.
+
+**A kiosk lane's pre-flight, acknowledged on its standing assignment** (the kiosk plan's Task 8; the
+PI approved the kiosk design's welfare item 2 on 2026-12-06, asked in the UI): a lane opens with
+nobody present, the first time its animal is confirmed (`kiosk.Kiosk.open_lane`), and its run starts
+only after `preflight.gate` -- unchanged -- passes the pre-flight taken then, as a console's start
+takes it (`Service._preflight`), asked with the items the assignment's approval acknowledged by name;
+the start row records the approver as having acknowledged them. For the kiosk only: `Service._start`
+is unchanged and never reached in a kiosk, whose start or check is refused in `_route`, saying a lane
+starts only from its animal's approved assignment. The lane's bounds are its animal's, held to
+`bounds.subject == animal`, its `Welfare` cage-side, whose refusal of an `out_of_cage` ceiling stands,
+and **a kiosk reward is a whole number of doses** (the PI's item 12, the same day): bounds holding a
+reward ceiling in mL, or a fraction of a dose, refuse the lane. No listed function changed for it.
+
+**Each animal's controls in a kiosk** (the kiosk plan's Task 9; the PI approved the kiosk design's
+welfare items 4 and 5 as written and changed item 6 on 2026-12-06, asked in the UI): **item 4**, an
+edit for one animal comes inside a lane command (`link.ToLane`), handed to that lane's `Session` at
+the boundary its run is parked at, so `Session.set` and `link._setting`, both unchanged, judge it
+against that animal's bounds alone and it applies from that animal's next trial; a value command
+sent bare in a kiosk is refused, saying it must name the animal. An assignment edited mid-session
+whose settings alone change is staged in its lane the same way and refused whole, nothing proposed,
+if the lane refuses any of it; once proposed, the lane's `config.json` records the version it now
+runs under. **Item 5**, each lane's stops are its own -- a clock time, a trial count, a fluid amount,
+through `Session._ends` -- with per-lane pause and stop (`kiosk.Kiosk.route`), a paused lane getting
+no trials while its animal's arrivals are still logged, a stopped lane none for the session, and no
+duration bound cage-side; **changed in `_ends`**: a trial ended `animal_changed` never counts toward a
+trial-count stop and one ended `left` does, those since the stop was set taken off (a rig's trial
+never ends so). **Item 6, as the PI changed it**: a kiosk's manual reward names no animal; it is given
+at the spout and charged to the animal the camera sees drinking it, or recorded unattributed when it
+sees none or cannot tell which (`welfare.attribute`); **changed in `Session._manual_reward`**: a kiosk
+lane's session refuses one of its own first, in every phase, nothing given; a rig's is unchanged.
+**No kiosk reward is a dose count charged as mL**: since the plan's Task 11 every kiosk reward path
+-- a lane's trial reward (`kiosk.Kiosk.charge`, below) and the manual reward
+(`Kiosk.manual_reward`) -- converts its doses to volume from the pump's calibration record, and
+with none raises `kiosk.Uncalibrated` before anything is given or charged, a lane's run stopping as
+a fault (below). The run's length when the assignment
+names no plan is the assignment's `trials` setting (closes XC-689). No item is added to the list.
+
+**Binding a kiosk trial to one animal** (the kiosk plan's Task 10; the PI approved the kiosk design's
+welfare item 10 as written on 2026-12-06, asked in the UI, and item 11, `kiosk.bind` and
+`kiosk.Kiosk.charge` joining the list, the same day; the design §5.3 and §5.9): **`kiosk.bind`** is
+the one rule for whose trial starts at a boundary: exactly one animal confirmed -- by the camera at
+the threshold, or by a staff assertion -- that may work (enrolled, and on the roster when one is
+set), whose lane is running; nobody, an unknown face, several faces or a confidence below the
+threshold bind nothing, and nothing is given. **`kiosk.Kiosk.charge`** is the only path from a lane's
+trial reward to a dose: a lane's `Session.rig` hands its reward to the kiosk with the binding of the
+trial in flight, and any other binding, or none, is refused (`kiosk.Unbound`), nothing given; since
+the plan's Task 11 it then charges the lane's doses at their calibrated volume (below). **Item 10**, a staff
+assertion (D17) gates trials and credits doses exactly as a camera confirmation does, each trial line
+`identity_source` `staff_asserted` with `asserted_by`; the camera, still read, overrides nothing, its
+answers `seen` rows naming the assertion, and its confirming another animal is warned, naming both,
+once for each assertion; the session's end ends the assertion. During a trial its lane's
+`kiosk.Watch` ends it `animal_changed` when another animal is confirmed -- unpaid, counted for neither
+-- or `left` once nobody has been in view for the grace, a finger down keeping it. `Watch`, the
+kiosk's `turn` and `step` are not listed: they end or start trials, and give nothing.
+
+**A kiosk dose's volume, and who earned and drank it** (the kiosk plan's Task 11; the PI approved
+the kiosk design's welfare items 8, 10 and 12 as written and item 6 as he changed it, on 2026-12-06,
+asked in the UI; the design §5.4a, §5.5 and §5.9). **Item 12**: a kiosk reward is a whole number of
+doses, and its volume is that count times the pump's calibrated volume of a dose, from the
+calibration record the kiosk snapshots as it opens (`kiosk.Kiosk.calibrate`, from
+`Service(dose_calibration=)`, into `<sid>/kiosk/dose_calibration.json` and a `calibration` row):
+`kiosk.DoseCalibration`, revolutions per dose (1 to 4, wl-juicer's) times the gravimetric µL per
+revolution, with the fluid, tube batch, date and who measured it. A kiosk with no record, or one that
+cannot be read, gives no reward and guesses no volume: one warning, no lane opens, a manual reward is
+refused, and a charge under a lane raises `kiosk.Uncalibrated`, nothing given (closes the Task 8
+ruling's `kiosk.Unconverted`). **Changed in `welfare.py`**: `Welfare.deliver` refuses a reward in
+doses, so a dose count is never charged as mL; `Welfare.deliver_doses` is a lane's charge, its own
+ceiling, refusing a value past its maximum, charged in the kiosk's `welfare.Ledger` and then counted
+as `deliver` counts, all before the pump runs. *Since the reward structure's Task 6 (its items 3-5,
+design approved by the PI 2026-12-19; the code by his welfare review of 2026-12-21), `deliver_doses` takes the entry the
+lane's trial table pays, its whole doses checked again against their maximum by
+`Bounds.check_amount` and its exact mL charged, refusing an entry with no doses or one built at
+another calibration; `Kiosk.charge` refuses a name not in that table before a dose is numbered; and
+an open lane with its calibration gone is refused at its next trial's boundary, as its table is
+built (`Kiosk._lane_ml_per_dose`, `Uncalibrated`).* **Item 8**: each dose is charged once, with who earned
+it, and attributed once (`welfare.attribute`, `welfare.Attribution`): `earned_by`, `received_by` and
+a basis -- `seen_drinking`, `credited_to_earner` when nobody was seen, or `unattributed` for a manual
+reward nobody was seen drinking (item 6) -- with the identity source and, for a staff assertion, who
+asserted it (item 10; an assertion holding when a dose is given is bound to it then, and one made
+later does not take it). Earned and received are summed from their own sides (`Ledger.day`,
+`welfare.DayFigures`, with the animal's floor beside them), so no dose counts twice, per lab day,
+midnight in Brussels (`welfare.lab_day`). Tracked, not enforced; a cage-side
+`Welfare.shortfall()` is `None`. **Changed in `kiosk.Kiosk.charge`**: after the binding check, the
+charge goes through the lane's `deliver_doses` at the calibrated volume, as the next dose. A manual
+reward (`Kiosk.manual_reward`, not listed) is `Settings.manual_doses` doses, three to start (the PI), a
+console setting at the kiosk's open since XC-643 (`Service._open`; the PI, 2026-12-07, "Approve"),
+through `Ledger.give`, charged to no lane, with a `manual_reward` row; an unattributed dose is warned on
+the console for staff to assign (`Ledger.unattributed`). Each boundary asks identity who drank the
+doses still owed (`identity.drank`), and the kiosk's end credits any it never answered for. The
+dose rows on disk are the plan's Task 15's, with no listed code changed (the `taskd` row above), and
+the staff view its Task 18's.
+
+**A manual press's cap** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit"). A kiosk
+manual press can never exceed the per-trial reward limit -- `reward_correct`'s maximum, in doses,
+the limit no console may set a trial's reward past -- of the animal confirmed at the spout (the
+camera's at the threshold, or a staff assertion); with nobody confirmed, the camera unsure, or an
+animal with no such limit, the smallest among the kiosk's lanes; with no lane holding one, it is
+refused. A press past its cap is refused with a reason, never trimmed. **Changed in `welfare.py`**:
+`welfare.manual_cap` gives the cap and whose limit it is, refusing a press past it or with none
+(`Exceeded`); `Ledger.give` takes the cap as a required argument and refuses a press past it before
+anything is charged or pumped. `Kiosk.manual_reward` (not listed) asks the cap, refuses as
+`kiosk.ManualRefused` (shown on the console by `Service._route`, not listed), strobes the
+allocation's `MANUAL_REWARD` first on the shared card through the kiosk's word log, as a rig's press
+does (`LaneParts.manual_code`; refused with no code; closes XC-644), and records the cap, whose it was and
+who was seen in its `manual_reward` row. `kiosk.Kiosk.charge` and `kiosk.bind` are unchanged.
+
+**The USB bridge's dose path** (the kiosk plan's Task 21; the design §5.4a and §5.9, item 9, which
+the PI put on this list on 2026-12-06: "Joins the welfare list"). **The PI approved its code on
+2026-12-13**, asked in the UI: "Approve", the kiosk's dose code put to him as eight plain points at
+`7f320ae8`, every one of these seven unchanged since. A kiosk's water goes out through `wl-xarcade`'s
+carrier board, which takes dose counts and never a volume. `welfare.Welfare.deliver_doses` and
+`welfare.Ledger.give`, unchanged, charge a dose and then call **`bridge.Pump.deliver`**, which looks
+the charged volume up among those **`Pump.calibrated`** computed from the session's calibration
+snapshot, one for each count from 1 to 15, and refuses a volume that is none of them, never rounding
+it. **`Port.dose`** sends that count once, refused with nothing sent while the bridge is at fault, its
+session is closed, or wl-juicer's queue, which the bridge cannot see, has no room by its own design
+times; **`Port._send`** puts the frame on the wire, never twice. **`Port._answered`** matches each
+answer to its frame by sequence number, **`Port._expire`** declares one missing past the threshold,
+and **`Port.settle`**, at the trial's end, says what became of each dose. The port's thread settles
+the answers and the trial loop takes them, so the last three change a dose under the port's one lock,
+and one `settle` gives up on is late from then, never an answer to the dose sent after it. A dose
+refused or never answered is a pump that raised: charged, marked `pump_raised`, never received water
+(WEL-30), and the kiosk paused for the console's wait (WEL-28), from the last dose that failed. **A
+dose a stop of the process cut short** (Ctrl-C) is in the record wherever the stop fell, once it was
+charged: the bridge's answer says whether it was taken, and with no answer it is such a dose, marked
+before the process goes, so a restart counts it received by nobody and begins with the pump's wait. A
+mistake in any of these gives an animal a count nobody charged, or counts water it did not get.
+**Since 2026-12-13 every dose is on the disk first** (the PI, asked in the UI: a killed program or a power
+cut in the middle of a trial must not lose the record of water the animal may have drunk; the design
+§5.5a): `dosing.Recorded` stands between the charge and `Pump.deliver`, for an earned dose and a press alike, and calls it, from its own
+thread, only once the dose's line in `dose_intents.jsonl` is synced. No listed item changed for it.
+**`dosing.py` is listed whole** (the PI, 2026-12-13, asked in the UI: "Yes, add dosing.py
+(Recommended)"), since `Recorded` decides whether and when a charged dose reaches the pump, and its
+rules are the PI's of the same day, asked in the UI: "Approve 1-5 (Recommended)": 1) every kiosk dose
+written to its own record and synced before the pump is told; 2) an uncertain dose counts toward
+every limit, never as received (WEL-31); 3) a record that cannot be saved gives no dose, plus a
+wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no
+manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a
+damaged row counted by rule 2. On a disk full or failing he kept "no record, no water" and asked for
+the alert ("Also alert wl.works"): a stopped kiosk alerts wl.works, built after the merge with the
+daily-minimum warning job (XC-744). Not listed, and for the same review: `Kiosk._settle`, `Kiosk._keep_charged` and `_Faults` (`kiosk.py`),
+which act on what `settle` says and keep every charged dose's row; `Kiosk._room`, which starts no
+trial until the pump has given every dose it was sent (`Kiosk._poured`, the reward structure's
+Task 12, below), nor one that could pay more than the pump has room for, by the engine's own account
+of what a trial pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
+item now passes for a real pump on the session's measured calibration record alone. Where that record
+is odd it is an unknown a person must acknowledge, one for each thing odd and each named for itself:
+dated after today, or a volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL.
+A record more than 30 days old passes and warns on the kiosk page (`warnlist.of_pump_calibration`),
+since a lane kept shut could cost an animal its water; and a lane resumed after a restart is never
+shut by the date of the record its session was running on, which warns too. Both limits are starting
+guesses (S9a §10; XC-697).
+
+**`Service._route` and `Service._restart_kiosk`: the kiosk's real pump waits for wl-xarcade's
+protocol 2** (the PI, 2026-12-19, asked in the UI: the guard "Approve", and whether the two functions
+join the list, "Yes, list both"; the kiosk design §5.4a and §5.9, item 14). The bridge paces a kiosk's
+doses by a timer (`bridge.Port.ready` counting wl-juicer's queue by its design times), which can
+overrun the queue's 15 doses, so until protocol 2 paces each dose by the pump's witness line a kiosk
+does not run on its real pump. **`_route` refuses a kiosk open on a computer with the USB bridge**
+before anything is sent to the bridge, its pump built, the sync box asked or a folder written, the
+page saying why in one sentence naming protocol 2 and XC-746 (`REAL_PUMP_REFUSED`). **`_restart_kiosk`
+brings a kiosk session found still open when such a computer restarts back held**: no trials, no
+doses, the pump's dose line never switched on (`kiosk.Kiosk.bridged` arms nothing for a held kiosk),
+until it is ended. The simulated kiosk and the demo kiosk are not affected. **It lifts with XC-746**:
+the commit that builds protocol 2 in, with the witness-pacing change to `bridge.Port.ready` and
+`bridge.Pump.calibrated`, deletes the two checks, a change to both listed functions for the PI's
+review. What the checks read, `REAL_PUMP_WAITS_FOR` and the `Service.real_pump_waits_for` it gives
+each service (`None` only in `tests/test_bridge.py`), is not listed.
+
+**A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
+welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design
+§5.6 and §5.9). **Built with no welfare-listed code changed**: `stranded.py`, `Service._unended`,
+`Service._close_stranded`, `Service._open` and `Service._end` are as they were, and the
+open-without-close signal is `kiosk.open_kiosks`, not listed, where it stays (the PI, 2026-12-07,
+asked in the UI), though item 3 placed it in `stranded.py`. A kiosk session writes no departure, so `stranded.find` never
+finds one; `kiosk.open_kiosks` finds each kiosk folder whose `session.jsonl` holds no `closed` row (a
+torn line passed over), and `Service` resumes the first by its first pass that finds nothing open,
+before any command (`Service._restart_kiosk`): the box is asked which session it holds, as a rig's
+resume asks (`Service._box_holds`), and `kiosk.Kiosk.resume` rebuilds the kiosk with its number --
+its group and settings from its `opened` row, the pump's calibration from its snapshot, the trial
+counter above every number in any lane's `trial_starts.jsonl`, its doses from its `charged` and
+`attributed` rows -- writes a `restarted` row, ends any staff assertion (the plan's Call 9; an
+`assertion` row by the restart, the system actor `taskd`), strobes `SESSION_RESUMED` once through its word
+log (no lane strobes one) and warns on the console. Each lane is rebuilt from its own record as its
+animal next arrives (`Kiosk.open_lane`; `resume.read(lane=True)`, `Session.resume` with no
+departure), in the state the log left it (running, paused, stopped), its fluid never below what its
+`charged` rows hold, **its stop by count going on** -- a plain run plays what is left of its
+assignment's trials after those its record counts (none ended `animal_changed`), and a lane that ran
+them all comes back stopped (the Task 12 review, I1); a plan's run goes on from the run its process
+stopped in (`Session._going_on`, never `assignment.carried`), its stage, its block's count and a
+staff member's scheduled stop with it ("Plans and blocks" below; the PI, 2026-12-07) -- **on the
+assignment it was running**, its record's `config.json`'s (`assignment.from_record`; the PI, the same
+day: an edit approved for its next session never takes effect early because of a crash); **a task
+file changed while the kiosk was down starts its plan afresh** at its recorded start stage, nothing of
+the stopped run's plan carried, its scheduled stop and fluid limits still held, and the console warns,
+naming the task and why (the PI, 2026-12-07, asked in the UI: "start fresh") -- owing a gap that counts every restart since the animal's last trial (`Lane.restarts`; XC-646,
+closed by the plan's Task 14, which writes the row). **A dose charged and never attributed before the restart is credited to its
+earner once** (`credited_to_earner`, an `attributed` row by the restart), to the drinker a staff
+assertion bound at its charge if one did, a manual reward nobody earned unattributed and warned
+(Review Focus 3). Each dose is a `charged` row of `session.jsonl`, written after the pump (the PI,
+2026-12-07, asked in the UI, in place of the plan's Call 6, "before the pump"): a manual reward's by
+`Kiosk.manual_reward` once `Ledger.give` has returned, and **a trial's at the trial's end**, never in
+its frames (the PI, the same day: the hot-path rule), kept from `_Charged.reward` in slots made before
+the trial (`kiosk._Charges`) and written by `Kiosk.turn` at its boundary, a failed write kept for the
+next. **What a crash would lose of these is in `dose_intents.jsonl`**, synced before the pump was told of the
+dose (`dosing.Recorded`; the PI, 2026-12-13; the design §5.5a): the restart writes the missing `charged`
+row, marked `pump_raised` and `uncertain`, so it counts against every limit and as received by nobody,
+credited to its earner, and says how much and whose on the console and in the `restarted` row; and an `attributed` row once identity answers, **kept owed in order when
+the disk refuses it** (`Kiosk._flush_attributions`; the final review, I1), as the `charged` rows are; each
+animal's own dose rows are the plan's Task 15's. **At a restart a damaged dose that no line of either file can charge is skipped**, warned
+about by its line, and counted for no animal (`kiosk._Doses`; M1). **A lane that ran before a restart
+and cannot be rebuilt after it** puts `/health` at `down` until it is (`Kiosk._unrebuilt`; I3), as does
+a kiosk with no pump calibration. **The page's *today* is the lab day**: the day's earlier kiosk sessions
+on the host are read from their logs once, as the kiosk opens or resumes (`kiosk._Earlier`; I2), never in a
+frame, for the page alone; a lane's stops count its own session. **A kiosk whose calibration cannot be
+written as it opens is not opened** (`Service._not_opened_after_all`; M2). **Held,
+not resumed** (`Kiosk.held`): a kiosk whose box holds another session, on a service with no camera or
+no touch panel, whose card or pump cannot be built, whose log cannot give its group and settings, whose
+dose records (`dose_intents.jsonl`) cannot be read back (the PI's rule 4 of 2026-12-13, above), or
+whose folder cannot be read or written as it resumes
+takes no boundary, opens no lane and gives no reward; nothing else opens beside it, and its End closes
+it, as any kiosk's End does, with no return. **XC-688**: `Service.shutdown` leaves an open kiosk open
+with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it; a fault
+out of `wlx taskd`'s loop shuts it down the same way (`service._serve`; M3). **Ctrl-C
+at `wlx taskd` is the process stopping, never a person ending a lane** (the Task 12 re-review 2, I4),
+as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`), its open block
+and the run closed on the card first, each end word with its `ended` row (`Turn.END`; the kiosk wire answers' Q1),
+and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes
+on at the restart with its stage, its block's count and a staff member's scheduled stop. A kiosk's
+End ends its lanes' parked runs saying who ended it, closed on the card the same way; a run's generator is never left to the
+collector, and a run closed from outside with no reason for its stop (`GeneratorExit`) is refused an
+end row quietly (`Session.trials`), reading back as stopped with its process; one that ended by
+itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
+out of a kiosk's boundary is said on the console and as a `fault` row naming the kiosk
+(the system actor `kiosk`), once while it repeats (`Service._kiosk_fault`, `Kiosk.fault`), the lane whose trial
+raised stopped by its turn, and said naming its animal: the cause, its file for a file that failed,
+that the animal gets no more trials and so no kiosk water this session, and that an End and a new
+session restore it (`Kiosk.lane_fault`; the Task 15 re-review, R1), never as "still open" and never
+taken for a repeat of another animal's; a manual press whose pump raises is contained the same way
+and refused saying why, never the end of `wlx taskd` (XC-661), its dose keeping its rows; and an End a write fails is refused by `Service._ended`, the kiosk still
+open and the box told nothing. A lane's end row or the `closed` row failing comes after every lane's
+run has ended (`Kiosk.end` ends them all before it raises), so the refusal names the lanes whose runs
+have ended, whose animals get no more trials in it, and any that run on (`Kiosk.parked`), never
+"nothing was ended" (the Task 12 re-review 3, N1); sent again, the End closes it. While an End is
+pending (`Kiosk.ending`, set as it begins) no lane opens: an animal arriving then gets a
+`lane_refused` row saying the session is being ended. And `Kiosk.stopped` writes a trial's `charged`
+rows a failed write kept, after the lanes' end rows and before `service_stopped`, so a stop never
+drops a dose from the water record; one that fails again stays kept and is said on stderr with the
+stop's other write errors (N2).
+
 **The three `taskd` functions are `Session._ends`, `Session._hold` and
 `Session._manual_reward`** (P4d-2b b2a, 2026-09-28; the third since the PI's 2026-09-28
-amendment). `_ends` is the one place the trial loop asks `welfare.must_stop`, between
+amendment). **The first two are called from `Session._boundary`** (not on this list): one pass of
+the boundary before a trial, from its drain to a held pause, called by `Session.trials` before
+each trial it draws and answering `go`, `again` or `stop`; `Session._play`, not on it either,
+then plays the trial, from its world's making to its `TRIAL_END`. Both were lifted out of the
+loop on 2026-12-12 with no change in any record, so that an eye calibration can play its trials
+through them (`Session._calibrate`, since that plan's Task 8, 2026-12-13).
+`_ends` is the one place the trial loop asks `welfare.must_stop`, between
 trials and on every pass of a paused session alike, and where a scheduled stop — "after X
 mL this session" among them, read from `welfare.session_total()` — ends a session; it asks
 the limit first, so a session at its limit ends as `limit`. `_hold` is the paused loop:
 no trial runs, so the task rewards nothing; each pass still drains, publishes and asks
-`_ends`; and during a run the commands it drains are the only ones a manual reward is
-given for. `_manual_reward` gives one: a person's press of *give reward*, one delivery of
+`_ends`. `_manual_reward` gives one: a person's press of *give reward*, one delivery of
 the bounded config's `reward_correct` through `welfare.Rig.reward`, strobed
-`MANUAL_REWARD` first — during a run only while it is held paused, and since P4d-2b b3a-2
-(spec §6.0, PI 2026-09-29) in a `wlx taskd` session between runs and while its animal's
-return is awaited — and refused at any other time: during a trial (XC-157), with no
-session open (XC-158), after a `wlx run` session's run (XC-184). **Which phases outside a
+`MANUAL_REWARD` first — during a run at the boundary its press is drained at, paused or
+not and after a stop is decided (the PI's ruling R-A, 2026-12-21: "Any time, except pump
+still pouring"; until then only while held paused), refused while the pump's own pause holds
+the session and the pump still owes a pour; and since P4d-2b b3a-2 (spec §6.0, PI
+2026-09-29) in a `wlx taskd` session between runs and while its animal's return is awaited —
+and refused at any other time: in the frame a press reaches the rig (a press during a trial
+waits for that trial's end; XC-157), with no session open (XC-158), after a `wlx run`
+session's run (XC-184). **Which phases outside a
 run give one is `taskd.OUTSIDE_A_RUN`**, a constant `_manual_reward` reads, so it is part
 of that function's rule: a change to it is a change requiring review (the b3a-2 final
 review, m3; the page's `web._hand_reward_now` repeats it, pinned equal by a test).
 `Session._command` hands every reward to `_manual_reward` first, in every phase, with
-`held`, which only `_hold` sets — so a change to that pass-through is also a change to
-welfare-critical behavior. All
+`held`, which only `_hold` sets and which `_manual_reward` no longer reads since R-A, and since the
+reward structure (item 8, 2026-12-19) the size the press names — so a change to that pass-through is also a change to welfare-critical behavior. All
 three call `welfare` unchanged, and none holds a clock or a limit of its own; they are on
 this list because a plausible mistake in any — the limit asked on one path and not the
 other, a paused session that forgot to ask, a reward given while trials run, given outside
@@ -512,7 +864,18 @@ staged with its warnings, which are written to `warnings.jsonl` (the PI, 2026-10
 D2); since the console settings build (2026-11-18; the PI, 2026-11-16, "Hard limits only where
 impossible") every declared bound is a hard limit, so that check refuses such a value first,
 saying the limit's reason, by the same path; the ceiling's branch is unchanged, byte for byte,
-and so is `set`.
+and so is `set`. **Since the reward structure's Task 8 (the PI's item 7, design approved
+2026-12-19; the code awaits his review at the build's merge) `set` has a third vocabulary, a
+reward setting** (`declarations.is_reward_setting`: a size's multiple, amount, form, groups, gap or
+delay, a rule's N, K, T or list): its type guard takes a number or a word, and
+`sizes.check_setting` refuses what its rule refuses -- a task's own amount past the animal's
+maximum, with the bounded sentence, and on the Python loop pulses or a delay above 0, naming the
+Rust engine (`Session.engine` false) -- then it is staged as a bounded change is and applied at the
+next boundary by `Session._apply_staged`, which with `Session.resume` stays off this list (item 13).
+A reward setting is its task's, across the session's runs of that task (the PI's ruling R-D,
+2026-12-21: kept by the task's content hash, so a different task starts from its own values); it is
+never drawn, factored, staircased, carried by a run's starting values, reverted or handed back
+(REW-11 extended).
 `link._setting` is M8 where bytes become a command — in `_command_from` for the wire's
 `_decode_command`, and in `serve.parse_command` for a `POST /commands` body: a `set`'s
 value directly and, through `_command_from` since P4d-2b b3a-2, each starting value a
@@ -605,7 +968,7 @@ today, each change its own act and row. **A withdrawal** takes back, while it wa
 the act of its command id staged, and writes one `withdrawn` change row for each setting it covered
 (XC-529), strobing nothing; once the act has applied it is refused, "already in force from trial
 N", writing no row. **It is read ahead of the boundary that would apply it** (the rework's
-whole-build review, C1): `Session.run`, not on this list, drains a boundary's commands once, hands
+whole-build review, C1): `Session._boundary`, not on this list, drains a boundary's commands once, hands
 each `Withdraw` to `_command` before `_apply_staged` (one naming an act sent earlier in that same
 drain waits for it, in arrival order; `taskd._ahead`), then applies what waits, `_repooled`,
 `_check_marks`, and hands the drain's other commands on in arrival order, so a press made from the
@@ -670,7 +1033,13 @@ touches no reward, bounded setting, welfare clock or pump. A confirmation goes b
 `_schedule` fixes the target `_ends` compares against — a
 trial count from the trial about to run, an instant on the session's clock, or mL this
 session, refused when already reached — so a wrong target ends a session early or late
-while every check in `_ends` passes.
+while every check in `_ends` passes. **`taskd._stop_left`, since the kiosk plan's Task 12** (the
+PI, 2026-12-07, asked in the UI: "Add it"), is the same target carried across a restart: from a run
+that stopped with its process, the last `schedule` row no `cancel` or `scheduled_stop` came after,
+its clock instant and its mL as `_schedule` fixed them, and a count of trials what is left of it --
+the trials played since it was set taken off, none ended `animal_changed`, as `_ends` counts them --
+which the next run holds from its first boundary (`Session.trials`, not listed, which only holds
+what `_stop_left` gives). A wrong remainder ends a session early or late as a wrong `_schedule` does.
 
 The split between the two is what keeps each reviewable. `bounds.py` is **pure** — the
 ceilings, the daily *floor*, and the arithmetic of whether a number is past one or short of
@@ -687,7 +1056,13 @@ count were the two until then; there is no session-length maximum, per-condition
 **Checking a value and moving it are
 two calls** — `Bounds.validate` then `Bounds.set` (PI, 2026-09-19) — because a change is
 refused when a console offers it and applied a trial boundary later; `set` goes through
-`validate`, so the ceiling rule has exactly one home. **A `Ceiling.maximum` is not always a
+`validate`, so the ceiling rule has exactly one home. **An amount a size pays has one cap,
+and one way in** (the reward structure's items 1 and 2, design approved by the PI 2026-12-19;
+the code by his welfare review of 2026-12-21): `Bounds.cap` pays the maximum past it and says so, the one copy the
+size table, the hand reward and the start page share; `Bounds.check_amount`, built on `cap`,
+refuses at delivery an amount past its maximum, moving nothing; and `Bounds.add` is how a size a
+person entered joins an animal's limits, refused for a name already there or a starting value
+past its maximum, while `validate` and `set` still refuse to create one. **A `Ceiling.maximum` is not always a
 protocol figure**: it is either that, or a *fault bound* set far above anything a protocol
 would ask for, so that what it refuses is software commanding an impossible quantity rather
 than an animal earning a ration. `reward_correct`'s maximum is the second kind and
@@ -715,6 +1090,32 @@ which is what a task's `Reward` action actually reaches. **The whole route from 
 declaration to fluid is readable in `welfare.py` alone**, which is the property to preserve —
 "can anything deliver reward without asking the ceiling" should stay a question one file
 answers.
+
+**Every reward is paid from the trial's size table** (the reward structure's items 3 and 4, design
+approved by the PI 2026-12-19; the code by his welfare review of 2026-12-21). `Rig.reward` resolves the `Reward`'s name
+in the table in force (`Rig.table`, which `taskd.Session` sets at each trial boundary; or a table it
+is handed, as the hand reward hands its own), refusing a name not in it and any reward with no table,
+nothing charged; the default size's entry holds the rule's pick, so `Reward("reward_correct")` pays a
+jackpot on a jackpot trial, and a `Reward` naming another size always pays that size. `deliver` takes
+that entry, checks its `ml` again against the maximum of the size it names (`Bounds.check_amount`)
+and charges it exactly, so a wrong table is refused at the charge and the run ends as a fault. Each
+entry paid is kept with its instant (`Rig.paid`), emptied as each trial starts, for the rules' counts.
+**`Rig.token` moves no fluid** (the plan's Task 15; the token design's §5): it passes a `Token`'s count,
+with its frame, to the run's token bank (`Rig.bank`, set by the session as a run of a task declaring
+tokens starts), and with no bank open it refuses; nothing in it is charged or given.
+**A hand press pays `reward_correct` from the animal's limits at its amount now** (`sizes.now`, why
+`hand`), through a table of that one size, never the trial's. **Or a size it names** (item 8, the
+PI's "any named size the session uses one tap away", 2026-12-19): one of the sizes the session uses
+(`Session.sizes_used`: those in the tables of its runs so far, between runs the last run's), at its
+amount now as that run's declaration pays it, capped; any other name is refused, nothing given. The
+page lists each beside *give reward* with its amount (`Telemetry.hand_sizes`, link schema 31), and
+the `controls.jsonl` row adds the size's kind (`size_kind`), the amount asked and whether it was
+capped. A kiosk's hand reward is unchanged. After a restart the last run's sizes come from its
+start row's `task_file` (`Session._sizes_of`), since its `task` is the declared name, no path (ADR-0014).
+**A kiosk's approval page builds a lane's sizes at the lane's own mL per dose** (`Kiosk._preview`),
+as the lane's open does, so a size in doses is not refused there for want of a calibration; and it
+takes its kept pre-flight again when the animal's added sizes change. It judges the animal's limits by the
+lane's own rule (`Kiosk._limits`), so limits no lane opens on are said there, before staff approve.
 
 **`deliver` also keeps the instant the reward was commanded, once the pump returns**
 (`Welfare.last_delivery_wall_at`, P4d-2b b1, 2026-09-26). `Rig.reward` reads that instant
@@ -764,15 +1165,300 @@ by nothing outside its own tests for a week, so a task could command reward, a s
 run to completion, and no ceiling was ever asked. A bound nothing calls reads as present and
 is not.
 
-**Not yet welfare-critical, because they do not exist:** token-to-fluid conversion (no token
-vocabulary) and stimulation bounds and gating (no `Stim` action). Both belong on this list
-the day they are written.
+**Token-to-fluid conversion is welfare-critical since the reward structure plan's Task 16**
+(2026-12-20; the token design's items T1-T3, approved by the PI 2026-12-19). It pays nothing of its
+own: an exchange is the trial table's entry for the balance, charged by `welfare.Rig.exchange`
+through `Welfare.deliver` (a kiosk lane's through `kiosk.Kiosk.charge`), as a reward is.
+**The reward structure's code joined the list at its welfare review** (the PI, 2026-12-21, asked in
+the UI, item 11 of its summary: "Add all of it"): `wl_xcon/sizes.py`, whole, the trial's size table,
+every amount it pays capped and each exchange entry; `wl_xcon/pour.py`, whole, the pour wait and its
+margin, its `MARGIN_S` of 18.78 s ("Approve 18.78 s for now", unmeasured, XC-806);
+`wl_xcon/exchange.py`, whole, the token exchange; `preflight.missing_sizes`, which stops a run whose
+task pays a size the animal's limits lack; and the call sites in `taskd` that decide fluid:
+`Session._size_table` (the table built at each boundary), `Session._await_pour` (no trial while the
+pump still pours), `Session._exchange_after` and `Session._block_ending` (when an exchange is paid),
+and `Session._pay_out` (a person's pay-out of held tokens, only while paused with the animal held and
+before a stop is decided); and the kiosk's `kiosk.Kiosk._pays` and `kiosk.Kiosk._room`, the doses a
+lane's trial may need and whether the pump's queue has room for them. **Not yet welfare-critical,
+because they do not exist:** stimulation bounds and gating (no `Stim` action). They belong on this
+list the day they are written.
 
 ## The task model
 
 **Within a trial: declarative data.** States, guarded transitions, entry/exit actions,
 outcome codes. `taskd` executes it; the task never owns the frame loop. Statically
 checkable, exhaustively simulatable, renderable as a diagram.
+
+**What a trial pays: named sizes, a rule's pick and the trial's size table (the reward structure,
+design approved by the PI 2026-12-19; its plan's Tasks 2, 3 and 5).** A task declares its rewards
+(`task.Rewards`: one kind, `"animal"` or `"task"`, its sizes -- independent, linked to a base by a
+multiple, or the task's own amount in mL -- its default size and its rules in order); a task that
+declares none is the animal's sizes paying `reward_correct`, as before. At each trial boundary
+`rewardrules.pick` names the size the trial pays (by condition, chance, streak or schedule; off the
+welfare list, since it picks a name and never an amount), and **`sizes.build` makes the trial's size
+table** (`wl_xcon/sizes.py`, the PI's item 6, to join the welfare list whole at the build's merge):
+every declared size's `Entry` -- name, kind, why, `ml` paid, `uncapped_ml` asked, `exact_ml` after
+the cap, `capped`, whole `doses`, form, groups, gap and delay, `as_record` giving the trial line's
+`rewards[]` entry -- with the pick's entry under the default size's name. Each amount is capped
+through `Bounds.cap` at the maximum of its own name, then, with a dose calibration, rounded down to
+whole doses and never up (the PI's "Round down, record exact"), in exact decimal arithmetic so the
+paid `ml` is never above the maximum by a rounding error. Refused at build, so the run does not
+start: a size with no maximum, and with a calibration a size whose maximum is more than 15 doses,
+the pump's queue (wl-juicer's; `bridge.QUEUE`, held equal by a test). Without a calibration (a chair
+rig on the Python loop, "mL only until the engine") entries are in mL with no doses. `sizes.now`
+gives one size at its current amount for the hand reward; `sizes.warnings` the console's sentences
+for each cap and each size paying no dose; `sizes.check_setting` checks a person's reward setting
+as it is offered, refusing a task amount past its maximum and, on the Python loop, pulses or a
+delay. `sizes.write_added` appends a person-added size's row to `subjects/<animal>/sizes_added.jsonl`
+on a line of its own after a torn one (P38) and synced, and `sizes.read_added` refuses a row it
+cannot read by its line (item 10's writer); `cli._load_bounds` reads them back with the animal's
+limits (item 9, in the welfare section). **Since its Task 11, a size the run's task pays and the
+animal's limits lack is asked of a person** (item 10, to join the welfare list at the build's merge
+with `preflight.missing_sizes`): the run's pre-flight has a `reward sizes` item that fails naming
+each such size and `subjects/<animal>/bounds.py` (`sizes.lacking`: every declared size and each
+linked size's base), the task checks item then building no table, so one cause fails one item. The
+console's pre-flight asks for each one's starting value and maximum (`Preflight.missing`, in the
+session's unit; `link.AddSize`), which the open session takes between runs
+(`taskd.Session._add_size`, through `Service._route`'s hand-off to the session, unchanged; refused
+during a run, as the service's other commands are) and `sizes.ask` checks -- both real and 0 or
+more, the value not past the maximum, the unit the animal's other reward entries use, a name not
+already in its limits, a maximum above 10 mL per reward only with its warning accepted -- before
+it writes the row (who, when, the run) and adds the size to the session's limits. The session's
+`config.json` gains it too, so a resume, which compares the animal's limits with it, still takes
+the session; a process killed between the row and `config.json` is resumed all the same, a row
+entered since the session's departure that `config.json` lacks taken as the size added
+(`sizes.unrecorded`) and `config.json` repaired once resumed, while a size `config.json` lacks from
+before the departure is still a change and refused. **Since 2026-12-21 (the PI's ruling R-E), an
+added size is changed the same way** (`Preflight.added`, each a `link.AddedRow` at the values in
+force; the page's `#change-sizes` form sends the same `AddSize`): `sizes.ask` takes a name the
+added file already holds as a change, a new row, `Bounds.amend` applying it, its unit kept; a name
+`bounds.py` defines is still never changed so. `sizes.unrecorded` takes a size whose latest row
+differs from `config.json` as changed in the session. Each add and change is a `size` row of
+`controls.jsonl` (`change` `added` or `changed`, with what it was; the final review's M-7). A kiosk
+lane with an added size in doses past 10 mL at its calibration, its warning never accepted, does
+not open (`sizes.unwarned_high`; M-9). `wlx run`, which has no console, refuses at
+start with the item's sentence, naming its `--bounds` file, and a kiosk lane's run fails the item; the kiosk page's form is XC-805. Built between trials, never in a
+frame. **Since its
+Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was
+staged applies and its condition is drawn, before anything of it is strobed, from the rule's pick at
+that moment (`rewardrules.Moment`: the run's seed, the trial, its condition, block and place in it,
+the paid streak and count, the run's seconds and the last timed pick that paid), held as
+`Session.table` and `Session.pick` and given to the rig; the streak and paid counts are kept by
+`rewardrules.Tally` at each trial's end, by the trial's own counting table, paid where the rig's
+`paid` holds an entry. A trial that eases pays what its rule picks. **A run's start builds the table
+once**, at the pre-flight (`preflight.task(bounds=, ml_per_dose=)`, failing its task checks item with
+the build's sentence) and again as the run starts, so a size with no maximum, or one past 15 doses, is
+refused before any trial (a size with no maximum by the `reward sizes` item since Task 11, above). A kiosk's room count (`Kiosk._pays`) reads the most doses of a table built
+with staged values overlaid, reward settings among them, the default size counted at the largest
+declared size. **Since its Task 8, a person changes a reward setting between trials**
+(`Session.set`, item 7, in the welfare section): checked as it is offered, staged, and applied at
+the next boundary (`Session._apply_staged`), before that trial's table is built, so no trial is
+re-priced under way. The session holds each (`Session._rewarded`, read by `reward_settings` over
+the declaration's own) across its runs; each change has its `parameter_changes.jsonl` row, a
+bounded row's shape, a task's own amount's with `departs_from_task: true`, which marks the session
+from that trial on (`Session.task_amounts_changed_from`, never cleared). A run's starting values
+carrying one are refused as the run starts, and `_hand_back`, a range, a person's draw and an apply
+of several refuse one; a revert never reaches one, since its act keeps no moment. `resume.read`
+gives the last `set` of each and the mark (`Restoration.rewarded`, `task_amounts_changed_from`),
+which `Session.resume` restores. The console's card lists the run's task's own reward settings
+in their own section (`link.REWARD_SETTINGS`). **Since its Task 9, the record says what each trial
+paid and why** (the design's §13): every trial line carries `reward_sizes` (the label, `"animal"`
+or `"task"`), `rewards` (one `Entry.as_record` per reward the trial's charge returned from, in
+order, from the rig's `paid` emptied as the trial starts, so a hand reward is never a trial's; a
+kiosk lane's from its `_Charged.paid`, a dose the pump raised on after its charge included),
+`pour_wait_s` (below; null on a kiosk lane's line, backlog XC-807) and, from the first trial a person's change to a
+task's own amount applied to, `task_amounts_changed: true`; `fluid_ml` keeps its meaning and equals
+the sum of `rewards[].ml` (held by a 500-trial test and by the fuzzer's I23); `params` never carries
+a size. Each run's start row records the declaration (`rewards`: its kind and default, each size's
+amount as the run starts, maximum, unit, base, multiple, form and delay, each rule's kind, pick and
+settings in force), from the run-start build. wl-xpreproc and wl-xonline are told
+(`docs/pending-wl-preproc-amendments.md`, `docs/pending-wl-xonline-amendments.md`).
+
+**Since its Task 12, no trial starts while the pump is still pouring** (the design's §12, the PI's
+item 11, approved 2026-12-19). `wl_xcon/pour.py` holds the wait and its bound, and the two call
+sites are thin (the plan's Call 6). On a rig, `taskd.Session._await_pour` runs last at a trial's
+boundary, after the drain, the commands and `_ends` and before the pause check, so a hand reward
+given at the boundary delays the next trial too; it asks the pump (`pouring_s`: `bridge.Pump` from
+its port's own account of when its queue empties, `welfare.Simulated` from a pace it is given, and
+`welfare.Absent` refuses to say) and waits, idling no longer than the pump says it still owes, up to
+a bound: the rewards' design time (their doses at the pump's pace, none on a rig with no dose
+count), plus their delays, plus a margin -- with no dose count, once for each reward owed (the
+final review's M-2, 2026-12-21) -- which is an engineering default, unmeasured, and awaits the PI at
+the plan's Task 19 (backlog XC-806 measures the real wait, and both dose-time figures: the chair
+rig's `pour.DOSE_BASE_S + pour.DOSE_REVOLUTION_S * N`, the kiosk's `0.05 + 0.2 N` in
+`bridge.Pump.calibrated`). Past the bound the rig pauses
+the session as `actor.System("pump")` (`taskd.SYSTEM_PUMP`, the record's
+`{"kind": "system", "name": "pump"}`), the sentence "the pump has not finished the last reward after
+N s; nothing more is commanded until it has" on the changes feed and accepted as the `pour unfinished`
+warning; it never resumes by itself, and a person's resume asks again. The seconds a trial's start
+waited are its line's `pour_wait_s` (0.0 when nothing was pouring). The kiosk asks the same at its
+boundary (`Kiosk._poured`, from `Kiosk._room`): its bound is the doses the pump still owes at the
+wait's start, at its pace, plus the margin, and past it the kiosk pauses for the pump with the same
+sentence (its `fault` row, by `System("pump")`) and asks again after `pump_retry_s`. While a kiosk's
+trial waits for the pour, its service waits between passes no longer than the pour has left
+(`Kiosk.pour_left_s`), so the trial starts as the pour ends without a pass spinning. `pour.py` is
+welfare-listed whole since the PI's welfare review of 2026-12-21.
+
+**Since its Task 13, the console says whose reward sizes a session pays, and every cap** (the
+design's §5, §7 and §9; no welfare-listed code changed). A run's start page, under its pre-flight,
+says "Reward sizes: the animal's (from <animal>'s limits)" or "Reward sizes: set by the task"
+(`link.Preflight.reward_sizes`), then each size as its first trial's table holds it at the run's
+starting values (`Preflight.sizes`, `link.SizeRow`, built by `Service._preflight` with
+`sizes.build`): its amount, its maximum and any cap, a capped size (or one paying no dose) in the
+warnings' color, a linked size's base and multiple, its own value in the limits marked unused; on a
+chair rig one line says its rewards are in mL until the Rust engine (the plan's Call 3). The header
+says the same beside the fluid figures all session (`Telemetry.reward_sizes`; between runs, the
+checked task's), and once a task's own amount has been changed "set by the task, changed from trial
+N" (`Telemetry.task_amounts_changed_from`). **Every cap is on the warnings list** (`warnlist.of_sizes`,
+codes `reward capped` and `reward pays no dose`, in every kind, from `sizes.warnings`): asked with the
+run's pre-flight `warnings` item and accepted at its start like any other, beside the load-time
+`long-reward-delay`; a cap a person's change brings about between trials is accepted as it appears,
+by who set a multiple or a delay (`Session._reward_warned`, `how` `set`) or, where a raised base
+capped a linked size, at the boundary that builds the table by nobody (`Session._sizes_warned`, `how`
+`boundary`). **A resume rebuilds the rules** (`rewardrules.Carried`, `rewardrules.carry`): a plan's
+run that goes on from the run its process stopped in (`Session._going_on`) draws its chances by
+that run's seed and number, counts its streak and paid trials on from that run's lines (each by its
+block's own table, `taskd._counted_by`), and runs its timed schedules' clock on from that run's last
+line, the last paid timed pick with it, so the sizes paid after a restart are the ones an unbroken
+run pays (`tests/test_reward_soak.py`); the start row says what it carried (`reward_rules_from`),
+and every line carries the rule clock at its end (`run_s`). A run that is not a plan's, and a kiosk
+lane, start their rules afresh (backlog XC-809).
+
+**A task declares its tokens, and a `Token` leaves the loop on its frame (the token economy design,
+approved by the PI 2026-12-19; the reward structure plan's Task 14).** `task.Tokens` holds what gains
+and loses tokens (by an outcome's value, or `condition:<name>`), the maximum balance (a task setting,
+not bounded config: item T9, which revised S8 §4 and REW-10), whether debt is allowed, the triggers
+(`FullRow()`, `CashOut()`, `EveryN(n)`, `EndOfBlock()`), the exchange (`TokenExchange`: one of the
+task's declared sizes, fixed or per token) and the row's look (`TokenLook`); `Task.tokens` is `None`
+for a task with none, and its content hash is then unchanged. `Token(count, name)` and `Exchange()` are
+actions compared by their fields; a `Token`'s count is the default of the reward setting
+`reward:tokens:action:<name>` (`task.token_setting`), read once per trial at its values
+(`run._token_counts`), so a frame finds it by identity. `run._emit` hands a `Token` to
+`Effects.token(count, frame)` on the frame its edge is taken (`Unwired` refuses it, `Recorded` logs
+it with its frame); an `Exchange` reaching the Python loop raises, since `check_task` refuses
+`FullRow()` and `CashOut()` on it naming the Rust engine (`needs-engine`; the plan's Call 5), and
+refuses, `bad-tokens`, a malformed declaration, an exchange size the task does not declare, and a
+`Token` or `Exchange` in a task declaring no tokens. `run.payments` counts each `Exchange` and each
+`Token` gaining tokens as a payment of the exchange (`run.EXCHANGED`), so a kiosk lane's room count
+(`Kiosk._pays`, from `Lane.tokens`) counts it at the exchange size's maximum in doses. The bank, the
+exchange through the size table, the record and the codes are the plan's Tasks 15 to 18; the four
+codes are asked of wl-xtasks (`docs/pending-wl-xtasks-amendments.md`).
+
+**Since its Task 15, each run of a task declaring tokens keeps a bank, every change a row** (the token
+design's §5, §7 and §10; items T5 and T7; no welfare-listed code changed but `welfare.py`'s `Rig.token`,
+which moves no fluid). `tokens.Bank` is an exact whole number, zero as the run starts (`taskd.Session.bank`,
+one per run, given to the rig, `Rig.bank`, or a kiosk lane's `_Charged.bank`, its own animal's), ended
+with the run. A `Token` changes it on its frame (`Rig.token`, reason `action:<name>`, the `Token`'s
+name, since Task 16); the task's outcome and
+`condition:<name>` rules change it at the trial's end, on its last frame (`Bank.outcome`). Each change is
+a `tokens.Row` (`gain`, `loss`, `hand_give`, `hand_take`, `lost_at_end`, `exchange` from Task 16, and
+`refused` for the part a gain past the maximum balance, or a loss past zero where the task allows no
+debt, did not take), and every row but a refused one sums to the balance. The numbers are read at each
+trial's boundary from the values in force (`Bank.begin_trial`): the task settings `tokens:max_balance`
+and `tokens:debt_warn_trials` (each a console box since Task 17, `task.token_settings`) and the reward settings
+`reward:tokens:gain:<key>`, `reward:tokens:loss:<key>` and `reward:tokens:action:<name>`, the last
+reaching the loop because each trial's values now carry the reward settings in force. **Every trial line
+carries `tokens`**: the balance at its start and end and its changes in order with their frames, null
+for a task declaring none; a change made between trials (a hand token, Task 17) is no line's, so a
+line's start is the line before's end plus the hand tokens between them. **A run's end loses what is
+left** (item T5): a `lost_at_end` row, its reason the run's stop, and the end row's `token_balance` and
+`lost_at_end`, written in the run's own end in `taskd`, never in `Service._end`; no fluid is paid for
+them, and the next run, of the same task or another, starts at zero, but for a run that goes on after
+its process stopped (Task 16, below). **Since Task 17, in a `wlx taskd` session a run's end holds what
+is left for a person's pay-out** (the PI, 2026-12-20: "paying early should be explicitly clicked by the
+experimenter, not done auto"): the bank is held (`Bank.hold`, which no change but a spend passes), the
+end row's `tokens_held` saying how many, and the tokens are lost, as above, only when the next run
+starts or the session ends (`Session._lose_held`, a `tokens_lost` row in `controls.jsonl` and the
+bank's `lost_at_end`); a `wlx run` session and a kiosk lane lose them at the run's end as before. **A balance at or below zero for
+`tokens:debt_warn_trials` trials in a row is warned** (item T7; `Session._tokens_warned`): "<animal>'s
+token balance has been at or below zero for <N> trials", on the changes feed every spell and on the
+warnings list (`warnings.jsonl`, code `token debt`, accepted at the boundary by nobody), never a
+refusal.
+
+**Since its Task 16, tokens are exchanged for fluid through the trial's size table** (the token
+design's §6 and §10; items T1, T2, T3 and T6). `sizes.build` gives the table an exchange entry for
+each balance from 1 to the most the trial can hold (`Table.exchange`, `why` `"exchange"`): a fixed
+exchange pays its size and spends the whole balance; a per-token one pays its size's amount per token
+for as many tokens as the size's maximum covers, rounded down to whole doses, spending only those,
+the entry keeping the whole balance's asked amount as `uncapped_ml` (the plan's Call 9; rulings F6
+and F7). `exchange.exchange` writes the bank's `exchange` row (tokens spent and kept) and, in a
+session, a `controls.jsonl` row of kind `exchange` (the trial's number, spent, kept, mL, doses, the
+run's completed trials, why), synced, **before** `Rig.exchange` commands the reward; a balance the
+table holds no entry for is refused with nothing spent. `exchange.due` says when: after every N
+completed trials of the run, counted by the trial's counting table (`EveryN`, its N the reward setting
+`reward:tokens:every`), and after a block's last trial (`EndOfBlock`, judged before the line by the
+scheduler's own rule, fall-back and time, `Scheduler.ends_if_expired`, and the plan's time limit),
+one exchange a boundary; `taskd.Session._exchange_after` pays it after the trial's outcome and before
+its line, so the line's `rewards` holds the entry and its `fluid_ml` the mL, once, and the next trial
+waits for the pour at the next boundary (`_await_pour`). A kiosk lane exchanges through
+`Kiosk.charge` with `sizes.Exchanged`, and its room count adds the dearest exchange once more for a
+boundary trigger. **A kiosk lane whose largest reward and largest exchange pass the pump's 15-dose
+queue together is warned as it opens** (XC-871; the PI's welfare review item 9, 2026-12-21: "Warn
+when it loads"): an exchange waits while the queue lacks room for it (`kiosk._Charged.exchange_waits`)
+and the trial's own reward is in it, so such an exchange is never paid while that reward pours, and
+tokens it does not pay are lost at the run's end, recorded. The warning (`warnlist.of_exchange_room`,
+code `exchange no room`) names both sizes, read at the run's starting values and its most balance,
+and is asked with the run's other warnings in the lane's pre-flight (`Service._preflight`), accepted
+by its assignment's acknowledgement and recorded in `warnings.jsonl`; never a refusal. **A run that goes on after its process stopped restores its bank** (item T6;
+`resume.bank_carried`): the last line's `end`, then the rows after it -- an exchange whose trial wrote
+no line (its tokens spent, its mL charged by `resume.read` as given, never paid again) and a person's
+hand tokens before a trial with no line (Task 17's rows) -- and its count of completed trials, written
+on its start row (`tokens_from`); the `session resumed` row says the balance and how many trials in
+flight lost their changes. `Session.set` takes the token settings (`reward:tokens:gain:<key>`,
+`loss:<key>`, `every`, `action:<name>`), each whole, a `Token`'s of its declared sign (ruling F38),
+and the console lists them; `tokens:max_balance` and `tokens:debt_warn_trials` have their boxes since
+Task 17. A rebuilt reward tally counts a trial paid by its own rewards, never its exchange
+(`rewardrules.Tally.rebuild`).
+
+**Since its Task 17, a person gives, takes and pays out tokens from the console** (the token design's
+§9, item T4; the PI's ruling of 2026-12-20 on paying out). *give 1* and *take 1* beside the balance
+send `link.HandTokens` (`kind` `tokens`, a whole count from -100 to 100, never zero, negative to
+take), which the run applies at its next trial boundary (`Session._hand_tokens`): the bank's
+`hand_give` or `hand_take` row by the person, clamped at the maximum balance, and a take past zero
+where the task allows no debt taking the balance to zero with the rest `refused`, then a
+`controls.jsonl` row of kind `tokens` (by, at, the trial it applies before as `trial_number`, the
+count taken, the count asked, the balance after) and a feed line. Between runs of a `wlx taskd`
+session it waits for the next run, applied as that run's bank starts, and dropped, said, if that
+run's task declares no tokens or the session ends first; a run of a task declaring none refuses it.
+A hand token moves no fluid; since Task 18 it strobes `HAND_TOKEN` with its row. **The pay-out**
+(`link.PayOut`, `kind` `pay_out`; *pay out held tokens*, offered while the run's balance or the tokens
+a run held are above zero, while the session is open; during a run given only while the session is
+paused and held, and not once a stop is decided, the PI's ruling R-B of 2026-12-21) exchanges the whole balance through the last
+trial's size table, `exchange.pay_out`, which checks the balance, its entry and the animal's limits
+(`bounds.check_amount`) before anything is spent, then `exchange.exchange`, charged by `Welfare.deliver`
+as every exchange; its `controls.jsonl` row is kind `payout` (by, spent, kept, mL, doses, size), read by
+`resume.read` as fluid given (no line holds it) and by `resume.bank_carried` as the balance kept, and a
+refusal is a `payout_refused` row with the limits' sentence. A run ended early pays nothing by itself:
+the pay-out is the person's click. The frame carries `Telemetry.tokens` (`link.TokenState`: the run's
+balance, the tokens held and those waiting), from which the console draws the controls.
+
+**Since its Task 18, the screen draws the bank's count, and the four token codes are strobed** (the
+token design's §8 and §10; the plan's Call 8). At each trial's boundary the session builds one stimulus
+for each count from 0 to the most the bank can hold (`tokens.row`, a `tokens.TokenRow` of discs or
+squares), at the look in force: the task's `TokenLook`, whose shape, size, spacing and place are five
+console settings of every task declaring tokens (`tokens:look:shape`, `size_deg`, `spacing_deg`,
+`eccentricity`, `direction`; ruling F18), the color the declaration's. Each frame the loop puts up, under
+the name `tokens:row`, the one stimulus its bank's balance picks, `max(balance, 0)` by index
+(`run.TokenShow`, `run._Loop.frame`), so a frame builds nothing for it and a change an edge takes shows
+from the next frame; the console shows the balance signed. The first token sits at the row's place and
+the rest run rightward, each `spacing_deg` of true visual angle from the last (`geometry.on_circle_deg`),
+each drawn as an item at its own place (`screen`), never from a mean pixels-per-degree. `TOKEN_GAINED`
+and `TOKEN_LOST` are strobed on the frame the bank takes a `Token`'s change (`run._emit`, one code a
+`gain` or `loss` row, none for a change refused whole) and, for an outcome's rule, after the outcome
+marker and before `TRIAL_END`; `TOKEN_EXCHANGED` with each `exchange` and `payout` row, and `HAND_TOKEN`
+with each hand-token row, each row carrying its code (`event_code`). The codes are looked up by name,
+and **a task declaring tokens is refused at load while the allocation lacks any of the four**
+(`check`'s `unallocated-token-code`, naming wl-xtasks; ADR-0007). wl-xtasks numbered them on
+2026-12-21 (XC-873): `TOKEN_GAINED` 4146, `TOKEN_LOST` 4147, `TOKEN_EXCHANGED` 4148, `HAND_TOKEN` 4149, written
+by name in `tasks/allocation.py` until it publishes its own allocation, and held there by
+`tests/test_allocation_codes.py`. The run's start row records the declaration
+(`tokens`, every field). The console's bar adds the trials since the last exchange and, while the debt
+warning stands, the trials in debt (`link.TokenState`'s `since_exchange` and `debt_trials`). **Tokens held
+when the process stops between runs are held again** (XC-823): the run's end row records, beside
+`tokens_held`, the last trial's exchange entry for each balance up to it (`held_exchange`), and a resume
+holds the count again, less any pay-out since (`resume.held_after`), so a person can still pay it out
+through those entries, checked against the animal's limits and charged as every exchange, or it is lost,
+a `tokens_lost` row, when the next run starts or the session closes.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
@@ -871,14 +1557,14 @@ which sets nothing; `designing.py`, empty; and `tasks/index.json`. Its workflow
 `.github/workflows/index.yml` runs `wlx describe . --check` with wl-xcon's `main` checked out
 unpinned, as a task is read by the wl-xcon that runs it; when the only failure is an index not
 current, a place only wl-xcon's writing moved is a notice and the check stays green, and one the
-author's change moved fails (`.github/scripts/stale_index.py`; regenerated by hand until XC-629,
+author's change moved fails (`.github/scripts/stale_index.py`; regenerated by hand until XC-706,
 always `--against` main's index at the merge-base, which is also the base a branch's run compares
 with, so a retired name stays retired: the script fails a committed index dropping one).
 The pop-out's content hash held through the move into parts and the identity fields and moved once,
 at its home (the PI's answer 13): `tests/test_popout_paradigm.py` pins each migration step's hash
 and review, reading which step the wl-xtasks checkout holds, since wl-xcon's CI checks out
 wl-xtasks' branch named like its own, else its `main` (the plan's Ruling 6; the steps before the
-last are dropped once both have merged, XC-628).
+last are dropped once both have merged, XC-880).
 
 **Hard limits and the layout at the values set, since the console settings build (2026-11-18).**
 Every bound a setting declares is a hard limit (the console settings design's §4; the PI,
@@ -1198,7 +1884,26 @@ and a suggestion of a move or a widening still standing under its own id -- read
 record by the engine's own rules (`resume.LastRun`, `taskd.went_on`, `Scheduler.judged`), said in
 its pre-flight (`Preflight.continues`) and on its changes feed; a person's value held is not
 carried, nor a repeat waiting, and a record it cannot read back starts the run at its first
-block. A block is one
+block. **And since the kiosk plan's Task 12 (the PI's answers of 2026-12-07, asked in the UI), on
+rigs and the kiosk alike: its stage's count goes on** -- "40 trials done before the crash leaves 60
+after": the trials that run played in the stage since it entered it count toward the stage's number
+of trials and its conditions' targets again (`taskd._stage_lines`, `Scheduler.carry`; a designed
+block's plan starts again, only its number of trials carried), **through any number of restarts**
+(the Task 12 re-review, I3): while the stopped run played only in the stage, the walk goes back
+through the runs before it (`resume.LastRun.before`, `taskd._stage_carry`), each one stopped with
+its process, of the same plan and task by its content, the run after it started in the stage, to
+where the stage was entered -- **and a staff member's scheduled
+stop survives the restart** (`taskd._stop_left`): the last `schedule` row of that run no `cancel` or
+`scheduled_stop` came after, held again from the next run's first boundary, its `schedule` row
+written again there (`carried`), a clock time and a session's mL as they were set -- one that fell
+due while the process was down ends the run there -- and a count of trials what is left of it, none
+ended `animal_changed`; a row it cannot read back holds nothing, said on the feed. A run a person
+or its plan ended carries neither, and a stop ends with its run, as it always has. **A run whose
+task file changed while the process was down starts its plan afresh and says why** (the PI,
+2026-12-07: "start fresh"; `taskd.carry_dropped`, one sentence for a rig's changes feed and a kiosk
+lane's warning): the console warning names the task, says its stage and that stage's count were
+played by another task and are not carried, and that its scheduled stop and its fluid limits still
+hold. A block is one
 stretch of trials under one type inside one run, opened by `BLOCK_START` before its first trial
 and closed by `BLOCK_END` after its last. **Time limits are read between trials, in the run loop,
 never in `Session._ends`**: on the time trials ran, pauses not counting; a drummed trial waiting
@@ -1241,7 +1946,107 @@ world answers (a lever, a touch, the photodiode; `simulate.gazes`), stays with t
 trial was the `Subject`'s, which fires a guard by a hazard rate and has no gaze: the XC-410
 review's probe L scored 115 CORRECT / 85 WRONG_TARGET by its rates where the rig scored where the
 eye landed. The simulator is not the rig, but `gaze.Tracked` is: a frame through the eye builds
-only what a rig's frame builds and the eye's sample (`tests/test_simeye.py`).
+only what a rig's frame builds and the eye's sample (`tests/test_simeye.py`). **Given a
+`simeye.Realism`, the eye has real optics and faults** (the eye-calibration block's design, §16): each
+eye's raw vector comes from `tools/calibration_design.py`'s curved forward model, its meaning drifts
+and jumps, P4 is lost past an eccentricity, an eye is lost for a stretch, flickering or for good, as
+our own tracker's marks or as OpenIris's zeros through `eye.parse`, and its gaze scatters about the
+dot; `Eye.truth` keeps the truth to test against. A session given `simulate.agent` on such an eye
+plays its calibration block on it and scores the tasks after it through the map the block made
+(that plan's Task 8; `tests/test_calibration_session.py`).
+
+**One gaze position from both eyes, or from the one that tracks** (the eye-calibration block's
+design, §6, for direct view; the PI, 2026-12-12). Given an `eyes.Eyes`, `gaze.Tracked` settles it
+once a frame, and a window on both eyes, the saccade detector and the gaze signal all read its one
+position: the two eyes' mean, or the one left when the other is lost or is left out for its map's
+quality (`EyeRule`). An eye alone is corrected by half the mean difference over the last 0.1 s both
+were in use that trial, so losing one does not move the position, and a lost eye returns only after
+0.05 s of valid samples. With neither, the last position is held for the tracker's staleness and
+then there is none. A late datagram is no loss. A window that names one eye reads that eye alone.
+`Eyes.changes` says, between trials, which eyes were used from which frame and why, in room made
+before the trial. Without an `Eyes`, the stereoscope's rule stands: each eye on its own, both
+required where a window asks for both. **Every session with gaze gives one** since that plan's Task 8
+(2026-12-13), the eyes its map in force lets the tasks use (`EyeMaps.rule`), and writes its changes
+between trials (`eyes_used.jsonl`, below).
+
+**The eye-calibration block, played by the session's own trial loop** (that design's §2, §3, §7 and
+§12; its plan's Task 8, 2026-12-13). A run of a task whose structure waits on the calibration key
+(`calblock.is_block`; wl-xtasks' `gaze_calibration`, whose code, 101, its run and block strobe, and
+`tasks/calibration.py`, the same block with no code) is a block, not a scheduler's run: `Session._calibrate`
+asks `calblock.Chooser` for each dot, plays it through `_boundary` and `_play` like any trial, with
+the dot's place and window given (`calblock.places`, so the page needs no value typed), reads each
+eye's hold from the samples the trial was shown (`calblock.HoldSamples`, a ring made between
+trials) and judges it (`calblock.judge`), and puts each new map in force (`eyemaps.EyeMaps`), all
+between trials. A first-ever session's first dots are taken by the key until three make a rough
+map; a later one starts from the animal's last map under the same tracker, speed, optical setup
+and view (`eyemaps.past`), which the tasks use unshifted from the session's first task, warned of
+until a block runs (the PI, 2026-12-13), and which the block shifts on its first good center hold. A poor result waits at the
+boundary for a person's choice (`link.EyeCommand`, one of repeat, simpler, last, anyway), asking
+`_ends` on every pass, so a welfare limit still ends the run; a stop while it waits, or any
+stop that would leave the tasks no usable eye, leaves the map out of use, puts the map from before the
+block back in force as a new version (`EyeMaps.put_back`, which a resumed session reads back), and
+says so. *Repeat* shows the dots short of their holds and the worst six, every hold kept
+(`Chooser.again`). A carried map leaves out an eye refused when it was last judged, and one with no
+usable eye is passed over (`Origin`, a row's `carried_from`). A person may skip or repeat a dot, end the block, pick a map's kind, or
+change one of the block's settings (`calblock.Settings`) from the next dot. A task started with no
+block run, a map put in force though poor, an earlier map passed over for its tracker, and windows
+past the outermost dot, a block's map left out when its run stopped, and a task that reads gaze with no
+eye in use, at its start or from a boundary on, are each warned of (`warnlist.of_eye_calibration`,
+`of_no_eye`), never refused. **Three
+files**, none in a session with no gaze: `eye_maps.jsonl`, a row per map, shift, choice, setting and
+unused map; `eyes_used.jsonl`, each trial's changes of the eyes used by frame, then `none` as it
+ends; and `eye_calibration.yaml`, the map in force by wl-xpreproc's reader's keys only, rewritten
+whole at each change. Every trial's line names its `mapping_version`, the map in force as it
+started (0 with none, null with no gaze). A resumed session goes on with the last whole row's map
+(`EyeMaps.resumed`; `resume.read` says where none can be read back). The console sees the block
+in `Telemetry.eye` (`link.EyeFrame`, schema 33).
+
+**Drift, measured on the tasks' own fixations** (that design's §8; its plan's Task 10, 2026-12-13;
+`wl_xcon/drift.py`). Each trial's first completed hold on its fixation point is in its result
+(`run.Result.fixation`, the frames `FIXATION_ACQUIRED` and `FIXATION_END` were strobed on), whatever
+its outcome. A task's trial with a fixation point has its world's source wrapped in slots made once
+for the longest trial (`drift.Frames`), so each frame keeps one reference and builds nothing; at the
+boundary after it, `Session._drift_after` reads each eye's median gaze over the hold, through the
+map the trial was scored on, and `drift.Drift` keeps it where the point was within 1° of center and
+the hold 0.3 s or more. The measure is each eye's and the position in use's median offset over the
+last ten, the warning 0.3° on the position in use, from three fixations on. A person's `shift`
+(`link.EyeCommand`) in a run, paused or not, or automatic correction when switched on and all ten
+are in past the warning, moves each eye's map by minus its median as a new version
+(`EyeMaps.shift`, given the new net total), its row naming who or `automatic` and the fixations it
+came from; the list starts over at every new version (`Session._drifting`). Between runs, during a
+block, with no map or with fewer than three fixations, the shift is refused saying why, and the
+strip says it too (`EyeFrame.shift_why`), with the measure, whether the running task measures drift
+at all, and a rerun suggested once a net shift passes 1°. Every number is a console setting
+(`drift.Settings`, through the `eye` command's `set`).
+
+**The dots run again in the middle of a task, and back to the same place in it** (that design's
+§9; its plan's Task 11, 2026-12-13). A person's `rerun` (`link.EyeCommand`) in a run with gaze and a
+map in force is held to the trial loop's next boundary inside the task's open block, once the
+plan's questions are asked and before anything is drawn; there the loop steps aside
+(`Session._step_aside`, a generator `trials` delegates to). The run keeps everything it holds in
+memory -- its scheduler, block, counts, order, staircase and trial `index` -- and the calibration
+task the session last ran as a block (else the checkout's `tasks/calibration.py`) plays the
+chooser's rerun (`calblock.Chooser`, mode `rerun`: one hold per dot but those set aside today, then
+the six worst until every eye in use is good) through the same `_boundary` and `_play`, so a stop,
+a pause, a mark and the welfare limits (`_ends`) act on it as on any trial. Its trials take the
+session's numbering and their own task's count (`Levels.start_aside`), every other place 0, are
+counted at the session and that task alone (`Levels.end_aside`), and are written with
+`interlude: "eye_calibration"`, `index` -1, `run` the run stepped aside from and block and condition
+null (`record.INTERLUDE`); the readers that count a run's trials after a restart pass over them
+(`taskd._played`), the fluid reader does not. `CALIBRATION_START` (258) goes out just before the
+first one's `TRIAL_START` and `CALIBRATION_END` (259) after the last one's `TRIAL_END`, on every way
+out but a dead process, with no `BLOCK_START` between. Its time is taken off the task's: the open
+block's and the run's time limits count from starts moved on by it; the out-of-cage clock is not
+touched. A command that moves the run (a block moved, a drum, owed trials cleared, training,
+shaping, a suggestion declined) is held until the dots end, then carried out at the boundary the
+run steps back to; a shift by drift and a second rerun are refused while they run. Nothing switches
+on its own: the old map, with its shift, and the new are both scored on the rerun's holds and shown
+side by side (`EyeFrame.rerun`, `old_*`, `new_*`) until `use_new`, which puts the new one in force as
+a version whose holds name the rerun's trials and whose net shift is zero, or `keep_old`; either is
+a `choice` row, and neither touches an earlier "start anyway". Refused, each with a sentence,
+between runs, in a calibration block, in a kiosk lane (the plan's Call 11), with no gaze, with no
+map, and where the calibration task cannot be loaded or the bounds file lacks `reward_calibration`
+(the block's one refusal, §11).
 
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its
@@ -1259,19 +2064,117 @@ and at the values set (`check.laid_out`: the run's pre-flight and each live chan
 session's own frame period (`preflight.task`, `preflight.laid_out`, `taskd.Session._layouts`).
 Nothing else changes.
 
+**Two objects whose looks the pool swaps are warned of at the run's values** (XC-475; the PI,
+2026-12-03, "Check the actual settings, warn"). A pool of pairings (`task.Pool`) holding two that
+swap, one's odd look the other's distractors' (the pop-out's blue among red beside red among blue),
+shows, on a trial of exactly two objects, one disc of each color, which has no right answer.
+`check.pool_swaps` judges it as `check.impossible` judges a condition's trials, each pairing of the
+pool in force as one trial's two looks together (a look a person holds or draws left out, as
+`taskd.Session._pairing` leaves it), and **a block's staircase at the run's values**: its `Steps`
+from the floor and by the step in force (`check._levels_set`), never over their declared ranges
+as the load reads them (`check._staircase_levels`), so a staircase on a set size from a floor of 4
+shows no two objects and one from 2 does (the pop-out's Crowd has none since 2026-12-06, BAS-06:
+its one number of discs is judged as set). It warns, `pool-swaps-at-two-objects`, in every kind,
+naming the block, its conditions, the settings that give two objects and the pairings that swap,
+**at a run's start** (`preflight.laid_out`, one of the pre-flight's warnings) **and on a change
+that brings it about** (`taskd.Session._layouts`, so `_laid_out` accepts it by whoever made the
+change and says it on the feed, the change going through), never at load. XC-343's refusal
+(`impossible-trial`, which reads no pool) is unchanged.
+
 ## Message contracts (draft v0)
 
 - **Eye samples** (openiris -> taskd): OpenIris-native UDP poll on 9003
   (`WAITFORDATA` -> JSON). We stamp arrival with `CLOCK_MONOTONIC` and compute staleness.
   The protocol is not modified. The ACCES analog copy is a recorded channel, not the
   control path.
+  **A live source in a session** (`wlx taskd --eye-source openiris:HOST[:PORT]`, port 9003 by
+  default; the eye-calibration block's Task 9): `eye.Newest` polls it in a thread of its own and
+  keeps the newest sample, so a frame's `poll` never waits, locks or allocates; it gives each sample
+  once, stamped with the frame's time, and `None` between. A source that fails is a lost signal
+  (`TRACKER_LOST` under the task's tolerance), never an exception in a frame. The session's gaze
+  trials are then `gaze.Tracked` on it, with the map in force and the eyes in use; with no
+  `--eye-source` the gaze is the simulated animal's, as before. `Newest`'s interface (one writer,
+  one reader, the newest value, `close`) is kept small as the model of a compiled engine's eye
+  input (the PI, 2026-12-13). What a poll costs a frame is on the dev machine alone:
+  `docs/measurements/dev-machine/2026-12-13-eye-poll.md`.
 - **Neural features** (`neurofeatd`/`rhxfeatd` -> taskd): ZMQ PUB/SUB, msgpack,
   schema-versioned; feature vector, channel-map hash, source sample index, publisher
   monotonic time, sequence number. Latest-wins.
 - **Control/telemetry** (console <-> taskd): ZMQ REQ/REP for commands, PUB for telemetry,
   and PUSH/PULL for an operator's mark signal — eight bytes, read by the trial loop once
-  per frame and stamped in the frame it arrives (P4d-2b b2a). Bearer token, rate limit,
-  and a write-arbitration rule for concurrent writers.
+  per frame and stamped in the frame it arrives (P4d-2b b2a). **The calibration key rides the
+  same socket** (`link.BY_HAND`, 2^63, past every mark number, `serve.MARK_ID_LIMIT`; the
+  eye-calibration block's Task 7, 2026-12-13): `POST /commands` `{"kind": "by_hand"}` sends it
+  ahead of every command; `taskd` tells it from a mark by its number, never stamps it, and in a
+  trial that waits on `task.ByHand` the loop reads it every frame, before the gaze signal's test:
+  in a state that waits on the key it ends the trial `CORRECT`, paying `reward_calibration`, at
+  most once a trial; in a state that does not, it is taken there and pays nothing, never carried
+  into a later state. A press anywhere else pays nothing too, and each is written as a `by_hand`
+  control row saying why; those waiting before a dot are read off at its boundary, 64 at most. A
+  calibration whose animal's limits lack `reward_calibration` is refused before its run starts as any
+  task lacking a size is, the refusal giving the line its entry starts from, half the
+  correct-trial reward at the same maximum (`preflight.reward_sizes`): by `wlx taskd`'s pre-flight
+  (its `reward sizes` item, which asks a person for it), by `wlx run` before its session opens, and by
+  `Session.run` for any other caller. Bearer token, rate limit, and a write-arbitration rule for concurrent
+  writers.
+- **Trial stream** (taskd -> the live-analysis PC, `wl-xonline`; `trialstream.py`, wl-xonline's
+  plan, Tasks 2 and 3, 2026-12-06): **ZMQ PUB on a socket of its own**, beside the console link,
+  whose sockets and `link.SCHEMA` it leaves untouched. **Each trial's line is one two-part
+  message**, sent atomically (zmq_send(3), read 2026-12-06): part 0, the envelope, compact JSON
+  with its keys sorted, `schema` (`trialstream.SCHEMA`, 1), `publisher` (16 hex characters,
+  fixed for the stream's life), `seq` (from 0, rising by 1 on every line offered, sent or
+  dropped, so a reader sees a lost line as a gap), `session`, `task` (what `trial_starts.jsonl`
+  writes for the trial's run), `run` and `demo`; part 1, the line's UTF-8 bytes exactly as
+  `trials.jsonl` holds them, without the `\n`. **`SCHEMA` covers the framing and the envelope's
+  keys only**, and rises when either changes. The line inside carries no version, as
+  `trials.jsonl` carries none: its shape is the record's, versioned with it, and **a change
+  that renames or removes a key of the line is told to wl-xonline as it is told to wl-preproc**
+  (the plan's Call 1). Offered at the trial boundary only, never in a frame: sent with
+  `DONTWAIT`, never blocking and never raising, on an in-process PUSH: **the PUB lives on a relay
+  thread of its own** (`zmq.proxy`, in libzmq with the GIL released), so the readers'
+  subscriptions, which a PUB reads in whichever call next touches it, are read there and never
+  in `offer` (the review of 2026-12-06, I1: a listed reader's flood of subscriptions cost the
+  trial thread's next offer tens of milliseconds). A line a PUB drops at its high-water mark
+  (`--trial-stream-hwm`, 1 or more, 1000 by default, a choice, unmeasured; 0, ZeroMQ's no limit,
+  is refused) is silent here and seen only as the reader's gap in `seq`. **The PUB's limits, set
+  before it binds** (`trialstream.MAX_INBOUND_BYTES`, `HANDSHAKE_MS`, `HEARTBEAT_IVL_MS`,
+  `HEARTBEAT_TIMEOUT_MS`; each a choice, unmeasured): no message over 1024 bytes is taken from any
+  host, keyed or not (`ZMQ_MAXMSGSIZE`, inbound only, so lines of any length go out), so no host
+  makes the rig hold a frame it declares; a connection that has not finished its handshake in
+  2 s is dropped; and a reader that stops answering ZeroMQ's heartbeats (every 2 s) is
+  disconnected after 10 s and its queue freed. No heartbeat of the stream's own: a quiet stream
+  shows only as the age of its last line. **libzmq has no cap on connections**, so a host that
+  reaches the port can still open connections faster than they are dropped, until the rig
+  process runs out of descriptors and cannot open its own record files: **the rig's host
+  firewall must let only the live-analysis PC's address reach the stream's port**, and the
+  stream binds the rig's lab address (`tcp://RIG_LAB_ADDRESS:PORT`), never `0.0.0.0`. **Off by default; readable only by the readers the
+  rig lists** (the PI, 2026-12-06, "Require a key", replacing the plan's "no authentication";
+  separate keys, ruled on Task 2's review): the rig's key file (`--trial-stream-key`, made by
+  `wlx trial-stream-key rig`) holds the stream's CURVE keypair and a `readers` section, one line
+  per reader, its name and public key; each reader's own file (`wlx trial-stream-key reader`)
+  holds its keypair and the rig's public key, and is copied to that reader alone, or is made on
+  the reader itself (`wlx trial-stream-key reader --public-only --rig-public=KEY`; a key is passed as `--opt=VALUE`, since a Z85 key may begin with a dash), its secret never
+  leaving it, and listed on the rig by its public key alone (`wlx trial-stream-key add`). The
+  rig's key is refused if anyone but its owner may read or write it. The PUB is a
+  CURVE server whose ZAP gate (RFC 27), on the stream's own context, admits only a listed
+  reader's public key, which CURVE's vouch lets a reader claim only with its secret; the ZAP
+  domain is enforced, so with no gate nobody is let in. A reader is revoked alone by deleting its
+  line and starting `wlx run` or `wlx taskd` again: the list is read once, before anything
+  binds, and CURVE asks the gate only at a reader's handshake. **Who read it is said**: each
+  listed reader's first admission (its name, public key and address) on the command's output as
+  it happens, and every reader's admissions and the refusals as the stream closes; never a
+  secret, and never in the record. **It exposes** every trial's full
+  line, the animal, the outcome and the fluid given among it, to each listed reader, and takes
+  nothing back. **It never opens the command socket, and never unlocks it**: `--trial-stream`
+  binds one PUB (and, in-process alone, its gate's REP on ZAP's address and its relay's PULL), and `--link` stays loopback
+  unless `--link-allow-remote`, whatever the stream binds. **A kiosk's trials are never on it**
+  (2026-12-12): the envelope names a session and never an animal, a kiosk session holds several,
+  each lane counting its runs from 0, and wl-xonline takes a session's animal from its first line
+  (its `live.py`, `LiveRunner.add`, read at `96aab81`), so it would show every animal's trials as
+  one animal's. Each lane is built on `trialstream.Off()` (`Service._lane_session`), and **a kiosk's
+  service opens no stream at all**: given `--trial-stream` it binds no port, so the port stays free
+  for a rig service on the same computer, and says why as it starts (`service.KIOSK_UNSTREAMED`). Each
+  animal's `trials.jsonl` holds its trials as ever. Adding the animal to the envelope is XC-690.
 - **The screen** (taskd <-> `wlx-display`, since build E): **shared memory**, one region
   `/dev/shm/wlx-display` (ADR-0013, the fourth path beside ADR-0003's three): the layout in one of two
   generation-numbered slots only when it changes, the frame number and live numbers in a seqlock block each
@@ -1306,7 +2209,10 @@ Nothing else changes.
 - **Hardware truth:** every trial event gets a strobed word into the recorders, and every
   word the card sends, escapes and payload words included, is logged in the order sent to
   `xcon/words.jsonl`, each with its instant on the session's anchored clock
-  (`Session.wall_now`) and no frame index (lab-time spec §3.1, XC-391). The log is
+  (`Session.wall_now`) and no frame index (lab-time spec §3.1, XC-391), and, read just after
+  it, its instant on the host's `CLOCK_MONOTONIC` (`mono`; the kiosk plan's Task 2), the clock
+  a kiosk's touch panel stamps its events on, so an offline fit of the strobes against `mono`
+  places each touch from its own kernel stamp (agreed with wl-xarcade 2026-12-06). The log is
   `codelog.Timed`, wrapped around the card in `Session.__post_init__` before `welfare.Rig` is
   built on it, and it is written at boundaries only: first in `Session._publish`, in `run()`'s
   `finally` and in `Session.end`; a write that fails is said once on the changes feed and
@@ -1337,7 +2243,8 @@ Nothing else changes.
   stream's `TRIAL_NUMBER` (its `main`, `b0f8b52`, 2026-10-01).
   Every line carries ten position numbers (`levels.Position`; session-levels spec §3),
   and since XC-026 (2026-10-01) the fluid commanded during the trial (`fluid_ml`) and its
-  last reward's instant (`last_reward_at`), and since XC-399 (2026-10-28) where each
+  last reward's instant (`last_reward_at`), and since the reward structure's Task 9 each reward
+  it paid (`rewards`, beside the label `reward_sizes`; "What a trial pays" above), and since XC-399 (2026-10-28) where each
   stimulus it showed was, and when (`stimuli`: for every `Show` and `Update` on the
   screen for a frame or more, its kind, its frame, when its presentation went off, the
   fields an `Update` set, whether its appearance is something to draw, its (x, y) and its
@@ -1364,7 +2271,9 @@ Nothing else changes.
   declaring none; the paradigms design §5.10) just before the block's first `TRIAL_START`, and `BLOCK_END` (3) after its last
   `TRIAL_END` when its block type is done or its run ends by design; a run that faults
   or is interrupted (a Ctrl-C or a SIGTERM) sends no `BLOCK_END` for its open block,
-  as it sends no `RUN_END`. A block is a
+  as it sends no `RUN_END`; a kiosk lane parked at a boundary as its kiosk ends or its
+  process stops sends both (`Turn.END`), and on a kiosk every end word has its `ended` row
+  in the session log, naming its lane and its place in `words.jsonl`. A block is a
   stretch of trials under one block type inside a run, not a run (the PI, 2026-10-01).
   **And each run, in wl-preproc's terms** (XC-205, sent since 2026-10-01): its `RUN_START`
   escape (`0x8006`, the run's `run_in_session` and its task's code, as for a block),
@@ -1376,6 +2285,26 @@ Nothing else changes.
   before its first trial is the escape and the marker with no block between. The escape
   and the marker go out whether or not the allocation has 4135 and 4136; wl-preproc
   stores those two and reads nothing from them.
+  **And each fixation, for the eye's calibration** (the eye-calibration codes design,
+  `docs/superpowers/specs/2026-12-08-eye-calibration-codes-design.md`; the PI, 2026-12-08):
+  the trial loop strobes wl-preproc's `TARGET_POSITION` escape (`0x8004`, role 0 and the
+  fixation point's x and y in hundredths of a degree, five words, unbroken) with each action
+  that puts the fixation point up or moves it, `FIXATION_ACQUIRED` (256) once a hold on a
+  window scoring it (its acquisition window or a tighter one) has run the settle (`fixation_settle`, a console setting on every task that fixates,
+  starting at an unmeasured 50 ms; one not shorter than the hold is the warning
+  `settle-swallows-hold`), and `FIXATION_END` (257) as that hold completes, before
+  the completing edge's own actions; never `FIXATION_END` on a break. **The framework's, for
+  every task**: `eyecodes` finds the fixation window from the trial's structure (the first
+  `Entered` or `Hold` reached from its start, on a `Window` that scores a stimulus) and
+  `taskd` passes `run_trial(..., fixation_codes=True)` for every trial of a session of one
+  animal, so no task writes them. **A kiosk lane strobes none of the three, whatever its task**
+  (2026-12-12): its animal is head-free and answers by touch, and no eye tracker reads it. A
+  touch task has no fixation window to find; a gaze task assigned to a lane has one, and its
+  hold would have been strobed as a fixation no eye made. **So a lane is not offered the settle
+  either**: `fixation_settle` is not among its settings, `settle-swallows-hold` is never said of it,
+  and one its assignment gives is said, at the starting values, to do nothing there. They go through `welfare.Rig.mark`, unchanged, as a task's marks do; a census
+  (`simulate.run`) strobes none. 256 and 257 were allocated before ADR-0007 and are emitted,
+  not allocated; no allocation names them.
   **A resumed session goes on in the same recording** (XC-026, 2026-10-01): the crashed
   run, its open block and its trial cut short stay unclosed, as for any interrupted run;
   the resume strobes the provisional `SESSION_RESUMED` (4137) once, when the allocation
@@ -1414,7 +2343,7 @@ direct view part 2, 2026-09-29): a task that does not pass in the chosen setup i
 the session opens. *Since the PI's rulings on XC-352 (2026-10-11, A12)* a task written for the
 other setup is a warning saying what that setup changes, not a refusal, unless it shows each eye
 its own image in direct view, which an unmirrored screen cannot show; its field still holds it.
-The setup is in the session record and in telemetry (schema 27; the setup since 9).
+The setup is in the session record and in telemetry (schema 32; the setup since 9).
 
 Through the stereoscope each eye views one half of the panel through redirection mirrors
 [@wheatstone1838contributions; @cox2019temporal; @dougherty2021binocular]. Therefore one
@@ -1634,15 +2563,16 @@ round-trip tests.
 
 Per session: JSONL trial/event log, parquet behavioral tables, a complete config and
 provenance snapshot (resolved parameters, bounded config, gaze-mapping versions, task and
-code versions, plot declaration, parameter-change log), and a DONE marker conforming to
-`wl-preproc`'s published schema. Raw neural data never touches the task PC.
+code versions, plot declaration, parameter-change log), and since 2026-12-13 the two files
+wl-xpreproc takes a session in by, `session_manifest.yaml` and `xcon/DONE`, conforming to its published
+schema (`handoff`, above; a kiosk session's, one manifest per animal, since 2026-12-20, XC-678). Raw neural data never touches the task PC.
 
 **The rig cannot push to the ELN.** wl-works binds only to WireGuard and lab machines have
 no route in **for the application layer**, and `wl-preproc` enforces "never initiates a
 connection" with an AST guardrail. **One narrow exception exists since ADR-0009
 (2026-09-20): a lab host has a route to wl-works on UDP 123 only, to synchronize its
-wall clock over NTP against `time.wl.works`** — the hostname was the PI's, named
-2026-09-20 as `ntp.wl.works` and changed on 2026-11-04 to wl.works' own `time.wl.works` (ADR-0009) — because welfare marks are now clock times and the daily fluid figure
+wall clock against the lab's own clock box, by PTP with NTP as the fallback** (the PI,
+2026-12-23; never `time.wl.works`, which is on the internet: ADR-0009's amendment) — because welfare marks are now clock times and the daily fluid figure
 spans deployments that must agree what time it is, and nothing did. **That route does
 not exist yet**: naming the server settled which system serves the time and not how a
 lab host reaches it, and the ask is open in `docs/pending-wl-works-amendments.md`. Be precise about
@@ -1666,7 +2596,20 @@ anchored clock again, and records the host clock's synchronization state. **Only
 `open` and the `close` ask chrony** (`chronyc -n tracking`, bounded by
 `hostclock.CHRONY_TIMEOUT_S`, after the welfare note is written), **and the open's
 warning**; a `pair` never runs a subprocess, so no Stop or manual reward during a run ever
-waits on one. **A pair takes chrony's latest reading, held** (the whole-build review's I1,
+waits on one. **Where wl-time's `wl-clock` is installed it is asked
+first** (XC-930, 2026-12-23), at those same three and never by a pair, bounded by
+`hostclock.WL_CLOCK_TIMEOUT_S`, so the longest of them is `hostclock.LONGEST_WAIT_S` (3.5 s by
+the limits, not measured). **No command waits on one while a session is open**: the `open` row is
+written at once with what the kernel says, and its reading, taken on a thread of its own, is put in
+that same row at the first boundary after it comes (`hostclock.Opening`); only a `close` waits. A row then carries its verdict, reason, state,
+offset and bound too, an `open` or a `close` its whole report, and **the open's warning goes by
+its verdict**; where it is not installed the keys are left out and the warning goes by chrony's state, as
+before. The `open` row comes in those two steps there too, so one whose process is killed, or whose session
+is closed, before chrony answers keeps the kernel's state. **wl-clock's output is read to
+`hostclock.WL_CLOCK_REPORT_LIMIT` and a byte, never further, and it is killed with every process of its group**
+(`hostclock._first_bytes`). **A kiosk's `close` is the last thing its End or its stop does**, once its session log
+has its last row and its pump is closed (`kiosk.Kiosk._close_lab_time`).
+**A pair takes chrony's latest reading, held** (or wl-clock's; the whole-build review's I1,
 2026-12-03): every chrony read those make is held, and a pair takes it, without a lock and
 never waiting on a read under way, while it is at most `hostclock.HELD_CHRONY_MAX_AGE_S`
 (120 s, a design choice) old, its `read_at` the reading's own instant; otherwise it reads the
@@ -1687,7 +2630,7 @@ pre-flight
 lists it among its own, and `wlx demo` accepts it with the rest the idle frame lists. A
 resumed process is numbered one past the largest on file, and a torn line in either file
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
-(the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
+(the PI, 2026-11-20), synchronizing to the lab's clock box once it runs (ADR-0009)
 (XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
 minutes, synchronized throughout; a second run recorded the kernel's `maxerror`, highest 0.493 s, so the
 1.0 s bound's peak before a chronyd update is derived at about 0.53 s, a margin of about 0.47 s on
@@ -1708,6 +2651,13 @@ reward, stimulation, session start, parameter change — is ever published throu
 protocol, since wl-works' permission model is flat by design. Drafted at
 `docs/pending-wl-works-amendments.md`.
 
+**The live-analysis PC's views are pulled too** (wl-xonline's design, 2026-12-06): wl.works pulls
+`GET /views` from it with a bearer token, as it pulls `GET /health` from a rig, and shows them on
+an open session's page labeled live, never as the session's report. That is wl-xonline's ask of
+wl.works (its `docs/pending-wl-works-amendments.md`, W1 to W4), not yet built there; `wlx serve`
+is to fetch the same views for the console's Live analysis pane (wl-xonline's plan, Task 8, on
+wl-xcon's `live-pane` branch; not built). Neither the live PC nor the rig pushes them anywhere.
+
 Behavioral visualization lives here; **neural visualization stays in `wl-expviz`**.
 
 ## Platform
@@ -1715,8 +2665,11 @@ Behavioral visualization lives here; **neural visualization stays in `wl-expviz`
 **NI-DAQmx 2026 Q2 supports RHEL 9.6/10.0, openSUSE 15.6/16.0 and Ubuntu 22.04/24.04 LTS —
 not Fedora** (read 2026-08-31). `wl-stack` standardizes the lab on Fedora, so the task PC
 deviates deliberately: **Ubuntu 24.04 LTS**, recorded as a rig-class decision, dual-booting
-Windows to satisfy the MonkeyLogic swap. `PCIe-6343`-on-Linux is **UNVERIFIED** until a card
-runs on a bench (P10).
+Windows to satisfy the MonkeyLogic swap. `PCIe-6353`-on-Linux is **UNVERIFIED** until a card
+runs on a bench (P10). The task PC runs the lab's code on **Python 3.13** in its own environment
+beside Ubuntu's system 3.12 (2026-12-20); nidaqmx's support for 3.13 is **UNVERIFIED** and is checked when
+the task PC is installed. PsychoPy is not installed here: it is a V1-only comparison tool in its own 3.12
+environment (ADR-0002, "Amended 2026-12-20").
 
 ## Open questions
 

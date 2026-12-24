@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 import test_start_block as staged
 from test_config_start import STANDARD, _config_text, _declared, _write
 from test_rig_names import FIXTURE, _declaring
@@ -68,7 +69,7 @@ def _their_runs(xcon: Path):
             raise AssertionError(
                 f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
         pytest.skip("wl-preproc checkout not beside this repo")
-    return read_rig_runs(xcon.parent, "REFERENCE")
+    return read_rig_runs(xcon.parent, "testmonk")
 
 
 def _library(service) -> Path:
@@ -315,7 +316,9 @@ def test_a_renamed_task_file_keeps_its_configs_its_previous_session_and_its_leve
     folders = _searched(tmp_path)
     tasks, root = folders[1], folders[2]
     yesterday = staged._service(folders)
-    staged._step(yesterday, staged._open("2027-01-13_01"))
+    yesterday.sync_box = _sync.box(root, lambda: _sync.on_the_day() - 86_400)
+    staged._step(yesterday, staged._open())
+    assert yesterday.session.spec.session_id == "2027-01-13_01"
     staged._plays(yesterday, ["right"])
     staged._step(yesterday, staged._start(config="standard"))
     staged._step(yesterday, staged.EndSession(by=staged.JAKE, session_id=None, returned="now",
@@ -332,10 +335,10 @@ def test_a_renamed_task_file_keeps_its_configs_its_previous_session_and_its_leve
 
     assert [row.name for row in checked.configs] == ["standard"] and not checked.configs_unread
     assert checked.previous is not None and "2027-01-13_01" in checked.previous
-    found = resume.previous(root, "REFERENCE", "2027-01-14_01", "renamed.py", "train",
+    found = resume.previous(root, "testmonk", "2027-01-14_01", "renamed.py", "train",
                             name="search")
     assert found is not None and found.session_id == "2027-01-13_01"
-    assert resume.previous(root, "REFERENCE", "2027-01-14_01", "renamed.py", "train") is None
+    assert resume.previous(root, "testmonk", "2027-01-14_01", "renamed.py", "train") is None
     starts = [row for row in _jsonl(staged._xcon(folders) / "runs.jsonl")
               if row["event"] == "start"]
     assert [(row["task"], Path(row["task_file"]).name, row["run_in_task"],

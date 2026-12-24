@@ -275,7 +275,7 @@ def test_at_values_pins_a_number_or_a_span():
                       "answer-window-reaches-objects", "window-inside-object", "objects-touch",
                       "scaled-small", "color-set-desaturated", "color-set-unreachable",
                       "specials-over-100", "target-place-past-ring", "pairing-one-color",
-                      "answer-inside-saccade-warmup")
+                      "answer-inside-saccade-warmup", "settle-swallows-hold")
 
 
 def test_the_layout_is_judged_at_the_values_on_every_change(tmp_path):
