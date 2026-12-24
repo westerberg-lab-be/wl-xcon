@@ -11,7 +11,7 @@ monocular (D2). Anything not on that path is deferred by default.
 Architecture reviewed; the S0–S12 spec map agreed; message schemas v0 written as
 code-ready structures; the division of labor with `wl-sync` signed off; **event-code
 vocabulary allocated with `wl-exptasks`**; display panel and refresh chosen; **task PC OS
-chosen and `PCIe-6343` + DAQmx bench-verified on it (P10)**; NI cards ordered.
+chosen and `PCIe-6353` + DAQmx bench-verified on it (P10)**; NI cards ordered (**not yet:** none had been on 2026-12-23, the PI).
 Gate: PI sign-off on `docs/design/` and the spec map.
 
 ## M1 — Simulated skeleton
@@ -95,7 +95,8 @@ paths; **V8** (RHX backpressure headroom) under multi-probe load with low-latenc
 headroom recorded. Gates (proposed): median <= 6 ms on the SpikeGLX path; the RHX path
 measured for the first time anywhere; runaway detector and refractory enforcement verified.
 
-## M10 — Second rig, release prep
+## M10 — Training rig, second recording rig, release prep
+The training rig is bought after rig 1 passes its checks and before the second recording rig (PI, 2026-12-23).
 Config-driven rollout; per-rig acceptance records; `wl.yaml` and the `wl-orchestrator`
 registry entry; ADR-0004 decided; S12 swap verification run once; public-release hygiene
 check (P13); consider methods-paper write-up.

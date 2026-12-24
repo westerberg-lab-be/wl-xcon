@@ -1,8 +1,7 @@
 # Where this build is
 
-**Last updated 2026-12-23**, on the eye-calibration branch `calibration-block`, with `paradigms` (`8064d7a9`: the paradigms, rewards and
-tokens builds, and `main` at `4da3a5be`) merged in, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`).
-**This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
+**Last updated 2026-12-24**, on the branch `calibration-block`, with `main` (`6606760a`, paradigms on it) merged in, at the
+commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
 
@@ -18,15 +17,17 @@ updating this page (CLAUDE.md).
 
 ## The goal, and the four day-one legs
 A real animal's session on a rig, its data read by wl-xpreproc, in January 2027 (hardware is bought at KU Leuven
-from then). **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulated` and `Absent`, and the kiosk's USB
+from then). **No NI card has been ordered** (PI, 2026-12-23).
+NI quotes 8 to 9 weeks for the task card, the PCIe-6353, so no rig can run a task before about early March, and 12 to
+13 for the signal card. **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulated` and `Absent`, and the kiosk's USB
 bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and online saccades, no hardware. Frame on
-screen: built (build E), its 120 Hz proof on wh-dws0, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
+screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
 ## Where this branch is
 **`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
-**Tasks 1 to 13, the plan's last, are built; unmerged**, and it reaches `main` only after `paradigms`. The whole-build
-review's findings are fixed (2026-12-23). Left: one push, the hand sweep, the PI's yes by name.
+**Tasks 1 to 13, the plan's last, are built; unmerged.** The whole-build review's findings are fixed, and the PI approved
+its three welfare items ("Approve all three", 2026-12-23). Left: one push, the hand sweep, the merge.
 - **`paradigms` was merged in on 2026-12-23.** What the merge joined: a calibration dot pays from a size table of its own,
   `reward_calibration` alone, no rule and no token; a rerun's dots move no token, streak or schedule of the run they
   interrupt, live or on a resume; the calibration's missing entry is the one `reward sizes` refusal, with the line it
@@ -41,10 +42,10 @@ review's findings are fixed (2026-12-23). Left: one push, the hand sweep, the PI
 - **What the review changed**: a map is in force however its pass ends; a task with no eye in use is warned of; an eye
   refused when last judged is not carried to another day; *Repeat* keeps the holds. Before a live tracker: XC-918.
 
-## Where the paradigms branch is
+## Paradigms (on `main` since 2026-12-24)
 **`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
-(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`), **unmerged**.
-- **`reward-structure-design` was merged in on 2026-12-23**, so `paradigms` follows it into `main`. What the merge
+(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`) and again before its merge.
+- **`reward-structure-design` was merged in on 2026-12-23**, before both reached `main`. What the merge
   joined (`tests/test_rewards_paradigms.py`): a resumed session finds its sizes by the start row's `task_file`; a
   config may set a token setting, never a reward setting or a size; a config is attached in `Service._routed`,
   `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
@@ -60,11 +61,10 @@ review's findings are fixed (2026-12-23). Left: one push, the hand sweep, the PI
   2026-12-06), and XC-880, XC-618 and XC-619 follow.
 - **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
   --check`; the pop-out has 100; the gaze calibration 101, on `calibration-block`.
-- **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep),
-  clean CI and the PI's yes by name.
+- **On `main` since 2026-12-24**, swept clean at `16c87940` (run 51481926874), with wl-xtasks' `paradigms`.
 
-## Where the reward structure branch is
-**`reward-structure-design`: named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
+## Rewards and tokens (on `main` since 2026-12-23)
+**Named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
 closed; the designs above, approved by the PI 2026-12-19). **Stages A to D built, Tasks 1-20: the PI's welfare review
 approved 2026-12-21** (items 1-12 of the ledger's `pi-summary.md`; `welfare-summary.md` items 1-65), and the
 manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `exchange.py` (whole),
@@ -73,9 +73,8 @@ manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `ex
 twice; a hand reward is given any time but while the pump still pours, after a "stop after X mL" too; the pour wait's
 margin, `pour.MARGIN_S`, is 18.78 s, unmeasured (XC-806); tokens move fluid only through an exchange, charged as a
 reward; a kiosk lane whose largest reward and exchange pass the pump's queue is warned as it opens (XC-871, closed).
-The four token codes are numbered (XC-873, closed): wl-xtasks' paired branch `reward-structure-design` records
-4146-4149, written in `tasks/allocation.py`. **Before the merge**: that branch merges with this one; then one push,
-the hand sweep, clean CI and the PI's yes by name. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). That branch's `link.SCHEMA` is 31 (the
+The four token codes are numbered (XC-873, closed): wl-xtasks records
+4146-4149, written in `tasks/allocation.py`. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). That branch's `link.SCHEMA` is 31 (the
 session manifest took 30 on `main`). Open: XC-802 (wl-xpreproc reads the rewards), XC-804, XC-805, XC-807, XC-822,
 XC-824, XC-870.
 
@@ -116,10 +115,10 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
   hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
-1. **`paradigms`**, with its paired wl-xtasks branch: one push, the hand sweep on the final commit, and its merge on the PI's
-   yes once CI is clean; then **Stage E** (XC-872) once `rust-engine-build` is on `main`.
-2. **This branch**, with wl-xtasks' `calibration-block`, the same way: one push, the hand sweep,
-   the merge ask.
+1. **This branch**, with wl-xtasks' `calibration-block`: one push, the hand sweep, the merge.
+2. **`kiosk-picture-logs`** (XC-933) and **`wl-clock-reader`** (XC-930), each once its check is clean; then **Stage E** of the
+   rewards (XC-872) once `rust-engine-build` is on `main`. Merging finished work needs no question to the PI since
+   2026-12-24; anything on welfare still does.
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the

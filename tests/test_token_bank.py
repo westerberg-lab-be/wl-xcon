@@ -437,6 +437,20 @@ def test_the_debt_warning_appears_after_the_set_trials_and_never_stops_a_trial(t
     assert bank.debt_warning("ab01") == "ab01's token balance has been at or below zero for 2 trials"
 
 
+def test_the_consoles_debt_count_shows_from_the_warning_on_and_counts_on():
+    """The console reads `debt_trials` off the bank: nothing until the spell is warned of, then the
+    trials in a row at or below zero, counting on, and nothing again once a gain ends the spell."""
+    bank = _bank(debt_warn_trials=3)
+    shown = []
+    for number in range(6):
+        bank.begin_trial({})
+        if number == 5:
+            assert bank.change(1, 40, "action") == 1
+        bank.end_trial()
+        shown.append(bank.debt_trials)
+    assert shown == [None, None, 3, 4, 5, None]
+
+
 # --- the route: the rig, a kiosk lane, and the setting in force -----------------------------------------
 
 

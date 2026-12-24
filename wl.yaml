@@ -49,7 +49,7 @@ third_party:
   - name: ni-daqmx
     where: rig/task
     why: >-
-      The task PC drives an NI PCIe-6343 -- 19 digital out, 4 digital in and 9
+      The task PC drives an NI PCIe-6353 -- 19 digital out, 4 digital in and 9
       analog in -- and that card is fixed in copper by wl-sync's breakout board,
       not chosen here. Catalogued because the driver is an out-of-tree kernel
       module built by DKMS, so it constrains the machine's distribution rather

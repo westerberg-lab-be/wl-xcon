@@ -12,7 +12,8 @@ plus the things the copper implies that nobody wrote down.
 
 ## 1. The lines
 
-**NI PCIe-6343. 19 digital out, 4 digital in, 9 analog in.**
+**NI PCIe-6353** (the PI, 2026-12-23; the PCIe-6343 until then). **19 digital out, 4 digital in, 9 analog in.** Set every range and rate explicitly: the two
+cards' lists differ. The pins this file uses are the same on both (S0 §6).
 
 | Direction | Line | Notes |
 |---|---|---|
@@ -159,7 +160,7 @@ path is too slow it moves rather than being tuned in place.
 
 | # | Item | Blocks |
 |---|---|---|
-| 1 | `PCIe-6343` + DAQmx on Ubuntu 24.04 — **UNVERIFIED** (S0 §3) | everything here |
+| 1 | `PCIe-6353` + DAQmx on Ubuntu 24.04 — **UNVERIFIED** (S0 §3) | everything here |
 | 2 | Misc-BNC assignment for the audio tap | `wl-sync` |
 | 3 | Whether change detection on this card gives sub-frame latency (V2b) | photodiode-gated progression |
 | 4 | Pump calibration procedure and schedule | fluid accounting meaning anything |

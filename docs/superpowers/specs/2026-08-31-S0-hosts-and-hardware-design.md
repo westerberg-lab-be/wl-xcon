@@ -84,7 +84,7 @@ same reason.
 
 ## 3. The one unverified claim
 
-> **NI PCIe-6343 with NI-DAQmx on Ubuntu 24.04 LTS is UNVERIFIED.**
+> **NI PCIe-6353 with NI-DAQmx on Ubuntu 24.04 LTS is UNVERIFIED.** (The 6343 until 2026-12-23, equally unverified.)
 
 NI's Linux readme formally supports **LabVIEW and C/C++ (gcc)** only and points to a
 per-device compatibility tool rather than listing hardware
@@ -123,14 +123,15 @@ controller-agnostic, which is the point of ADR-0005.
 
 | Part | Requirement | Why |
 |---|---|---|
-| DAQ | **NI PCIe-6343** | Fixed by `wl-sync`'s board: 19 digital out, 4 in, 9 analog in, event codes on P0.8–P0.23 |
+| DAQ | **NI PCIe-6353** (the PI, 2026-12-23; the PCIe-6343 until then) | Fixed by `wl-sync`'s board: 19 digital out, 4 in, 9 analog in, event codes on P0.8–P0.23 |
 | Cables | 2 × `SHC68-68-EPM` per rig | Analog and digital ride physically separate shielded cables |
 | GPU | **NVIDIA GeForce RTX 5070 Ti** (PI, 2026-09-26). NVIDIA lists "DisplayPort 2.1b with UHBR20", 3× DisplayPort and 16 GB GDDR7 ([spec page](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5070-family/), read 2026-09-26). Partner boards' port layouts can vary, so confirm UHBR20 on the board bought | UHBR20 (~77 Gb/s) carries 4K/240 at 10-bit (~60 Gb/s) with no DSC (§5.3). 16 GB rather than the RTX 5070's 12 GB, for preloaded natural-image sets: one 4K 8-bit RGBA image is ~33 MB of VRAM. Rendering load is not the constraint; the link and VRAM are |
 | CPU | High single-thread clock; enough cores to isolate `taskd` | Hot-path discipline uses CPU isolation and SCHED_FIFO (P3) |
 | RAM | Sized for preloaded natural-image sets | No disk I/O once an epoch starts |
 | Storage | NVMe, sized for a session's logs and behavioral tables | Raw neural data never lands here |
 
-Two rigs. `wl-sync` fabs five breakout boards, so there is headroom, but nothing here is
+**Since 2026-12-23, three rigs** (PI): these two and a training rig without neural recording at first. As first written:
+two rigs. `wl-sync` fabs five breakout boards, so there is headroom, but nothing here is
 specified for more than two.
 
 ---
@@ -427,6 +428,17 @@ operator picks the setup at session start (`2026-09-28-direct-view-design.md` §
 
 ## 6. Procurement
 
+> **2026-12-23 (PI): none of the NI cards have been ordered, and there are three rigs.** The PI chose the
+> **PCIe-6353 for all three task PCs** in place of the PCIe-6343: NI's pages gave 8–9 weeks against 12–13 that day
+> ([6353](https://www.ni.com/en/shop/model/pcie-6353.html), [6343](https://www.ni.com/en/shop/model/pcie-6343.html)). wl-sync compared the
+> two pinouts (NI 370784K-01, Figures A-5 and A-18): they differ only at pin 20, which its board leaves open. The signal
+> card stays the **PXIe-6353** (PI, offered the PCIe version too), 12–13 weeks ([page](https://www.ni.com/en/shop/model/pxie-6353.html)), with
+> a chassis and an acquisition PC in each rig. That makes 12 cables, 2 m long (PI): the PCs share the sync box's rack.
+>
+> **Neural hardware in hand (PI, 2026-12-23):** Intan: a stimulation controller, a recording controller, and headstages with
+> cables; models and counts not yet taken. Neuropixels: no cards, headstages, cables or probes.
+> The lab's shared order list has the current rows; the table below is as first written.
+
 | Item | Qty | Lead | Order |
 |---|---|---|---|
 | NI PCIe-6343 | 2 (+1 bench) | **12–13 wk** | **Now.** Independent of everything else, and needed for the Windows side regardless, so the purchase carries no software risk |
@@ -721,6 +733,8 @@ enforces a cap, are compared in §7.10.
   2.53 TB an hour, so 4 TB holds 1.6 h.
 
 ### 7.2 The behavior-camera system (P9)
+
+> **Superseded, computer parts (rows C12 to C19, and §7.6):** every rig PC, the camera box included, is in [the rig PCs' design](2026-12-13-rig-pcs-design.md): Intel Core Ultra 7 270K Plus on the ASUS ProArt Z890-Creator since 2026-12-23. The rows stay as the record of 2026-09-27.
 
 | # | Role | Requirement | Candidate (maker, model) | Qty | Source, read 2026-09-27 | Price (USD) | PI's decision; status |
 |---|---|---|---|---|---|---|---|

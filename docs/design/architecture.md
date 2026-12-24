@@ -29,7 +29,7 @@ Contracts here are proposals until frozen at milestone M0.
 ```
    OpenIris PC (Windows)          Task PC (Linux)              Acquisition PC (Windows)
    OpenIris + OpenIrisDPI         taskd + console              SpikeGLX <- Neuropixels
-   500 Hz binocular dDPI          NI PCIe-6343                 NI PXIe-6353 (nidq)
+   500 Hz binocular dDPI          NI PCIe-6353                 NI PXIe-6353 (nidq)
         |         \                    |                             ^
         | UDP:9003 \ ACCES DAC         | MDR68 x2                    |
         | (control) \ (recorded copy)  |                             |
@@ -39,13 +39,15 @@ Contracts here are proposals until frozen at milestone M0.
    +---+--------------------+---------------------+------------------+
        |                    |                     |
        v                    v                     v
-   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-xshook /
+   sync box (Pi/CM5)    Intan RHS            wl-juicer / wl-xtilt / 
    barcode, session     record + stimulate   cameras / speakers / mic
    identity, log
 ```
 
-**Two rigs in v1** (the breakout spec budgets cabling for two; five boards are fabbed, so
-headroom exists). One config file per rig.
+**Three rigs in v1** (PI, 2026-12-23): two recording rigs and a training rig, bought after rig 1 passes its
+checks and before the second recording rig. The training rig has no neural recording at first, but may gain it
+later. Otherwise it is the same: both NI cards, and an acquisition PC to save the signal card's data. The breakout
+spec budgets cabling for two rigs, and five boards are fabbed. One config file per rig.
 
 **The live-analysis PC** (`wl-xonline`, its design and plan of 2026-12-06, approved by the PI):
 one more lab host beside each rig, reading the task PC's **trial stream** over the lab network
@@ -63,7 +65,7 @@ breakout spec §3 and §9.2.
 - **Digital out (19):** 16 event-code bits on **P0.8–P0.23** (not zero-based), event
   strobe, reward commanded, stim trigger.
 - **Digital in (4):** task-patch photodiode comparator, flip-patch photodiode comparator
-  (a frame clock), chair-motion trigger from `wl-xshook`, RHS stim output.
+  (a frame clock), chair-motion trigger from `wl-xtilt`, RHS stim output.
 - **Analog in (9):** eye X/Y both eyes (from the ACCES DAC), joystick X/Y, 3 misc BNC.
 - **Not in copper:** touchscreen and audio output. Both are host-side, and touch events
   reach the recording clock only as strobed event codes.
@@ -2567,8 +2569,8 @@ schema (`handoff`, above; a kiosk session's, one manifest per animal, since 2026
 no route in **for the application layer**, and `wl-preproc` enforces "never initiates a
 connection" with an AST guardrail. **One narrow exception exists since ADR-0009
 (2026-09-20): a lab host has a route to wl-works on UDP 123 only, to synchronize its
-wall clock over NTP against `time.wl.works`** — the hostname was the PI's, named
-2026-09-20 as `ntp.wl.works` and changed on 2026-11-04 to wl.works' own `time.wl.works` (ADR-0009) — because welfare marks are now clock times and the daily fluid figure
+wall clock against the lab's own clock box, by PTP with NTP as the fallback** (the PI,
+2026-12-23; never `time.wl.works`, which is on the internet: ADR-0009's amendment) — because welfare marks are now clock times and the daily fluid figure
 spans deployments that must agree what time it is, and nothing did. **That route does
 not exist yet**: naming the server settled which system serves the time and not how a
 lab host reaches it, and the ask is open in `docs/pending-wl-works-amendments.md`. Be precise about
@@ -2613,7 +2615,7 @@ pre-flight
 lists it among its own, and `wlx demo` accepts it with the rest the idle frame lists. A
 resumed process is numbered one past the largest on file, and a torn line in either file
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
-(the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
+(the PI, 2026-11-20), synchronizing to the lab's clock box once it runs (ADR-0009)
 (XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
 minutes, synchronized throughout; a second run recorded the kernel's `maxerror`, highest 0.493 s, so the
 1.0 s bound's peak before a chronyd update is derived at about 0.53 s, a margin of about 0.47 s on
@@ -2648,7 +2650,7 @@ Behavioral visualization lives here; **neural visualization stays in `wl-expviz`
 **NI-DAQmx 2026 Q2 supports RHEL 9.6/10.0, openSUSE 15.6/16.0 and Ubuntu 22.04/24.04 LTS —
 not Fedora** (read 2026-08-31). `wl-stack` standardizes the lab on Fedora, so the task PC
 deviates deliberately: **Ubuntu 24.04 LTS**, recorded as a rig-class decision, dual-booting
-Windows to satisfy the MonkeyLogic swap. `PCIe-6343`-on-Linux is **UNVERIFIED** until a card
+Windows to satisfy the MonkeyLogic swap. `PCIe-6353`-on-Linux is **UNVERIFIED** until a card
 runs on a bench (P10). The task PC runs the lab's code on **Python 3.13** in its own environment
 beside Ubuntu's system 3.12 (2026-12-20); nidaqmx's support for 3.13 is **UNVERIFIED** and is checked when
 the task PC is installed. PsychoPy is not installed here: it is a V1-only comparison tool in its own 3.12
