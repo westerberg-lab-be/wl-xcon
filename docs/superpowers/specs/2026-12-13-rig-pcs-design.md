@@ -72,6 +72,8 @@ These parts are the same in all six PCs. One spare of each part marked * (§8).
 | Optics | **25GBASE-SR** modules, OM4 multimode (PI) | The lab switch must offer 25G ports |
 | System drive | 1 TB TLC NVMe for Linux | |
 
+**Kernel, every Linux PC:** never one older than 6.12.25, nor 6.13 to 6.14.3, so not Ubuntu's 6.8, 6.11 or 6.14: faults in the I226-V driver's clock code (`igc`, PTM) can stop the lab clock's `phc2sys`. wl-time read the fixes in the kernel.org change logs of 6.12.25 and 6.14.4 (2026-12-23). Start with Ubuntu 24.04's 6.17; try 7.0 beside it, since users report dropouts of this port on 7.0.14.
+
 **Board settings, every PC:** x8/x8 on the CPU slots; Wi-Fi module removed; USB4 disabled where the BIOS allows (UNVERIFIED on this board).
 
 ## 5. Each PC
