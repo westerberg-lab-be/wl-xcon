@@ -1,0 +1,5 @@
+20261224T002104Z-bce5.csv: 13189 bytes, 213 pictures at 30 a second, 59.30 bytes a picture, the longest line 60
+20261224T002104Z-19d6.csv: 123916 bytes, 2013 pictures at 30 a second, 61.28 bytes a picture, the longest line 62
+1 days at 30 a second, 62 bytes each: 0.16 GB
+7 days at 30 a second, 62 bytes each: 1.12 GB
+30 days at 30 a second, 62 bytes each: 4.82 GB

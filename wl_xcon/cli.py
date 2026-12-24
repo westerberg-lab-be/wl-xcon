@@ -2212,6 +2212,12 @@ def main(argv: list[str] | None = None) -> int:
         "fault (default 0.1, unmeasured; the bridge's own promise is 0.02)",
     )
     service_parser.add_argument(
+        "--kiosk-pictures", type=Path, default=None, metavar="DIR",
+        help="where the kiosk's camera program keeps its pictures (its settings' pictures.folder, "
+        "/var/lib/wl-kiosk/pictures as wl-xarcade installs it): the logs of the pictures taken in a "
+        "kiosk session are copied into its folder once it has closed. Beside --kiosk alone",
+    )
+    service_parser.add_argument(
         "--demo-kiosk", nargs="+", default=None, metavar="ANIMAL",
         help="with --demo alone: a demo kiosk's service (`wlx demo --kiosk` starts it), these "
         "animals each a demo subject in the demo's folder, the keys 1 to 9 choosing who is at the "
@@ -2418,6 +2424,11 @@ def main(argv: list[str] | None = None) -> int:
         "--again", action="store_true",
         help="write xcon/DONE again over the one there, after a file of the record was repaired by "
         "hand; a session the pipeline took in before stays as it took it",
+    )
+    hand_parser.add_argument(
+        "--kiosk-pictures", type=Path, default=None, metavar="DIR",
+        help="a kiosk session's: where its camera program keeps its pictures, as wlx taskd is given "
+        "it, whose logs are copied in before kiosk/DONE is first written; without it none is",
     )
 
     args = parser.parse_args(argv)

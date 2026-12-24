@@ -2512,3 +2512,55 @@ the n-th strobe of each times the n-th such change.
 
 - A size on the stream. Doses on the reward line stay the timing of each dose.
 - Any change to how `fluid_ml` is read or summed.
+
+# TOLD 2026-12-23: a kiosk session holds the camera's picture logs (XC-933)
+
+> Built on wl-xcon's branch `kiosk-picture-logs`, not yet on its `main`; the kiosk design §5.4b
+> ([`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)),
+> `wl_xcon/picturelog.py`. The format is wl-xarcade's `docs/picture-log-note.md`, 1, read at `840d79f`. Our tests take a
+> session holding them through your `scan_once`, `check_animal` and `unlisted_files`.
+
+**What you can rely on.** `kiosk/pictures/<run>.csv` for each run that overlaps the session, listed in `kiosk/DONE`, and
+one row each in `kiosk/session.jsonl`:
+
+```
+{"kind": "picture_log", "at": …, "at_local": …, "file": "pictures/<run>.csv", "run": "<run>", "format": 1,
+ "boot_id": "…", "start": {"mono_ns": …, "utc_ns": …}, "stop": {"mono_ns": …, "utc_ns": …}, "still_going": false,
+ "rows": 5400, "copied": {"boot_id": "…", "mono_ns": …, "utc_ns": …}, "problem": null}
+```
+
+It holds what we agreed. These are the points to read it by:
+
+- **`file` is relative to `kiosk/`**, and null where there is no copy.
+- **The rows come after the `closed` row**, which was the log's last until now.
+- **`copied` has a `boot_id` of its own**, which we did not agree: the close may be finished after the computer started
+  again, and then `copied.mono_ns` is of another boot than the run's.
+- **`still_going` is true exactly where the log has no stop line**, and says no more: a run that was cut off reads the
+  same as one still going on, also where a later run shows that it had ended. It is null where the log could not be
+  opened. *(The last sentence was missing until later on 2026-12-23.)* **`stop` is null in both.** We never write a
+  guessed end in its place, not even the next run's start that ended it for the overlap (below).
+- **A run may have two rows**, where its copy could not be made at first or was lost in a power cut; **the last holds**.
+  *(New 2026-12-23.)*
+- **A run with no stop line that a later run followed ends, for the overlap, where that one starts.** Otherwise a run a
+  power cut ended would be copied into every session after it.
+- **The overlap is generous by 60 s**, so a run that ended just before the session may be there. `start` and `stop` say so.
+- **`problem` beside a `file`** means the copy is there and something is wrong with it: it was cut at a whole line by our
+  time bound, or the log grew shorter while it was copied, and in both `stop` is the run's own though the copy may have no
+  stop line; or its first line is no start line.
+- **A row whose `run` is null** is the folder's: none was given to the kiosk, or it or one of its days could not be read,
+  or the search of it ran out of time, or logs named under another date could not be opened, so nobody knows whether
+  their runs were in the session. *(The last is new later on 2026-12-23.)*
+- **A row whose `run` and `problem` are both null** takes back every row with a null `run` before it: a later hand-over
+  looked in the folder again and what they say no longer holds. What is still wrong follows it in rows of its own. So the
+  `run`-null rows that hold are those after the last such row. *(New later on 2026-12-23.)*
+- **A session with no such row** had no run of the camera in it, or is from before this, **or the computer's date was
+  wrong**: a run of an earlier boot under a wrong date is missed with no row, and so may any run be where the date was set
+  right between the session and a later hand-over (our XC-936). **Or its row could not be written** (a full disk), which
+  only the kiosk's console says. A run of the boot that copies it is found under any date, unless its log could not be
+  opened or the search ran out of time; a row with a null `run` then says so. *(Changed twice on 2026-12-23: the first
+  two were all we told you, then the row not written and the two exceptions were missing.)*
+- **`kiosk/DONE` comes later than before**, by the time the copying takes, and other sessions may open and close
+  meanwhile. Nothing in the folder changes after it. *(New 2026-12-23.)*
+
+**The one thing agreed that is not built:** a row for a run that the identity feed names and whose log is not there. The
+feed's reader is not built yet (our XC-934).

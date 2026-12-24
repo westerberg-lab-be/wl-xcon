@@ -28,21 +28,31 @@ closed session gets one (`closed`, `kiosk_closed`), and only if no file changed 
 (`_marker`).
 
 **Between sessions only, and in slices** (`write` yields between reads of `SLICE` bytes), so
-`service.Service` takes a command before each. Nothing here is reached in a run. `blake3` is
+`service.Service` takes a command before each. Nothing here is reached in a run. **A closed kiosk
+session whose camera's logs are to be copied in is handed over by a process of its own instead**
+(`Apart`; XC-933), which the service starts and never waits for. **One process at a time writes to a
+kiosk session's folder** (`_alone`). `blake3` is
 imported as a `DONE` is written, never before, so a rig without it still starts and still takes a
 stranded animal's return."""
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from wl_xcon import picturelog as _picturelog
 from wl_xcon import record as _record
 from wl_xcon.record import CONFIG, WELFARE_NOTES, WHOLE, XCON_DIRNAME
 
@@ -93,9 +103,16 @@ NOTES = "handoff.jsonl"
 #: a session just closed may still be given its sync box's answer.
 SETTLED_S = 60.0
 
+#: **How long a process of its own may take over one session** (`Apart`), in seconds, before the
+#: console says it has not finished: the logs' own bound (`picturelog.WORK_S`), and as long twice
+#: more for the marker, which reads every copy again. An engineering default, unmeasured.
+APART_S = 3 * _picturelog.WORK_S
+
 
 class NotWritten(Exception):
-    """A file was not written, in words a person can act on."""
+    """A file was not written, in words a person can act on. `kind` is how the console says it."""
+
+    kind = "warning"
 
 
 class Undeclared(NotWritten):
@@ -104,6 +121,12 @@ class Undeclared(NotWritten):
 
 class StillOpen(NotWritten):
     """The session is not closed, so its record is not whole."""
+
+
+class Busy(NotWritten):
+    """Another process is handing the session over (`_alone`), so this one has nothing to do."""
+
+    kind = "note"
 
 
 class Behind(NotWritten):
@@ -291,18 +314,25 @@ def _blake3(named: str):
     return blake3
 
 
-def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> Iterator[None]:
+def _unsettled(files, settled_s: float, now) -> None:
+    """`NotWritten` where any of `files` (`_listed`) changed in the last `settled_s` seconds."""
+    if settled_s and any(now() - changed / 1e9 < settled_s
+                         for name, _size, changed in files if name != NOTES):
+        raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
+                         f"minute, then try again")
+
+
+def _marker(folder: Path, system: str, named: str, *, settled_s: float, now,
+            again: bool) -> Iterator[None]:
     """**`folder`'s `DONE`, `system` its system**, in slices: each file's size and BLAKE3 (`_listed`).
+    **One that another process wrote meanwhile stands**, unless `again`.
     **None for a folder that changed while it was read**, or in the last `settled_s` seconds.
     `named` is how a refusal names the marker."""
     blake3 = _blake3(named)
     try:
         _tidied(folder, now)
         before = _listed(folder)
-        if settled_s and any(now() - changed / 1e9 < settled_s
-                             for name, _size, changed in before if name != NOTES):
-            raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
-                             f"minute, then try again")
+        _unsettled(before, settled_s, now)
         rows = []
         for name, size, _changed in before:
             digest = blake3()
@@ -314,6 +344,8 @@ def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> 
                         f"    blake3: {_scalar(digest.hexdigest())}\n")
         if _listed(folder) != before:
             raise NotWritten("its record changed while it was being read")
+        if (folder / DONE).exists() and not again:
+            return
         head = _yaml({"schema_version": 1, "system": system, "transfer_finished_at": stamp(now())})
         _record.write_whole(folder, DONE, f"{head}files:\n{''.join(rows)}")
     except OSError as broken:
@@ -321,16 +353,19 @@ def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> 
 
 
 def write(session_dir: Path, *, again: bool = False, settled_s: float = 0.0,
-          now=time.time) -> Iterator[None]:
+          now=time.time, pictures: Path | None = None) -> Iterator[tuple[str, str] | None]:
     """**Both files written, in slices**: the manifest if it is missing, then `DONE` if the session
     has closed, yielding after every `SLICE` bytes read. Nothing is written over a `DONE` already
     there unless `again`. Raises `NotWritten` with what went wrong, `Undeclared` and `StillOpen`
-    among them, and then no `DONE` has been written. **A kiosk session's** are `write_kiosk`'s.
+    among them, and then no `DONE` has been written. **A kiosk session's** are `write_kiosk`'s, which
+    may yield a sentence for the console with its kind, `note` or `warning`, and `pictures` is its
+    camera's folder.
 
     **No `DONE` for a record that changed while it was read**, or in the last `settled_s` seconds."""
     session_dir = Path(session_dir)
     if (session_dir / KIOSK).is_dir():
-        yield from write_kiosk(session_dir, again=again, settled_s=settled_s, now=now)
+        yield from write_kiosk(session_dir, again=again, settled_s=settled_s, now=now,
+                               pictures=pictures)
         return
     write_manifest(session_dir)
     xcon = session_dir / XCON_DIRNAME
@@ -338,7 +373,8 @@ def write(session_dir: Path, *, again: bool = False, settled_s: float = 0.0,
         return
     if not closed(session_dir):
         raise StillOpen("it is not closed yet: its animal's return is not recorded")
-    yield from _marker(xcon, XCON_DIRNAME, f"{XCON_DIRNAME}/{DONE}", settled_s=settled_s, now=now)
+    yield from _marker(xcon, XCON_DIRNAME, f"{XCON_DIRNAME}/{DONE}", settled_s=settled_s, now=now,
+                       again=again)
 
 
 # --- a kiosk session (XC-678) ---------------------------------------------------------------------
@@ -473,13 +509,49 @@ def _doses_whole(rows: list[dict], animal: str, xcon: Path) -> bool:
 
 
 def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
-                now=time.time) -> Iterator[None]:
+                now=time.time, pictures: Path | None = None) -> Iterator[tuple[str, str] | None]:
     """**A kiosk session handed over, in slices** (their kiosk intake §5): a manifest for each
     animal with a lane (`kiosk_manifests`); then, once the session log has its `closed` row, each
     animal's `xcon/DONE`, a drinker's too, and last `kiosk/DONE`, `system: kiosk`, listing every file
     under `kiosk/`. Nothing over a `DONE` already there unless `again`. **An animal whose record is
-    behind** (`behind`) gets no `DONE`; every other file is written, and then `Behind` says whose."""
+    behind** (`behind`) gets no `DONE`; every other file is written, and then `Behind` says whose.
+
+    **The camera's picture logs are copied in just before `kiosk/DONE`** (`picturelog.file`, from
+    `pictures`; XC-933), the one thing written to a session's folder after its `closed` row. Nothing
+    wrong with them holds the `DONE` back: a sentence for the console is yielded.
+
+    **Everything here is done holding the session's lock** (`_alone`), so what is read of the folder
+    stays so, and a `DONE` another process wrote is seen. `NotWritten` where another holds it."""
     kiosk_dir = Path(kiosk_dir)
+    with _alone(kiosk_dir / KIOSK):
+        yield from _kiosk_written(kiosk_dir, again, settled_s, now, pictures)
+
+
+@contextmanager
+def _alone(folder: Path) -> Iterator[None]:
+    """**A closed kiosk session's one writer, by a lock the system frees when its holder ends**,
+    however it ends: an exclusive `flock` on its `kiosk/` folder, so no file is added to it. `NotWritten`
+    while another holds it. A disk that knows no locks has none, and nothing is held back for it."""
+    try:
+        held = os.open(folder, os.O_RDONLY)
+    except OSError as broken:
+        raise NotWritten(f"its {KIOSK}/ cannot be read ({_why(broken)})") from broken
+    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as refused:
+            if refused.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                raise Busy(
+                    "another program is writing its files at this moment, wlx taskd or a wlx "
+                    "hand-over, so this one left it alone") from None
+        yield
+    finally:
+        os.close(held)
+
+
+def _kiosk_written(kiosk_dir: Path, again: bool, settled_s: float, now, pictures: Path | None
+                   ) -> Iterator[tuple[str, str] | None]:
+    """`write_kiosk`, with the session's lock held."""
     kiosk_manifests(kiosk_dir)
     rows = _log(kiosk_dir)
     if not kiosk_closed(rows):
@@ -494,10 +566,25 @@ def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
             late[folder.name] = files
             continue
         yield from _marker(xcon, XCON_DIRNAME, f"{folder.name}/{XCON_DIRNAME}/{DONE}",
-                           settled_s=settled_s, now=now)
+                           settled_s=settled_s, now=now, again=again)
     shared = kiosk_dir / KIOSK
-    if again or not (shared / DONE).exists():
-        yield from _marker(shared, KIOSK, f"{KIOSK}/{DONE}", settled_s=settled_s, now=now)
+    named = f"{KIOSK}/{DONE}"
+    if not (shared / DONE).exists():
+        # Before anything is copied: whether a marker can be made, and the record is settled.
+        _blake3(named)
+        try:
+            _unsettled(_listed(shared), settled_s, now)
+        except OSError as broken:
+            raise NotWritten(f"its {named} could not be written ({_why(broken)})") from broken
+        if pictures is not None:
+            yield "note", (f"Kiosk session {kiosk_dir.name}'s camera logs are being copied into its "
+                           f"folder. Nothing waits for it: a session can be opened meanwhile")
+        wrong = _picturelog.file(shared, pictures, rows, now)
+        if wrong is not None:
+            yield "warning", wrong
+        yield from _marker(shared, KIOSK, named, settled_s=0.0, now=now, again=again)
+    elif again:
+        yield from _marker(shared, KIOSK, named, settled_s=settled_s, now=now, again=True)
     if late:
         raise Behind("the records of " + "; ".join(
             f"{name} ({', '.join(files)})" for name, files in late.items())
@@ -532,9 +619,22 @@ def _why(broken: BaseException) -> str:
 
 def said(session_dir: Path, broken: NotWritten) -> str:
     """The whole sentence a console shows: what is wrong, what still stands, and what to do."""
+    if isinstance(broken, Busy):
+        return (f"Session {Path(session_dir).name} is recorded, and another program is handing it to "
+                f"the data pipeline: the copying a wlx taskd before this one began, or a wlx "
+                f"hand-over. This one left it alone. If it has no {KIOSK}/{DONE} after "
+                f"{APART_S / 60:g} minutes, {_without_logs(session_dir)}")
     return (f"Session {Path(session_dir).name} is recorded, but the data pipeline cannot take it in "
             f"yet: {broken}. Put that right, then run wlx hand-over {session_dir}; wlx taskd also "
             f"tries again when it next starts")
+
+
+def _without_logs(session_dir: Path) -> str:
+    """What a person does where the pictures' disk never answers. **Before `wlx taskd` starts**: with its
+    `--kiosk-pictures` it begins the same copying again, and that holds the session's lock."""
+    return (f"restart the computer, and before wlx taskd is started again run this, without "
+            f"--kiosk-pictures, to hand it over without the logs not yet copied: "
+            f"wlx hand-over {session_dir}")
 
 
 def said_behind(session_dir: Path, late: Behind) -> str:
@@ -543,6 +643,113 @@ def said_behind(session_dir: Path, late: Behind) -> str:
     return (f"Kiosk session {Path(session_dir).name} is handed to the data pipeline but for this: "
             f"{late}. Nothing is lost: the session log holds their rows. Once a record is whole, "
             f"wlx taskd hands it over itself, or run wlx hand-over {session_dir}")
+
+
+# --- a closed kiosk session, by a process of its own (XC-933) ---------------------------------------
+
+#: The kind of its sentence about records behind, which `Apart` keeps for its end.
+_BEHIND = "behind"
+#: What that process runs.
+_APART = "import sys\nfrom wl_xcon import handoff\nraise SystemExit(handoff.apart(sys.argv[1:]))\n"
+
+
+def copies(session_dir: Path) -> bool:
+    """Whether a session is a kiosk's whose `kiosk/DONE` is still to come, so its camera's logs may be
+    copied in first."""
+    shared = Path(session_dir) / KIOSK
+    return shared.is_dir() and not (shared / DONE).exists()
+
+
+def _lowest() -> list[str]:
+    """What runs a program at the lowest priority for the processor and, where Linux's `ionice` is
+    there, for the disk."""
+    nice, ionice = shutil.which("nice"), shutil.which("ionice")
+    return [*((nice, "-n", "19") if nice else ()), *((ionice, "-c", "3", "-t") if ionice else ())]
+
+
+class Apart:
+    """**One closed kiosk session handed over by a process of its own** (`write`, as `wlx hand-over`
+    runs it), at the lowest priority, so a pictures disk that is slow, or never answers, holds up
+    nothing of the service's. **It is asked, never waited for** (`heard`). In a process group of its
+    own: a Ctrl-C at `wlx taskd`'s terminal ends the service and not it."""
+
+    def __init__(self, folder: Path, pictures: Path, wall_now) -> None:
+        self.folder = Path(folder)
+        self.began = time.monotonic()
+        #: Whether the console was told that it is past its time (`APART_S`).
+        self.late = False
+        #: **Whether a kiosk session has ended since**, whose lanes may have made whole a record this
+        #: process found behind: the folder is then looked at again once it has ended
+        #: (`service.Service._apart_heard`).
+        self.again = False
+        #: What it said of the records it found behind, or `None`: held until it has ended, since a
+        #: lane may have mended them.
+        self.behind: str | None = None
+        # Its sentences, in a file, which never fills and stops it as a pipe no one reads would.
+        self._told = tempfile.TemporaryFile()
+        self._read = 0
+        try:
+            self.process = subprocess.Popen(
+                [*_lowest(), sys.executable, "-c", _APART, str(folder), str(pictures),
+                 # The service's wall on the clock both share: the date may be set right meanwhile.
+                 repr(wall_now() - time.clock_gettime(time.CLOCK_MONOTONIC))],
+                stdin=subprocess.DEVNULL, stdout=self._told, start_new_session=True)
+        except BaseException:
+            self._told.close()
+            raise
+
+    def heard(self) -> tuple[bool, list[tuple[str, str]]]:
+        """Whether it has ended, and what it has said since it was last asked, each with its kind,
+        `note` or `warning`; and once, that it is past its time. What it said of records behind is
+        kept in `behind`."""
+        ended = self.process.poll()
+        text = os.pread(self._told.fileno(), 1 << 20, self._read)
+        text = text[:text.rfind(b"\n") + 1]
+        self._read += len(text)
+        said = []
+        for kind, sentence in map(json.loads, text.splitlines()):
+            if kind == _BEHIND:
+                self.behind = sentence
+            else:
+                said.append((kind, sentence))
+        if ended is not None:
+            self._told.close()
+            if ended:
+                said.append(("warning", _said_stopped(self.folder, ended)))
+        elif not self.late and time.monotonic() - self.began >= APART_S:
+            self.late = True
+            said.append(("warning", (
+                f"Kiosk session {self.folder.name} is recorded, but the copying of its camera's logs "
+                f"has not finished in {APART_S / 60:g} minutes: their disk may not be answering. Only "
+                f"the data pipeline waits for it. If it never ends, {_without_logs(self.folder)}")))
+        return ended is not None, said
+
+
+def _said_stopped(session_dir: Path, code: int) -> str:
+    return said(session_dir, NotWritten(
+        f"the program copying its camera's logs stopped before it had finished ({code})"))
+
+
+def apart(argv: list[str]) -> int:
+    """**What `Apart` starts**: the session's folder, the pictures' folder, and the service's wall
+    less this computer's running clock. One JSON line for each sentence the console is to show."""
+    folder, pictures, ahead = Path(argv[0]), Path(argv[1]), float(argv[2])
+
+    def say(kind: str, sentence: str) -> None:
+        print(json.dumps([kind, sentence]), flush=True)
+
+    try:
+        for told in write(folder, pictures=pictures,
+                          now=lambda: ahead + time.clock_gettime(time.CLOCK_MONOTONIC)):
+            if told is not None:
+                say(*told)
+    except (Undeclared, StillOpen):
+        pass
+    except Behind as late:
+        say(_BEHIND, said_behind(folder, late))
+    except NotWritten as broken:
+        say(broken.kind, said(folder, broken))
+    return 0
 
 
 def command(args) -> int:
@@ -555,8 +762,10 @@ def command(args) -> int:
         session_dir / KIOSK / DONE, *(folder / XCON_DIRNAME / DONE for folder in animals(session_dir))]
     try:
         there = all(marker.exists() for marker in markers)
-        for _slice in write(session_dir, again=args.again, settled_s=SETTLED_S):
-            pass
+        for told in write(session_dir, again=args.again, settled_s=SETTLED_S,
+                          pictures=args.kiosk_pictures):
+            if told is not None:
+                print(": ".join(told), file=sys.stderr)
     except Behind as broken:
         print(f"session {session_dir.name}: every other file is written, but {broken}. The "
               f"console's End said which rows each record owes", file=sys.stderr)
@@ -576,6 +785,9 @@ def command(args) -> int:
     else:
         print(f"session {session_dir.name} is ready for the data pipeline: {MANIFEST} and "
               f"{XCON_DIRNAME}/{DONE} are written")
+    if kiosk and args.kiosk_pictures is None and not there:
+        print("No --kiosk-pictures was given, so a kiosk/DONE written now lists no log of a camera's "
+              "pictures but those already in the folder", file=sys.stderr)
     if there:
         print("If the pipeline took this session in before, it keeps what it took in then")
     return 0

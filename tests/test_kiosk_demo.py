@@ -524,7 +524,7 @@ def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_
     `correct` (the fixture's held-dot trial since the kiosk plan's Task 13b; played in a loop of
     2 s, each a press on the dot, a lift and the target, until one lands in a trial). Ctrl-C ends it (`_Demo.end`'s kiosk
     branch): the kiosk closed, both children stopped, its folder deleted and `--keep`'s copy
-    holding the session log from `opened` to `closed`."""
+    holding the session log from `opened` to `closed` and the row after it."""
     kept = tmp_path / "kept"
     demo = wlx.demo(str(Path("tests/fixtures") / TASK), "--kiosk", *ANIMALS, "--no-browser",
                     "--keep", str(kept))
@@ -574,7 +574,8 @@ def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_
     assert not any(map(_alive, children.values())), "a child outlived wlx demo"
     kinds = [json.loads(line)["kind"]
              for line in (kept / "kiosk" / "session.jsonl").read_text().splitlines()]
-    assert kinds[0] == "opened" and kinds[-1] == "closed", kinds
+    # After the close, the one row saying that no folder of a camera's pictures was given (XC-933).
+    assert kinds[0] == "opened" and kinds[-2:] == ["closed", "picture_log"], kinds
     assert "lane_opened" in kinds, kinds
 
 
