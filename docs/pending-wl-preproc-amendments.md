@@ -1770,7 +1770,8 @@ task's marks in a trial's frames included.
 **`xcon/clock.jsonl`: each process's open, its pairs and its close.** Every row has one shape, its keys in this order:
 `{"kind": "open" | "pair" | "close", "process": int, "at": float, "host": float, "spread": float, "sync": {"source":
 "chrony" | "kernel" | "none", "synchronized": bool | null, "offset": float | null, "error": float | null,
-"read_at": float}}`. An `open` row also carries `"opened": float`, last.
+"read_at": float}}`. An `open` row also carries `"opened": float`, last. (Where `wl-clock` is installed `sync` has
+more: "TOLD 2026-12-23", the last section.)
 - **`at`, `host` and `spread`** are read as one moment: `a1 = wall_now(); host = time.time(); a2 = wall_now()`, then
   `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is there for your weighting (W5); no precision is
   claimed for a pair.
@@ -2400,3 +2401,32 @@ the n-th strobe of each times the n-th such change.
 
 - A size on the stream. Doses on the reward line stay the timing of each dose.
 - Any change to how `fluid_ml` is read or summed.
+
+# TOLD 2026-12-23: each clock row's `sync` carries what `wl-clock` said (XC-930)
+
+> Agreed with you on 2026-12-23. Built on wl-xcon's branch `wl-clock-reader`; not yet on its `main`. The format is
+> wl-time's `docs/wl-clock.md`, schema 1.
+
+**Keys added to `sync` in `clock.jsonl`**, a rig's and a kiosk's, beside `synchronized`; none is renamed or removed:
+
+| Key | Rows | Value |
+|---|---|---|
+| `verdict` | all | `ok`, `degraded`, `down` or `unknown`; a word wl-clock's list does not hold is `unknown` |
+| `reason` | all | text for people, `<`, `>` and `&` spelled out, at most 240 characters, or null |
+| `state` | all | `locked`, `holdover`, `free-run` or null |
+| `offset_ns`, `bound_ns` | all | nanoseconds, or null; the offset is positive when the computer is ahead, and the bound includes it |
+| `wl_clock` | all | the version of the program that wrote the report, at most 64 characters, or null |
+| `wl_clock_report` | `open`, `close` | the whole report, its own names and units; null when no complete schema 1 report came in time (one over 16 KiB is none) |
+
+- **wl-clock not installed: all seven keys are left out**, so "not judged" is never read as "judged unknown".
+- **`source` may now be `"wl-clock"`**, and `synchronized`, `offset` and `error` are then its own, in seconds.
+  `synchronized` is true beside `degraded` or `down` too: judge by `verdict`.
+- **Installed, and late or broken:** `source`, `synchronized`, `offset` and `error` are chrony's, the kernel's or
+  none's, as before; `verdict` is `unknown`, `reason` "wl-clock gave no answer", the others null. A complete report
+  that knows nothing of the clock also leaves those four to the next reader, and keeps its own verdict and reason.
+- **A `pair`** never asks. One that takes a held reading (at most 120 s old) carries that reading's six keys, as of
+  its `read_at`; its `offset` is null as on every pair, and its `offset_ns` is the held reading's. One that reads the
+  kernel was not judged then: `verdict` `unknown`, `reason` "wl-clock was not asked at this moment", the others null.
+  **In a run nothing asks wl-clock**, so from two minutes after the last reading a run's pairs are all of this kind.
+- **An `open` and a `close` always ask afresh.** `read_at` is when the program that gave the row's state was asked,
+  so after a wl-clock that gave no answer it is later than the row's `at` by up to its 2.5 s limit.

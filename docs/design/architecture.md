@@ -2465,7 +2465,13 @@ anchored clock again, and records the host clock's synchronization state. **Only
 `open` and the `close` ask chrony** (`chronyc -n tracking`, bounded by
 `hostclock.CHRONY_TIMEOUT_S`, after the welfare note is written), **and the open's
 warning**; a `pair` never runs a subprocess, so no Stop or manual reward during a run ever
-waits on one. **A pair takes chrony's latest reading, held** (the whole-build review's I1,
+waits on one. **Where wl-time's `wl-clock` is installed it is asked
+first** (XC-930, 2026-12-23), at those same three and never by a pair, bounded by
+`hostclock.WL_CLOCK_TIMEOUT_S`, so the longest of them is `hostclock.LONGEST_WAIT_S` (3.5 s by
+the limits, not measured), outside any run; a row then carries its verdict, reason, state,
+offset and bound too, an `open` or a `close` its whole report, and **the open's warning goes by
+its verdict**; where it is not installed nothing differs.
+**A pair takes chrony's latest reading, held** (or wl-clock's; the whole-build review's I1,
 2026-12-03): every chrony read those make is held, and a pair takes it, without a lock and
 never waiting on a read under way, while it is at most `hostclock.HELD_CHRONY_MAX_AGE_S`
 (120 s, a design choice) old, its `read_at` the reading's own instant; otherwise it reads the

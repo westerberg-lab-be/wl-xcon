@@ -46,6 +46,8 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
   --check`; the pop-out has 100, and 101 is free.
 - **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep) and
   clean CI. The PI said yes by name on 2026-12-23: "Push, sweep, merge if clean".
+- **`wl-clock-reader`, a branch off this one, merges after it** (XC-930): the clock rows and the open's warning read
+  wl-time's `wl-clock` where it is installed (`hostclock.wl_clock`); the first rig's check is XC-940.
 
 ## Rewards and tokens (on `main` since 2026-12-23)
 **Named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both

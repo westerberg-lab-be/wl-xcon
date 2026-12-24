@@ -73,7 +73,8 @@ is not used (`nickname not used`), each asked with a session's first run, never 
 test monkey `testmonk`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
 unknown too"), **the host clock** (`host clock`, `of_host_clock`): this computer's clock not
 confirmed synchronized -- chrony or the kernel says not, or answers without a state, or nothing
-could be read -- so a session whose sync box fails cannot place the eye tracker and cameras on its
+could be read, or, where wl-time's `wl-clock` is installed, its verdict is
+not `ok` (XC-930) -- so a session whose sync box fails cannot place the eye tracker and cameras on its
 clock, accepted in every kind and asked at the open, on the idle list and by every run's
 pre-flight that finds it not yet accepted. **What later builds add**, each waiting on the build named: a timing
 record older than a graphics change (V1, which `display-timing-unvalidated` stands for until it
@@ -103,6 +104,7 @@ boundary (`taskd.SYSTEM_DISPLAY`) is the pause it can follow.
 
 from __future__ import annotations
 
+import re
 import string
 import unicodedata
 from collections.abc import Collection, Iterable
@@ -684,6 +686,25 @@ _HOST_CLOCK_SUPPRESSED = (f"{_UNCONFIRMED}: {_hostclock.ENV}=unread is set, so n
                           f"asked.")
 
 
+#: How the warning leads, by wl-clock's verdict (XC-930); an `unknown` leads as `of_host_clock` says.
+_JUDGED_SAID = {
+    "degraded": "this computer's clock is not fully confirmed",
+    "down": "this computer's clock is not good enough for lab time",
+}
+#: A figure standing alone in a reason, "12" or "-3.5" and never a part of a clock's name.
+_FIGURE = re.compile(r"(?<![\w.:-])[-+]?\d+(?:\.\d+)?(?![\w:]|\.\w)")
+
+
+def _judged_said(reading: Reading) -> str:
+    """wl-clock's judgment as the warning says it: its verdict, and its reason with every figure put
+    as "…" (`of_host_clock` says why)."""
+    judged = reading.judged
+    said = _JUDGED_SAID.get(judged.verdict) or (
+        _NOT_SYNCHRONIZED if reading.synchronized is False else _UNCONFIRMED)
+    why = _FIGURE.sub("…", judged.reason or "").rstrip(".")
+    return f"{said}: {why}." if why else f"{said} (as wl-clock reports it)."
+
+
 def of_host_clock(reading: Reading) -> list[Entry]:
     """**The host clock not confirmed synchronized** (the lab-time spec §4; the PI, 2026-11-20:
     "Warn for unknown too"): none for a reading whose `synchronized` is `True`, and otherwise one
@@ -698,7 +719,17 @@ def of_host_clock(reading: Reading) -> list[Entry]:
     **A reading of nothing where `WLX_HOST_CLOCK=unread` is set says so** (the whole-build
     review's M5, `hostclock.suppressed`), not that no daemon could be read; the row it came from
     is unchanged. The open lists, refuses with and records (`warnings.jsonl`) this sentence, so
-    each says so too."""
+    each says so too.
+
+    **Where wl-clock judged the clock, its verdict alone decides** (XC-930): none for `ok`, and one
+    for `degraded`, `down` and `unknown`, whatever `synchronized` says, with wl-clock's reason. **The
+    reason's figures are put as "…"**, since one that counts seconds or nanoseconds would make a new
+    key at each reading, and the open would refuse what the idle frame had just offered; the clock
+    row holds the reason whole. A `degraded` for chrony's first minute goes at the next reading."""
+    if reading.judged is not None:
+        if reading.judged.verdict == "ok":
+            return []
+        return [Entry(HOST_CLOCK, f"{_judged_said(reading)} {_SYNC_BOX}", SESSION_KINDS)]
     if reading.synchronized is True:
         return []
     said = _HOST_CLOCK_SAID.get((reading.source, reading.synchronized))

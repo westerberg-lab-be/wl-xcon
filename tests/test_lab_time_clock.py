@@ -46,6 +46,12 @@ from wl_xcon.welfare import Simulated as Pump
 SESSION_RESUMED, MANUAL_REWARD = 4137, 4134
 
 
+@pytest.fixture(autouse=True)
+def _no_wl_clock(monkeypatch):
+    """No wl-clock installed (XC-930), whatever this computer has; a test that wants one says so."""
+    monkeypatch.setattr(hostclock, "installed", lambda: None)
+
+
 def _lines(directory: Path, name: str) -> list[str]:
     path = Path(directory) / name
     return path.read_text().splitlines() if path.exists() else []
@@ -627,6 +633,45 @@ def test_a_hanging_chronyc_never_holds_the_welfare_note(tmp_path, monkeypatch):
     close = _clock(session.directory)[-1]
     assert close["kind"] == "close" and close["sync"]["source"] == "none"
     assert session.ended_wall_at is not None
+
+
+@pytest.mark.real_host_clock
+def test_a_hanging_wl_clock_never_holds_the_welfare_note(tmp_path, monkeypatch):
+    """**The path** (XC-930): a wl-clock that hangs is asked only once the open's and the end's
+    welfare notes are on disk; chrony then gives the state, and each row says wl-clock gave no
+    answer. A pair in the run asks neither."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    fake = tmp_path / "wl-clock"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(hostclock, "installed", lambda: str(fake))
+    monkeypatch.setattr(hostclock, "WL_CLOCK_TIMEOUT_S", 0.2)
+    real_wl_clock, notes_then = hostclock.wl_clock, []
+
+    def wl_clock(read_at, program):
+        notes_then.append([row["kind"] for row in _notes(session.directory)])
+        return real_wl_clock(read_at, program)
+
+    monkeypatch.setattr(hostclock, "wl_clock", wl_clock)
+    monkeypatch.setattr(hostclock, "chrony",
+                        lambda read_at: hostclock.Reading("chrony", True, 2e-4, 5e-3, read_at))
+    jump = [0.0]
+    session = Session(_spec(tmp_path), card=Card(), pump=Pump(),
+                      wall_clock=lambda: WALL_NOW + jump[0])
+    session.open()
+    jump[0] = hostclock.PAIR_EVERY_S
+    session._pair()
+    assert notes_then == [["session opened"]], "the pair asked nothing"
+    session.end()
+    assert notes_then == [["session opened"], ["session opened", "session ended"]]
+
+    rows = _clock(session.directory)
+    assert [row["kind"] for row in rows] == ["open", "pair", "close"]
+    for row in rows:
+        sync = row["sync"]
+        assert (sync["source"], sync["synchronized"]) == ("chrony", True)
+        assert (sync["verdict"], sync["reason"]) == ("unknown", "wl-clock gave no answer")
+        assert ("wl_clock_report" in sync) == (row["kind"] != "pair")
 
 
 # --- what never stops a session --------------------------------------------------------------------

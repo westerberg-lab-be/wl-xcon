@@ -38,7 +38,7 @@ from test_service import (
     _start,
     _step,
 )
-from wl_xcon import hostclock, service as service_module, warnlist
+from wl_xcon import hostclock, link, service as service_module, warnlist
 from wl_xcon.cli import main
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.hostclock import Reading
@@ -128,6 +128,67 @@ def test_a_reading_the_environment_suppressed_says_so(monkeypatch):
         monkeypatch.setenv(hostclock.ENV, value)
         (entry,) = warnlist.of_host_clock(nothing)
         assert "no time daemon could be read" in entry.detail and "WLX_HOST_CLOCK" not in entry.detail
+
+
+def _judged(verdict, reason, synchronized=True, source="wl-clock") -> Reading:
+    return Reading(source, synchronized, None, None, WALL, hostclock.Judged(verdict, reason))
+
+
+def test_wl_clocks_verdict_decides_where_there_is_one():
+    """XC-930: `ok` alone gives none, whatever `synchronized` says; each other verdict gives one, in
+    every kind, with wl-clock's reason. A reason's figures never reach the key, and a clock's name
+    does."""
+    assert warnlist.of_host_clock(_judged("ok", "following", None)) == []
+
+    def said(*args, **kwargs):
+        (entry,) = warnlist.of_host_clock(_judged(*args, **kwargs))
+        assert (entry.code, entry.accepted_in) == ("host clock", SESSION_KINDS)
+        assert entry.detail.endswith(". " + SYNC_BOX)
+        return entry.detail[: -len(SYNC_BOX) - 1]
+
+    assert said("degraded", "following nothing now", False) == (
+        "this computer's clock is not fully confirmed: following nothing now.")
+    assert said("down", "the clock may be 12 ms off") == said("down", "the clock may be 340 ms off") == (
+        "this computer's clock is not good enough for lab time: the clock may be … ms off.")
+    assert said("unknown", "wl-clock gave no answer", source="chrony") == (
+        "this computer's clock could not be confirmed synchronized: wl-clock gave no answer.")
+    assert said("unknown", "wl-clock gave no answer", False, "chrony") == (
+        "this computer's clock is not synchronized: wl-clock gave no answer.")
+    assert said("degraded", None) == (
+        "this computer's clock is not fully confirmed (as wl-clock reports it).")
+    assert said("degraded", "this clock is -380 ns ahead by PTP, 1.5 ns by NTP") == (
+        "this computer's clock is not fully confirmed: this clock is … ns ahead by PTP, … ns by NTP.")
+    named = "PTP follows another clock, 001122.fffe.334455, not the lab clock at 192.0.2.1"
+    assert said("degraded", named).endswith(f": {named}.")
+
+
+def test_the_longest_reason_fits_an_open():
+    (entry,) = warnlist.of_host_clock(_judged("down", "x" * hostclock.REASON_LIMIT))
+    assert len(entry.detail) <= link.NOTE_LIMIT
+
+
+def test_a_clock_just_started_warns_and_clears_by_itself(tmp_path, monkeypatch):
+    """wl-clock says `degraded` for up to a minute after chrony starts, counting the seconds. What the
+    idle frame offered still opens a session after a reading with another count; and once a reading is
+    `ok` the idle list holds nothing of it, with nobody doing anything."""
+    now = [_judged("degraded", "chrony started 8 s ago", False)]
+    monkeypatch.setattr(hostclock, "for_warning", lambda read_at: now[0])
+    folders = _folders(tmp_path)
+    service = _made(folders)
+    offered = tuple((row.code, row.detail) for row in _step(service).warnings)
+    assert [detail for code, detail in offered if code == "host clock"] == [
+        f"this computer's clock is not fully confirmed: chrony started … s ago. {SYNC_BOX}"]
+    now[0] = _judged("degraded", "chrony started 59 s ago")
+    service.wall_clock.at = WALL + 60.0
+    assert len(_asked(_read(service))) == 1
+    now[0] = _judged("ok", "following the lab clock")
+    service.wall_clock.at = WALL + 120.0
+    assert _asked(_read(service)) == []
+
+    now[0] = _judged("degraded", "chrony started 31 s ago")
+    service.wall_clock.at = WALL + 180.0
+    _read(service)
+    assert isinstance(_step(service, _open(accepted=offered)), Telemetry)
 
 
 # --- the open ------------------------------------------------------------------------------------

@@ -2745,7 +2745,7 @@ class Session:
         # `_clock_row`).
         self._process = 0 if self.spec.lane is None else None
         # **Its `open` row** (spec §3.3), after the note and the record's open, so a chronyc that
-        # hangs (bounded by `hostclock.CHRONY_TIMEOUT_S`) holds up neither.
+        # hangs, or a wl-clock (bounded by `hostclock.LONGEST_WAIT_S`), holds up neither.
         self._clock_row("open", opened=self.opened_wall_at)
         if self.service:
             self.phase = "between_runs"
@@ -10108,8 +10108,8 @@ class Session:
         """**A `pair` row, when `hostclock.PAIR_EVERY_S` has passed** on the anchored clock since
         this process's last clock row (spec §3.3): never before its `open`, nor after `end`.
 
-        **It never waits on chrony's subprocess** (`hostclock.for_row("pair", ...)`): it takes the
-        chrony reading the background reader already holds while it is at most
+        **It never waits on chrony's subprocess, nor wl-clock's** (`hostclock.for_row("pair", ...)`): it
+        takes the reading the background reader already holds while it is at most
         `hostclock.HELD_CHRONY_MAX_AGE_S` old, and otherwise reads the kernel, one system call (the
         whole-build review's I1; `sync.source` says which). A boundary is where a Stop and a manual reward are taken, in a run's
         paused passes and between runs (`_hold`, `_manual_reward`), and neither may wait on one

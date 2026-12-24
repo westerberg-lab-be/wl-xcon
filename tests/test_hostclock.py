@@ -1,4 +1,4 @@
-"""The host clock's state, read three ways and never raising (lab-time spec §3.4).
+"""The host clock's state, read four ways and never raising (lab-time spec §3.4).
 
 This computer is a Mac, with no chrony and no Linux `adjtimex`, and CI is Linux without
 chronyd. So chrony is tested on canned `chronyc tracking` reports, fed through an injected
@@ -6,6 +6,9 @@ chronyd. So chrony is tested on canned `chronyc tracking` reports, fed through a
 documented labels and its example (`chronyc.html`, "Last updated 2024-08-29", read at
 chrony-project.org/doc/4.6 on 2026-11-29). The kernel reader is tested on a fake call, and once
 for real on whatever platform runs the suite, asserted with no skip.
+
+**wl-clock** (XC-930) is tested on invented reports in the shape of wl-time's schema 1, and on small
+programs of that name on a test's own `PATH`; `_no_wl_clock` keeps a real one on this computer out.
 
 Every test here but the fixture's own is marked `real_host_clock`, so the suite's fixture
 (`tests/conftest.py`) leaves the entry points alone.
@@ -26,6 +29,13 @@ from wl_xcon import hostclock
 from wl_xcon.hostclock import CHRONY_TIMEOUT_S, ENV, SOURCES, Reading
 
 T = 1234.5
+
+
+@pytest.fixture(autouse=True)
+def _no_wl_clock(monkeypatch):
+    """No wl-clock installed, whatever this computer has; a test that wants one says so."""
+    monkeypatch.setattr(hostclock, "installed", lambda: None)
+
 
 #: chronyc 4.6's own example of `tracking`, verbatim from its documentation.
 EXAMPLE = """\
@@ -392,7 +402,7 @@ def test_the_reading_and_its_row():
                                 "error": 5e-6, "read_at": T}
     assert list(reading.as_row()) == ["source", "synchronized", "offset", "error", "read_at"]
     assert hostclock.unread(T) == Reading("none", None, None, None, T)
-    assert SOURCES == ("chrony", "kernel", "none")
+    assert SOURCES == ("wl-clock", "chrony", "kernel", "none")
     assert ENV == "WLX_HOST_CLOCK"
     with pytest.raises(AttributeError):
         reading.source = "chrony"
@@ -409,6 +419,320 @@ def test_the_suites_fixture():
     assert hostclock.for_warning(T).synchronized is True
     assert "test" not in SOURCES
     assert os.environ[ENV] == "unread"
+
+
+# --- wl-clock (XC-930) ----------------------------------------------------------------------------
+
+
+def wl_report(**over) -> dict:
+    """A report in schema 1's shape, every value invented; `over` replaces a field, `clock_*` one of
+    its clock's."""
+    clock = {"state": "locked", "synchronized": True, "source": "ptp", "set_by": "chrony",
+             "offset_ns": -412, "bound_ns": 21000, "last_sync": "2027-02-03T09:14:06Z",
+             "last_sync_age_s": 1, "ptp": None,
+             "ntp": {"server": "192.0.2.1", "offset_ns": 15200, "bound_ns": 180000},
+             "ptp_ntp_ns": None, "cross_check_ns": None}
+    whole = {"schema": 1, "wl_clock": "9.9.9 (0000000)", "host": "wl-rig0-task", "boot_id": None,
+             "taken_at": "2027-02-03T09:14:07.120Z", "verdict": "ok",
+             "reason": "following the lab clock by PTP", "clock": clock, "readings": []}
+    for name, value in over.items():
+        if name.startswith("clock_"):
+            clock[name.removeprefix("clock_")] = value
+        else:
+            whole[name] = value
+    return whole
+
+
+class WlRun(Run):
+    """`Run`, its output bytes: a report's JSON, or bytes as given."""
+
+    def __init__(self, report=None, returncode=0, raises=None):
+        said = report if isinstance(report, bytes) else json.dumps(report).encode()
+        super().__init__(said, returncode, raises)
+
+
+#: The reader itself, kept from a test's own stand-in for it.
+_READ = hostclock.wl_clock
+
+
+def asked(**over) -> Reading:
+    return _READ(T, run=WlRun(wl_report(**over)))
+
+
+SILENT = hostclock.Judged("unknown", "wl-clock gave no answer")
+UNASKED = hostclock.Judged("unknown", "wl-clock was not asked at this moment")
+
+
+@pytest.mark.real_host_clock
+def test_wl_clock_reads_its_report():
+    reading = asked()
+    assert reading.source == "wl-clock" and reading.synchronized is True and reading.read_at == T
+    assert reading.offset == pytest.approx(-412e-9) and reading.error == pytest.approx(21e-6), (
+        "nanoseconds to seconds, and the bound, which holds the offset already, as it is")
+    assert reading.judged == hostclock.Judged(
+        "ok", "following the lab clock by PTP", "locked", -412, 21000, "9.9.9 (0000000)",
+        wl_report())
+
+    # A holdover with no bound, and a field this reader does not know, kept in the report alone.
+    held = asked(verdict="degraded", clock_state="holdover", clock_synchronized=False,
+                 clock_offset_ns=None, clock_bound_ns=None, clock_new=[1], extra="x")
+    assert (held.synchronized, held.offset, held.error) == (False, None, None)
+    assert (held.judged.verdict, held.judged.state, held.judged.bound_ns) == (
+        "degraded", "holdover", None)
+    assert held.judged.report["extra"] == "x" and held.judged.report["clock"]["new"] == [1]
+    assert "extra" not in held.as_row()
+
+
+@pytest.mark.real_host_clock
+def test_both_programs_give_one_sign_and_one_bound():
+    """A clock 6523 ns ahead, as each says it: chrony's "fast" and wl-clock's positive offset."""
+    fast = hostclock.chrony(T, run=Run(report(system="0.000006523 seconds fast of NTP time")))
+    ahead = asked(clock_offset_ns=6523, clock_bound_ns=6523 + 1_000_000 + 1_000_000)
+    assert fast.offset > 0 and ahead.offset == pytest.approx(fast.offset)
+    assert ahead.error == pytest.approx(fast.error)
+
+
+@pytest.mark.real_host_clock
+@pytest.mark.parametrize("code, verdict", list(enumerate(hostclock.VERDICTS)))
+def test_every_exit_code_comes_with_a_report(code, verdict):
+    run = WlRun(wl_report(verdict=verdict), returncode=code)
+    reading = hostclock.wl_clock(T, run=run)
+    assert reading.judged.verdict == verdict and reading.synchronized is True
+    ((args, kwargs),) = run.calls
+    assert args == ["wl-clock"] and kwargs["timeout"] == hostclock.WL_CLOCK_TIMEOUT_S == 2.5
+
+
+@pytest.mark.real_host_clock
+def test_a_word_outside_the_closed_lists_is_not_known():
+    odd = asked(verdict="splendid")
+    assert odd.judged.verdict == "unknown" and odd.judged.report["verdict"] == "splendid"
+    assert odd.synchronized is True
+    odd = asked(clock_state="drifting")
+    assert odd.judged.state is None and odd.synchronized is None
+    assert asked(clock_synchronized="yes").synchronized is None
+    odd = asked(clock_offset_ns=True, clock_bound_ns=-1)
+    assert (odd.offset, odd.judged.offset_ns, odd.error, odd.judged.bound_ns) == (None,) * 4
+
+
+@pytest.mark.real_host_clock
+def test_its_words_are_plain_and_bounded():
+    odd = asked(reason="506 <b>Cannot</b>\ntalk & " + "x" * 900, wl_clock="v" * 900)
+    assert odd.judged.reason.startswith("506 (lt)b(gt)Cannot(lt)/b(gt) talk (amp) xxx")
+    assert len(odd.judged.reason) == hostclock.REASON_LIMIT and odd.judged.reason.endswith("…")
+    assert len(odd.judged.wl_clock) == hostclock.VERSION_LIMIT
+    assert "<b>" in odd.judged.report["reason"], "the report is kept as it came"
+    assert asked(reason=None).judged.reason is None
+
+
+def _sized(size: int) -> bytes:
+    bare = len(json.dumps(wl_report(pad="")).encode())
+    return json.dumps(wl_report(pad="p" * (size - bare))).encode()
+
+
+@pytest.mark.real_host_clock
+@pytest.mark.parametrize("run", [
+    WlRun(raises=FileNotFoundError(2, "No such file or directory")),
+    WlRun(raises=subprocess.TimeoutExpired(["wl-clock"], 2.5)),
+    WlRun(raises=PermissionError(13, "Permission denied")),
+    WlRun(b""), WlRun(b"\xff"), WlRun(b"{"), WlRun(b"[]"), WlRun(b"[" * 9000),
+    WlRun(wl_report(schema=2)), WlRun(wl_report(schema=True)), WlRun(wl_report(schema="1")),
+    WlRun(wl_report(verdict=None)), WlRun(wl_report(clock=None)), WlRun({"schema": 1}),
+    WlRun(wl_report(clock_offset_ns=float("nan"))), WlRun(wl_report(extra=float("inf"))),
+    WlRun(wl_report(clock_offset_ns=10 ** 400)),
+    WlRun(_sized(hostclock.WL_CLOCK_REPORT_LIMIT + 1)),
+], ids=["missing", "late", "permission", "empty", "undecodable", "cut", "a list", "deep",
+        "schema 2", "schema true", "schema text", "no verdict", "no clock", "bare", "nan",
+        "infinity", "too large a figure", "too large"])
+def test_no_complete_report_is_unknown_and_never_raises(run):
+    reading = hostclock.wl_clock(T, run=run)
+    assert reading == Reading("wl-clock", None, None, None, T, SILENT)
+    assert len(run.calls) == 1
+
+
+@pytest.mark.real_host_clock
+def test_a_report_of_the_largest_size_is_taken():
+    run = WlRun(_sized(hostclock.WL_CLOCK_REPORT_LIMIT))
+    assert len(run.stdout) == 16 * 1024
+    assert hostclock.wl_clock(T, run=run).judged.verdict == "ok"
+
+
+class WithWlClock(Spies):
+    """`Spies`, with wl-clock installed and answering `wl` ("late" advances the steady clock)."""
+
+    def __init__(self, monkeypatch, wl, chrony=SYNC_CHRONY, kernel=SYNC_KERNEL):
+        super().__init__(monkeypatch, chrony, kernel)
+        self.wl, self.steady, self.takes, self.read_ats = wl, 100.0, 0.0, []
+        monkeypatch.delenv(ENV, raising=False)
+        monkeypatch.setattr(hostclock, "installed", lambda: "/opt/wl-clock")
+        monkeypatch.setattr(hostclock, "wl_clock", self._wl_clock)
+        monkeypatch.setattr(hostclock, "_monotonic", lambda: self.steady)
+
+    def _wl_clock(self, read_at, program):
+        assert program == "/opt/wl-clock"
+        self.calls.append("wl-clock")
+        self.steady += self.takes
+        return self.wl
+
+    def _spy(self, name):
+        def spy(read_at, *args, **kwargs):
+            self.calls.append(name)
+            self.read_ats.append(read_at)
+            return self.answers[name]
+        return spy
+
+
+BLANK_WL = Reading("wl-clock", None, None, None, T, SILENT)
+#: The six fields a row carries when wl-clock judged nothing, by its reason.
+NOTHING = {"state": None, "offset_ns": None, "bound_ns": None, "wl_clock": None}
+
+
+@pytest.mark.real_host_clock
+def test_wl_clock_is_asked_first_where_it_is_installed(monkeypatch):
+    good = asked()
+    spies = WithWlClock(monkeypatch, good)
+    for entry in (lambda: hostclock.for_row("open", T), lambda: hostclock.for_row("close", T),
+                  lambda: hostclock.for_warning(T)):
+        spies.calls.clear()
+        assert entry() is good and spies.calls == ["wl-clock"], "asked now, though one is held"
+
+    spies.wl = BLANK_WL
+    spies.calls.clear()
+    got = hostclock.for_row("open", T)
+    assert spies.calls == ["wl-clock", "chrony"]
+    assert (got.source, got.synchronized, got.offset, got.error) == ("chrony", True, 1e-6, 2e-6)
+    assert got.as_row(whole=True) == {**SYNC_CHRONY.as_row(), "verdict": "unknown",
+                                      "reason": "wl-clock gave no answer", **NOTHING,
+                                      "wl_clock_report": None}
+    spies.answers["chrony"] = BLANK_CHRONY
+    got = hostclock.for_warning(T)
+    assert got.source == "kernel" and got.judged == SILENT
+    spies.answers["kernel"] = BLANK_KERNEL
+    got = hostclock.for_warning(T)
+    assert got.source == "none" and got.judged == SILENT
+
+    # A complete report that knows nothing of the clock gives way too, and keeps its own words.
+    spies.answers["chrony"] = SYNC_CHRONY
+    spies.wl = asked(verdict="unknown", reason="chronyc did not answer", clock_state=None,
+                     clock_synchronized=None, clock_offset_ns=None, clock_bound_ns=None)
+    got = hostclock.for_row("open", T)
+    assert got.source == "chrony" and got.judged.reason == "chronyc did not answer"
+    assert got.as_row(whole=True)["wl_clock_report"]["schema"] == 1
+
+    monkeypatch.setenv(ENV, "unread")
+    spies.calls.clear()
+    assert hostclock.for_row("open", T).judged is None and spies.calls == ["unread"]
+
+
+@pytest.mark.real_host_clock
+def test_a_reading_after_a_late_wl_clock_is_dated_when_it_was_taken(monkeypatch):
+    spies = WithWlClock(monkeypatch, BLANK_WL, chrony=BLANK_CHRONY)
+    spies.takes = 2.5
+    hostclock.for_row("open", T)
+    assert spies.read_ats == [T + 2.5, T + 2.5], "chrony's and the kernel's"
+    spies.answers["chrony"] = Reading("chrony", True, 1e-6, 2e-6, T + 2.5)
+    hostclock.for_row("open", T)                              # held, asked at the steady 105.0
+    spies.steady += 10.0
+    assert hostclock.for_row("pair", T + 12.5).read_at == T + 2.5
+
+
+@pytest.mark.real_host_clock
+def test_a_pair_carries_the_held_judgment_and_never_an_old_one(monkeypatch):
+    spies = WithWlClock(monkeypatch, asked())
+    six = {"verdict": "ok", "reason": "following the lab clock by PTP", "state": "locked",
+           "offset_ns": -412, "bound_ns": 21000, "wl_clock": "9.9.9 (0000000)"}
+    hostclock.for_warning(T)
+    spies.calls.clear()
+    spies.steady += hostclock.HELD_CHRONY_MAX_AGE_S
+    assert hostclock.for_row("pair", T + hostclock.HELD_CHRONY_MAX_AGE_S).as_row() == {
+        "source": "wl-clock", "synchronized": True, "offset": None, "error": 21000 / 1e9,
+        "read_at": T, **six}
+    assert spies.calls == [], "no program run, and no reader"
+
+    spies.steady += 0.001
+    not_asked = {"verdict": "unknown", "reason": "wl-clock was not asked at this moment", **NOTHING}
+    assert hostclock.for_row("pair", T).as_row() == {**PAIR_KERNEL.as_row(), **not_asked}
+    assert spies.calls == ["kernel"]
+    spies.answers["kernel"] = BLANK_KERNEL
+    assert hostclock.for_row("pair", T).judged == UNASKED
+
+    # A holdover whose bound is not known is held: its verdict says what that means.
+    spies.wl = asked(verdict="degraded", clock_state="holdover", clock_synchronized=False,
+                     clock_offset_ns=None, clock_bound_ns=None)
+    hostclock.for_warning(T)
+    pair = hostclock.for_row("pair", T)
+    assert (pair.source, pair.synchronized, pair.judged.state) == ("wl-clock", False, "holdover")
+
+    # wl-clock silent and chrony answering: chrony's is held, with what the row said of wl-clock.
+    spies.wl = BLANK_WL
+    hostclock.for_warning(T)
+    pair = hostclock.for_row("pair", T)
+    assert (pair.source, pair.offset, pair.judged) == ("chrony", None, SILENT)
+    # Both silent: nothing is held, and the pair was not judged at its moment.
+    spies.answers["chrony"] = BLANK_CHRONY
+    hostclock.for_warning(T)
+    assert hostclock.for_row("pair", T).judged == UNASKED
+
+
+@pytest.mark.real_host_clock
+def test_the_rows_that_carry_the_whole_report(tmp_path, monkeypatch):
+    WithWlClock(monkeypatch, asked(reason="a <b> of 3"))
+    for kind in ("open", "pair", "close"):
+        hostclock.write_row(tmp_path, kind, 0, wall_now=lambda: T, host_time=lambda: T)
+    rows = [json.loads(line)["sync"] for line in (tmp_path / hostclock.CLOCK).read_text()
+            .splitlines()]
+    assert [row.get("wl_clock_report", "left out") for row in rows] == [
+        wl_report(reason="a <b> of 3"), "left out", wl_report(reason="a <b> of 3")]
+    assert [row["reason"] for row in rows] == ["a (lt)b(gt) of 3"] * 3
+
+    monkeypatch.setattr(hostclock, "installed", lambda: None)
+    monkeypatch.setattr(hostclock, "_held", None)
+    for kind in ("open", "pair"):
+        hostclock.write_row(tmp_path, kind, 1, wall_now=lambda: T, host_time=lambda: T)
+    for line in (tmp_path / hostclock.CLOCK).read_text().splitlines()[3:]:
+        assert list(json.loads(line)["sync"]) == [
+            "source", "synchronized", "offset", "error", "read_at"], "not installed: left out"
+
+
+@pytest.mark.real_host_clock
+def test_the_program_itself_is_run_and_cut_off(tmp_path, monkeypatch):
+    """A real program named wl-clock on `PATH`: its report is read beside its exit code 2; one that
+    hangs is cut off at its own limit, and chrony, hanging too, at its own."""
+    monkeypatch.undo()
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setattr(hostclock, "_held", None)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert hostclock.installed() is None
+
+    def program(name, script):
+        path = tmp_path / name
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+
+    said = json.dumps(wl_report(verdict="down"))
+    program("wl-clock", f"echo '{said}'\necho noise >&2\nexit 2")
+    assert hostclock.installed() == str(tmp_path / "wl-clock")
+    reading = hostclock.for_row("open", T)
+    assert (reading.source, reading.judged.verdict) == ("wl-clock", "down")
+
+    cut_at, real_run = [], subprocess.run
+
+    def run(*args, **kwargs):
+        try:
+            return real_run(*args, **kwargs)
+        except subprocess.TimeoutExpired as late:
+            cut_at.append(late.timeout)
+            raise
+
+    program("wl-clock", "exec /bin/sleep 30")
+    program("chronyc", "exec /bin/sleep 30")
+    monkeypatch.setattr(hostclock, "WL_CLOCK_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(hostclock, "CHRONY_TIMEOUT_S", 0.2)
+    real_wl, real_chrony = hostclock.wl_clock, hostclock.chrony
+    monkeypatch.setattr(hostclock, "wl_clock", lambda at, program: real_wl(at, program, run=run))
+    monkeypatch.setattr(hostclock, "chrony", lambda at: real_chrony(at, run=run))
+    assert hostclock.for_row("open", T).judged == SILENT
+    assert cut_at == [0.3, 0.2]
+    assert hostclock.LONGEST_WAIT_S == 3.5
 
 
 # --- a resume's number (lab-time Task 4) ---------------------------------------------------------
