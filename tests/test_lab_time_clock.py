@@ -11,9 +11,11 @@ subprocesses and which would otherwise make every entry point read nothing."""
 
 from __future__ import annotations
 
+import errno
 import itertools
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -33,7 +35,7 @@ from test_lab_time_words import (
     _decodes,
     _spec,
 )
-from wl_xcon import codelog, hostclock, resume, taskd
+from wl_xcon import codelog, handoff, hostclock, resume, taskd
 from wl_xcon.codes import TRIAL_END, TRIAL_START
 from wl_xcon.dio import Simulated as Card
 from wl_xcon.encode import TRIAL_NUMBER
@@ -46,6 +48,12 @@ from wl_xcon.welfare import Simulated as Pump
 SESSION_RESUMED, MANUAL_REWARD = 4137, 4134
 
 
+@pytest.fixture(autouse=True)
+def _no_wl_clock(monkeypatch):
+    """No wl-clock installed (XC-930), whatever this computer has; a test that wants one says so."""
+    monkeypatch.setattr(hostclock, "installed", lambda: None)
+
+
 def _lines(directory: Path, name: str) -> list[str]:
     path = Path(directory) / name
     return path.read_text().splitlines() if path.exists() else []
@@ -53,6 +61,13 @@ def _lines(directory: Path, name: str) -> list[str]:
 
 def _clock(directory: Path) -> list[dict]:
     return [json.loads(line) for line in _lines(directory, hostclock.CLOCK)]
+
+
+def _settled(session: Session) -> None:
+    """The open's reading waited for (`hostclock.Opening`), then a boundary, which puts it in."""
+    assert session._opening._read.wait(5.0)
+    session._lab_time()
+    assert session._opening is None
 
 
 def _words(directory: Path, process: int | None = None) -> list[dict]:
@@ -116,6 +131,7 @@ def test_the_open_row(tmp_path):
     session = Session(_spec(tmp_path), card=Card(), pump=Pump(), wall_clock=wall,
                       host_time=host)
     session.open()
+    _settled(session)
 
     (row,) = _clock(session.directory)
     (note,) = _notes(session.directory, "session opened")
@@ -126,7 +142,8 @@ def test_the_open_row(tmp_path):
     assert row["host"] == 99.0
     assert row["opened"] == session.opened_wall_at == note["now"] == 10.0
     assert row["sync"] == {"source": "test", "synchronized": True, "offset": None,
-                           "error": None, "read_at": 10.2}
+                           "error": None, "read_at": pytest.approx(10.2, abs=1.0)}
+    assert row["sync"]["read_at"] >= 10.2, "when it was taken, on the thread"
 
 
 def test_a_resume_is_process_1_joined_to_its_note(tmp_path):
@@ -519,6 +536,7 @@ def test_a_pair_is_written_while_a_chrony_read_is_under_way(tmp_path, monkeypatc
     monkeypatch.setattr(hostclock, "chrony", chrony)
     monkeypatch.setattr(hostclock, "kernel", hostclock.unread)
     session, jump = _moved(tmp_path)
+    _settled(session)
     reader = threading.Thread(target=hostclock.for_warning, args=(WALL_NOW,), name="reader")
     reader.start()
     try:
@@ -533,7 +551,7 @@ def test_a_pair_is_written_while_a_chrony_read_is_under_way(tmp_path, monkeypatc
         reader.join(5.0)
         boundary.join(5.0)
     assert not waited, "the boundary waited on chronyc"
-    assert calls == ["MainThread", "reader"], "the open's read, then the reader's; no pair's"
+    assert calls == ["wlx open's host clock", "reader"], "the open's read, then the reader's; no pair's"
     kinds = [(row["kind"], row["sync"]["source"]) for row in _clock(session.directory)]
     assert kinds == [("open", "chrony"), ("pair", "chrony")]
 
@@ -614,6 +632,7 @@ def test_a_hanging_chronyc_never_holds_the_welfare_note(tmp_path, monkeypatch):
     began = time.monotonic()
     session.open()
     assert time.monotonic() - began < 30, "the open did not wait for chronyc's sleep"
+    _settled(session)
 
     assert notes_then == [["session opened"]]
     assert cut_at == [0.2], "the fake chronyc ran, and was cut off at the bound"
@@ -627,6 +646,397 @@ def test_a_hanging_chronyc_never_holds_the_welfare_note(tmp_path, monkeypatch):
     close = _clock(session.directory)[-1]
     assert close["kind"] == "close" and close["sync"]["source"] == "none"
     assert session.ended_wall_at is not None
+
+
+@pytest.mark.real_host_clock
+def test_a_hanging_wl_clock_never_holds_the_welfare_note(tmp_path, monkeypatch):
+    """**The path** (XC-930): a wl-clock that hangs is asked only once the open's and the end's
+    welfare notes are on disk; chrony then gives the state, and each row says wl-clock gave no
+    answer. A pair in the run asks neither."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    fake = tmp_path / "wl-clock"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(hostclock, "installed", lambda: str(fake))
+    monkeypatch.setattr(hostclock, "WL_CLOCK_TIMEOUT_S", 0.2)
+    real_wl_clock, notes_then = hostclock.wl_clock, []
+
+    def wl_clock(read_at, program):
+        notes_then.append([row["kind"] for row in _notes(session.directory)])
+        return real_wl_clock(read_at, program)
+
+    monkeypatch.setattr(hostclock, "wl_clock", wl_clock)
+    monkeypatch.setattr(hostclock, "chrony",
+                        lambda read_at: hostclock.Reading("chrony", True, 2e-4, 5e-3, read_at))
+    jump = [0.0]
+    session = Session(_spec(tmp_path), card=Card(), pump=Pump(),
+                      wall_clock=lambda: WALL_NOW + jump[0])
+    session.open()
+    _settled(session)
+    jump[0] = hostclock.PAIR_EVERY_S
+    session._pair()
+    assert notes_then == [["session opened"]], "the pair asked nothing"
+    session.end()
+    assert notes_then == [["session opened"], ["session opened", "session ended"]]
+
+    rows = _clock(session.directory)
+    assert [row["kind"] for row in rows] == ["open", "pair", "close"]
+    for row in rows:
+        sync = row["sync"]
+        assert (sync["source"], sync["synchronized"]) == ("chrony", True)
+        assert (sync["verdict"], sync["reason"]) == ("unknown", "wl-clock gave no answer")
+        assert ("wl_clock_report" in sync) == (row["kind"] != "pair")
+
+
+# --- an open's reading, off the command path (XC-930) ----------------------------------------------
+
+
+class _Hang:
+    """`hostclock.for_row`, an open's held until `go` is set, on whatever thread asks; `inside` is
+    set as it is asked. A close is answered at once."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.inside, self.go, self.answered = threading.Event(), threading.Event(), []
+        monkeypatch.setattr(hostclock, "for_row", self)
+
+    def __call__(self, kind, read_at):
+        if kind == "open":
+            self.inside.set()
+            self.go.wait(20.0)
+            self.answered.append(read_at)
+        return hostclock.Reading("wl-clock", True, -4e-7, 2e-5, read_at,
+                                 hostclock.Judged("ok", "following", "locked", report={"k": kind}))
+
+
+@pytest.fixture
+def hang(monkeypatch):
+    """wl-clock installed, and hanging at an open."""
+    monkeypatch.setattr(hostclock, "installed", lambda: "/opt/wl-clock")
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    monkeypatch.setattr(hostclock, "kernel",
+                        lambda at: hostclock.Reading("kernel", True, None, 4e-3, at))
+    held = _Hang(monkeypatch)
+    yield held
+    held.go.set()
+
+
+#: What an open's row says of the clock until its reading comes.
+_NOT_YET = {"source": "kernel", "synchronized": True, "offset": None, "error": 4e-3,
+            "verdict": "unknown", "reason": "wl-clock had not answered when this row was written",
+            "state": None, "offset_ns": None, "bound_ns": None, "wl_clock": None,
+            "wl_clock_report": None}
+
+
+def _said(row) -> dict:
+    return {key: value for key, value in row["sync"].items() if key != "read_at"}
+
+
+def test_an_open_row_is_there_at_once_and_its_reading_is_put_in_it(tmp_path, hang):
+    """The row is on disk, whole, as the open returns; boundaries go on beside the reader; and the
+    first after its answer puts the reading in that same row: one row, in its place before the pair
+    written meanwhile, its `at`, `host`, `spread` and `opened` as they were."""
+    session, jump = _moved(tmp_path)
+    assert hang.inside.wait(5.0) and hang.answered == []
+    (first,) = _clock(session.directory)
+    assert _said(first) == _NOT_YET and first["opened"] == session.opened_wall_at
+    session.publish()
+    assert _clock(session.directory) == [first]
+    jump[0] = hostclock.PAIR_EVERY_S
+    session.publish()                                   # a pair, the reader still held
+    assert hang.answered == [] and [row["kind"] for row in _clock(session.directory)] == [
+        "open", "pair"]
+    hang.go.set()
+    _settled(session)
+    opened, pair = _clock(session.directory)
+    assert (opened["sync"]["source"], opened["sync"]["verdict"]) == ("wl-clock", "ok")
+    assert opened["sync"]["wl_clock_report"] == {"k": "open"}
+    assert opened["sync"]["read_at"] == hang.answered[0] >= first["sync"]["read_at"]
+    assert {**opened, "sync": None} == {**first, "sync": None} and pair["kind"] == "pair"
+    before = (session.directory / hostclock.CLOCK).read_bytes()
+    session.publish()
+    assert (session.directory / hostclock.CLOCK).read_bytes() == before, "once"
+
+
+def test_a_close_before_the_reading_keeps_the_first_row(tmp_path, hang):
+    """`end` while the open's reading is still held: the close is written with its own, never waiting
+    for the open's, and what comes later changes nothing."""
+    session = _opened(tmp_path)
+    assert hang.inside.wait(5.0)
+    opening = session._opening
+    session.end()
+    assert hang.answered == [], "the close did not wait for the open's reading"
+    opened, close = _clock(session.directory)
+    assert (opened["kind"], _said(opened)) == ("open", _NOT_YET)
+    assert (close["kind"], close["sync"]["verdict"]) == ("close", "ok")
+    before = (session.directory / hostclock.CLOCK).read_bytes()
+    hang.go.set()
+    assert opening._read.wait(5.0)
+    session._lab_time()
+    assert (session.directory / hostclock.CLOCK).read_bytes() == before, "nothing after the close"
+
+
+def test_a_close_after_the_reading_and_before_a_boundary_puts_it_in(tmp_path, hang):
+    session = _opened(tmp_path)
+    hang.go.set()
+    assert session._opening._read.wait(5.0)
+    session.end()
+    assert [(row["kind"], row["sync"]["wl_clock_report"]) for row in _clock(session.directory)] == [
+        ("open", {"k": "open"}), ("close", {"k": "close"})]
+
+
+def _full(monkeypatch, kind: str) -> None:
+    """The disk full for a clock row of `kind`, and for no other."""
+    append = codelog.append_lines
+
+    def full(path, text):
+        if f'"kind": "{kind}"' in text:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return append(path, text)
+
+    monkeypatch.setattr(codelog, "append_lines", full)
+
+
+def test_a_close_that_could_not_be_written_ends_the_log_too(tmp_path, hang, monkeypatch):
+    """The `close` row lost to a full disk while the open's reading is still held: what comes after
+    `end` changes nothing, the disk writable again or not."""
+    session = _opened(tmp_path)
+    assert hang.inside.wait(5.0)
+    opening = session._opening
+    _full(monkeypatch, "close")
+    session.end()
+    before = (session.directory / hostclock.CLOCK).read_bytes()
+    assert [row["kind"] for row in _clock(session.directory)] == ["open"]
+    hang.go.set()
+    assert opening._read.wait(5.0)
+    session.publish()
+    session._lab_time()
+    assert (session.directory / hostclock.CLOCK).read_bytes() == before
+
+
+def no_new_thread(monkeypatch, named: str) -> list:
+    """A computer that can start no more threads, for the one `named` (`pthread_create` failing); the
+    list holds each try."""
+    start, tried = threading.Thread.start, []
+
+    def refused(self):
+        if self.name == named:
+            tried.append(self.name)
+            raise RuntimeError("can't start new thread")
+        return start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    return tried
+
+
+def test_an_open_whose_reader_cannot_start_keeps_its_first_row(tmp_path, hang, monkeypatch):
+    """Lab time never refuses a session: the open goes on, its row as first written, and so do its
+    boundaries and its close."""
+    tried = no_new_thread(monkeypatch, "wlx open's host clock")
+    session = _opened(tmp_path)
+    assert len(tried) == 1
+    session.publish()
+    assert session._opening is None, "nothing more is awaited"
+    session.end()
+    opened, close = _clock(session.directory)
+    assert (opened["kind"], _said(opened), close["kind"]) == ("open", _NOT_YET, "close")
+    assert hang.answered == []
+
+
+def test_a_row_written_as_the_open_is_replaced_is_never_lost(tmp_path, hang, monkeypatch):
+    """Another thread's row begun once the file has been read, before the new one is renamed over it:
+    it waits, and is there after."""
+    session = _opened(tmp_path)
+    hang.go.set()
+    assert session._opening._read.wait(5.0)
+    replace, writers = hostclock._replace, []
+
+    def slowly(path, held):
+        writer = threading.Thread(target=lambda: hostclock.write_row(
+            session.directory, "pair", 0, wall_now=time.time, host_time=time.time))
+        writers.append(writer)
+        writer.start()
+        writer.join(0.5)                                # long enough to write it, were it not held
+        replace(path, held)
+
+    monkeypatch.setattr(hostclock, "_replace", slowly)
+    _settled(session)
+    (writer,) = writers
+    writer.join(5.0)
+    assert [(row["kind"], row["sync"]["verdict"]) for row in _clock(session.directory)] == [
+        ("open", "ok"), ("pair", "ok")]
+
+
+def test_the_new_log_is_on_the_disk_before_it_is_renamed(tmp_path, hang, monkeypatch):
+    """Else a power cut after the rename can leave an empty log."""
+    session = _opened(tmp_path)
+    synced, renamed = {}, []
+    fsync, replace = os.fsync, os.replace
+
+    def syncs(fd):
+        fsync(fd)
+        synced[os.fstat(fd).st_ino] = os.fstat(fd).st_size
+
+    def renames(source, target):
+        if Path(target).name == hostclock.CLOCK:
+            stat = os.stat(source)
+            renamed.append((synced.get(stat.st_ino), stat.st_size))
+        replace(source, target)
+
+    monkeypatch.setattr(os, "fsync", syncs)
+    monkeypatch.setattr(os, "replace", renames)
+    hang.go.set()
+    _settled(session)
+    ((on_disk, size),) = renamed
+    assert on_disk == size == (session.directory / hostclock.CLOCK).stat().st_size
+
+
+_KILLED_AS_REPLACED = """
+import os, signal, sys, threading
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+import test_lab_time_clock as here
+from wl_xcon import hostclock
+
+go = threading.Event()
+def for_row(kind, read_at):
+    if kind == "open":
+        go.wait()
+    return hostclock.Reading("wl-clock", True, 0.0, 1e-5, read_at,
+                             hostclock.Judged("ok", "following", "locked", report={"k": kind}))
+hostclock.installed = lambda: "/opt/wl-clock"
+hostclock.for_row = for_row
+os.environ.pop(hostclock.ENV, None)
+session, jump = here._moved(Path(sys.argv[1]))
+for i in (1, 2, 3):
+    jump[0] = i * hostclock.PAIR_EVERY_S
+    session.publish()
+
+def die(*_):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+if sys.argv[3] == "half written":
+    def half(path, mode):
+        out = open(path, mode)
+        out.write((session.directory / hostclock.CLOCK).read_bytes()[:300])
+        out.flush()
+        die()
+    hostclock.open = half
+elif sys.argv[3] == "written":
+    os.replace = die
+else:
+    renames = os.replace
+    os.replace = lambda source, target: (renames(source, target), die())
+go.set()
+session._opening._read.wait(30)
+session.publish()
+raise SystemExit("never killed")
+"""
+
+
+@pytest.mark.parametrize("when, verdict", [("half written", "unknown"), ("written", "unknown"),
+                                           ("renamed", "ok")])
+def test_a_process_killed_as_the_open_is_replaced_loses_no_row(tmp_path, when, verdict):
+    """SIGKILL at each step of the replacement, three pairs already in the log: the four rows whole and
+    in order, the first in one form or the other; the temporary file one that `handoff` knows for our
+    own and removes; and the next process is number 1."""
+    script = tmp_path / "killed.py"
+    script.write_text(_KILLED_AS_REPLACED)
+    root = Path(__file__).resolve().parents[1]
+    env = {name: value for name, value in os.environ.items() if name != "WLX_REQUIRE_PREPROC"}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(root), env.get("PYTHONPATH"))))
+    done = subprocess.run([sys.executable, str(script), str(tmp_path), str(root / "tests"), when],
+                          cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert done.returncode == -signal.SIGKILL, done.stderr[-3000:]
+    (directory,) = {path.parent for path in tmp_path.rglob(hostclock.CLOCK)}
+    rows = _clock(directory)
+    assert [row["kind"] for row in rows] == ["open", "pair", "pair", "pair"]
+    assert rows[0]["sync"]["verdict"] == verdict
+    left = [path.name for path in directory.glob(".*")]
+    assert len(left) == (0 if when == "renamed" else 1)
+    handoff._tidied(directory, time.time)
+    assert not list(directory.glob(".*")), left
+    assert hostclock.next_process(directory) == (1, [])
+
+
+_KILLED_AT_OPEN = """
+import os, sys, threading
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+import test_lab_time_clock as here
+from wl_xcon import hostclock
+
+inside = threading.Event()
+def for_row(kind, read_at):
+    inside.set()
+    threading.Event().wait()
+hostclock.installed = lambda: "/opt/wl-clock"
+hostclock.for_row = for_row
+os.environ.pop(hostclock.ENV, None)
+here._opened(Path(sys.argv[1]))
+assert inside.wait(30)
+os._exit(9)
+"""
+
+
+def test_a_process_killed_before_the_reading_leaves_one_row(tmp_path):
+    """`os._exit` while the open's reading is awaited, as a SIGKILL or a power cut: one `open` row, its
+    clock plainly unknown to wl-clock, no temporary file; and the resume is process 1, its own row
+    after it."""
+    script = tmp_path / "killed.py"
+    script.write_text(_KILLED_AT_OPEN)
+    root = Path(__file__).resolve().parents[1]
+    env = {name: value for name, value in os.environ.items() if name != "WLX_REQUIRE_PREPROC"}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(root), env.get("PYTHONPATH"))))
+    done = subprocess.run([sys.executable, str(script), str(tmp_path), str(root / "tests")],
+                          cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 9, done.stderr[-3000:]
+    (directory,) = {path.parent for path in tmp_path.rglob(hostclock.CLOCK)}
+    (row,) = _clock(directory)
+    assert (row["kind"], row["process"], row["sync"]["reason"]) == (
+        "open", 0, "wl-clock had not answered when this row was written")
+    assert not list(directory.glob(".*"))
+
+    again = Session(_spec(tmp_path, task="", trials=0, values={}), card=Card(), pump=Pump(),
+                    link=Simulated(), service=True)
+    again.wall_clock = lambda: WALL_NOW + 600.0 + again.now()
+    again.resume(resume.read(directory, WALL_NOW), by=BY, how="test")
+    _settled(again)
+    assert [(r["kind"], r["process"]) for r in _clock(directory)] == [("open", 0), ("open", 1)]
+    assert _clock(directory)[0] == row
+
+
+def test_a_reading_that_cannot_be_put_in_leaves_the_first_row(tmp_path, hang, monkeypatch):
+    """A disk that refuses the replacement: said once, the row as first written, nothing left beside
+    it, and the session goes on."""
+    session, jump = _moved(tmp_path)
+    before = (session.directory / hostclock.CLOCK).read_bytes()
+    hang.go.set()
+    assert session._opening._read.wait(5.0)
+
+    def full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(hostclock.os, "replace", full)
+    session.publish()
+    session.publish()
+    monkeypatch.undo()
+    assert (session.directory / hostclock.CLOCK).read_bytes() == before
+    assert not list(session.directory.glob(".*"))
+    said = [why for why in _warnings(session) if "open row stands without it" in why]
+    assert len(said) == 1 and "No space left" in said[0]
+
+
+def test_a_torn_line_before_it_is_left_as_it_is(tmp_path, hang):
+    """The file is replaced in bytes: a line a kill left torn inside a character is kept."""
+    first = _opened(tmp_path)
+    with open(first.directory / hostclock.CLOCK, "ab") as out:
+        out.write(b'{"kind": "pair", "x": "\xe2\x80')
+    again = _resumed(tmp_path, first)
+    hang.go.set()
+    _settled(again)
+    lines = (again.directory / hostclock.CLOCK).read_bytes().splitlines()
+    assert len(lines) == 3 and lines[1] == b'{"kind": "pair", "x": "\xe2\x80'
+    assert json.loads(lines[2])["sync"]["verdict"] == "ok"
 
 
 # --- what never stops a session --------------------------------------------------------------------

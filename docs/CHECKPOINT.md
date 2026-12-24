@@ -62,6 +62,8 @@ its three welfare items ("Approve all three", 2026-12-23). Left: one push, the h
 - **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
   --check`; the pop-out has 100; the gaze calibration 101, on `calibration-block`.
 - **On `main` since 2026-12-24**, swept clean at `16c87940` (run 51481926874), with wl-xtasks' `paradigms`.
+- **The clock rows and the open's warning read wl-time's `wl-clock` where it is installed** (XC-930, `hostclock.wl_clock`);
+  the first rig's check is XC-940.
 
 ## Rewards and tokens (on `main` since 2026-12-23)
 **Named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both

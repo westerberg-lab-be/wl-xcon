@@ -164,8 +164,9 @@ HOUSEKEEPING_S = 1.0
 #: **Seconds between readings of the host clock for the open's warning**
 #: (`Service._host_clock_reading`; the lab-time spec §4): an engineering default, chosen, not
 #: measured. A housekeeping pass that finds the reading held this old starts a new one on a thread
-#: of its own (`hostclock.for_warning`: chrony, bounded by `hostclock.CHRONY_TIMEOUT_S`), so the
-#: idle list follows the clock within it and a pass, and no command waits on the read.
+#: of its own (`hostclock.for_warning`: wl-clock, then chrony, bounded by
+#: `hostclock.LONGEST_WAIT_S`), so the idle list follows the clock within it and a pass, and no
+#: command waits on the read.
 HOST_CLOCK_EVERY_S = 60.0
 
 #: The framework events every session here strobes on paths any session can reach:
@@ -1233,9 +1234,10 @@ class Service:
     def _refresh_host_clock(self) -> None:
         """**A new reading started, on a thread of its own, once the one held is
         `HOST_CLOCK_EVERY_S` old** on the service's wall, and none is under way: read through
-        `hostclock.for_warning` (chrony, then the kernel, then none; it never raises), bounded by
-        `hostclock.CHRONY_TIMEOUT_S`, and held once it answers. Called at each housekeeping
-        pass's start, so never in a run, and no command waits on it."""
+        `hostclock.for_warning` (wl-clock, chrony, the kernel, then none; it never raises), bounded by
+        `hostclock.LONGEST_WAIT_S`, and held once it answers. Called at each housekeeping
+        pass's start, so never in a run, and no command waits on it. **A thread that cannot start
+        stops nothing**: the reading held stays, and the next pass tries again."""
         now = self.wall_now()
         if now - self._host_clock[0] < HOST_CLOCK_EVERY_S:
             return
@@ -1247,7 +1249,10 @@ class Service:
 
         self._host_clock_thread = threading.Thread(target=read, name="wlx host clock",
                                                    daemon=True)
-        self._host_clock_thread.start()
+        try:
+            self._host_clock_thread.start()
+        except Exception:  # noqa: BLE001 -- no thread to be had: lab time never stops a step
+            self._host_clock_thread = None
 
     def open_warnings(self, deployment: Deployment) -> list:
         """The warnings an open lists (engine spec §19.3: "at open"): the rig's calibration's,
