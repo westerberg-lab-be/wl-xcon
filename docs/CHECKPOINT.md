@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-21**, on the branch `reward-structure-design`, with `main` merged in at `a8a8b89f`, at the
+**Last updated 2026-12-23**, on the branch `paradigms`, with `main` (`bf168fde`, rewards and tokens on it) merged in, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -10,7 +10,8 @@ updating this page (CLAUDE.md).
 2. **`docs/backlog.md`**: everything open, one line per item; a decision for the PI is asked, never filed there.
 3. **`CLAUDE.md`**: the conventions every session is bound by.
 4. **The spec your work names** (`docs/superpowers/specs/2026-08-31-spec-map.md` says which) and architecture.md's
-   section for your modules. On this branch: the reward structure and token economy designs,
+   section for your modules. On this branch: the paradigms design, `docs/superpowers/specs/2026-12-02-paradigms-design.md`
+   (ledger `.superpowers/sdd/2026-12-02-paradigms/`, git-ignored), and the reward structure and token economy designs,
    `docs/superpowers/specs/2026-12-19-reward-structure-design.md` and `2026-12-19-token-economy-design.md`, the plan
    `docs/superpowers/plans/2026-12-19-reward-structure.md`, and its ledger
    `.superpowers/sdd/2026-12-19-reward-structure/progress.md` (git-ignored).
@@ -21,11 +22,33 @@ from then). **No NI card has been ordered** (PI, 2026-12-23).
 NI quotes 8 to 9 weeks for the task card, the PCIe-6353, so no rig can run a task before about early March, and 12 to
 13 for the signal card. **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulated` and `Absent`, and the kiosk's USB
 bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and online saccades, no hardware. Frame on
-screen: built (build E), its 120 Hz proof on wh-dws0, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
+screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## Where the reward structure branch is
-**`reward-structure-design`: named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
+## Where this branch is
+**`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
+(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`), **unmerged**.
+- **`reward-structure-design` was merged in on 2026-12-23**, and is on `main` since that evening. What the merge
+  joined (`tests/test_rewards_paradigms.py`): a resumed session finds its sizes by the start row's `task_file`; a
+  config may set a token setting, never a reward setting or a size; a config is attached in `Service._routed`,
+  `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
+  calibration (on `reward-structure-design` too since `5e15ba47`), kept while the library beside its task stands.
+- **Merged again the same day** (`8075cc54`, `b4f5e855`): the sweep's shards and their weights (`sweep-weights`), 45
+  since the PI's choice of 2026-12-23, with an estimate for each of this branch's functions no weight named (the
+  weights' README; predicted 3.97 h for the heaviest shard, against the test's 4 h). The join
+  review's minor findings m1 to m4 are fixed; m5 is the animal-settings design's (its §6 and §9).
+- **Numbers taken at the merge**: `link.SCHEMA` is 32 (the rewards' 31 over the session manifest's 30). This branch's
+  XC-705 is XC-880 and its pitfall P46 is P53; commits before the merge use the old numbers.
+- **wl-xtasks `paradigms` merges right after ours**, that repository's `reward-structure-design` already merged into
+  it; its index is current by this branch's `wlx describe`. Then its index check is made required on its `main` (the PI,
+  2026-12-06), and XC-880, XC-618 and XC-619 follow.
+- **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
+  --check`; the pop-out has 100, and 101 is free.
+- **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep) and
+  clean CI. The PI said yes by name on 2026-12-23: "Push, sweep, merge if clean".
+
+## Rewards and tokens (on `main` since 2026-12-23)
+**Named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
 closed; the designs above, approved by the PI 2026-12-19). **Stages A to D built, Tasks 1-20: the PI's welfare review
 approved 2026-12-21** (items 1-12 of the ledger's `pi-summary.md`; `welfare-summary.md` items 1-65), and the
 manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `exchange.py` (whole),
@@ -34,9 +57,8 @@ manifest holds it: seven listed items changed, and `sizes.py`, `pour.py` and `ex
 twice; a hand reward is given any time but while the pump still pours, after a "stop after X mL" too; the pour wait's
 margin, `pour.MARGIN_S`, is 18.78 s, unmeasured (XC-806); tokens move fluid only through an exchange, charged as a
 reward; a kiosk lane whose largest reward and exchange pass the pump's queue is warned as it opens (XC-871, closed).
-The four token codes are numbered (XC-873, closed): wl-xtasks' paired branch `reward-structure-design` records
-4146-4149, written in `tasks/allocation.py`. **Before the merge**: that branch merges with this one; then one push,
-the hand sweep, clean CI and the PI's yes by name. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). This branch's `link.SCHEMA` is 31 (the
+The four token codes are numbered (XC-873, closed): wl-xtasks records
+4146-4149, written in `tasks/allocation.py`. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). That branch's `link.SCHEMA` is 31 (the
 session manifest took 30 on `main`). Open: XC-802 (wl-xpreproc reads the rewards), XC-804, XC-805, XC-807, XC-822,
 XC-824, XC-870.
 
@@ -53,9 +75,9 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
-  tasks in `tasks/` are engine fixtures; real tasks come from wl-xtasks, written with the PI. **The first real task,
+  tasks in `tasks/` are engine fixtures, each declaring its stem as its name; real tasks come from wl-xtasks, written with the PI. **The first real task,
   the pop-out search**, is wl-xtasks' `tasks/popout_search.py` (its main, `64929fe`), tested here by path
-  (`tests/test_popout_search.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
+  (`tests/test_popout_search.py`, `tests/test_popout_paradigm.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
   a session gets wrong: a crashed session's first run goes on from the run its process stopped in
   (`Session._going_on`), the previous session's end only *shown* at a start; a value held at a staircase's hardest
   level counts toward moving up.
@@ -77,11 +99,9 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
   hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
-1. **This branch** (`reward-structure-design`): merged with its paired wl-xtasks branch (the four token codes),
-   push once, the mutation sweep on the final commit, and the merge on the PI's yes once CI is clean;
-   wl-xpreproc is told its reward-structure section of the pending amendments then.
-2. **Stage E** (XC-872) once `rust-engine-build` is on `main`; the other merges on `main`, each on the PI's yes by
-   name after clean CI (`paradigms` among them).
+1. **This branch**, then wl-xtasks' `paradigms`; then `calibration-block`, with its wl-xtasks branch.
+2. **Stage E** of the rewards (XC-872) once `rust-engine-build` is on `main`, and the other merges on `main`, each on
+   the PI's yes by name after clean CI.
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the
@@ -90,8 +110,8 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9499 passed on this
-  branch** at this commit, 179 display tests deselected off Linux; none skipped. Under `-n auto` a browser
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9729 passed on this
+  branch** at `172aec36`, 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
 - **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
   what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 42 before), skipping a

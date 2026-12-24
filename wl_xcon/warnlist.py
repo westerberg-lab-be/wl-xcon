@@ -57,7 +57,10 @@ has no right answer; at a run's start and at a change that brings it about, neve
 the settle before `FIXATION_ACQUIRED` not shorter than the fixation hold, so the run gives the eye's
 calibration nothing; at a run's start and at a change that brings it about)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
-wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
+wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12; and,
+from the task's library (the paradigms design §5.7, `library.rig_findings`, at the pre-flight),
+`task-code-shared`, another task file beside it declaring its code, and `paradigm-unread`, a home
+or also-in paradigm whose file the rig cannot read, each accepted in every kind);
 today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); since build E's
 Task 7, **the display's mode** against the rig file's (`of_display`): a mismatch in resolution,
 refresh, bit depth or panel identity, variable refresh on or not known, an output with no 10-bit

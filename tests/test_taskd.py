@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from _sessions import fixture_text
 from wl_xcon.actor import Box
 from wl_xcon.bounds import Bounds, Ceiling, Exceeded, Floor
 from wl_xcon.check import beyond_range
@@ -346,11 +347,16 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
 
     start, end = _runs(session)
     assert (start["event"], start["run"], end["event"], end["run"]) == ("start", 0, "end", 0)
-    assert start["task"] == "tasks/fixation_detection.py"
+    # The task by its declared name, its file's stem for one declaring none, and the path it was
+    # given beside it (the paradigms design §5.9).
+    assert (start["task"], start["task_file"]) == (
+        "fixation_detection", "tasks/fixation_detection.py")
     assert start["versions"] == {
-        # The task by its content (XC-288 §4.4); the row's `task` keeps the path it was given.
+        # The task by its content (XC-288 §4.4); the row's `task_file` keeps the path it was given.
         "task": content_hash(_load_task(Path("tasks/fixation_detection.py"))),
         "allocation": "tasks/allocation.py",
+        # No config, no paradigm, no part (the paradigms design §5.9).
+        "config": None, "paradigms": {}, "parts": {},
     }
     assert start["resolved"]["fix_hold"] == 0.3, "what it started with, before the staged 0.5"
     assert start["layers"] == {"task": FIXATION_STARTS, "run": {
@@ -699,7 +705,7 @@ def test_a_session_refuses_a_task_whose_setting_says_nothing_of_what_it_means(tm
     """XC-288 §4.1, required: `Session.run` holds the task object to `check_task`, so a setting with
     no meaning refuses the run before anything is strobed: the card carries only the head's
     fixation, which the fixture strobed (`_session`)."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     was = '        Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10),\n'
     assert text.count(was) == 1
     task = tmp_path / "unexplained.py"
@@ -737,7 +743,7 @@ def test_each_run_names_its_task_by_its_content_never_its_path(tmp_path):
     """Review Focus 4; XC-288 §4.4: each start row's `versions.task` is the task's content hash. A
     copy of the task under another name is the same task; one with a start value moved is another
     (the research note's §3.1 found the path there)."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     was = 'Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10)'
     assert text.count(was) == 1
     same, moved = tmp_path / "same_task.py", tmp_path / "moved_task.py"
@@ -750,7 +756,9 @@ def test_each_run_names_its_task_by_its_content_never_its_path(tmp_path):
         session.run(RunSpec(task=path, trials=1, seed=2, values=dict(VALUES)))
 
     starts = [row for row in _runs(session) if row["event"] == "start"]
-    assert [row["task"] for row in starts] == ["tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task_file"] for row in starts] == [
+        "tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task"] for row in starts] == ["fixation_detection", "same_task", "moved_task"]
     hashes = [row["versions"]["task"] for row in starts]
     assert hashes[0] == hashes[1] == content_hash(_load_task(Path("tasks/fixation_detection.py")))
     assert hashes[2] != hashes[0] and hashes[2].startswith("sha256:")
@@ -2256,7 +2264,7 @@ def test_a_live_wait_longer_than_any_the_task_declares_is_staged_with_its_warnin
     task that declares its 10 s as the highest, 60 s is refused. (The reference task declares none
     since the console settings plan's Task 5, so it is the open one here.)"""
     path = tmp_path / "open_wait.py"
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = '        Param("fix_acquisition", unit="s", low=0.0, start=4.0),'
     assert text.count(old) == 1
     path.write_text(text)
@@ -3836,7 +3844,7 @@ def test_a_session_holds_its_task_to_the_setup_it_runs_in(tmp_path):
     # Its starting 10° fits the mask now that no ±16° is declared (the PI, 2026-11-16, "Hard
     # limits only where impossible"), so the task that starts at 16°, what the range reached, is
     # the one refused: an open side is held at its start at load.
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = 'Param("target_x", unit="deg", start=10.0)'
     assert text.count(old) == 1
     far = tmp_path / "far.py"
@@ -4177,7 +4185,7 @@ def test_a_live_value_that_would_put_the_target_off_screen_is_refused_saying_so(
     link = Simulated()
     link.queue(SetParameter(name="target_x", value=40.0, by=Box("jake")))
     path = tmp_path / "ranged_target.py"
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = 'Param("target_x", unit="deg", start=10.0)'
     assert text.count(old) == 1
     path.write_text(text.replace(old, 'Param("target_x", unit="deg", low=-16.0, high=16.0, '
@@ -7370,7 +7378,8 @@ def test_each_trial_start_is_written_before_the_trial_runs(tmp_path, monkeypatch
     starts = [json.loads(line) for line in path.read_text().splitlines()]
     assert [row["trial_number"] for row in starts] == [1, 2]
     assert [line["trial_number"] for line in _trial_rows(session)] == [1]
-    assert (starts[0]["run"], starts[0]["task"]) == (0, run.task)
+    # The task by its name, its file's stem for one declaring none (the paradigms design §5.9).
+    assert (starts[0]["run"], starts[0]["task"]) == (0, Path(run.task).stem)
 
 
 def test_config_records_the_days_earlier_fluid_known_and_unknown(tmp_path):

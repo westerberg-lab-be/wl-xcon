@@ -59,7 +59,7 @@ from wl_xcon.animals import is_id
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
-from wl_xcon.task import SHAPES, SHAPING
+from wl_xcon.task import NAME_MAX, NAME_MIN, SHAPES, SHAPING, _breaks_name_rule
 from wl_xcon.viewport import Viewport
 from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 
@@ -376,11 +376,27 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: `PayOut` (commands). **And since its Task 18** (2026-12-20; the token design's §8 and item
 #: T7): a `TokenState`'s `since_exchange` and `debt_trials`, the trials since the run's last
 #: exchange and the debt warning while it stands, beside the balance.
-#: **The next number free at merge** (the plan's ledger, F39): `calibration-block` and `paradigms`
-#: each take 30 on their branches, now taken by the session manifest and this build, so each
-#: renumbers at its merge; the plan's later tasks add their commands and fields under 31. A reader
+#: **The next number free at merge** (the plan's ledger, F39): `calibration-block`
+#: takes 30 on its branch, now taken by the session manifest, so it renumbers at its merge, as
+#: `paradigms` did (32, below); the plan's later tasks add their commands and fields under 31. A reader
 #: of 30 refuses 31 and 31 refuses 30, by name, for all three shapes.
-SCHEMA = 31
+#: 32 (the paradigms build's Task 7, 2026-12-03; its design §5.8, its plan's Rulings 3 and 9),
+#: which took 27 on its branch, then 30 after the kiosk's 28 and 29 (2026-12-13), and became 32 at
+#: its merge after the reward structure's 31 (2026-12-23):
+#: **a config picked at a run's start**. On the wire, `StartRun.config`, the config's name within
+#: its task under the key `config`, absent for none -- a command, not a frame: no schema of its own.
+#: In the frame, the pre-flight's offer, `Preflight.configs` (each a `ConfigRow`: name, title,
+#: purpose, version and settings, and since Task 9 under the same number, **what the page shows each
+#: setting by**, `ConfigRow.params`, a `ConfigSetting` each: the loaded task's label, unit, limits,
+#: step, whole and percent for it, so the run's starting values show as the editor's rows before a
+#: session's first run) and `Preflight.configs_unread` (a line for each config left out
+#: and why); and **the offered tasks' declared names and titles**, `Telemetry.offered_titles` and
+#: `Idle.offered_titles` (each `(file, name, title)`, `""` where undeclared), beside
+#: `offered_tasks`, which a start still sends; and **the config a run that would go on from a
+#: stopped one would preselect**, `Preflight.continues_config` (Task 8), the config that run
+#: recorded. Nothing else changed meaning. A reader of 31 refuses 32 and 32 refuses 31, by name, for
+#: all three shapes.
+SCHEMA = 32
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1082,6 +1098,55 @@ class Preflight:
     #: the task checks or `reward sizes` item says why.
     reward_sizes: "str | None" = None
     sizes: tuple = ()
+    #: **The task's configs, for the run's start** (schema 32; the paradigms build's Task 7; its
+    #: design §5.8): each config in `<library>/tasks/<the loaded task's declared name>/` that the
+    #: rig would start a run from, a `ConfigRow`, sorted by file (`library.offered_configs`), and a
+    #: line for each it left out, saying why, which the page shows under its select. **Never an
+    #: item**, so nothing here fails a run. `()` for a task that declares no name or did not load.
+    configs: tuple = ()
+    configs_unread: tuple = ()
+    #: **The config the run it would go on from recorded** (schema 32; the paradigms build's Task 8;
+    #: its design §5.8's call), by its name, for the page to preselect beside `continues`; `None`
+    #: where it would go on from nothing, or from a run that recorded no config (`Session.
+    #: continues_config`). Shown, never applied: a start names its own config.
+    continues_config: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigRow:
+    """**One config the run's start offers** (schema 32; the paradigms build's Task 7): its name
+    within its task, which a start sends (`StartRun.config`), its title and purpose as its file
+    declares them, its version (`library.config_version`), and its settings, each name to the
+    starting value the page puts into the run's values when it is picked."""
+
+    name: str
+    title: str
+    purpose: str
+    version: str
+    settings: dict
+    #: **What the page shows each of its settings by** (schema 32; the paradigms build's Task 9):
+    #: one `ConfigSetting` per setting it sets that the task declares, in its settings' order, from
+    #: the task the offer was loaded from (`Service._start_offers`), so the run's starting values
+    #: show by label and unit in the editor's own field before the session's first run, when the
+    #: frame carries none of the task's settings. `()` where none is known.
+    params: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigSetting:
+    """**A config's setting as the page shows it** (schema 32; the paradigms build's Task 9): its
+    name, and the task's label, unit, limits (`None` for an open side), step, and whether it is
+    whole or a percent -- what the editor's field (`web._field`) and its limits (`web._limits`) are
+    drawn from, read from the task's `Param` (`task.step_of` for the step)."""
+
+    name: str
+    label: str = ""
+    unit: str = ""
+    low: float | None = None
+    high: float | None = None
+    step: float = 0.01
+    whole: bool = False
+    percent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1838,6 +1903,9 @@ class Idle:
     #: sessions no system records.
     systems: tuple[str, ...] = ()
     systems_ticked: tuple[str, ...] = ()
+    #: **The offered task files' declared names and titles** (schema 32; the paradigms build's
+    #: Task 7): as `Telemetry.offered_titles`, beside `offered_tasks`. `()` by default.
+    offered_titles: tuple = ()
 
     @classmethod
     def of(
@@ -1863,6 +1931,7 @@ class Idle:
         kiosk_host: bool = False,
         systems=(),
         systems_ticked=(),
+        offered_titles=(),
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -1893,6 +1962,7 @@ class Idle:
             kiosk_host=kiosk_host,
             systems=tuple(systems),
             systems_ticked=tuple(systems_ticked),
+            offered_titles=tuple(tuple(row) for row in offered_titles),
         )
 
 
@@ -2292,6 +2362,12 @@ class Telemetry:
     #: structure plan's Task 17; `taskd.Session.token_state`): a `TokenState`, or `None` where no
     #: token control is offered -- a run of a task declaring none, or outside a run after none.
     tokens: "TokenState | None" = None
+    #: **The offered task files' declared names and titles** (schema 32; the paradigms build's
+    #: Task 7, its plan's Ruling 3; `session.offered_titles`): `(file, name, title)` for each of
+    #: `offered_tasks`, in its order, `""` where the file declares none (`library.offered_title`),
+    #: read with the parser once per housekeeping pass, so the picker shows each title with its
+    #: name while a start still sends the file. `()` by default, and for `wlx run`.
+    offered_titles: tuple = ()
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
@@ -2466,6 +2542,8 @@ class Telemetry:
             preflight=session.preflight,
             question=session.question,
             offered_tasks=tuple(session.offered_tasks),
+            # The paradigms build's Task 7 (schema 32): each offered file's name and title.
+            offered_titles=tuple(session.offered_titles),
             # Session-levels spec §5: the session's own reading, and welfare's.
             performance=session.performance,
             returned_at=session.welfare.returned_wall_at,
@@ -2685,6 +2763,17 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
                    "capped": row.capped, "uncapped_ml": row.uncapped_ml, "doses": row.doses,
                    "base": row.base, "multiple": row.multiple, "unused": row.unused}
                   for row in preflight.sizes],
+        # The task's configs, offered and left out (schema 32; the paradigms build's Task 7).
+        "configs": [{"name": c.name, "title": c.title, "purpose": c.purpose,
+                     "version": c.version, "settings": dict(c.settings),
+                     # What the page shows each setting by (the paradigms build's Task 9).
+                     "params": [{"name": p.name, "label": p.label, "unit": p.unit, "low": p.low,
+                                 "high": p.high, "step": p.step, "whole": p.whole,
+                                 "percent": p.percent} for p in c.params]}
+                    for c in preflight.configs],
+        "configs_unread": list(preflight.configs_unread),
+        # The config the run it would go on from recorded (schema 32; the paradigms build's Task 8).
+        "continues_config": preflight.continues_config,
     }
 
 
@@ -2838,6 +2927,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 # The rig's systems, and those ticked (schema 30).
                 "systems": list(telemetry.systems),
                 "systems_ticked": list(telemetry.systems_ticked),
+                # The offered task files' names and titles (schema 32).
+                "offered_titles": [list(row) for row in telemetry.offered_titles],
             },
             use_bin_type=True,
         )
@@ -2992,6 +3083,8 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         "preflight": _preflight_out(telemetry.preflight),
         "question": _question_out(telemetry.question),
         "offered_tasks": list(telemetry.offered_tasks),
+        # The offered task files' names and titles (schema 32).
+        "offered_titles": [list(row) for row in telemetry.offered_titles],
         "performance": _performance_out(telemetry.performance),
         "returned_at": telemetry.returned_at,
         "resumed_at": telemetry.resumed_at,
@@ -3314,6 +3407,7 @@ def _idle_from(data: dict) -> Idle:
         kiosk_host=_flag(data["kiosk_host"]),
         systems=_words_of(data["systems"]),
         systems_ticked=_words_of(data["systems_ticked"]),
+        offered_titles=_titles_in(data["offered_titles"]),
     )
 
 
@@ -3422,6 +3516,90 @@ def _nicknames_in(value: object) -> tuple:
             raise TypeError(f"a Nickname is a [folder, Nickname] pair, not {pair!r}")
         pairs.append((_word_of(pair[0]), _word_of(pair[1])))
     return tuple(pairs)
+
+
+def _titles_in(value: object) -> tuple:
+    """**The offered task files' names and titles off the wire** (`offered_titles`; schema 32): a
+    list of three-item lists, each a file, its declared name and its title, all strings, as a tuple
+    of triples; anything else a malformed frame (`TypeError`, which `decode` makes a
+    `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the offered titles are a list of [file, name, title], not {value!r}")
+    rows = []
+    for row in value:
+        if not isinstance(row, list) or len(row) != 3:
+            raise TypeError(f"an offered title is a [file, name, title] triple, not {row!r}")
+        rows.append(tuple(_word_of(word) for word in row))
+    return tuple(rows)
+
+
+def _configs_in(value: object) -> tuple:
+    """**The pre-flight's offered configs off the wire** (`Preflight.configs`; schema 32): each a
+    mapping of a config's name, title, purpose and version, all strings, and its settings, each a
+    name to a finite number that is not a bool or a word; anything else a malformed frame
+    (`TypeError` or `ValueError`, which `decode` makes a `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the offered configs are a list, not {value!r}")
+    rows = []
+    for row in value:
+        settings = row["settings"]
+        if not isinstance(settings, dict) or not all(
+                isinstance(key, str) and (isinstance(start, str) or _starting_number(start))
+                for key, start in settings.items()):
+            raise TypeError(f"a config's settings map names to numbers or words, not "
+                            f"{settings!r}")
+        rows.append(ConfigRow(name=_word_of(row["name"]), title=_word_of(row["title"]),
+                              purpose=_word_of(row["purpose"]), version=_word_of(row["version"]),
+                              settings=dict(settings),
+                              params=_config_params_in(row["params"], settings)))
+    return tuple(rows)
+
+
+#: The keys of one `ConfigSetting` on the wire (schema 32; the paradigms build's Task 9).
+_CONFIG_SETTING_KEYS = frozenset({"name", "label", "unit", "low", "high", "step", "whole",
+                                  "percent"})
+
+
+def _config_params_in(value: object, settings: dict) -> tuple:
+    """**What the page shows a config's settings by, off the wire** (`ConfigRow.params`; schema 32):
+    a list of mappings of exactly `_CONFIG_SETTING_KEYS`, each naming one of the config's settings
+    once; its label and unit words, each limit a finite number that is not a bool or `None`, its
+    step a finite number above 0, whole and percent flags; anything else a malformed frame
+    (`TypeError`, which `decode` makes a `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a config's settings' rows are a list, not {value!r}")
+    rows, seen = [], set()
+    for row in value:
+        if not isinstance(row, dict) or set(row) != _CONFIG_SETTING_KEYS:
+            raise TypeError(f"a config's setting row names {sorted(_CONFIG_SETTING_KEYS)}, not "
+                            f"{row!r}")
+        name = _word_of(row["name"])
+        if name not in settings or name in seen:
+            raise TypeError(f"a config's setting row names one of its settings once, not {name!r}")
+        seen.add(name)
+        for end in ("low", "high"):
+            if row[end] is not None and not _starting_number(row[end]):
+                raise TypeError(f"a setting's {end} limit is a finite number or none, not "
+                                f"{row[end]!r}")
+        step = _real(row["step"])
+        if step <= 0:
+            raise TypeError(f"a step is a number above 0, not {step!r}")
+        rows.append(ConfigSetting(
+            name=name, label=_word_of(row["label"]), unit=_word_of(row["unit"]),
+            low=None if row["low"] is None else float(row["low"]),
+            high=None if row["high"] is None else float(row["high"]), step=step,
+            whole=_flag(row["whole"]), percent=_flag(row["percent"])))
+    return tuple(rows)
+
+
+def _starting_number(value: object) -> bool:
+    """Whether `value` is a finite number that is not a bool, as a config's starting value is."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _destination(value: object) -> str:
@@ -3644,10 +3822,15 @@ def _telemetry_from(data: dict) -> Telemetry:
                 reward_sizes=(None if data["preflight"]["reward_sizes"] is None
                               else _word_of(data["preflight"]["reward_sizes"])),
                 sizes=_size_rows_in(data["preflight"]["sizes"]),
+                configs=_configs_in(data["preflight"]["configs"]),
+                configs_unread=_words_of(data["preflight"]["configs_unread"]),
+                continues_config=(None if data["preflight"]["continues_config"] is None
+                                  else _word_of(data["preflight"]["continues_config"])),
             )
         ),
         question=_question_in(data["question"]),
         offered_tasks=tuple(data["offered_tasks"]),
+        offered_titles=_titles_in(data["offered_titles"]),
         performance=_performance_in(data["performance"]),
         returned_at=data["returned_at"],
         resumed_at=data["resumed_at"],
@@ -4102,6 +4285,12 @@ class StartRun:
     #: The block of `plan` the run starts at, by its name, or `None` for the first (the pop-out
     #: search build's Task 6; its design §3.6, "the trainer picks").
     start_block: str | None = None
+    #: **The config the run is started from** (schema 32; the paradigms build's Task 7; its design
+    #: §5.8), by its name within the task, or `None` for the task's own starting values. Held to
+    #: the one name rule (`task.NAME_RULE`) as it arrives; the config's values travel in `values`
+    #: as any starting value does, and the service judges the name before `Service._start`, which
+    #: never sees it (`Service._route`).
+    config: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -4808,6 +4997,10 @@ def _encode_command(command: Command) -> bytes:
         if isinstance(command, StartRun):
             payload["trials"] = command.trials
             payload["acknowledged"] = list(command.acknowledged)
+            # The config picked (schema 32; the paradigms build's Task 7), absent for none, so a
+            # start with none is the payload it was.
+            if command.config is not None:
+                payload["config"] = command.config
     elif isinstance(command, EndSession):
         payload = {
             "kind": "end", "by": actors.to_map(command.by), "session_id": command.session_id,
@@ -5569,8 +5762,19 @@ def _command_from(data: dict) -> Command:
                 f"a run's acknowledged items are at most {ACKNOWLEDGED_LIMIT} names, and "
                 f"{_quoted(acknowledged)} is not that, so it is refused",
             )
+        # The config picked (the paradigms build's Task 7): none where absent, else a name under
+        # the one rule, refused here before any path is built from it.
+        config = _word(data, "config", kind, by, optional=True)
+        if config is not None and _breaks_name_rule(config):
+            raise CommandRefused(
+                "start", by,
+                f"a run's config is named by one name -- lowercase words joined by single "
+                f"underscores, {NAME_MIN}-{NAME_MAX} characters, starting with a letter -- and "
+                f"{_quoted(config)} is not one, so it is refused",
+            )
         return StartRun(by=by, task=task, values=values, trials=trials,
-                        acknowledged=tuple(acknowledged), plan=plan, start_block=start_block)
+                        acknowledged=tuple(acknowledged), plan=plan, start_block=start_block,
+                        config=config)
     if kind == "end":
         by = _actor(data.get("by"), "end")
         confirm = data.get("confirm", False)

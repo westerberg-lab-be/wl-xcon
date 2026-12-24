@@ -190,7 +190,9 @@ LIMIT_FACTOR = 2
 #: limit on them only bounds a harness that would otherwise wait forever. Generous
 #: because the mutants' limit is computed from the baseline: a baseline cut short
 #: would leave nothing to compute it from.
-BASELINE_TIMEOUT_SECONDS = 3600
+#: 7200 since 2026-12-23, 3600 before: the map's run took 39 to 57 minutes on GitHub as the suite grew,
+#: and at paradigms' `dd6a08ec` it was stopped at the hour, not hung (run 51470733862).
+BASELINE_TIMEOUT_SECONDS = 7200
 
 #: **A mutant's suite may also grow without bound before any limit stops it, and take the
 #: machine with it.** Build E's sweeps lost GitHub's runner three times, on two mutants, each

@@ -35,10 +35,10 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-import shutil
 
 import pytest
 
+from _sessions import undeclaring
 from test_start_block import (
     JAKE, UNKNOWN, _jsonl, _open, _plays, _service, _start, _step, _xcon,
 )
@@ -187,7 +187,9 @@ def test_a_hand_token_between_runs_waits_for_the_next_run(tmp_path):
     from wl_xcon.link import TokenState
 
     folders = _bank_task(tmp_path, 8, most=20)
-    shutil.copy(_plain_task(tmp_path / "plain")[1] / "search.py", folders[1] / "plain.py")
+    # Another task, so not of the same declared name, which the rig refuses.
+    plain = (_plain_task(tmp_path / "plain")[1] / "search.py").read_text()
+    (folders[1] / "plain.py").write_text(undeclaring(plain, "name"))
     service = _opened(folders)
     _run(service, ["right"] * 2)
     assert _step(service).tokens == TokenState(balance=None, held=4, waiting=0)

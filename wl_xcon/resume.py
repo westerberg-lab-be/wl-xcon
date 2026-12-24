@@ -25,6 +25,7 @@ from wl_xcon import link as _link
 from wl_xcon.declarations import is_reward_setting
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.levels import Levels, task_name
+from wl_xcon.library import declared, valid_name
 from wl_xcon.record import (
     ACCEPTED_WARNINGS, CONTROLS, KINDS, RUNS, STROBED, TRIAL_STARTS, XCON_DIRNAME,
 )
@@ -423,14 +424,54 @@ def _changes(directory: Path, extra: "Mapping[str, Sequence[str]] | None" = None
     return rows
 
 
+def _of(row: dict, task: str, name: str | None) -> bool:
+    """Whether the start row `row` is a run of the task file named `task`, declaring `name` (the
+    paradigms design §5.9): **a row with `task_file`**, written since the paradigms build, by its
+    `task`, the declared name, against `name` -- so a task file renamed under one name is found --
+    and, for a task declaring none, by its `task_file`'s file name; **an older row**, whose `task`
+    is the path it was given, by its file name, as before. Never the one by the other (Review
+    Focus 3), so a row written while its task declared no name is not found once the task
+    declares one other than its stem (pitfalls P50)."""
+    if "task_file" in row:
+        if name:
+            return row.get("task") == name
+        return Path(str(row.get("task_file"))).name == task
+    return Path(str(row.get("task"))).name == task
+
+
+def _counted_as(task: str, read: dict[str, str]) -> str:
+    """**The task a row's `task` is counted as in the session's levels** (the paradigms design
+    §5.9; the whole-build review's Minor 4): a declared name, as a new row writes it, is itself;
+    **an old row's path** (a row written before the paradigms build) is the name the file there
+    declares now, **read with the parser and never run** (`library.declared`; the re-review's
+    ruling: `stranded.find` reads the record at every `wlx taskd` start), so a task whose declared
+    name is not its file's stem is one task across the upgrade; a path whose file declares no
+    name the parser reads, or is gone, is its stem (`levels.task_name`), as before. `read` holds
+    each path's answer for one read of the record, never across reads.
+
+    **Its limits** (pitfalls P50; XC-711): an old row whose file has since been renamed, under a
+    declared name other than the old file's stem, or whose task is named other than by the
+    literal in its `Task(...)` call (which CI refuses), is counted by its stem, a second task. No
+    task does so today: each declares its stem (wl-xcon's fixtures, the pop-out)."""
+    if task not in read:
+        name = task_name(task)
+        if Path(task).suffix == ".py":
+            said = declared(Path(task)).name
+            if said is not None and valid_name(said):
+                name = said
+        read[task] = name
+    return read[task]
+
+
 def _last(session_id: str, runs: list, lines: list, changes: list, controls: list,
           task: str | None = None, plan: str | None = None, *,
-          chained: bool = False) -> LastRun | None:
+          name: str | None = None, chained: bool = False) -> LastRun | None:
     """**A session's last run, from its record's rows** (`LastRun`; the pop-out search build's
-    Task 6) -- its last run of the task file named `task` playing `plan`, where `task` is given --
-    or `None` for none; `chained`, each run before it too (`LastRun.before`)."""
+    Task 6) -- its last run of the task file named `task`, declaring `name` (`_of`), playing
+    `plan`, where `task` is given -- or `None` for none; `chained`, each run before it too
+    (`LastRun.before`)."""
     starts = [row for row in runs if row.get("event") == "start" and (
-        task is None or (Path(str(row.get("task"))).name == task and row.get("plan") == plan))]
+        task is None or (_of(row, task, name) and row.get("plan") == plan))]
     if not starts:
         return None
     found = None
@@ -450,13 +491,14 @@ def _last(session_id: str, runs: list, lines: list, changes: list, controls: lis
 
 
 def previous(root: Path, subject: str, other_than: str, task: str,
-             plan: str | None) -> LastRun | None:
+             plan: str | None, *, name: str | None = None) -> LastRun | None:
     """**The animal's previous session's last run of `task`'s `plan`** (the pop-out search build's
     Task 6; its design §3.5, "with yesterday's end shown"), as its record left it, or `None` for
     none: the session folders under `root`, newest name first, but `other_than` -- the session the
     run is for -- whose `config.json` names `subject`, the first with a run of the task file named
-    `task` playing `plan`. **A folder it cannot read is passed over**, never a refusal: what it
-    finds is shown, and decides nothing."""
+    `task`, declaring `name` (`None` for a task declaring none; the paradigms design §5.9, `_of`),
+    playing `plan`. **A folder it cannot read is passed over**, never a refusal: what it finds is
+    shown, and decides nothing."""
     try:
         folders = sorted((path for path in Path(root).iterdir()
                           if path.is_dir() and path.name != other_than),
@@ -470,7 +512,8 @@ def previous(root: Path, subject: str, other_than: str, task: str,
             if not isinstance(config, dict) or config.get("subject") != subject:
                 continue
             found = _last(folder.name, _rows(directory, RUNS), _rows(directory, "trials.jsonl"),
-                          _changes(directory), _rows(directory, CONTROLS), task, plan)
+                          _changes(directory), _rows(directory, CONTROLS), task, plan,
+                          name=name)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, Unresumable):
             continue
         if found is not None:
@@ -686,6 +729,11 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     # row is written before the run's first strobe, so every run number strobed is here.
     # Trials and blocks are taken from the starts, the largest of each.
     levels = Levels()
+    read: dict[str, str] = {}
+
+    def counted(task: str) -> str:
+        return _counted_as(task, read)
+
     for row in run_rows:
         if any(key not in row for key in RUN_NUMBERS):
             raise Unresumable(
@@ -693,7 +741,10 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
                 f"its run and task numbers, so the next run's could repeat one in the "
                 f"recording; end it instead"
             )
-        name = levels.task = task_name(row["task"])
+        # **One task, old rows and new** (the paradigms design §5.9): a row with `task_file` names
+        # it by its declared name, an older one by its path, counted as the task its file loads
+        # as now (`counted`; the whole-build review's Minor 4).
+        name = levels.task = counted(row["task"])
         levels.runs = max(levels.runs, int(row["run_in_session"]))
         levels.task_runs[name] = max(levels.task_runs.get(name, 0), int(row["run_in_task"]))
         levels.order[name] = max(levels.order.get(name, 0), int(row["task_in_session"]))
@@ -701,12 +752,12 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         levels.task_blocks.setdefault(name, 0)
         levels.task_tallies.setdefault(name, Tally())
     for row in starts:
-        name = task_name(row["task"])
+        name = counted(row["task"])
         levels.trials = max(levels.trials, int(row["trial_number"]))
         levels.blocks = max(levels.blocks, int(row["block_in_session"]))
         levels.task_trials[name] = max(levels.task_trials.get(name, 0), int(row["trial_in_task"]))
         levels.task_blocks[name] = max(levels.task_blocks.get(name, 0), int(row["block_in_task"]))
-    tasks = {int(row["trial_number"]): task_name(row["task"]) for row in starts}
+    tasks = {int(row["trial_number"]): counted(row["task"]) for row in starts}
     for line in lines:
         number = int(line["trial_number"])
         if number not in tasks:

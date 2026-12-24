@@ -2704,12 +2704,17 @@ PAGE = Box("jake")
             by=PAGE, task="fixation_detection.py", values={}, trials=3,
             acknowledged=("pump calibration", "eye tracker"),
         )),
+        # The paradigms build's Task 9: the config a start names, by its name in its task, absent for
+        # None (`StartRun.config`), and its values as the run's.
+        ({**START_BODY, "values": {"fix_hold": 0.5, "look": "Ring"}, "config": "standard"},
+         StartRun(by=PAGE, task="fixation_detection.py", values={"fix_hold": 0.5, "look": "Ring"},
+                  trials=3, acknowledged=("pump calibration", "eye tracker"), config="standard")),
         ({**END_BODY, "session_id": "2027-01-14_01", "returned": "now"},
          EndSession(by=PAGE, session_id="2027-01-14_01", returned="now", confirm=False)),
         (END_BODY, EndSession(by=PAGE, session_id=None, returned=None, confirm=False)),
     ],
     ids=["open", "open-amended", "check", "start", "check-plan", "start-plan", "start-plain",
-         "end-with-return", "end-return-later"],
+         "start-config", "end-with-return", "end-return-later"],
 )
 def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(body, expected):
     """The b3a-2 plan, decision 3: a page's body is built by the wire's own function, so
@@ -2744,6 +2749,11 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
         ({**END_BODY, "confirm": "yes"}, "confirm is true or false"),
         ({**END_BODY, "returned": ""}, "returned is text of 1 to 200"),
         ({**END_BODY, "extra": 1}, "a end command takes no extra"),
+        # A config's name is held to the name rule before any path is built (Task 7), and a check
+        # names none: its values are the config's (Task 9).
+        ({**START_BODY, "config": "../tasks"}, "a run's config is named by one name"),
+        ({"kind": "check", "by": "jake", "task": "t.py", "values": {}, "config": "standard"},
+         "a check command takes no config"),
         ({**OPEN_BODY, "by": " "}, "every command records who sent it"),
     ],
 )
@@ -6304,7 +6314,7 @@ def test_the_wl_works_sees_pane_shows_the_readings_health_sends_streams_included
     assert ("Streams", "1 open of at most 3") in pane
     # The rig readings build's contract rows (2026-11-21), as `/health` sends them.
     assert pane[:4] == [("Session", "2027-01-14_01"), ("ID", "ziggy"), ("Kind", "piloting"),
-                        ("Task", "tasks/fixation_detection.py")]
+                        ("Task", "fixation_detection")]
     assert "Out of cage since" in [label for label, _ in pane]
 
 

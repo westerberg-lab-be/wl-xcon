@@ -38,6 +38,10 @@ from wl_xcon.review import position_words
 from wl_xcon.review import render_task as render_review
 from wl_xcon.codes import PROVISIONAL, Allocation
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, VIEWS, Geometry, Rig, SubjectSettings
+from wl_xcon.library import LoadedTask
+from wl_xcon.library import PartFailed as _PartFailed
+from wl_xcon.library import library_root as _library_root
+from wl_xcon.library import run_scoped as _run_scoped
 from wl_xcon.photometry import SRGB, Calibration, read_calibration
 from wl_xcon.actor import Actor, Box
 from wl_xcon.task import Block, Condition, Task, Trial
@@ -303,20 +307,28 @@ def _from_source(path: Path):
     return module, code
 
 
-def _load_task(path: Path) -> Task:
+def _load_task_parts(path: Path) -> LoadedTask:
     """Import a task file and return the task object it defines (engine spec §3.5; engine build
-    C1): exactly one `Task`, which holds its trial structures and says what its settings mean, what
-    it offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
+    C1), **with the shared parts it imported, each by its version** (the paradigms design §5.4):
+    exactly one `Task`, which holds its trial structures and says what its settings mean, what it
+    offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
     and no task object -- one written before engine build C1 -- is refused, saying how to wrap
     them**, never run as a task that declares nothing about itself (the engine C1 plan's call 2).
 
     Tasks are plain Python declarations (ADR-0006), so loading one is an import. That is also why
     the checks run *at load*: by the time this returns, the task is a data structure that can be
-    inspected rather than a program to be trusted.
+    inspected rather than a program to be trusted. **Its `parts` imports are this load's own**
+    (`library.scoped_import`): each part compiled from its source, once per load, never put in
+    `sys.modules`; every other import is the interpreter's. **A part that does not load is one
+    sentence**, `"<task file>: part <name> did not load: <Type>: <message>"`, as a `SystemExit`,
+    which the pre-flight's task checks item fails with (`preflight.task`).
     """
-    module, code = _from_source(path)
-    exec(code, vars(module))
-    found = list(vars(module).values())
+    loaded: dict[str, str] = {}
+    try:
+        namespace = _run_scoped(path, _library_root(path), loaded)
+    except _PartFailed as failed:
+        raise SystemExit(f"{path}: {failed}") from failed
+    found = list(namespace.values())
     tasks = [value for value in found if isinstance(value, Task)]
     if len(tasks) != 1:
         trials = sum(isinstance(value, Trial) for value in found)
@@ -327,7 +339,80 @@ def _load_task(path: Path) -> Task:
             if not tasks and trials else ""
         )
         raise SystemExit(f"{path} defines {len(tasks)} task objects; expected exactly 1{why}")
-    return tasks[0]
+    return LoadedTask(tasks[0], dict(loaded))
+
+
+def _load_task(path: Path) -> Task:
+    """The task `_load_task_parts` loads from `path`, alone: what every caller that does not record
+    the parts a task used needs."""
+    return _load_task_parts(path).task
+
+
+def _describe(args) -> int:
+    """**`wlx describe LIBRARY [--check] --references BIB [--allocation PATH] [--against INDEX]`**
+    (the paradigms design §5.5; its plan's Task 4 and Ruling 10): writes `LIBRARY/tasks/index.json`,
+    the index wl.works reads, and says where. What it could not describe (a file that does not
+    load, a citation key the references do not hold) is left out of the index and printed, one
+    line each, to stderr, and the command exits 1, the index written all the same so the rest of
+    it can be read. A library with no `tasks/`, a references file that is not there or not the
+    lab's format, an earlier index that is not there or not JSON, are each one sentence.
+
+    **With `--check`** (§5.6; the plan's Task 5), wl-xtasks' CI: it builds the same index in memory,
+    **writes nothing**, and prints one line per failure of the library's eight checks
+    (`library.check_index`) against the committed index and the earlier one, exiting 1 with any,
+    else 0."""
+    import json
+
+    from wl_xcon.library import INDEX_PATH, BibMalformed, check_index, describe, write_index
+
+    library = args.library
+    if not (library / "tasks").is_dir():
+        raise SystemExit(f"refused: {_printable(str(library))} has no tasks/ folder, so it is "
+                         f"not a task library")
+    _require_file(args.references, "--references")
+    _require_file(args.allocation, "--allocation")
+    _require_file(args.against, "--against")
+    earlier = None
+    if args.against is not None:
+        try:
+            earlier = json.loads(args.against.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as unread:
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: {unread}") from unread
+        if not isinstance(earlier, dict):
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: it holds no JSON object")
+    problems: list[str] = []
+    try:
+        index = describe(library, references=args.references, allocation=args.allocation,
+                         earlier=earlier, problems=problems)
+    except BibMalformed as malformed:
+        raise SystemExit(f"refused: --references {_printable(str(args.references))}: "
+                         f"{malformed}") from malformed
+    if args.check:
+        committed = library / INDEX_PATH
+        try:
+            text = committed.read_bytes().decode("utf-8") if committed.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            # Not the index `describe` writes, which is ASCII: check 1 says so.
+            text = ""
+        failures = check_index(library, index, text, earlier, problems=problems)
+        for line in failures:
+            print(_printable(line))
+        if failures:
+            print(f"{len(failures)} failure(s) of the library's checks: each line above, led by "
+                  f"its check's number (the paradigms design §5.6)", file=sys.stderr)
+            return 1
+        print(f"every check passes: {_printable(str(committed))}")
+        return 0
+    written = write_index(library, index)
+    print(f"wrote {_printable(str(written))}")
+    for line in problems:
+        print(_printable(line), file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} thing(s) left out of {INDEX_PATH.as_posix()}: each line above",
+              file=sys.stderr)
+    return 1 if problems else 0
 
 
 def _load_allocation(path: Path | None) -> Allocation:  # noqa: C901
@@ -1616,6 +1701,33 @@ def main(argv: list[str] | None = None) -> int:
     )
     reviewer.add_argument("task", type=Path)
     reviewer.add_argument("--allocation", type=Path, default=None)
+
+    describer = sub.add_parser(
+        "describe",
+        help="write a task library's index, tasks/index.json, which wl.works reads",
+    )
+    describer.add_argument("library", type=Path,
+                           help="the library's root: the folder holding tasks/, as wl-xtasks")
+    describer.add_argument(
+        "--check", action="store_true",
+        help="write nothing; run the library's eight checks against the committed index and "
+        "the earlier one, one line per failure, exiting 1 with any",
+    )
+    describer.add_argument(
+        "--references", type=Path, required=True, metavar="BIB",
+        help="the reference library citation keys resolve from: wl-xcon's "
+        "docs/references/library.bib",
+    )
+    describer.add_argument(
+        "--allocation", type=Path, default=None, metavar="PATH",
+        help="the event-code allocation each task is reviewed against; omitted, the "
+        "provisional one, as wlx review's",
+    )
+    describer.add_argument(
+        "--against", type=Path, default=None, metavar="INDEX",
+        help="the index this one follows, whose retired names it carries and whose names now "
+        "gone it retires; omitted, a first index, nothing retired",
+    )
 
     runner = sub.add_parser("run", help="run a session headless against simulators")
     runner.add_argument("task", type=Path)
@@ -3025,6 +3137,9 @@ def main(argv: list[str] | None = None) -> int:
         allocation = _load_allocation(args.allocation)
         print(render_review(_load_task(args.task), allocation.task_events))
         return 0
+
+    if args.command == "describe":
+        return _describe(args)
 
     _require_file(args.task, "task")
     _require_file(args.allocation, "--allocation")

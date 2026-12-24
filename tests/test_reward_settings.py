@@ -66,7 +66,9 @@ PLANNED = ", plans={'p': Plan([Block('b', [Condition('near', {'target_x': 5.0}, 
 def _task(folder: Path, rewards: str, extra: str = PLANNED, name: str = "declared.py") -> str:
     """The reference detection task declaring `rewards` (Python source of a `Rewards`), with
     `extra` (source of more `dataclasses.replace` fields) beside it: by default a plan."""
-    text = TASK.read_text() + (
+    from _sessions import fixture_text
+
+    text = fixture_text(TASK.stem) + (
         "\nimport dataclasses as _dataclasses\n"
         "from wl_xcon.task import (Block, ByChance, BySchedule, ByStreak, Condition, Factorial,\n"
         "                          Plan, Rewards, Size, Staircase, Uniform)\n"

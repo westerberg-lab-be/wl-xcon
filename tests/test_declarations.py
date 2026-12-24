@@ -483,6 +483,15 @@ DEFAULTS = {
         "specials": [],
         "rewards": None,
         "tokens": None,
+        # The task's declared identity (the paradigms design §5.2), each added at its default at
+        # format 1: no task written before them sets one, so none moves a hash.
+        "name": "",
+        "title": "",
+        "designed_by": [],
+        "design_documents": [],
+        "code": 0,
+        "home": "",
+        "also_in": [],
     },
     "Token": {"count": REQUIRED, "name": REQUIRED},
     "TokenExchange": {"size": REQUIRED, "per_token": REQUIRED},

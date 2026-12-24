@@ -62,7 +62,8 @@ from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
 from wl_xcon.link import (
-    KIOSK_ITSELF, RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry,
+    KIOSK_ITSELF, RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, ParamRow, Question,
+    Telemetry,
 )
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
@@ -157,6 +158,8 @@ FRAGMENT_IDS = (
     "banners",
     "task-sel",
     "plan-sel",
+    "config-sel",
+    "config-unread",
     "pf-pill",
     "controls",
     "rt-trials",
@@ -166,6 +169,7 @@ FRAGMENT_IDS = (
     "rt-wrong",
     "rt-health",
     "rt-changes",
+    "start-values",
     "params",
     "moments",
     "shaping",
@@ -349,6 +353,18 @@ PLAIN_RUN = "plain run: the trials below, each counted once, none shown again"
 #: "plan training" is, `PLAIN_RUN` its option's title.
 PLAIN_RUN_LABEL = "plain run"
 _PLAIN_OPTION = f'title="{html.escape(PLAIN_RUN, quote=True)}">{html.escape(PLAIN_RUN_LABEL)}'
+#: **The Config select's first option** (the paradigms design §5.8, word for word): a run started on
+#: it names no config, and its values are the task's own starts.
+NO_CONFIG = "None: the task's own starting values"
+#: **What the Task parameters tab says over a picked config's values** (the paradigms build's Task
+#: 9): they are the next run's starting values, each one editable, sent with its start.
+START_VALUES_SAID = "sent with the next run's start · each editable"
+#: **The mark beside a starting value no longer the config's** (the paradigms design §5.8: "a small
+#: *changed from <config title>* mark"), the config's title after it.
+CHANGED_FROM = "changed from"
+#: **The one quiet line under the Config select** before the configs the rig left out of its offer,
+#: each `tasks/<task>/<config>.py: <why>` (`Preflight.configs_unread`).
+CONFIGS_UNREAD = "Config: left out"
 #: What *end session* asks before it is sent (the mockup's `end-confirm`, P4d-2b spec
 #: §6.2): what ending does here, the head's release now and the return now or later (the
 #: b3a-1 plan, decision 6) -- not the mockup's "the in-session clock stops, and the code
@@ -955,6 +971,170 @@ def _options(names, none: str) -> str:
     if not names:
         return f'<option value="">{_e(none)}</option>'
     return "".join(f'<option value="{_e(name)}">{_e(name)}</option>' for name in names)
+
+
+def _task_said(file: str, titles) -> str:
+    """**A task as the picker names it** (the paradigms design §5.8): its title with its declared
+    name beside it, "Pop-out search · popout_search"; its name alone where it declares no title;
+    its title beside its file name where it declares no name the rule allows; and its file name
+    alone where it declares neither (`Telemetry.offered_titles`, each `(file, name, title)`, `""`
+    where undeclared, read by the parser once a housekeeping pass)."""
+    found = next((row for row in titles if row and row[0] == file), None)
+    name, title = (found[1], found[2]) if found is not None and len(found) == 3 else ("", "")
+    if title:
+        return f"{title} · {name or file}"
+    return name or file
+
+
+def _task_options(frame: Telemetry | Idle | None) -> str:
+    """**The task picker's options** (the paradigms build's Task 9): one per offered file, its
+    words the task's title and declared name (`_task_said`), its value the file name, which a check
+    and a start send, so the rig's `_task` and `_folder_name` are unchanged; with none offered, one
+    empty option saying so."""
+    names = () if frame is None else frame.offered_tasks
+    if not names:
+        return _options((), "no task offered")
+    titles = getattr(frame, "offered_titles", ()) or ()
+    return "".join(f'<option value="{_e(name)}">{_e(_task_said(name, titles))}</option>'
+                   for name in names)
+
+
+def _offered_configs(frame: Telemetry | Idle | None):
+    """The pre-flight shown and its configs, or `(None, ())` where no pre-flight is shown."""
+    preflight = None if frame is None or isinstance(frame, Idle) else frame.preflight
+    if preflight is None:
+        return None, ()
+    return preflight, tuple(preflight.configs)
+
+
+def _config_title(row) -> str:
+    """A config as the page names it: its declared title, its name where the title is empty."""
+    return row.title or row.name
+
+
+def _configs(frame: Telemetry | Idle | None) -> str:
+    """**The Config select's options** (the paradigms design §5.8): first *None: the task's own
+    starting values* (`NO_CONFIG`), then each config the shown pre-flight offers, by its title,
+    its value the name a start sends (`StartRun.config`). Each names the task it is for
+    (`data-for`), so the page's script sends a config only with the task it belongs to; the one the
+    run it would go on from recorded (`Preflight.continues_config`), where it is offered, is marked
+    `data-continues`, which the script preselects once (the design's call). The option a person
+    chose is kept across frames by the script, as every select's is."""
+    preflight, configs = _offered_configs(frame)
+    if preflight is None:
+        return f'<option value="">{_e(NO_CONFIG)}</option>'
+    task = _e(preflight.task)
+    goes_on = preflight.continues_config
+
+    def option(row) -> str:
+        again = " data-continues" if row.name == goes_on else ""
+        return (f'<option value="{_e(row.name)}" data-for="{task}"{again}>'
+                f"{_e(_config_title(row))}</option>")
+
+    return (f'<option value="" data-for="{task}">{_e(NO_CONFIG)}</option>'
+            + "".join(option(row) for row in configs))
+
+
+def _configs_unread(frame: Telemetry | Idle | None) -> str:
+    """**The configs the rig left out of its offer**, in one quiet line under the Config select
+    (`Preflight.configs_unread`, each `tasks/<task>/<config>.py: <why>`, already cut by the rig);
+    nothing where it left none out, so the line takes no room."""
+    preflight, _ = _offered_configs(frame)
+    if preflight is None or not preflight.configs_unread:
+        return ""
+    lines = "; ".join(_e(line) for line in preflight.configs_unread)
+    return f'<span class="k">{_e(CONFIGS_UNREAD)}</span> {lines}'
+
+
+def _start_said(value: object) -> str:
+    """**A config's starting value as its field shows it**: a whole number without a point, any
+    other number as Python writes it (`repr`, so nothing is rounded), a word as it is."""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        return repr(value)
+    return str(value)
+
+
+#: **What a starting value's row says beside its limits while its field is past them** (the
+#: paradigms build's Task 9): a warning, never a refusal -- the pre-flight taken again judges the
+#: value, as the rig judges an edit beyond a setting's range (XC-352's D2).
+START_BEYOND = "outside its range · the pre-flight judges it"
+
+
+def _shown_rows(config) -> dict:
+    """**A config's settings as the editor's rows** (`ParamRow`s, by name), from what the offer
+    says the page shows each by (`ConfigRow.params`: the loaded task's label, unit, limits, step,
+    whole and percent; the paradigms build's Task 9), so a starting value is drawn as the editor
+    draws a setting (`_field`, `_limits`) before a session's first run too. A setting the offer
+    describes none of has no row here."""
+    return {shown.name: ParamRow(shown.name, shown.unit, shown.low, shown.high, None, False,
+                                 step=shown.step, label=shown.label, whole=shown.whole,
+                                 percent=shown.percent)
+            for shown in getattr(config, "params", ())}
+
+
+def _start_row(setting: str, value: object, row, title: str, view: View) -> str:
+    """**One starting value's row**: the setting by its label, its code name in the title as a
+    summary line's is (`_named`), and the editor's own field for it (`_field`: −, the value, +, its
+    unit, its step and limits) with its limits in short (`_limits`) and the warning the script shows
+    while it is past them (`START_BEYOND`); where the offer describes none of the setting, its code
+    name in the console's text and a plain field. Then the *changed from <title>* mark."""
+    name = _e(setting)
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if row is not None and (number or isinstance(value, str)):
+        shown = dataclasses.replace(row, value=value)
+        said = _e(_figure(shown, value) if number else value)
+        kind = ' data-kind="number"' if number else ""
+        field = _field(shown, view, extra=f' data-start-value="{name}"{kind} data-config-value="{said}"')
+        limits = _limits(row) if number else ""
+        lead = (f'<span class="cfgn" title="{_e(_named(row.label or row.name, row.name))}">'
+                f"{_e(row.label or row.name)}</span>")
+        notes = ((f'<span class="lim">{_e(limits)}</span>' if limits else "")
+                 + f'<span class="beyond" hidden>{_e(START_BEYOND)}</span>')
+    else:
+        said = _e(_start_said(value))
+        kind = "number" if number else "word"
+        field = (f'<input class="field" data-start-value="{name}" data-kind="{kind}" '
+                 f'data-config-value="{said}" value="{said}" autocomplete="off" '
+                 f'aria-label="{name}, the next run\'s starting value"{_gate(view)}>')
+        lead, notes = f'<span class="cfgn" title="{name}">{name}</span>', ""
+    return (f'<div class="cfgrow" data-setting="{name}">{lead}{field}{notes}'
+            f'<span class="chg" hidden>{_e(CHANGED_FROM)} {title}</span></div>')
+
+
+def _start_values(frame: Telemetry | Idle | None, view: View) -> str:
+    """**Each offered config's values, as the next run's starting values** (the paradigms design
+    §5.8: picking a config "loads its settings into the run's starting values on the Task
+    parameters tab"), one block per config, each `hidden` until the page's script shows the one
+    picked (`showConfig`): its title and purpose, then one row per setting it sets, in the order
+    its file sets them (`_start_row`: by its label and with the editor's field, from what the offer
+    says it is shown by, `_shown_rows`) -- every value stays editable (§3.3) -- and the
+    *changed from <title>* mark the script shows while the field differs from the config's value
+    (`data-config-value`; a number compared as a number, so 10 and 10.0 are one value, as the record
+    compares them). A number's field is `data-kind="number"`, sent as a number (a percent's as the
+    fraction it shows ×100); a word's is sent as typed. Nothing where no pre-flight offers a
+    config."""
+    preflight, configs = _offered_configs(frame)
+    if preflight is None or not configs:
+        return ""
+    task = _e(preflight.task)
+    blocks = []
+    for config in configs:
+        rows = _shown_rows(config)
+        title = _e(_config_title(config))
+        purpose = f' <span class="cfgp">· {_e(config.purpose)}</span>' if config.purpose else ""
+        blocks.append(
+            f'<div class="cfg" data-config="{_e(config.name)}" data-for="{task}" hidden>'
+            f'<div class="cfgsay"><span class="k">from</span> <b>{title}</b>{purpose}</div>'
+            + "".join(_start_row(setting, value, rows.get(setting), title, view)
+                      for setting, value in config.settings.items())
+            + "</div>")
+    return "".join(blocks)
 
 
 def _animal_choices(frame: Idle | None, view: View) -> str:
@@ -2393,7 +2573,7 @@ def _unit(said: str) -> str:
     return f'<span class="unit">{_e(said)}</span>' if said else ""
 
 
-def _field(row, view: View, unit: bool = True) -> str:
+def _field(row, view: View, unit: bool = True, extra: str = "") -> str:
     """**A box's field** (the console interface design's goal 1): − , the value, +, and its unit
     beside it. A number is shown as `_figure` shows it and carries the step and the declared range
     for the script's − and +, which clamp to it; a whole setting's field steps by 1 and asks for
@@ -2401,13 +2581,15 @@ def _field(row, view: View, unit: bool = True) -> str:
     (`ParamRow.percent`; the console interface rework's Task 7) is shown ×100, its step and its
     range ×100 too (`_hundred`), `%` its unit, and marked `data-percent`: the script sends what is
     typed as the fraction it is. `unit` false leaves the unit out but a percent's `%`, for a field
-    standing in its group's sentence, which names what it counts. Greyed away from the box."""
+    standing in its group's sentence, which names what it counts. Greyed away from the box.
+    `extra`, more attributes for its input, escaped by the caller: the next run's starting values
+    (`_start_values`) mark theirs so."""
     off = _gate(view)
     name = _e(row.name)
     if isinstance(row.value, str):
         return (
             f'<span class="fu"><span class="spin"><input class="field mono" data-param="{name}" '
-            f'data-kind="word" value="{_e(row.value)}" aria-label="{name}"{off}></span></span>'
+            f'data-kind="word" value="{_e(row.value)}"{extra} aria-label="{name}"{off}></span></span>'
         )
     step = _shown_step(row)
     value = "" if row.value is None else _figure(row, row.value)
@@ -2426,7 +2608,7 @@ def _field(row, view: View, unit: bool = True) -> str:
         f'<button type="button" class="stp" data-dir="-1" tabindex="-1" '
         f'aria-label="decrease {name}"{off}>−</button>'
         f'<input class="field mono" data-param="{name}" '
-        f'data-step="{step:g}"{edges}{whole} inputmode="{keys}" value="{_e(value)}" '
+        f'data-step="{step:g}"{edges}{whole}{extra} inputmode="{keys}" value="{_e(value)}" '
         f'aria-label="{name}"{off}>'
         f'<button type="button" class="stp" data-dir="1" tabindex="-1" '
         f'aria-label="increase {name}"{off}>+</button></span>{said}</span>'
@@ -3582,6 +3764,13 @@ def _waits(row, change, now: str) -> str:
     return f"{now} → {becomes}"
 
 
+def _named(label: str, codes: str) -> str:
+    """**A setting's whole name, as a summary line's title says it**: its label, then its code name
+    in brackets where the two differ ("Target hold (fix_hold)"); the code name alone where it has no
+    label of its own (`ParamRow.label`, else the name)."""
+    return label if label == codes else f"{label} ({codes})"
+
+
 def _line(name: str, label: str, codes: str, now: str, shown: str, state: str, said: str,
           drawn: bool, changed: bool, bounded: bool, words: str, unit: str | None = None,
           whole: str = "") -> str:
@@ -3606,7 +3795,7 @@ def _line(name: str, label: str, codes: str, now: str, shown: str, state: str, s
     classes = " ".join(word for word in ("line", kind, "drawn" if drawn else "",
                                          "changed" if changed else "",
                                          "ceiling" if bounded else "") if word)
-    named = label if label == codes else f"{label} ({codes})"
+    named = _named(label, codes)
     told = [named, shown] + ([whole] if whole and whole != shown else [])
     status = _whole_say(state, said) if state else ""
     if status:
@@ -4856,7 +5045,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     )
     panes["rt-health"] = _health_pane(frame, view)
     panes["rt-changes"] = _idle_refusals(frame)
-    panes["task-sel"] = _options(frame.offered_tasks, "no task offered")
+    panes["task-sel"] = _task_options(frame)
     panes["plan-sel"] = _plans(None)
     panes["setup"] = _idle_setup(frame, view)
     panes["demo-under"] = _demo_under(frame)
@@ -5197,8 +5386,10 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "presence": _presence(view),
         "strip": _strip(frame, view),
         "banners": _banners(frame, view),
-        "task-sel": _options(() if frame is None else frame.offered_tasks, "no task offered"),
+        "task-sel": _task_options(frame),
         "plan-sel": _plans(frame),
+        "config-sel": _configs(frame),
+        "config-unread": _configs_unread(frame),
         "pf-pill": _pf_pill(frame, view),
         "controls": _controls(frame, view),
         "rt-trials": _trials(frame),
@@ -5208,6 +5399,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "rt-wrong": _wrong(frame),
         "rt-health": _health_pane(frame, view),
         "rt-changes": _changes(frame),
+        "start-values": _start_values(frame, view),
         "params": _params(frame, view),
         "moments": _moments(frame, view),
         "shaping": _shaping(frame, view),
@@ -5941,6 +6133,26 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .tsel .k { font-family: var(--cond); font-weight: 600; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .tsel select { font-family: var(--mono); font-size: 13.5px; padding: 4px 6px; }
 .tsel .field { width: 5em; border-radius: 3px; }
+/* **The Config select in the bar's sans** (the paradigms build's Task 9): its options are titles, prose
+   a person wrote, not file or plan names, and *None*'s sentence then fits a phone's width whole. */
+#config-sel { font-family: var(--sans); }
+/* **The configs left out of the offer** (the paradigms build's Task 9): one quiet line of its own
+   under the bar's selects, wrapping wherever it must, and no room at all while it says nothing. */
+.cfgnote { flex: 1 1 100%; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.cfgnote:empty { display: none; }
+.cfgnote .k { font-family: var(--cond); font-weight: 600; letter-spacing: 0.04em; margin-right: 4px; }
+/* **A picked config's values, the next run's starting values** (Task 9): a row per setting, its
+   name, its field and the *changed from* mark, each wrapping under the last on a narrow window. */
+.startv .cfg { display: grid; grid-template-columns: minmax(0, 1fr); }
+.startv .cfgsay { font-size: 13px; color: var(--muted); padding: 0 0 4px; overflow-wrap: anywhere; }
+.startv .cfgsay .k { font-family: var(--cond); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
+.startv .cfgsay b { color: var(--ink); font-weight: 600; }
+.startv .cfgrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 0; border-top: 1px solid var(--rule); min-width: 0; }
+.startv .cfgn { flex: 0 1 16em; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.startv .cfgrow > .field { width: 9em; max-width: 100%; font-size: 13px; padding: 2px 6px; }
+.startv .lim { min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.startv .beyond { min-width: 0; font-size: 12px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
+.startv .chg { min-width: 0; font-size: 12px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
 button.pill { border: 0; cursor: pointer; }
 .btn.go { background: var(--ok); border-color: var(--ok); color: var(--bg); }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
@@ -9305,6 +9517,7 @@ _PAGE_SCRIPT = """
     if (payload.page && payload.page !== "console") { location.reload(); return; }
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    if ("config-sel" in payload.frags || "start-values" in payload.frags) { configFrame(); }
     // The rig's answers to drafts (`judged`, `wlx serve`'s `_send_frame`), each read after this
     // frame's description and boxes, so one from before a new description is dropped.
     if (payload.judged && payload.judged.length) {
@@ -9444,6 +9657,13 @@ _PAGE_SCRIPT = """
     // does"; Shift steps ten times as far, `dir` then ±10).
     var box = input.closest(".box");
     if (box) { refresh(box); showBar(); }
+    // A starting value stepped is an edit of it (the paradigms build's Task 9): kept, marked, and
+    // the pre-flight taken again for it.
+    if (input.hasAttribute("data-start-value")) {
+      startEdits[startKey(input)] = input.value;
+      markChanged(input);
+      if (betweenRuns()) { takePreflight(false); }
+    }
   }
   function closeNote(note) {
     if (markNo === null) { return; }
@@ -9542,6 +9762,125 @@ _PAGE_SCRIPT = """
     var stage = el("start-block");
     return stage && stage.selectedIndex > 0 ? stage.value : null;
   }
+  // The paradigms build's Task 9 (its design 5.8): the Config select beside Plan, its first choice
+  // None, the task's own starting values. A config picked puts its values into the next run's
+  // starting values on the Task parameters tab (the block of `start-values` named for it), each
+  // field editable and marked "changed from <title>" while it differs from the config's value; the
+  // check and the start send them as the run's values, and the start names the config. `startEdits`,
+  // what a person typed in those fields by config and setting, kept across the frames that redraw
+  // them and dropped when a config or another task is chosen (never at a start, which the rig may
+  // refuse); `continuesTaken`, the continued run's config this page has preselected, once (the
+  // design's call).
+  var startEdits = {};
+  var continuesTaken = null;
+  function chosenConfig() {
+    var select = el("config-sel");
+    var option = select.options[select.selectedIndex];
+    if (!select.value || !option || option.getAttribute("data-for") !== chosenTask()) { return null; }
+    return select.value;
+  }
+  function configBlock() {
+    var name = chosenConfig();
+    var found = null;
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values .cfg"), function (block) {
+      if (name && block.getAttribute("data-config") === name &&
+          block.getAttribute("data-for") === chosenTask()) { found = block; }
+    });
+    return found;
+  }
+  function sameStart(field) {
+    var was = field.getAttribute("data-config-value");
+    var now = field.value.trim();
+    if (field.getAttribute("data-kind") === "number") { return now !== "" && Number(now) === Number(was); }
+    return now === was;
+  }
+  // Its row's marks: *changed from <title>* while it differs from the config's value, and the
+  // warning while a number is past the limits its field carries (`web.START_BEYOND`), as typed.
+  function markChanged(field) {
+    var row = field.closest(".cfgrow");
+    var mark = row.querySelector(":scope > .chg");
+    if (mark) { mark.hidden = sameStart(field); }
+    var beyond = row.querySelector(":scope > .beyond");
+    if (beyond) {
+      var now = field.value.trim();
+      var number = Number(now);
+      var lo = field.hasAttribute("data-min") ? Number(field.getAttribute("data-min")) : -Infinity;
+      var hi = field.hasAttribute("data-max") ? Number(field.getAttribute("data-max")) : Infinity;
+      beyond.hidden = now === "" || !isFinite(number) || (number >= lo && number <= hi);
+    }
+  }
+  function showConfig() {
+    var shown = configBlock();
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values .cfg"), function (block) {
+      block.hidden = block !== shown;
+    });
+    el("start-pane").hidden = !shown;
+    if (shown) { Array.prototype.forEach.call(shown.querySelectorAll("input[data-start-value]"), markChanged); }
+  }
+  function startKey(field) {
+    return field.closest(".cfg").getAttribute("data-config") + "/" + field.getAttribute("data-start-value");
+  }
+  function restoreConfig() {
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values input[data-start-value]"),
+      function (field) {
+        var key = startKey(field);
+        if (Object.prototype.hasOwnProperty.call(startEdits, key)) { field.value = startEdits[key]; }
+      });
+  }
+  function resetConfig() {
+    startEdits = {};
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values input[data-start-value]"),
+      function (field) { field.value = field.getAttribute("data-config-value"); });
+    showConfig();
+  }
+  // The picked config's values as the run's: a number's field sent as a number, a word's as typed;
+  // `bad`, why the first field that cannot be sent cannot: no number where its config gave one, or
+  // a whole setting's field holding a fraction.
+  function configValues() {
+    var shown = configBlock();
+    var values = {};
+    var bad = null;
+    if (!shown) { return { values: values, bad: null }; }
+    Array.prototype.forEach.call(shown.querySelectorAll("input[data-start-value]"), function (field) {
+      var name = field.getAttribute("data-start-value");
+      var now = field.value.trim();
+      if (field.getAttribute("data-kind") === "number") {
+        var number = Number(now);
+        if (now === "" || !isFinite(number)) { bad = bad || name + "'s starting value is a number"; return; }
+        if (field.hasAttribute("data-whole") && Math.floor(number) !== number) {
+          bad = bad || name + ": " + WHOLE;
+          return;
+        }
+        // A percent's field shows the fraction x100, as the editor's does.
+        values[name] = field.hasAttribute("data-percent") ? fromPercent(now) : number;
+      } else {
+        values[name] = now;
+      }
+    });
+    return { values: values, bad: bad };
+  }
+  function notANumber(why) {
+    tell("not sent: " + why, "crit");
+  }
+  // A continued run's config, preselected once where it is offered for the task chosen and nothing
+  // is chosen yet, then the pre-flight taken for its values where this page can send.
+  function preselectConfig() {
+    var select = el("config-sel");
+    var option = select.querySelector("option[data-continues]");
+    if (!option || select.value || option.getAttribute("data-for") !== chosenTask()) { return; }
+    var key = option.getAttribute("data-for") + "/" + option.value;
+    if (continuesTaken === key) { return; }
+    continuesTaken = key;
+    select.value = option.value;
+    resetConfig();
+    if (betweenRuns() && (signinPage ? signedIn() : canWrite)) { takePreflight(false); }
+  }
+  // After each frame that redrew the select or the values: what was typed back, then the one shown.
+  function configFrame() {
+    restoreConfig();
+    showConfig();
+    preselectConfig();
+  }
   function takePreflight(showPanel) {
     var task = chosenTask();
     // Taken again for the task and plan it shows, the pre-flight keeps the stage and the picks; a
@@ -9550,11 +9889,14 @@ _PAGE_SCRIPT = """
     acked = {};
     if (stage === undefined) { picked = {}; }
     if (!task) { tell("not sent: no task is offered to check", "crit"); return; }
+    var configured = configValues();
+    if (configured.bad) { notANumber(configured.bad); return; }
     // A plain run's pre-flight is how the page learns the task's plans: arm the preselection.
     // Armed only where this page can send: the sign-in page signed in, the rig PC's own page
     // (no sign-in) able to write.
     awaiting = chosenPlan() === null && (signinPage ? signedIn() : canWrite) ? task : null;
-    post({ kind: "check", task: task, values: {}, plan: chosenPlan(), start_block: stage || null });
+    post({ kind: "check", task: task, values: configured.values, plan: chosenPlan(),
+           start_block: stage || null });
     if (showPanel) { el("t-setup").checked = true; }
   }
   function startRun() {
@@ -9573,17 +9915,24 @@ _PAGE_SCRIPT = """
       tell("not sent: a run's trials are a whole number from 1", "crit");
       return;
     }
+    // The config picked and its values, as edited (the paradigms build's Task 9).
+    var configured = configValues();
+    if (configured.bad) { notANumber(configured.bad); return; }
+    var config = chosenConfig();
     var acknowledged = [];
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
       if (box.checked) { acknowledged.push(box.getAttribute("data-ack")); }
     });
-    // Where it starts, as picked (the pop-out search build's Task 6).
+    // Where it starts, as picked (the pop-out search build's Task 6), over the config's values.
     var start = runStart();
     acked = {};
     restoreAcks();
     picked = {};
-    post({ kind: "start", task: task, values: start.values, trials: trials,
-           acknowledged: acknowledged, plan: plan, start_block: start.block });
+    var request = { kind: "start", task: task, values: Object.assign({}, configured.values, start.values),
+                    trials: trials, acknowledged: acknowledged, plan: plan, start_block: start.block };
+    // None names no config: the start's body carries none.
+    if (config) { request.config = config; }
+    post(request);
   }
   function openNew() {
     el("dn-msg").textContent = "";
@@ -9932,7 +10281,19 @@ _PAGE_SCRIPT = """
       showNumber();
     }
     else if (e.target.id === "task-sel") {
+      // Another task's configs are its own: None until its pre-flight offers them.
+      el("config-sel").value = "";
+      resetConfig();
       if (betweenRuns()) { el("plan-sel").value = ""; takePreflight(false); }
+    }
+    else if (e.target.id === "config-sel") {
+      // A config picked loads its own values afresh, and the pre-flight is taken for them.
+      resetConfig();
+      if (betweenRuns()) { takePreflight(false); }
+    }
+    else if (e.target.matches("input[data-start-value]")) {
+      // A starting value edited is checked again, as any change to the run's start is.
+      if (betweenRuns()) { takePreflight(false); }
     }
     else if (e.target.id === "plan-sel") {
       showTrials();
@@ -9943,6 +10304,12 @@ _PAGE_SCRIPT = """
   });
   document.addEventListener("focusout", function () { setTimeout(release, 0); });
   document.addEventListener("input", function (e) {
+    // A starting value typed is kept across frames and marked while it differs from its config's.
+    if (e.target && e.target.matches && e.target.matches("input[data-start-value]")) {
+      startEdits[startKey(e.target)] = e.target.value;
+      markChanged(e.target);
+      return;
+    }
     // An edit in a box is a draft of it, judged as it is typed (the controls review's §2).
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
@@ -10723,10 +11090,12 @@ def page(
     <div class="controlbar glass" aria-label="the next run">
       <label class="tsel" for="task-sel"><span class="k">Task</span><select id="task-sel" aria-label="task"{off}>{p['task-sel']}</select></label>
       <label class="tsel" for="plan-sel"><span class="k">Plan</span><select id="plan-sel" aria-label="plan"{off}>{p['plan-sel']}</select></label>
+      <label class="tsel" for="config-sel"><span class="k">Config</span><select id="config-sel" aria-label="config"{off}>{p['config-sel']}</select></label>
       <label class="tsel" for="run-trials"><span class="k">Trials</span><input class="field mono" id="run-trials" value="{RUN_TRIALS}" inputmode="numeric" autocomplete="off" aria-label="trials"{off}></label>
       <span id="pf-pill">{p['pf-pill']}</span>
       <span class="spacer"></span>
       <div class="inline" id="sched-form"><span>scheduled stop</span><select id="sched-kind" aria-label="stop when"{off}><option value="clock">at HH:MM</option><option value="trials">after N more presentations, drummed tries included</option><option value="fluid">after mL this session</option></select><input id="sched-value" autocomplete="off" aria-label="stop at"{off}><button class="btn small" id="sched-set" type="button"{off}>set</button></div>
+      <div class="cfgnote" id="config-unread" role="status">{p['config-unread']}</div>
     </div>
   </section>{off_line}
   <div class="banners" id="banners">{p['banners']}</div>
@@ -10762,7 +11131,7 @@ def page(
             <div class="stack"><section class="panel glass"><div class="top"><h2>Changes</h2></div><div class="feed" id="rt-changes">{p['rt-changes']}</div></section></div>
           </div>
         </div>
-        <div class="tabpanel" id="tp-task"><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
+        <div class="tabpanel" id="tp-task"><section class="panel glass" id="start-pane" aria-label="the next run's starting values" hidden><div class="top"><h2>Starting values</h2><span class="sub">{_e(START_VALUES_SAID)}</span></div><div class="startv" id="start-values">{p['start-values']}</div></section><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
           <section class="panel glass log" id="log"><div class="top"><h2><button type="button" class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button></h2><span class="sub">a revert takes the task's settings and drawn ranges back to one</span><span class="sub hint" id="log-hint" hidden>{_e(LOG_HINT)}</span></div><div id="moments">{p['moments']}</div></section></div>
         <div class="tabpanel" id="tp-training">
           <section class="panel glass"><div class="top"><h2>Training</h2><span class="sub">on, frozen or the full task, staged until the next trial</span></div><div id="shaping">{p['shaping']}</div></section>
@@ -11048,7 +11417,8 @@ html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
 .kwarn.dot .code { color: var(--crit); }
 .edit { display: grid; gap: 6px; }
 .edit .egrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
-.edit .egrid .field, .edit .egrid select { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid .field { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid select { justify-self: start; width: auto; min-width: min(26em, 100%); max-width: 100%; }
 .edit .egrid .pair { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .edit .egrid .pair .field { width: 12.5em; max-width: 100%; }
 .edit .flow, .panel .flow { margin: 2px 0 0; overflow-wrap: anywhere; }
@@ -11523,7 +11893,7 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
           <div class="lane{' here' if row.here else ''}" role="row" data-animal="{_e(row.animal)}" data-state="{_e(row.state)}">
             <div class="who" role="cell"><span class="mono idn">{_e(row.animal)}</span><span class="nick">{_e(row.nickname or '')}</span>{seen}{behind}</div>
             <div class="state" role="cell">{_pill(row.state)}<span class="by prose">{_e(_prose(row.said, animals))}</span><span class="acts">{_lane_acts(row, view)}</span></div>
-            <div class="task" role="cell"><span class="mono">{_e(row.task or '—')}</span><span class="stg">{_e(row.stage or '')}</span></div>
+            <div class="task" role="cell"><span class="mono">{_e('—' if row.task is None else _task_said(row.task, frame.offered_titles))}</span><span class="stg">{_e(row.stage or '')}</span></div>
             <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
             <div role="cell">{_water(row, k.earlier_unread.partition(" (")[0])}</div>
           </div>""")
@@ -11599,13 +11969,15 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "Behind", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
-       "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
-       "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable",
-       "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StillOpen", "StreamsFull", "TooLarge",
-       "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared",
-       "Unknown", "Unreadable", "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
-       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})
+    | {"BadCommand", "BadGaze", "BadQuery", "Behind", "BibMalformed", "ClockRefused",
+       "CommandRefused", "ComposeRefused", "Exceeded", "Failed", "Fault", "FrameError",
+       "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NotAllocated",
+       "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable", "OtherIssuer",
+       "Owed", "PartFailed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch",
+       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
+       "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
+       "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
+       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unread", "_Unreal"})
 
 #: An exception's class name before its message, as Python prints one (`OSError: ...`): one of
 #: `_EXCEPTION_NAMES`, or any name ending as an exception's does (another library's).
@@ -11672,6 +12044,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
                       f'An animal gets trials only from an approved assignment: give it one below.</p>')
         else:
             values = "".join(f"<dt>{_e(name)}</dt><dd>{_e(value)}</dd>" for name, value in row.values)
+            task = "—" if row.task is None else _task_said(row.task, frame.offered_titles)
             plan = row.plan or "plain run"
             stage = "" if row.start_block is None else f" · starts at {row.start_block}"
             length = "" if row.plan is not None or row.trials is None else f" · {row.trials} trials"
@@ -11679,7 +12052,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
                         f"Approved by {row.approved_by}, {row.approved_at}.")
             ack = ", ".join(row.acknowledged) or "none"
             detail = f"""<dl class="dl">
-                <dt>task</dt><dd>{_e(row.task or '—')} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
+                <dt>task</dt><dd>{_e(task)} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
                 {values}
                 <dt>acknowledged</dt><dd>{_e(ack)}</dd>
               </dl>"""
@@ -11704,7 +12077,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
         tone_cls = " approve" if row.version is not None and (
             not row.approved or row.reapprove) else ""
         panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
-              {detail}{_assignment_editor(row, frame.offered_tasks, off)}{history}
+              {detail}{_assignment_editor(row, frame, off)}{history}
             </section>""")
     alist = "".join(items) or '<span class="nm">no animals enrolled</span>'
     return f"""<div class="asgn">
@@ -11756,13 +12129,14 @@ def _approval(row, animals: tuple, off: str) -> str:
             f'v{row.version}</button></div>')
 
 
-def _assignment_editor(row, tasks: tuple, off: str) -> str:
+def _assignment_editor(row, frame: Idle, off: str) -> str:
     """**The editor** (the design §5.1: an assignment "is created and changed only on the kiosk's
     console page"; the Task 18 review, I1): its task, plan, stage and plain run's length, and one
     setting's value, each sent only when changed, as a new version waiting for approval. A first
-    assignment names its task. The settings go whole, the one changed among them, as the wire's
-    edit replaces them whole."""
-    animal = _e(row.animal)
+    assignment names its task. **Each task is offered as the rig's picker names it** (`_task_said`:
+    its title and declared name), its value the file name an assignment holds. The settings go
+    whole, the one changed among them, as the wire's edit replaces them whole."""
+    animal, tasks = _e(row.animal), frame.offered_tasks
     was = json.dumps({"task": row.task, "plan": row.plan, "start_block": row.start_block,
                       "trials": row.trials})
     values = json.dumps({name: json.loads(value) for name, value in row.values_json}) \
@@ -11770,7 +12144,8 @@ def _assignment_editor(row, tasks: tuple, off: str) -> str:
     choose = "" if row.task in tasks else (
         f'<option value="" selected>{_e("choose a task" if row.task is None else row.task)}</option>')
     options = choose + "".join(
-        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>{_e(t)}</option>'
+        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>'
+        f'{_e(_task_said(t, frame.offered_titles))}</option>'
         for t in tasks)
     plans = "".join(f'<option value="{_e(name)}"></option>' for name in row.plans)
     stages = "".join(f'<option value="{_e(name)}"></option>' for name in row.stages)

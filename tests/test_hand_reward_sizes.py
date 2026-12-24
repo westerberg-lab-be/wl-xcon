@@ -45,7 +45,9 @@ def _declared(folder, rewards: str, name: str = "declared.py"):
     trial's pick would pay it. Engine test material, run only in the simulator."""
     from pathlib import Path
 
-    text = Path(TASK_TEXT).read_text()
+    from _sessions import fixture_text
+
+    text = fixture_text(Path(TASK_TEXT).stem)
     text += ("\nimport dataclasses as _dataclasses\n"
              "from wl_xcon.task import ByChance, Rewards, Size\n"
              f"TASK = _dataclasses.replace(TASK, rewards={rewards})\n")

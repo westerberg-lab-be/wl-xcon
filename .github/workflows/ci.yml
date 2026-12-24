@@ -44,7 +44,7 @@ on:
 # a push to a branch has its own group, so it can never cancel that branch's
 # `workflow_dispatch` sweep, and `schedule` and `workflow_dispatch` have groups of
 # their own. `cancel-in-progress` is true for `push` and `pull_request` only: a sweep
-# takes hours even 45 at once (its heaviest shard is predicted at 3.91 h, `mutation-full`
+# takes hours even 45 at once (its heaviest shard is predicted at 3.97 h, `mutation-full`
 # below; at 8 at a time it was about 11 h, an estimate, the CI-time design §7, not
 # measured), and a nightly that cancelled its predecessor would cancel it forever.
 #
@@ -787,7 +787,8 @@ jobs:
     #
     # **Forty-five ways since 2026-12-23.** The rewards build brought 207 functions no sweep
     # had timed. With an estimate for each (the weights' README), 42 shards predicted the
-    # heaviest at 4.07 h; the PI chose "45 parts", 3.91 h.
+    # heaviest at 4.07 h; the PI chose "45 parts", 3.91 h, and
+    # 3.97 h with the paradigms build's 134 functions, estimated too.
     #
     # **Likely tests first, since 2026-11-21** (the CI-time build). Each shard holds
     # well over `MAP_FROM = 15` functions, so `tools/mutation_gate.py` first builds a
@@ -828,7 +829,7 @@ jobs:
     # **All at once since 2026-12-08** (the PI, asked in the UI that day: "Sweep 36,
     # push 12"), when the organization moved to GitHub Team, 60 concurrent jobs (cited at
     # `concurrency` at the top); all 45 since 2026-12-23 (the PI, "45 parts"). A sweep's
-    # wall time is then about its slowest shard, predicted at 3.91 h (the cut, below), plus
+    # wall time is then about its slowest shard, predicted at 3.97 h (the cut, below), plus
     # the map job before it. A sweep alone takes 45 of the 60, so other repositories keep
     # 15 while it runs; with a branch's push (1 test job) 46, with a push to `main` (3 test
     # jobs, up to 12 mutation) all 60; a nightly and a dispatch together ask for more than the 60.
@@ -872,8 +873,8 @@ jobs:
     # times its restored suite (1108-1830 s). The cut at 42: 5.69-6.48 restored-suite runs a
     # shard, the heaviest predicted at 90 + 7.48 x 1830 s = 3.83 h on the slowest restored
     # suite seen. At 45 with the 2026-12-23 estimates: 6.65 at most, 90 + 7.65 x 1830 s =
-    # 3.91 h. `tests/test_mutation_gate.py` holds it under 4 h. The probe changes these
-    # times again; XC-844 weighs again under it.
+    # 3.91 h, and 3.97 h with the paradigms build's. `tests/test_mutation_gate.py` holds it
+    # under 4 h. The probe changes these times again; XC-844 weighs again under it.
     #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,

@@ -80,7 +80,10 @@ def _token_task(tmp_path, trials: int, *, most: int = 6, debt: bool = False, war
              + TOKENS.format(most=most, debt=debt, warn=warn) + ")\n")
     path.write_text(text)
     if also:
-        (folders[1] / also).write_text(text)
+        from _sessions import undeclaring
+
+        # Another task, so not of the same declared name, which the rig refuses.
+        (folders[1] / also).write_text(undeclaring(text, "name"))
     return folders
 
 
