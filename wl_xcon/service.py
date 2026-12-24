@@ -954,6 +954,7 @@ class Service:
         reservoir=None,
         trial_stream=trialstream.Off(),
         bridge: "_bridge.Port | None" = None,
+        kiosk_pictures: Path | None = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -1095,6 +1096,9 @@ class Service:
         self.bridge = bridge
         if bridge is not None:
             bridge.wall = self.wall_now
+        #: **Where this kiosk's camera program keeps its pictures** (`--kiosk-pictures`; XC-933), whose
+        #: logs go into each kiosk session's folder once it has closed (`_hand_over`), or `None`.
+        self.kiosk_pictures = kiosk_pictures
         self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
@@ -3843,10 +3847,13 @@ class Service:
         idle feed and left to the next start or to `wlx hand-over`; its end stands."""
         if self._handed is None:
             folder = self._owed.popleft()
-            self._handed = folder, handoff.write(folder, now=self.wall_now)
+            self._handed = folder, handoff.write(folder, now=self.wall_now,
+                                                 pictures=self.kiosk_pictures)
         folder, writing = self._handed
         try:
-            next(writing)
+            said = next(writing)
+            if said is not None:
+                self._kiosk_warning(said)
             return
         except (StopIteration, handoff.Undeclared, handoff.StillOpen):
             # Written; or handed to nobody; or stranded, so its banner asks for its return first.
@@ -4163,7 +4170,8 @@ def run(args) -> int:
             if port is None:
                 raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
                                  "it strobes its events and gives water. Nothing was loaded or made")
-            return _run(args, {**devices, "bridge": port})
+            return _run(args, {**devices, "bridge": port,
+                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)})
     return _run(args)
 
 
@@ -4174,8 +4182,9 @@ def _kiosk_devices(args) -> dict:
     refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
 
 
-#: The USB bridge's flags, as `(flag, args name)`: a kiosk's alone.
-BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"))
+#: The USB bridge's flags and the camera's pictures', as `(flag, args name)`: a kiosk's alone.
+BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"),
+                ("--kiosk-pictures", "kiosk_pictures"))
 
 
 def _bridge_refused(args) -> None:

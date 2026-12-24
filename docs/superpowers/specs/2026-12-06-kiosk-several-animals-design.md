@@ -215,6 +215,19 @@ The kiosk host, which has no DIO card, reaches the recorder through a USB microc
 - **The flags**: `wlx taskd --kiosk --bridge PATH`. A port that is missing or silent, or a version wl-xcon doesn't know, is refused in one sentence before anything is loaded. `--kiosk` is then still refused for its camera (`identity.Hardware`). `--sync-box simulated` is refused beside a bridge.
 - **The real pump waits for wl-touchtrain's protocol 2** (the PI, 2026-12-19: "Merge, real kiosk pump refuses"; XC-746). The pacing above counts wl-juicer's queue by its design times, a timer, which can overrun the queue's 15 doses; the PI held the merge for it on 2026-12-14. Protocol 2 paces each dose by the pump's witness line. Until it is built in, a kiosk session on the bridge is refused as it opens, in a sentence naming protocol 2 and XC-746, before its pump is built, the sync box is asked or anything is sent to the bridge. A kiosk found open as such a service starts restarts held, its dose line never armed (`service.REAL_PUMP_WAITS_FOR`). The simulated kiosk and the demo kiosk are not refused. Welfare-listed (§5.9, item 14; PI 2026-12-19).
 
+### 5.4b The camera's picture logs
+
+`wl-xarcade`'s `kiosk-camera` logs every picture it takes, one file a run (its `docs/picture-log-note.md`, format 1, read at `e8e21db`). wl-xpreproc joins each picture to the edge its exposure made on the recorder. So each kiosk session's folder gets a copy of the logs of its own time (XC-933, agreed with both on 2026-12-23; `wl_xcon/picturelog.py`). The pictures stay out.
+
+- **When:** after the `closed` row and before `kiosk/DONE`, on the service's idle passes, in slices (`handoff.write_kiosk`). The End waits for none of it, and neither does another session's open. A close that a restart or `wlx hand-over` finishes does the same, and copies no log twice.
+- **Where from:** `wlx taskd --kiosk --kiosk-pictures DIR`, the program's own `pictures.folder`. `wlx hand-over` takes the flag too.
+- **Which:** each `<UTC day>/<run>.csv` whose run overlaps the session, within 60 s. A run with no stop line counts as going on, until the next run starts, since the program takes one run at a time: a run a power cut ended last week is not copied into every session after it. A run of the computer's present boot is placed by `CLOCK_MONOTONIC`, any other by UTC.
+- **What:** `kiosk/pictures/<run>.csv`, the file up to its last whole line as it stood when its copy began.
+- **The row:** `picture_log` in `session.jsonl`, one for each run, written after the `closed` row. It holds `file` (or null), `run`, `format`, `boot_id`, `start` and `stop` (each `mono_ns` and `utc_ns`, or null), `still_going`, `rows`, `copied` (`mono_ns`, `utc_ns` and the `boot_id` that `mono_ns` belongs to, or null) and `problem` (or null). A folder that was not given or cannot be read is a row whose `run` is null.
+- **Nothing wrong with them holds back the `DONE`.** A log that cannot be read, is no plain file or meets a full disk gets its row and no copy, never half of one. The console says once that some are missing, but not where no folder was given.
+- **The bound:** 300 s of work for a session's logs (`WORK_S`), chosen from their [measured size](../../measurements/dev-machine/2026-12-23-picture-log-size.md): about 5 GB for a camera left on for 30 days. A copy it cuts ends at a whole line, and its row says so. A copy that would leave less than 1 GiB free on the sessions' disk is not made, since the next session's doses need the room to be recorded. Both are engineering defaults.
+- **Not covered:** a run cut off before its first picture leaves no file, and nothing here names it (XC-934).
+
 ### 5.5 Reward and water
 
 **Charging a dose.** A dose is charged to the bound lane's `Welfare` before the pump runs, as `Welfare.deliver` does today.
@@ -336,6 +349,7 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - **`kiosk/`:** the shared files.
   - `words.jsonl` and `clock.jsonl`;
   - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, what each of the scale's files gained (`scale` rows), lanes opened, paused and stopped (a `lane_stopped` row a fault wrote carries `fault: true`), assignment edits, restarts and their acknowledgements (`restart_acknowledged`, naming who and the restart it covers; the plan's Task 19), lab-day boundaries, and each run's and block's number on the card and each end word's place (`numbered` and `ended` rows; below).
+  - `pictures/`, the camera's logs of its pictures, copied in after the close, each with a `picture_log` row (§5.4b);
   - `dose_intents.jsonl`, each dose as it was about to be given, synced before the pump is told (§5.5a);
   - on a kiosk that runs on the USB bridge (the plan's Task 21), `bridge.jsonl`, its own log: what the board said of itself, each of its sessions' opens and closes with `mono`, its `CLOCK_MONOTONIC` send instant, beside its anchored `at`, each fault and recovery, and each word or answer that went missing; and `scale-YYYY-MM-DD.jsonl`, the scale's raw samples, one file per lab day, each line a stretch of one run with no index missing. A run is named by its `process` and its `run` together, since each process of `wlx taskd` numbers its runs from 1. Grams are not computed, since no scale calibration is in the snapshot (XC-693).
 - **`<animal>/xcon/`:** one folder per animal that worked or drank, shaped like an ordinary one-animal record:

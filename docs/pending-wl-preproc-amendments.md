@@ -2400,3 +2400,37 @@ the n-th strobe of each times the n-th such change.
 
 - A size on the stream. Doses on the reward line stay the timing of each dose.
 - Any change to how `fluid_ml` is read or summed.
+
+# TOLD 2026-12-23: a kiosk session holds the camera's picture logs (XC-933)
+
+> Built on wl-xcon's branch `kiosk-picture-logs`, not yet on its `main`; the kiosk design §5.4b
+> ([`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)),
+> `wl_xcon/picturelog.py`. The format is wl-xarcade's `docs/picture-log-note.md`, 1, read at `e8e21db`. Our tests take a
+> session holding them through your `scan_once`, `check_animal` and `unlisted_files`.
+
+**What you can rely on.** `kiosk/pictures/<run>.csv` for each run that overlaps the session, listed in `kiosk/DONE`, and
+one row each in `kiosk/session.jsonl`:
+
+```
+{"kind": "picture_log", "at": …, "at_local": …, "file": "pictures/<run>.csv", "run": "<run>", "format": 1,
+ "boot_id": "…", "start": {"mono_ns": …, "utc_ns": …}, "stop": {"mono_ns": …, "utc_ns": …}, "still_going": false,
+ "rows": 5400, "copied": {"boot_id": "…", "mono_ns": …, "utc_ns": …}, "problem": null}
+```
+
+It holds what we agreed. These are the points to read it by:
+
+- **`file` is relative to `kiosk/`**, and null where there is no copy.
+- **The rows come after the `closed` row**, which was the log's last until now.
+- **`copied` has a `boot_id` of its own**, which we did not agree: the close may be finished after the computer started
+  again, and then `copied.mono_ns` is of another boot than the run's.
+- **`still_going` is true exactly where the log has no stop line**, so a run that was cut off reads the same.
+- **A run with no stop line that a later run followed ends, for the overlap, where that one starts.** Otherwise a run a
+  power cut ended would be copied into every session after it.
+- **The overlap is generous by 60 s**, so a run that ended just before the session may be there. `start` and `stop` say so.
+- **`problem` beside a `file`** means the copy is there and something is wrong with it: it was cut at a whole line by our
+  time bound, and then `stop` is the run's own though the copy has no stop line; or its first line is no start line.
+- **A row whose `run` is null** is the folder's: none was given to the kiosk, or it or one of its days could not be read.
+- **A session with no such row** had no run of the camera in it, or is from before this.
+
+**The one thing agreed that is not built:** a row for a run that the identity feed names and whose log is not there. The
+feed's reader is not built yet (our XC-934).

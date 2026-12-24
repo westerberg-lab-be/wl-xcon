@@ -60,6 +60,8 @@ the End (`handoff.write_kiosk`):
    another number or folder is refused.
 2. Once the session log has its `closed` row, **each animal's `xcon/DONE`**, a drinker's too, since their
    `unlisted_files` wants every file under a marker; then **`kiosk/DONE`**, `system: kiosk`, every file under `kiosk/`.
+   The camera's picture logs are copied in just before that last one, each with a row after the `closed` row (XC-933;
+   the kiosk design §5.4b).
 3. **An animal whose record is behind gets no `DONE`** (their §5.7): a lane file whose rows the session log carries and
    the file lacks (`record.behind` and `record.unwritten`, the rule the lane's mend reads), or a `doses.jsonl` a `fault`
    row names with no `fault_cleared` after it that lacks a dose row of the animal's the log holds (a restart's

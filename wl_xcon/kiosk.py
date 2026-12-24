@@ -159,6 +159,7 @@ from wl_xcon import dosing as _dosing
 from wl_xcon import hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
+from wl_xcon import picturelog as _picturelog
 from wl_xcon import pour as _pour
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
@@ -210,7 +211,7 @@ KINDS = (
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
     "charged", "attributed", "service_stopped", "numbered", "lane_row", "mended",
-    "restart_acknowledged", "ended",
+    "restart_acknowledged", "ended", "picture_log",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -1720,16 +1721,22 @@ def _summed(one: _welfare.DayFigures | None, two: _welfare.DayFigures) -> _welfa
 
 
 def _closed_before(log: Path, day: str) -> bool:
-    """**Whether a session closed on a lab day before `day`**, from its log's last line alone (nothing
-    is written after a `closed` row), so a host's old sessions are not read through at every open."""
+    """**Whether a session closed on a lab day before `day`**, from its log's last lines alone (only
+    the camera's `picture_log` rows are written after a `closed` row; `picturelog`), so a host's old
+    sessions are not read through at every open. One with more of those than fit in
+    `_LAST_LINE_BYTES` is read through."""
     with log.open("rb") as raw:
         size = raw.seek(0, 2)
         raw.seek(max(0, size - _LAST_LINE_BYTES))
-        last = raw.read().strip().rpartition(b"\n")[2]
-    rows = _resume.passing_over(last.decode("utf-8", errors="replace")).rows
-    if not rows or rows[0].get("kind") != "closed" or not _number(rows[0].get("at")):
-        return False
-    return lab_day(rows[0]["at"]) < day
+        lines = raw.read().strip().split(b"\n")
+    for line in reversed(lines):
+        rows = _resume.passing_over(line.decode("utf-8", errors="replace")).rows
+        if rows and rows[0].get("kind") == _picturelog.ROW:
+            continue
+        if not rows or rows[0].get("kind") != "closed" or not _number(rows[0].get("at")):
+            return False
+        return lab_day(rows[0]["at"]) < day
+    return False
 
 
 def _may_be_of(name: str, log: Path, day: str) -> bool:

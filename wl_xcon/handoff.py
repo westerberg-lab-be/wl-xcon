@@ -43,6 +43,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from wl_xcon import picturelog as _picturelog
 from wl_xcon import record as _record
 from wl_xcon.record import CONFIG, WELFARE_NOTES, WHOLE, XCON_DIRNAME
 
@@ -291,6 +292,14 @@ def _blake3(named: str):
     return blake3
 
 
+def _unsettled(files, settled_s: float, now) -> None:
+    """`NotWritten` where any of `files` (`_listed`) changed in the last `settled_s` seconds."""
+    if settled_s and any(now() - changed / 1e9 < settled_s
+                         for name, _size, changed in files if name != NOTES):
+        raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
+                         f"minute, then try again")
+
+
 def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> Iterator[None]:
     """**`folder`'s `DONE`, `system` its system**, in slices: each file's size and BLAKE3 (`_listed`).
     **None for a folder that changed while it was read**, or in the last `settled_s` seconds.
@@ -299,10 +308,7 @@ def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> 
     try:
         _tidied(folder, now)
         before = _listed(folder)
-        if settled_s and any(now() - changed / 1e9 < settled_s
-                             for name, _size, changed in before if name != NOTES):
-            raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
-                             f"minute, then try again")
+        _unsettled(before, settled_s, now)
         rows = []
         for name, size, _changed in before:
             digest = blake3()
@@ -321,16 +327,18 @@ def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> 
 
 
 def write(session_dir: Path, *, again: bool = False, settled_s: float = 0.0,
-          now=time.time) -> Iterator[None]:
+          now=time.time, pictures: Path | None = None) -> Iterator[str | None]:
     """**Both files written, in slices**: the manifest if it is missing, then `DONE` if the session
     has closed, yielding after every `SLICE` bytes read. Nothing is written over a `DONE` already
     there unless `again`. Raises `NotWritten` with what went wrong, `Undeclared` and `StillOpen`
-    among them, and then no `DONE` has been written. **A kiosk session's** are `write_kiosk`'s.
+    among them, and then no `DONE` has been written. **A kiosk session's** are `write_kiosk`'s, which
+    may yield a sentence for the console, and `pictures` is its camera's folder.
 
     **No `DONE` for a record that changed while it was read**, or in the last `settled_s` seconds."""
     session_dir = Path(session_dir)
     if (session_dir / KIOSK).is_dir():
-        yield from write_kiosk(session_dir, again=again, settled_s=settled_s, now=now)
+        yield from write_kiosk(session_dir, again=again, settled_s=settled_s, now=now,
+                               pictures=pictures)
         return
     write_manifest(session_dir)
     xcon = session_dir / XCON_DIRNAME
@@ -473,12 +481,16 @@ def _doses_whole(rows: list[dict], animal: str, xcon: Path) -> bool:
 
 
 def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
-                now=time.time) -> Iterator[None]:
+                now=time.time, pictures: Path | None = None) -> Iterator[str | None]:
     """**A kiosk session handed over, in slices** (their kiosk intake §5): a manifest for each
     animal with a lane (`kiosk_manifests`); then, once the session log has its `closed` row, each
     animal's `xcon/DONE`, a drinker's too, and last `kiosk/DONE`, `system: kiosk`, listing every file
     under `kiosk/`. Nothing over a `DONE` already there unless `again`. **An animal whose record is
-    behind** (`behind`) gets no `DONE`; every other file is written, and then `Behind` says whose."""
+    behind** (`behind`) gets no `DONE`; every other file is written, and then `Behind` says whose.
+
+    **The camera's picture logs are copied in just before `kiosk/DONE`** (`picturelog.file`, from
+    `pictures`; XC-933), the one thing written to a session's folder after its `closed` row. Nothing
+    wrong with them holds the `DONE` back: a sentence for the console is yielded."""
     kiosk_dir = Path(kiosk_dir)
     kiosk_manifests(kiosk_dir)
     rows = _log(kiosk_dir)
@@ -496,7 +508,17 @@ def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
         yield from _marker(xcon, XCON_DIRNAME, f"{folder.name}/{XCON_DIRNAME}/{DONE}",
                            settled_s=settled_s, now=now)
     shared = kiosk_dir / KIOSK
-    if again or not (shared / DONE).exists():
+    if not (shared / DONE).exists():
+        # Before anything is copied: whether a marker can be made, and the record is settled.
+        named = f"{KIOSK}/{DONE}"
+        _blake3(named)
+        try:
+            _unsettled(_listed(shared), settled_s, now)
+        except OSError as broken:
+            raise NotWritten(f"its {named} could not be written ({_why(broken)})") from broken
+        yield from _picturelog.file(shared, pictures, rows, now)
+        yield from _marker(shared, KIOSK, named, settled_s=0.0, now=now)
+    elif again:
         yield from _marker(shared, KIOSK, f"{KIOSK}/{DONE}", settled_s=settled_s, now=now)
     if late:
         raise Behind("the records of " + "; ".join(
@@ -555,8 +577,10 @@ def command(args) -> int:
         session_dir / KIOSK / DONE, *(folder / XCON_DIRNAME / DONE for folder in animals(session_dir))]
     try:
         there = all(marker.exists() for marker in markers)
-        for _slice in write(session_dir, again=args.again, settled_s=SETTLED_S):
-            pass
+        for said in write(session_dir, again=args.again, settled_s=SETTLED_S,
+                          pictures=args.kiosk_pictures):
+            if said is not None:
+                print(f"warning: {said}", file=sys.stderr)
     except Behind as broken:
         print(f"session {session_dir.name}: every other file is written, but {broken}. The "
               f"console's End said which rows each record owes", file=sys.stderr)
@@ -576,6 +600,9 @@ def command(args) -> int:
     else:
         print(f"session {session_dir.name} is ready for the data pipeline: {MANIFEST} and "
               f"{XCON_DIRNAME}/{DONE} are written")
+    if kiosk and args.kiosk_pictures is None and not there:
+        print("No --kiosk-pictures was given, so a kiosk/DONE written now lists no log of a camera's "
+              "pictures but those already in the folder", file=sys.stderr)
     if there:
         print("If the pipeline took this session in before, it keeps what it took in then")
     return 0

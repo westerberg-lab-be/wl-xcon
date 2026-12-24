@@ -222,6 +222,8 @@ RETURNS: dict[str, str] = {
     # XC-356: the two files the data pipeline takes a session in by. Its tests run sessions in
     # tmp_path and read them with wl-xpreproc's own watcher; nothing outside the process.
     "handoff": "None",
+    # XC-933: the camera's picture logs copied at a kiosk's close, between folders of tmp_path.
+    "picturelog": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
