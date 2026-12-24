@@ -94,4 +94,5 @@ and the envelope's schema stays 1.
 
 **And one scoring change to know of** (XC-952, the same branch): the rig now counts a break on a catch trial
 (`catch_break`) as a failure in a staircase and in the bars its suggestions stand on, as wl-xeval's `ANSWERED` does. No
-line changes shape; `stepped` may be true on such a trial.
+line changes shape; `stepped` may be true on such a trial. Since the PI's answer of 2026-12-24 ("Yes, wrong
+everywhere") it is also wrong in a block's own percent correct and in the console's right and wrong counts.

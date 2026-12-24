@@ -2735,7 +2735,8 @@ class Factorial:
 #: lands on neither the target nor a distractor, empty space (`ABORT`), and leaving the target
 #: before its hold (`TARGET_BREAK`) -- **and a break on a catch trial** (`CATCH_BREAK`; the PI,
 #: 2026-12-07: a failure on the rig as it is offline, where wl-xeval already counts it wrong;
-#: XC-952). `adaptive_detection`'s own staircase differs (TSK-34: a target
+#: XC-952), as in every count of right and wrong (`scheduler.Scheduler._scored`).
+#: `adaptive_detection`'s own staircase differs (TSK-34: a target
 #: break moves it not at all); it is no `Staircase`.
 STAIRCASE_FAILURES = frozenset(
     (ANSWERS - RIGHT)
@@ -3024,8 +3025,8 @@ class Block:
     #: may be a setting** (`P`; the PI, 2026-11-07: "everything should be adjustable in the
     #: console"), read at each judgment from the run's live values (`rule_at`), so a change takes
     #: effect at the next judgment and restarts nothing: the window rolls. Judged on
-    #: every answer, and on a broken hold or a failure to acquire fixation where this block's own
-    #: table scores it (`scheduler.Scheduler._scored`); a percentage judges only each trial's first
+    #: every answer, on a break on a catch trial, wrong (the PI, 2026-12-24), and on a broken hold
+    #: or a failure to acquire fixation where this block's own table scores it (`scheduler.Scheduler._scored`); a percentage judges only each trial's first
     #: answer under `first_answers`, a streak never. The block ends once every condition is owed
     #: nothing and, with a criterion, the criterion is met too: **its targets are a minimum**
     #: (`scheduler.Scheduler.finished`).
@@ -3136,8 +3137,8 @@ class ByCriterion(BlockOrder):
     are in and on answers only, as every rule -- **each trial's first answer only**, however the
     stage's own rule counts drummed tries ("First answer only": "so one stubborn trial can't demote
     a stage the animal is otherwise doing well in"), and a broken hold where the stage's own table
-    scores one, as toward moving up ("Yes, the same"). **At the top stage the animal keeps
-    working** once its rule is met, until a time limit, a stop or the session's end; the top
+    scores one, as toward moving up ("Yes, the same"), and a break on a catch trial always. **At the
+    top stage the animal keeps working** once its rule is met, until a time limit, a stop or the session's end; the top
     stage's own time limit, with nowhere to move on to, ends the run. `None`, no fall-back.
 
     **Either number of the fall-back may be a setting** (`P`), read at each judgment from the

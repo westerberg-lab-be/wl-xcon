@@ -19,6 +19,7 @@ its fixation hold.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -199,6 +200,32 @@ def test_a_break_on_a_catch_trial_steps_easier(tmp_path):
         ["correct"] * 3 + ["catch_break", "correct"])
     assert _sizes(session) == [4, 4, 4, 6, 4]
     assert [line["stepped"] for line in _lines(session)] == [True] * 5
+
+
+def test_a_break_on_a_catch_trial_is_wrong_in_the_runs_end_row_and_the_blocks_rule(tmp_path):
+    """The path, for the two counts the PI added on 2026-12-24 (XC-952, "Yes, wrong everywhere"):
+    a block done at three quarters right of its last four goes on past a catch's break counted
+    wrong, and the run's end row, whose counts are the console's, has it with the wrong answers. A
+    broken hold on the same script is in neither."""
+    def ran(folder: str, ending: str):
+        (tmp_path / folder).mkdir()
+        task = tmp_path / folder / "search.py"
+        task.write_text(Path(SEARCH).read_text().replace(
+            "Outcome.TARGET_BREAK", f"Outcome.{ending}"))
+        script = ["right", "right", "break", "break", "right", "right", "right"]
+        block = dataclasses.replace(_block(Staircase("set_size", CROWD), script),
+                                    criterion=(0.75, 4))
+        block = dataclasses.replace(block, conditions=[
+            dataclasses.replace(condition, target=1) for condition in block.conditions])
+        session = _session(tmp_path / folder, [block], script, task=task)
+        session.run()
+        (end,) = [json.loads(line) for line in
+                  (session.directory / "runs.jsonl").read_text().splitlines()
+                  if json.loads(line).get("conditions") is not None]
+        return len(_lines(session)), [(c["right"], c["wrong"]) for c in end["conditions"]]
+
+    assert ran("catch", "CATCH_BREAK") == (7, [(5, 2)])
+    assert ran("target", "TARGET_BREAK") == (6, [(4, 0)])
 
 
 def test_an_early_saccade_moves_nothing(tmp_path):

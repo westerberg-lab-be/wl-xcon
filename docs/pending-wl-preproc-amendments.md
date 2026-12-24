@@ -2627,4 +2627,5 @@ feed's reader is not built yet (our XC-934).
   analysis reads.
 
 **The rig's scoring moved in one place** (XC-952): a break on a catch trial (`catch_break`) now counts as a failure on a
-staircase, so `stepped` may be true on such a trial, as it never was.
+staircase, so `stepped` may be true on such a trial, as it never was, and (the PI, 2026-12-24) as wrong in a block's own rule and in
+each condition's `wrong` on a run's end row.

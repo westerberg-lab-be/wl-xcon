@@ -1688,7 +1688,8 @@ every block unless the block sets its own). A block may count by a table of its 
 trials, k at least 3, never the very next, unless nothing else can be drawn (§16.3); judges every
 answer for a block's rule, and only answers (a block whose own table pays a broken hold, or a
 failure to acquire the fixation point, as counted -- a hold-training block -- has it judged a miss;
-a lost tracker and a fault never) -- a streak (a proportion of 1.0) every try in order, a percentage
+a lost tracker and a fault never), and a break on a catch trial, wrong in every block (the PI,
+2026-12-24; XC-952) -- a streak (a proportion of 1.0) every try in order, a percentage
 every try unless a trainer sets it to *first answers only* (the recorded setting is
 `first_answers`); ends a criterion block once its criterion is met, every target is used up and no
 drum is waiting, drawing every condition past the targets; drums a block or a run when asked (every
