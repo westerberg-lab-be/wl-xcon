@@ -231,7 +231,8 @@ jobs:
     #
     # **A push to `main` and a pull request only**, never a branch's own push (the PI, 2026-12-08:
     # "No mutation on branch pushes"); a branch is swept once by hand before its merge
-    # (`mutation-full`). In 12 parts, all at once (the PI: "push 12").
+    # (`mutation-full`). In 12 parts, all at once (the PI: "push 12"), cut by time since 2026-12-24:
+    # cut by count, 5 of the 12 of `main`'s push 51588179808 ran into GitHub's 360-minute limit.
     #
     # **Only what the diff changed** (`--changed-only`): the functions whose lines it touched and
     # those its changed tests reached, a whole module where the gate cannot pin a change to
@@ -412,7 +413,7 @@ jobs:
               base="origin/main"
             fi
           fi
-          python tools/mutation_gate.py --changed-only --base "$base" --shard ${{ matrix.shard }}/12 --reuse-map .mutation-map/map.json
+          python tools/mutation_gate.py --changed-only --base "$base" --shard ${{ matrix.shard }}/12 --by-time --reuse-map .mutation-map/map.json
 
   nightly-plan:
     # What a scheduled or hand-dispatched run checks, decided once, before any part starts.

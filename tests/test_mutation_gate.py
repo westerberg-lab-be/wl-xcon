@@ -1050,7 +1050,7 @@ def test_a_given_map_runs_through_mutate_every_function_once_under_its_selection
 
 
 @pytest.mark.parametrize(
-    ("n", "by_time"), [(12, False), (54, True), (54, False)], ids=["push", "full", "by-count-54"]
+    ("n", "by_time"), [(12, True), (54, True), (54, False)], ids=["push", "full", "by-count-54"]
 )
 def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once(
     monkeypatch, n, by_time
@@ -1064,8 +1064,8 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
     selection, and the shard runs one restored suite; a call without a map brackets
     its part with one baseline and one restored suite, as before. Twelve is a push's
     count and 54 the full sweep's; `test_a_push_runs_every_part_...` and
-    `test_a_full_sweep_by_hand_...` hold the workflow to both. The full sweep cuts by
-    time (`--by-time`), so every one of its shards builds its map when given none."""
+    `test_a_full_sweep_by_hand_...` hold the workflow to both. Both cut by
+    time (`--by-time`), so every one of their shards builds its map when given none."""
     spec = importlib.util.spec_from_file_location(
         "wlx_mutate_for_gate_test", gate.ROOT / "tools" / "mutate.py"
     )
@@ -1135,7 +1135,7 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
         for k in range(1, n + 1)
     ]
     assert len(maps) == sum(size >= (1 if by_time else _MAP_FROM) for size in sizes)
-    if by_time:
+    if n == 54 and by_time:  # a push's 12 parts are all large; only the full sweep has small ones
         assert any(0 < size < _MAP_FROM for size in sizes), "no small shard to prove the map"
     restored_calls = sum(command == [*_MUTATE, "--restored"] for command in calls)
     assert restored_calls == len(maps)
@@ -1236,13 +1236,14 @@ def full_plan(tmp_path) -> dict[str, str]:
 
 
 def test_a_push_runs_every_part_of_its_twelve_once():
-    """Each K from 1 to 12 once, against the one N ("Push runs stay at 12"), cut by count."""
+    """Each K from 1 to 12 once, against the one N ("Push runs stay at 12"), cut by time: cut
+    by count, 5 of the 12 of push 51588179808 ran into GitHub's 360-minute limit."""
     step, line = _gate_step("mutation")
     argvs = [shlex.split(line.replace(_SHARD, str(k)))
              for k in _jobs()["mutation"]["strategy"]["matrix"]["shard"]]
     assert _shards(argvs) == [(k, 12) for k in range(1, 13)]
     assert f"{_SHARD}/12)" in step["name"]
-    assert not any("--by-time" in argv for argv in argvs)
+    assert all("--by-time" in argv for argv in argvs)
 
 
 def test_a_full_sweep_by_hand_takes_every_function_in_54_parts(full_plan):
