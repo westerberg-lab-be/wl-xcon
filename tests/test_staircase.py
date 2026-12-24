@@ -182,6 +182,25 @@ def test_three_correct_step_harder_one_error_easier(tmp_path):
     assert _sizes(session) == [4, 4, 4, 6, 6, 6, 8, 6, 6, 6, 4, 4, 4, 6, 4]
 
 
+def test_a_break_on_a_catch_trial_steps_easier(tmp_path):
+    """The PI, 2026-12-07 (XC-952): a break on a catch trial is a failure on the rig as it is
+    offline, so it steps a staircase easier and its line says it counted (`stepped`). The
+    reference search with its break after the array named a catch's; engine test material."""
+    task = tmp_path / "search.py"
+    text = Path(SEARCH).read_text()
+    assert "Outcome.TARGET_BREAK" in text
+    task.write_text(text.replace("Outcome.TARGET_BREAK", "Outcome.CATCH_BREAK"))
+    script = ["right"] * 3 + ["break", "right"]
+    session = _session(tmp_path, [_block(Staircase("set_size", CROWD), script)], script, task=task)
+
+    session.run()
+
+    assert [line["outcome"] for line in _lines(session)] == (
+        ["correct"] * 3 + ["catch_break", "correct"])
+    assert _sizes(session) == [4, 4, 4, 6, 4]
+    assert [line["stepped"] for line in _lines(session)] == [True] * 5
+
+
 def test_an_early_saccade_moves_nothing(tmp_path):
     """TSK-33: "trials ending before the decision are ignored" -- an early saccade, leaving the
     fixation point before the go (`FIXATION_BREAK`), and no fixation (`NO_FIXATION`) move nothing:
@@ -325,14 +344,16 @@ def test_a_value_held_over_the_staircase_is_judged_eased_against_its_level(tmp_p
 
 def test_each_outcome_is_a_success_a_failure_or_nothing():
     """TSK-33's classes, outcome by outcome (`task.staircase_verdict`): a right answer
-    (`task.RIGHT`) is a success; every other answer, no response, and the pop-out search's two
+    (`task.RIGHT`) is a success; every other answer, no response, the pop-out search's two
     errors after the go that are no answer to the engine -- a look to empty space (`ABORT`) and
-    leaving the target before its hold (`TARGET_BREAK`) -- are failures; everything else moves
+    leaving the target before its hold (`TARGET_BREAK`) -- and a break on a catch trial
+    (`CATCH_BREAK`; the PI, 2026-12-07, XC-952) are failures; everything else moves
     nothing -- a fixation break (an early saccade), no fixation, the other breaks, the rig's two
     and a hang -- and so does any trial whose stimulus never appeared."""
     failures = {Outcome.WRONG_TARGET, Outcome.EARLY_RESPONSE, Outcome.LATE_RESPONSE,
                 Outcome.EARLY_ERROR, Outcome.LATE_ERROR, Outcome.FALSE_ALARM,
-                Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.ABORT}
+                Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.CATCH_BREAK,
+                Outcome.ABORT}
 
     assert STAIRCASE_FAILURES == failures
     assert {outcome: staircase_verdict(outcome, True) for outcome in Outcome} == {
@@ -489,6 +510,9 @@ def test_the_review_report_shows_each_blocks_staircase(tmp_path):
     assert ("| held | set_size | 4, 8, 12 objects | 2 right in a row | 1 failed in a row | 8 |"
             in report)
     assert "| plain | set_size" not in report
+    assert ("a level easier after its run of failures -- any other answer, no response, a look to "
+            "empty space, leaving the target before its hold or a break on a catch trial --"
+            ) in report
 
 
 # --- Every number a setting (the pop-out search build's fix round; the PI, 2026-11-07) ----------

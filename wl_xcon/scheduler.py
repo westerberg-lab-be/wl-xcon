@@ -884,7 +884,8 @@ class Scheduler:
         **Answers only**, as the stage's staircase classes them (`task.staircase_verdict`;
         TSK-33; the design's §3.4): a trial that moves no staircase -- no fixation, an early
         saccade, any whose stimulus never appeared -- is in neither window, and a look to empty
-        space or leaving the target before its hold is a failure in both. A trial a person's
+        space, leaving the target before its hold or a break on a catch trial (the PI, 2026-12-07)
+        is a failure in both. A trial a person's
         change eased is in the window to move back, never in the one to move up (engine build C3;
         the PI, Q8). A met bar to move up counts before one to move back, as `ends` counts a met
         rule before a fall-back. Live: a suggestion standing is withdrawn at the next boundary

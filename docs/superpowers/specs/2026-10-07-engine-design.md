@@ -980,7 +980,7 @@ block opens; each trial's line marks the value it gave `drawn` `"staircase"`. **
 same for every staircase** (`task.staircase_verdict`; not yet declared per procedure): a right answer a success;
 every other answer, no response, and the two endings the pop-out search scores as errors after the go though they
 are no answer here, a look to empty space (`ABORT`) and leaving the target before its hold (`TARGET_BREAK`), each a
-failure; anything else, and any trial whose stimulus never appeared, moving nothing. **Item 6 is engine build C3's
+failure, and so is a break on a catch trial (`CATCH_BREAK`; the PI, 2026-12-07); anything else, and any trial whose stimulus never appeared, moving nothing. **Item 6 is engine build C3's
 held setting**: a person's value on the setting holds it, and a hand-back resumes it at the level nearest the value
 held. The other methods, item 2's library beside task code (XC-242 calls none yet), item 4's state per animal and
 item 5's other readings remain.

@@ -2729,14 +2729,17 @@ class Factorial:
 #: **What steps a staircase easier** (TSK-33, the PI, 2026-10-07: "correct is success; wrong target
 #: and no response are failures; trials ending before the decision are ignored"): every answer that
 #: is not right (`ANSWERS - RIGHT`: a wrong target, an early or a late response or error, a false
-#: alarm), no response, and the two endings after the stimulus that the pop-out search scores as
+#: alarm), no response, the two endings after the stimulus that the pop-out search scores as
 #: errors though the engine counts neither as an answer (its design, §3.1: "anything other than
 #: looking at the target with the next saccade from fix to the target is an error") -- a look that
 #: lands on neither the target nor a distractor, empty space (`ABORT`), and leaving the target
-#: before its hold (`TARGET_BREAK`). `adaptive_detection`'s own staircase differs (TSK-34: a target
+#: before its hold (`TARGET_BREAK`) -- **and a break on a catch trial** (`CATCH_BREAK`; the PI,
+#: 2026-12-07: a failure on the rig as it is offline, where wl-xeval already counts it wrong;
+#: XC-952). `adaptive_detection`'s own staircase differs (TSK-34: a target
 #: break moves it not at all); it is no `Staircase`.
 STAIRCASE_FAILURES = frozenset(
-    (ANSWERS - RIGHT) | {Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.ABORT}
+    (ANSWERS - RIGHT)
+    | {Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.CATCH_BREAK, Outcome.ABORT}
 )
 
 
@@ -2744,7 +2747,7 @@ def staircase_verdict(outcome: "Outcome | None", shown: bool) -> "bool | None":
     """**How one trial moves a staircase** (TSK-33): `True`, a success, a right answer
     (`RIGHT`); `False`, a failure (`STAIRCASE_FAILURES`); `None`, neither, and it moves nothing --
     a fixation break (in the pop-out search, an early saccade), no fixation, a break other than the
-    target's, a lost tracker, a fault, a hang (`None`), and **any trial whose stimulus never
+    target's and a catch trial's, a lost tracker, a fault, a hang (`None`), and **any trial whose stimulus never
     appeared** (`shown` false: it entered no state its structure's counting table names,
     `Counting.appears`), which ended before the decision. In the pop-out search the array appears
     with the go, so a trial ending before the go moves nothing. Between trials, never in a
