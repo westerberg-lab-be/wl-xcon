@@ -6957,7 +6957,8 @@ body.demo-full { overflow: hidden; }
 .cal .key svg .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
 .cal .key svg .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
 .cal .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); align-items: center; }
-.cal .key .ki { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* A part moves to a line of its own first, and wraps only where it is wider than the panel. */
+.cal .key .ki { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .cal .key svg { width: 20px; height: 20px; display: block; flex: none; }
 .aside-dots { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .holdline { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; gap: 12px; align-items: center; font-size: 13.5px; }

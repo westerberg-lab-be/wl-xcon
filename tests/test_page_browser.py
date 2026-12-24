@@ -12611,20 +12611,24 @@ def test_a_switch_in_the_settings_turns_with_its_frame_while_it_has_focus(eyes):
 def test_every_miss_drawn_stays_inside_the_field(eyes):
     """The longest miss drawn, from the outermost dot, and the bar that ends it, stay inside the
     poor screen's grid -- the field's degrees, not its margin of labels -- with half a degree to
-    spare, for either eye."""
+    spare, for either eye. Each eye is measured while it is the one shown: a hidden mark has no box
+    (Chrome 161 gives it an empty one at the corner)."""
     _eye_open(eyes, _eye_telemetry(_poor_eye(), long=False))
     page = eyes.page
-    room = page.evaluate("""() => {
-      const svg = document.querySelector('#errs svg');
-      const ppd = Number(svg.dataset.ppd), cx = Number(svg.dataset.cx), cy = Number(svg.dataset.cy);
-      const half = cx - 40;  // the grid runs from the 40-unit margin to its mirror
-      return Math.min(...Array.from(svg.querySelectorAll('g.miss')).map((g) => {
-        const b = g.getBBox();
-        return Math.min(b.x - (cx - half), (cx + half) - (b.x + b.width), b.y - (cy - half),
-                        (cy + half) - (b.y + b.height)) / ppd;
-      }));
-    }""")
-    assert room >= 0.5, room
+    for eye in ("l", "r"):
+        page.click(f'#eye-tab [data-show="{eye}"]')
+        drawn, room = page.evaluate("""(eye) => {
+          const svg = document.querySelector('#errs svg');
+          const ppd = Number(svg.dataset.ppd), cx = Number(svg.dataset.cx), cy = Number(svg.dataset.cy);
+          const half = cx - 40;  // the grid runs from the 40-unit margin to its mirror
+          const boxes = Array.from(svg.querySelectorAll(`g.miss.${eye}`)).map((g) => g.getBBox());
+          return [boxes.filter((b) => b.width > 0 && b.height > 0).length,
+                  Math.min(...boxes.map((b) => Math.min(
+                    b.x - (cx - half), (cx + half) - (b.x + b.width), b.y - (cy - half),
+                    (cy + half) - (b.y + b.height)) / ppd))];
+        }""", eye)
+        assert drawn == len(_poor_eye().per_dot_left), (eye, drawn)
+        assert room >= 0.5, (eye, room)
 
 
 # --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
