@@ -3,16 +3,15 @@ kiosk design §5.4b): wl-xarcade's `kiosk-camera` writes one a run, `<folder>/<U
 (its `docs/picture-log-note.md`, format 1, read at `e8e21db`), and wl-xpreproc joins each picture in
 it to the edge its exposure made on the recorder. The pictures themselves stay out.
 
-**After the close and before `kiosk/DONE`** (`file`, called by `handoff.write_kiosk`), in slices on
-the service's idle passes, so no End, trial or open waits for more than one slice, and a close a
-restart finishes, or `wlx hand-over`, does the same. **Nothing here raises**: whatever is wrong with
-these files is said in a `picture_log` row of the session log (`ROW`), and the `DONE` goes on.
+**After the close and before `kiosk/DONE`** (`file`, called by `handoff.write_kiosk`, which holds the
+session's lock), **in a process of its own** (`handoff.Apart`), started by the service or by a person's
+`wlx hand-over`, so no End, trial, open or start waits for any of it, a disk that never answers
+included. **Nothing here raises**: whatever is wrong with these files is said in a `picture_log` row
+of the session log (`ROW`), and the `DONE` goes on.
 
 **Which logs**: each whose run overlaps the session. The camera program takes one run at a time, so a
 run with no stop line goes on until the next run starts, or is going on still. A run of this boot of
-this computer is placed by `CLOCK_MONOTONIC`, any other by UTC.
-
-**What it cannot bound** is one read a dying disk never answers, as nothing in this process can."""
+this computer is placed by `CLOCK_MONOTONIC`, whatever date its name has, any other by UTC."""
 
 from __future__ import annotations
 
@@ -24,7 +23,7 @@ import re
 import shutil
 import stat
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,14 +31,17 @@ from pathlib import Path
 ROW = "picture_log"
 PICTURES = "pictures"
 
-#: How many bytes one slice copies: the most a command waits on, as `handoff.SLICE`.
+#: How many bytes are copied, and on the disk, before the next: the most that ever waits to be
+#: written, so another process's own sync never waits for a whole log.
 SLICE = 4 << 20
-#: **The most seconds of work one session's logs may take**, the passes between slices not counted.
+#: **The most seconds one session's logs may take**, the search for them included.
 #: From the logs' measured size (`tools/measure_picture_log.py`,
 #: `docs/measurements/dev-machine/2026-12-23-picture-log-size.md`): a camera left on for 30 days
 #: makes a log of about 5 GB, which a disk copying 17 MB/s finishes in this. An engineering default;
 #: no disk's speed was measured.
 WORK_S = 300.0
+#: The most of those the search may take, so that a folder of very many logs leaves time to copy.
+SEARCH_S = 60.0
 #: **What a copy leaves free on the sessions' disk**, in bytes: with none free, the next session's
 #: doses could not be recorded, so none would be given. An engineering default, unmeasured.
 SPARE = 1 << 30
@@ -53,6 +55,8 @@ _DAY_S = 86400.0
 _DAY = re.compile(r"\d{4}-\d\d-\d\d")
 #: A run's name (`run_name`, wl-xarcade's `camera/src/when.cpp`): its start in UTC, and four characters.
 _RUN = re.compile(r"(\d{8}T\d{6}Z)-[0-9A-Za-z_-]{1,64}")
+#: A copy a stopped process left half made (`_copied`).
+_HALF = re.compile(r"\..+\.csv\.[0-9]+\.tmp")
 
 UNSET = "no pictures folder was given, so none was looked in (--kiosk-pictures)"
 
@@ -70,18 +74,13 @@ class _Run:
 
 
 class _Work:
-    """The seconds of work done, without the time between two slices, which is not ours."""
+    """The time taken so far."""
 
     def __init__(self) -> None:
-        self.spent, self.since = 0.0, _clock()
-
-    def over(self) -> bool:
-        return self.spent + _clock() - self.since >= WORK_S
-
-    def pause(self) -> Iterator[None]:
-        self.spent += _clock() - self.since
-        yield
         self.since = _clock()
+
+    def over(self, allowed_s: float = WORK_S) -> bool:
+        return _clock() - self.since >= allowed_s
 
 
 def boot_id() -> str | None:
@@ -150,39 +149,73 @@ def _named_at(name: str) -> float | None:
         return None
 
 
-def _found(folder: Path, began: float, ended: float, work: _Work, said: Callable[[str], None]
-           ) -> Iterator[None]:
-    """The logs that may be of a session from `began` to `ended`, as its generator's value: every one
-    named within a day of it, and the last one named before those, whose run may have gone on."""
+def _days(folder: Path, said: Callable[[str], None]) -> list[str]:
+    """The names of `folder`'s days, the newest first."""
     days = []
     with os.scandir(folder) as entries:
         for entry in entries:
-            if _DAY.fullmatch(entry.name) and entry.is_dir():
-                days.append(entry.name)
+            if _DAY.fullmatch(entry.name) is None:
+                continue
+            try:
+                if entry.is_dir():
+                    days.append(entry.name)
+            except OSError as broken:
+                said(f"the pictures folder's {entry.name} could not be read ({_why(broken)})")
+    return sorted(days, reverse=True)
+
+
+def _found(folder: Path, began: float, ended: float, boot: str | None, work: _Work,
+           said: Callable[[str], None]) -> list[Path]:
+    """The logs that may be of a session from `began` to `ended`: every one named within a day of it,
+    the last one named before those, whose run may have gone on, **and every one of this boot,
+    whatever its name's date**, since the date may have been wrong as its run started."""
     before, after = (time.strftime("%Y-%m-%d", time.gmtime(at))
                      for at in (began - _DAY_S, ended + _DAY_S))
     logs: list[Path] = []
-    for day in sorted((day for day in days if day <= after), reverse=True):
-        if work.over():
+    others: list[Path] = []
+    past = False
+    for day in _days(folder, said):
+        if work.over(SEARCH_S):
             said("not every day's folder was looked in: it took longer than the time allowed")
             break
-        yield from work.pause()
         try:
             with os.scandir(folder / day) as entries:
                 names = sorted((entry.name for entry in entries
-                                if entry.name.startswith("2") and entry.name.endswith(".csv")),
+                                if entry.name[0].isdigit() and entry.name.endswith(".csv")),
                                reverse=True)
         except OSError as broken:
             said(f"the pictures folder's {day} could not be read ({_why(broken)})")
             continue
         for name in names:
             at = _named_at(name[:-4])
-            if at is None and day < before or at is not None and at > ended + _DAY_S:
-                continue
-            logs.append(folder / day / name)
-            if at is not None and at < began - _DAY_S:
-                return logs
+            if at is None:
+                if before <= day <= after:
+                    logs.append(folder / day / name)
+            elif past or at > ended + _DAY_S:
+                others.append(folder / day / name)
+            else:
+                logs.append(folder / day / name)
+                past = at < began - _DAY_S
+    for path in others if boot is not None else ():
+        if work.over(SEARCH_S):
+            said("not every log was looked at for a run under a wrong date: it took longer than the "
+                 "time allowed")
+            break
+        if _boot_of(path) == boot:
+            logs.append(path)
     return logs
+
+
+def _boot_of(path: Path) -> object:
+    """The boot a log's first line names, or `None`."""
+    try:
+        handle = _opened(path)
+        try:
+            return _ends(handle, min(os.fstat(handle).st_size, _ENDS))[0].get("boot_id")
+        finally:
+            os.close(handle)
+    except OSError:
+        return None
 
 
 def _placed(path: Path, now: Callable[[], float], boot: str | None) -> _Run:
@@ -222,10 +255,12 @@ def _overlapping(runs: list[_Run], began: float, ended: float) -> list[_Run]:
     return kept[::-1]
 
 
-def _copied(run: _Run, folder: Path, row: dict, work: _Work) -> Iterator[None]:
+def _copied(run: _Run, folder: Path, row: dict, work: _Work) -> None:
     """**One log copied to `folder`, up to its last whole line, and `row` filled in.** Written beside
     its place under `record._replace`'s temporary name, then moved there whole, so a stop leaves no
-    half copy that looks whole, and `handoff._tidied` clears what it leaves. Raises `OSError`."""
+    half copy that looks whole. **`still_going` says that the log has no stop line, and no more**, as
+    agreed with wl-xpreproc: `stop` is then null, whatever ended the run for the overlap. Each
+    slice is on the disk before the next. Raises `OSError`."""
     handle = _opened(run.path)
     temporary = folder / f".{run.path.name}.{os.getpid()}.tmp"
     try:
@@ -242,7 +277,8 @@ def _copied(run: _Run, folder: Path, row: dict, work: _Work) -> Iterator[None]:
             return
         folder.mkdir(exist_ok=True)
         if shutil.disk_usage(folder).free - size < SPARE:
-            row["problem"] = "not copied: too little room would be left on the sessions' disk"
+            row["problem"] = ("not copied: too little room would be left on the sessions' disk. It is "
+                              "not tried again once kiosk/DONE is written")
             return
         read = whole = rows = 0
         before, cut = b"\n", False
@@ -255,31 +291,46 @@ def _copied(run: _Run, folder: Path, row: dict, work: _Work) -> Iterator[None]:
                 if not block:
                     break
                 out.write(block)
+                out.flush()
+                os.fsync(out.fileno())
                 # A picture's line ends, and starts with neither # nor f, as the columns' names do.
                 rows += block.count(b"\n") - _beginning(before + block)
                 before = block[-1:]
                 if b"\n" in block:
                     whole = read + block.rindex(b"\n") + 1
                 read += len(block)
-                yield from work.pause()
             if whole < read:
+                # What follows the last newline began a line and ended none.
+                out.seek(whole)
                 rows += _beginning(b"\n" + os.pread(handle, 1, whole))
-            out.truncate(whole)
-            out.flush()
-            os.fsync(out.fileno())
+                out.truncate()
+                os.fsync(out.fileno())
         if not whole:
             row["problem"] = "not copied: it holds no whole line"
             return
         os.replace(temporary, folder / run.path.name)
+        _synced(folder)
         row.update(file=f"{PICTURES}/{run.path.name}", rows=rows, copied=copied)
         if cut:
             row["problem"] = (f"cut: only its first {whole} of {size} bytes were copied, in the time "
-                              f"allowed ({WORK_S:g} s of work)")
+                              f"allowed ({WORK_S:g} s)")
+        elif read < size:
+            row["problem"] = (f"not whole: the log grew shorter while it was copied, and {whole} of "
+                              f"its {size} bytes are here")
         elif not start:
             row["problem"] = "copied, but its first line is no start line of a picture log"
     finally:
         os.close(handle)
         temporary.unlink(missing_ok=True)
+
+
+def _synced(path: Path) -> None:
+    """What `path`, a file or a folder, holds is on the disk."""
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _beginning(text: bytes) -> int:
@@ -297,20 +348,26 @@ def _span(rows: list[dict]) -> tuple[float, float]:
 
 
 def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
-         now: Callable[[], float]) -> Iterator[str | None]:
-    """**Each picture log of the session copied to `<sid>/kiosk/pictures/`, in slices, with its
-    `picture_log` row** (the module docstring); `rows` is the session log's. **Raises nothing.** Yields
-    `None` after a slice, and last, where something was wrong, a sentence for the console. A folder
-    that was not given (`None`), or that cannot be read, is one row naming no run. A run whose row is
-    there already, from a close a stop cut short, is not copied again."""
+         now: Callable[[], float]) -> str | None:
+    """**Each picture log of the session copied to `<sid>/kiosk/pictures/`, with its `picture_log`
+    row** (the module docstring); `rows` is the session log's. **Raises nothing.** Where something was
+    wrong, a sentence for the console. A folder that was not given (`None`), or that cannot be read,
+    is one row naming no run. **After a close a stop cut short**: half copies are cleared, a run
+    copied already is left, and one that was not is tried again, with a second row only if that
+    comes out otherwise."""
     # Imported here: a rig hands its sessions over with no kiosk.
     from wl_xcon.kiosk import SessionLog
 
     shared = Path(kiosk_dir)
     log = SessionLog(shared)
     wrong: list[str] = []
+    held = {row.get("run"): row for row in rows if row.get("kind") == ROW}
 
     def write(**found) -> None:
+        last = held.get(found.get("run"))
+        if (last is not None and last.get("file") is None and found.get("file") is None
+                and last.get("problem") == found.get("problem")):
+            return
         try:
             log.row(ROW, now(), **{
                 "file": None, "run": None, "format": None, "boot_id": None, "start": None,
@@ -319,39 +376,54 @@ def file(kiosk_dir: Path, folder: Path | None, rows: list[dict],
         except (OSError, ValueError) as broken:
             wrong.append(f"a row of its session log could not be written ({_why(broken)})")
 
-    held = [row for row in rows if row.get("kind") == ROW]
-    if any(row.get("run") is None for row in held):
-        return  # The folder's own row is the last written.
-    if folder is None:
-        write(problem=UNSET)
-        return
     asides: list[str] = []
     try:
-        yield from _filed(shared, Path(folder), rows, held, now, write, asides.append, wrong.append)
-    except Exception as broken:  # noqa: BLE001 -- said in the row, never the `DONE`'s end
-        asides.append(f"the pictures folder could not be read ({_why(broken)})")
+        _cleared(shared / PICTURES)
+    except OSError as broken:
+        asides.append(f"what a stop left in the copies' folder could not be cleared ({_why(broken)})")
+    if folder is None:
+        write(problem=UNSET)
+    else:
+        try:
+            _filed(shared, Path(folder), rows, held, now, write, asides.append, wrong.append)
+        except Exception as broken:  # noqa: BLE001 -- said in the row, never the `DONE`'s end
+            asides.append(f"the pictures folder could not be read ({_why(broken)})")
     for aside in asides:
         write(problem=aside)
+    try:
+        _synced(log.path)  # The `DONE` lists it, and must not outlast its rows in a power cut.
+    except OSError as broken:
+        wrong.append(f"its session log could not be written ({_why(broken)})")
     wrong[:0] = asides
-    if wrong:
-        more = f", and {len(wrong) - 1} more like it" if len(wrong) > 1 else ""
-        yield (f"Kiosk session {shared.parent.name} is recorded, but not every log of its camera's "
-               f"pictures is with it: {wrong[0]}{more}. Its session log names each. They are looked "
-               f"for in {_shown(str(folder))}")
+    if not wrong:
+        return None
+    more = f", and {len(wrong) - 1} more like it" if len(wrong) > 1 else ""
+    return (f"Kiosk session {shared.parent.name} is recorded, but not every log of its camera's "
+            f"pictures is with it: {wrong[0]}{more}. Its session log names each. They are looked "
+            f"for in {_shown(str(folder))}")
 
 
-def _filed(shared: Path, folder: Path, rows: list[dict], held: list[dict], now, write, aside,
-           wrong) -> Iterator[None]:
+def _cleared(copies: Path) -> None:
+    """**The half copies a stopped process left** removed, whatever program has its number now: the
+    session's lock says that no other is copying. Each log is where it was."""
+    try:
+        names = os.listdir(copies)
+    except FileNotFoundError:
+        return
+    for name in names:
+        if _HALF.fullmatch(name):
+            (copies / name).unlink()
+
+
+def _filed(shared: Path, folder: Path, rows: list[dict], held: dict, now, write, aside,
+           wrong) -> None:
     work, boot = _Work(), boot_id()
     began, ended = _span(rows)
-    done = {row.get("run") for row in held
-            if row.get("file") is None or (shared / str(row["file"])).is_file()}
-    runs = []
-    for path in (yield from _found(folder, began, ended, work, aside)):
-        # Past the time allowed, a run is placed by its name alone, and its row says it was left.
-        runs.append(_Run(path, start_s=_named_at(path.stem)) if work.over()
-                    else _placed(path, now, boot))
-        yield from work.pause()
+    done = {name for name, row in held.items()
+            if row.get("file") is not None and (shared / str(row["file"])).is_file()}
+    # Past the time allowed, a run is placed by its name alone, and its row says it was left.
+    runs = [_Run(path, start_s=_named_at(path.stem)) if work.over() else _placed(path, now, boot)
+            for path in _found(folder, began, ended, boot, work, aside)]
     for run in _overlapping(runs, began, ended):
         name = _shown(run.path.stem)
         if name in done:
@@ -362,10 +434,9 @@ def _filed(shared: Path, folder: Path, rows: list[dict], held: list[dict], now, 
             row["problem"] = "not copied: its name is no run's"
         else:
             try:
-                yield from _copied(run, shared / PICTURES, row, work)
+                _copied(run, shared / PICTURES, row, work)
             except Exception as broken:  # noqa: BLE001 -- as above, one log at a time
                 row["problem"] = f"not copied ({_why(broken)})"
         write(**row)
         if row.get("problem"):
             wrong(f"{name}: {row['problem']}")
-        yield from work.pause()

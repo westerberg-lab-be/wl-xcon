@@ -14,5 +14,5 @@ and once for 7 s. `python3 tools/measure_picture_log.py <the two logs>` then rea
 1.12 GB a week and 4.82 GB in 30 days. A line grows by a few bytes as its frame number and its camera's clock grow, so
 5 GB is a fairer figure for 30 days.
 
-**The bound chosen from it:** 300 s of work, in which a disk that copies 17 MB/s finishes 5 GB. That such a disk is
+**The bound chosen from it:** 300 s, in which a disk that copies 17 MB/s finishes 5 GB. That such a disk is
 slower than any a kiosk will have is an assumption.

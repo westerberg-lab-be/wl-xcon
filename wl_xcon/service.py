@@ -1137,6 +1137,8 @@ class Service:
         #: without either. And the one being written, its folder and its writer.
         self._owed: deque = deque([*handoff.owed(self.root), *handoff.owed(self.demo_root)])
         self._handed: tuple | None = None
+        #: The kiosk sessions a process of its own is handing over (`handoff.Apart`).
+        self._apart: list[handoff.Apart] = []
         #: A departure, or a stranded session's return, a console owes an answer on:
         #: kept until it is answered or another replaces it (`_unasked`).
         self.question: _link.Question | None = None
@@ -1303,7 +1305,7 @@ class Service:
 
         **With nothing open, a closed session's files for the data pipeline are written** (XC-356),
         one slice to a pass that took no command (`_hand_over`), the passes then not waiting for a
-        console between them."""
+        console between them; a kiosk's with its camera's logs, by a process of its own."""
         self._refresh_host_clock()
         if self.open_kiosks and self.kiosk is None and self.session is None:
             self._restart_kiosk(self.open_kiosks.pop(0))
@@ -1351,8 +1353,10 @@ class Service:
                     stand_in=self.stand_in_housings).field(self.kiosk.upcoming_index()))
             return
         if self._starting is None:
-            if not commands and self._handing():
-                self._hand_over()
+            if not commands:
+                self._apart_heard()
+                if self._handing():
+                    self._hand_over()
             return
         run, rows, by, accepted = self._starting
         self._starting = None
@@ -1470,7 +1474,11 @@ class Service:
                       file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
-            if self._handing():
+            if self._apart:
+                print("wlx taskd: stopped while a closed kiosk session's camera logs were being "
+                      "copied; the copying goes on by itself, or the next start does it again",
+                      file=sys.stderr)
+            if not self.open_kiosks and (self._handed is not None or self._owed):
                 # Nothing is lost: the next start finds them (`handoff.owed`; XC-356).
                 print("wlx taskd: stopped before every closed session's files for the data "
                       "pipeline were written; the next start writes them", file=sys.stderr)
@@ -2443,10 +2451,10 @@ class Service:
                 f"kiosk session {kiosk.session_id}'s session log could not be written "
                 f"({_kiosk._cause(unwritten)}), so its restart is not acknowledged"))
 
-    def _kiosk_warning(self, sentence: str) -> None:
-        """A warning on the idle feed: a kiosk's, as its open's are, or a session's that could not be
-        handed to the data pipeline (`_hand_over`)."""
-        self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+    def _kiosk_warning(self, sentence: str, kind: str = "warning") -> None:
+        """A warning on the idle feed, or a note: a kiosk's, as its open's are, or a session's that
+        could not be handed to the data pipeline (`_hand_over`)."""
+        self.controls.append(_link.Control(kind=kind, by=None, at=self.wall_now(),
                                            said=_link.cut(sentence, _link.NOTE_LIMIT)))
         del self.controls[: -_link.CONTROL_HISTORY]
 
@@ -3791,8 +3799,9 @@ class Service:
             # **A kiosk session this End closed is owed its files** (XC-678), after the box's answer
             # in its `kiosk/sync_box.jsonl`; and so is every other kiosk session here still owed one,
             # a closed one whose record a lane of this one mended among them (`handoff.behind`).
+            theirs = [*self._owed, *(apart.folder for apart in self._apart)]
             self._owed.extend(folder for folder in handoff.owed(self.root)
-                              if (folder / handoff.KIOSK).is_dir() and folder not in self._owed)
+                              if (folder / handoff.KIOSK).is_dir() and folder not in theirs)
 
     def _unclosed(self) -> list[Path]:
         """The folder of every session here whose animal's return is not recorded: the open one's
@@ -3836,24 +3845,47 @@ class Service:
             self.session.say("warning", None, handoff.said(folder, broken))
 
     def _handing(self) -> bool:
-        """Whether a session's files are owed and may be written now: only with nothing open."""
+        """Whether a session's files are owed and may be written now: only with nothing open, and one
+        session at a time, a process of its own past its time (`handoff.APART_S`) not waited for."""
         return (self.session is None and self.kiosk is None and not self.open_kiosks
-                and (self._handed is not None or bool(self._owed)))
+                and (self._handed is not None or bool(self._owed))
+                and all(apart.late for apart in self._apart))
+
+    def _apart_heard(self) -> None:
+        """**What the processes handing kiosk sessions over have said since**, on the idle feed
+        (`handoff.Apart.heard`), which never waits for them. One that has ended is let go."""
+        for apart in list(self._apart):
+            try:
+                ended, told = apart.heard()
+            except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service
+                ended, told = True, [("warning", handoff.said(
+                    apart.folder, handoff.NotWritten(_fault(broken))))]
+            for kind, sentence in told:
+                self._kiosk_warning(sentence, kind)
+            if ended:
+                self._apart.remove(apart)
 
     def _hand_over(self) -> None:
         """**One slice of the files owed the data pipeline** (`handoff.write`), taken by a pass that
         found nothing open and no command waiting (`step`), so an open waits for one slice at most
         and nothing here is reached in a run. A session that cannot be handed over is said on the
-        idle feed and left to the next start or to `wlx hand-over`; its end stands."""
+        idle feed and left to the next start or to `wlx hand-over`; its end stands. **A kiosk's whose
+        camera's logs are to be copied in is given to a process of its own** (`handoff.Apart`)."""
         if self._handed is None:
             folder = self._owed.popleft()
+            if self.kiosk_pictures is not None and handoff.copies(folder):
+                try:
+                    self._apart.append(handoff.Apart(folder, self.kiosk_pictures, self.wall_now))
+                except Exception as broken:  # noqa: BLE001 -- as below
+                    self._kiosk_warning(handoff.said(folder, handoff.NotWritten(_fault(broken))))
+                return
             self._handed = folder, handoff.write(folder, now=self.wall_now,
                                                  pictures=self.kiosk_pictures)
         folder, writing = self._handed
         try:
-            said = next(writing)
-            if said is not None:
-                self._kiosk_warning(said)
+            told = next(writing)
+            if told is not None:
+                self._kiosk_warning(told[1], told[0])
             return
         except (StopIteration, handoff.Undeclared, handoff.StillOpen):
             # Written; or handed to nobody; or stranded, so its banner asks for its return first.

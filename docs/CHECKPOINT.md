@@ -66,7 +66,8 @@ XC-824, XC-870.
 opens and `xcon/DONE` once it has closed, a kiosk's per animal. Left: XC-740, XC-741, XC-742, XC-791, XC-660.
 **`blake3` is a dependency**: install it into each environment (`pip install -e .`).
 **On the branch `kiosk-picture-logs`** (off `paradigms`, unmerged): a closed kiosk session's folder gets its camera's
-picture logs before `kiosk/DONE` (`wl_xcon/picturelog.py`, the kiosk design §5.4b). Left: XC-934, XC-935.
+picture logs before `kiosk/DONE` (`wl_xcon/picturelog.py`, the kiosk design §5.4b). The copying is a
+process of its own (`handoff.Apart`). Left: XC-934 to XC-937.
 
 ## The kiosk (on `main` since 2026-12-19)
 One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
