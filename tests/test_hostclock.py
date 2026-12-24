@@ -22,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 
 import pytest
 
@@ -443,12 +444,18 @@ def wl_report(**over) -> dict:
     return whole
 
 
-class WlRun(Run):
-    """`Run`, its output bytes: a report's JSON, or bytes as given."""
+class WlRun:
+    """`hostclock._first_bytes`: a report's JSON, or bytes as given, cut where the limit cuts them."""
 
-    def __init__(self, report=None, returncode=0, raises=None):
-        said = report if isinstance(report, bytes) else json.dumps(report).encode()
-        super().__init__(said, returncode, raises)
+    def __init__(self, report=None, raises=None):
+        self.stdout = report if isinstance(report, bytes) else json.dumps(report).encode()
+        self.raises, self.calls = raises, []
+
+    def __call__(self, program, timeout, limit):
+        self.calls.append((program, timeout, limit))
+        if self.raises is not None:
+            raise self.raises
+        return self.stdout[:limit]
 
 
 #: The reader itself, kept from a test's own stand-in for it.
@@ -457,6 +464,18 @@ _READ = hostclock.wl_clock
 
 def asked(**over) -> Reading:
     return _READ(T, run=WlRun(wl_report(**over)))
+
+
+def _program(folder, script: str, name: str = "wl-clock") -> str:
+    """A real program at `folder`, `script` its shell commands."""
+    path = folder / name
+    path.write_text(f"#!/bin/sh\n{script}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def _says(report) -> str:
+    return f"echo '{json.dumps(report)}'"
 
 
 SILENT = hostclock.Judged("unknown", "wl-clock gave no answer")
@@ -494,12 +513,17 @@ def test_both_programs_give_one_sign_and_one_bound():
 
 @pytest.mark.real_host_clock
 @pytest.mark.parametrize("code, verdict", list(enumerate(hostclock.VERDICTS)))
-def test_every_exit_code_comes_with_a_report(code, verdict):
-    run = WlRun(wl_report(verdict=verdict), returncode=code)
-    reading = hostclock.wl_clock(T, run=run)
+def test_every_exit_code_comes_with_a_report(tmp_path, code, verdict):
+    program = _program(tmp_path, f"{_says(wl_report(verdict=verdict))}\nexit {code}")
+    reading = hostclock.wl_clock(T, program, timeout=30.0)
     assert reading.judged.verdict == verdict and reading.synchronized is True
-    ((args, kwargs),) = run.calls
-    assert args == ["wl-clock"] and kwargs["timeout"] == hostclock.WL_CLOCK_TIMEOUT_S == 2.5
+
+
+@pytest.mark.real_host_clock
+def test_its_limits_are_those_it_runs_with():
+    run = WlRun(wl_report())
+    assert hostclock.wl_clock(T, run=run).judged.verdict == "ok"
+    assert run.calls == [("wl-clock", 2.5, 16 * 1024 + 1)]
 
 
 @pytest.mark.real_host_clock
@@ -721,25 +745,86 @@ def test_the_program_itself_is_run_and_cut_off(tmp_path, monkeypatch):
     reading = hostclock.for_row("open", T)
     assert (reading.source, reading.judged.verdict) == ("wl-clock", "down")
 
-    cut_at, real_run = [], subprocess.run
+    cut_at, read = [], hostclock._first_bytes
 
-    def run(*args, **kwargs):
-        try:
-            return real_run(*args, **kwargs)
-        except subprocess.TimeoutExpired as late:
-            cut_at.append(late.timeout)
-            raise
+    def cut(real_run):
+        def run(*args, **kwargs):
+            try:
+                return real_run(*args, **kwargs)
+            except subprocess.TimeoutExpired as late:
+                cut_at.append(late.timeout)
+                raise
+        return run
 
     program("wl-clock", "exec /bin/sleep 30")
     program("chronyc", "exec /bin/sleep 30")
     monkeypatch.setattr(hostclock, "WL_CLOCK_TIMEOUT_S", 0.3)
     monkeypatch.setattr(hostclock, "CHRONY_TIMEOUT_S", 0.2)
     real_wl, real_chrony = hostclock.wl_clock, hostclock.chrony
-    monkeypatch.setattr(hostclock, "wl_clock", lambda at, program: real_wl(at, program, run=run))
-    monkeypatch.setattr(hostclock, "chrony", lambda at: real_chrony(at, run=run))
+    monkeypatch.setattr(hostclock, "wl_clock", lambda at, program: real_wl(at, program, run=cut(read)))
+    monkeypatch.setattr(hostclock, "chrony", lambda at: real_chrony(at, run=cut(subprocess.run)))
     assert hostclock.for_row("open", T).judged == SILENT
     assert cut_at == [0.3, 0.2]
     assert hostclock.LONGEST_WAIT_S == 3.5
+
+
+#: More than a report may be, by far, and little enough that a reader that kept it all would fail
+#: the test and not the computer.
+_FLOOD = 64 << 20
+
+
+def _peak(read) -> tuple:
+    """What `read` gave, and the most memory Python held meanwhile, in bytes."""
+    tracemalloc.start()
+    try:
+        return read(), tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+def _gone(pid_file) -> bool:
+    """Whether the process whose number `pid_file` holds ends, looked at for up to 5 s."""
+    pid, until = int(pid_file.read_text()), time.monotonic() + 5.0
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    os.kill(pid, 9)
+    return False
+
+
+@pytest.mark.real_host_clock
+def test_a_program_that_floods_is_read_to_the_limit_and_killed(tmp_path):
+    """A real program that writes 64 MiB and stays: read as one that gave no report, long before its
+    time limit, its output never kept, and the program gone."""
+    program = _program(tmp_path, f"echo $$ > {tmp_path}/pid\n"
+                                 f"/usr/bin/head -c {_FLOOD} /dev/zero\nexec /bin/sleep 60")
+    began = time.monotonic()
+    reading, held = _peak(lambda: hostclock.wl_clock(T, program, timeout=30.0))
+    assert reading == Reading("wl-clock", None, None, None, T, SILENT)
+    assert time.monotonic() - began < 20.0, "cut at its limit in bytes, not in time"
+    assert held < 1 << 20
+    assert _gone(tmp_path / "pid")
+
+
+@pytest.mark.real_host_clock
+def test_a_programs_error_output_is_never_kept_and_never_blocks_it(tmp_path):
+    program = _program(tmp_path, f"/usr/bin/head -c {_FLOOD} /dev/zero >&2\n{_says(wl_report())}")
+    reading, held = _peak(lambda: hostclock.wl_clock(T, program, timeout=30.0))
+    assert reading.judged.verdict == "ok" and held < 1 << 20
+
+
+@pytest.mark.real_host_clock
+@pytest.mark.parametrize("child, timeout, verdict", [
+    ("/bin/sleep 60 >/dev/null 2>&1 &", 30.0, "ok"),    # it let the output go: the report is whole
+    ("/bin/sleep 60 &", 1.0, "unknown"),                # it holds the output: never known to end
+], ids=["output let go", "output held"])
+def test_a_child_the_program_leaves_is_killed_with_it(tmp_path, child, timeout, verdict):
+    program = _program(tmp_path, f"{child}\necho $! > {tmp_path}/pid\n{_says(wl_report())}")
+    assert hostclock.wl_clock(T, program, timeout=timeout).judged.verdict == verdict
+    assert _gone(tmp_path / "pid")
 
 
 # --- a resume's number (lab-time Task 4) ---------------------------------------------------------

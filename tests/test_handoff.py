@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 from pathlib import Path
 
 import msgpack
@@ -31,7 +32,7 @@ from test_service import (
     BY, _end, _folders, _kinds, _made, _open, _refused, _run_to_its_end, _service, _start, _step,
     _strand,
 )
-from wl_xcon import assignment, cli, handoff, kiosk, link, syncbox
+from wl_xcon import assignment, cli, handoff, hostclock, kiosk, link, syncbox
 from wl_xcon import demo as command
 from wl_xcon.link import CommandRefused, Idle, ResumeSession, Telemetry
 from wl_xcon.photometry import SRGB
@@ -1029,3 +1030,67 @@ def test_the_command_reports_a_kiosk_animals_new_marker_as_written(tmp_path, cap
     assert cli.main(["hand-over", str(folder)]) == 0, capsys.readouterr()
     assert "is ready for the data pipeline" in capsys.readouterr().out
     assert (folder / "ab01" / "xcon" / "DONE").exists()
+
+
+# --- an open's clock reading that comes too late (XC-930) ----------------------------------------------
+
+
+@pytest.fixture
+def late(monkeypatch):
+    """wl-clock installed, an open's reading held until `go` is set, a close's given at once; each
+    `Opening` made is in `made`."""
+    monkeypatch.setattr(hostclock, "installed", lambda: "/opt/wl-clock")
+    go, made = threading.Event(), []
+
+    def for_row(kind, read_at):
+        if kind == "open":
+            go.wait(60.0)
+        return hostclock.Reading("wl-clock", True, 0.0, 1e-5, read_at,
+                                 hostclock.Judged("ok", "following", "locked", report={"k": kind}))
+
+    class Opening(hostclock.Opening):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+    monkeypatch.setattr(hostclock, "for_row", for_row)
+    monkeypatch.setattr(hostclock, "Opening", Opening)
+    yield go, made
+    go.set()
+
+
+def _as_it_is(folder: Path) -> dict:
+    """Every file under `folder`: its bytes, and its inode, which a file replaced changes."""
+    return {path.relative_to(folder).as_posix(): (path.read_bytes(), path.stat().st_ino)
+            for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize("where", ["rig", "kiosk"])
+def test_nothing_is_replaced_once_it_is_hashed_for_done(tmp_path, late, where):
+    """wl-xpreproc's third condition (XC-930): the open's reading comes only once `DONE` holds the
+    clock log's hash. Every file stays the file it was, whatever the service or the closed session
+    does after."""
+    go, made = late
+    if where == "rig":
+        service = _service(tmp_path)
+        _step(service, _open(systems=()))
+        closed, folder, system = service.session, service.root / FIRST, "xcon"
+        _step(service, _end())
+        assert service.session is None
+    else:
+        service, page, folder = _demo_kiosk(tmp_path)
+        _works(page, service, 1)
+        closed, system = service.kiosk, "kiosk"
+        _ended(service, page)
+    _settled(service)
+    assert (folder / system / "DONE").exists()
+    hashed = _as_it_is(folder)
+    (opening,) = made
+    assert not opening._read.is_set()
+    go.set()
+    assert opening._read.wait(5.0)
+    for _pass in range(5):
+        service.step()
+    closed._lab_time()
+    closed._settle_open()
+    assert _as_it_is(folder) == hashed

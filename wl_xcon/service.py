@@ -1211,7 +1211,8 @@ class Service:
         `HOST_CLOCK_EVERY_S` old** on the service's wall, and none is under way: read through
         `hostclock.for_warning` (wl-clock, chrony, the kernel, then none; it never raises), bounded by
         `hostclock.LONGEST_WAIT_S`, and held once it answers. Called at each housekeeping
-        pass's start, so never in a run, and no command waits on it."""
+        pass's start, so never in a run, and no command waits on it. **A thread that cannot start
+        stops nothing**: the reading held stays, and the next pass tries again."""
         now = self.wall_now()
         if now - self._host_clock[0] < HOST_CLOCK_EVERY_S:
             return
@@ -1223,7 +1224,10 @@ class Service:
 
         self._host_clock_thread = threading.Thread(target=read, name="wlx host clock",
                                                    daemon=True)
-        self._host_clock_thread.start()
+        try:
+            self._host_clock_thread.start()
+        except Exception:  # noqa: BLE001 -- no thread to be had: lab time never stops a step
+            self._host_clock_thread = None
 
     def open_warnings(self, deployment: Deployment) -> list:
         """The warnings an open lists (engine spec §19.3: "at open"): the rig's calibration's,

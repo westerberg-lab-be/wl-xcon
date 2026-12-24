@@ -24,6 +24,7 @@ import pytest
 
 from _rig import PATH as RIG_FILE
 from _sessions import OPEN_ACCEPTED, WALL
+from test_lab_time_clock import no_new_thread
 from test_service import (
     BY,
     TASK,
@@ -561,3 +562,20 @@ def test_a_stop_and_a_reward_never_wait_for_a_wl_clock_that_hangs(tmp_path, monk
     assert [row["process"] for row in rows] == ([0] if how == "open" else [0, 1])
     assert (rows[-1]["sync"]["source"], rows[-1]["sync"]["reason"]) == (
         "chrony", hostclock.NO_ANSWER)
+
+
+def test_a_reader_that_cannot_start_stops_no_step(tmp_path, monkeypatch):
+    """No thread to be had for the warning's next reading: the housekeeping pass goes on with the one
+    held, asks again at the next, and holds a new one once a thread starts."""
+    wall = [WALL]
+    service = _made(_folders(tmp_path), wall=lambda: wall[0])
+    held = service._host_clock
+    with monkeypatch.context() as patched:
+        tried = no_new_thread(patched, "wlx host clock")
+        wall[0] += service_module.HOST_CLOCK_EVERY_S
+        service.step()
+        service.step()
+        assert len(tried) == 2 and service._host_clock is held
+    service.step()
+    service._host_clock_thread.join(5.0)
+    assert service._host_clock[0] == wall[0]

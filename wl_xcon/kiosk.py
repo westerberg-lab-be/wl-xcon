@@ -2717,8 +2717,6 @@ class Kiosk:
                 self._last_clock_row_at = hostclock.write_row(
                     self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
                     opening=self._opening if kind == "close" else None)
-                if kind == "close":
-                    self._opening = None
         except OSError as failed:
             self._last_clock_row_at = self.wall()
             if not self._clock_unwritten:
@@ -2727,12 +2725,15 @@ class Kiosk:
                            f"not be written ({_cause(failed)}); its {kind} row is "
                            f"lost, and the kiosk goes on")
             return
+        finally:
+            if kind == "close":
+                self._opening = None    # Nothing is put in the log after its `close`, lost or not.
         self._clock_unwritten = False
 
     def _close_lab_time(self) -> None:
-        """**This process's lab time, closed** (`end`, `stopped`): its words written, then its `close`
-        clock row; nothing after."""
-        self._flush_words()
+        """**This process's lab time, closed** (`end`, `stopped`), its words written before: its `close`
+        clock row; nothing after. **The last thing either does**, since its reading may take
+        `hostclock.LONGEST_WAIT_S`: the session log has its last row by then, and the pump is closed."""
         self._clock_row("close")
         self._process = None
 
@@ -4437,9 +4438,13 @@ class Kiosk:
         # Each animal's own dose rows: one that cannot be written is warned, never raised, and
         # made whole from the session log at the restart (`_flush_doses`, `_mend_doses`).
         self._flush_doses()
-        # This process's words, and its `close` clock row, before it goes (`_close_lab_time`).
-        self._close_lab_time()
-        self.log.row("service_stopped", self.wall(), why=why, how=how)
+        # This process's words, before it goes; and once the stop is recorded, its `close` clock row,
+        # whose reading may take seconds (`_close_lab_time`).
+        self._flush_words()
+        try:
+            self.log.row("service_stopped", self.wall(), why=why, how=how)
+        finally:
+            self._close_lab_time()
         if unwritten is not None:
             raise unwritten
 
@@ -4938,13 +4943,15 @@ class Kiosk:
             except Exception:  # noqa: BLE001 -- a pause's fault, said at the boundaries
                 reading = None
             self._staff(reading)
-        # The last words its lanes sent, and this process's `close` clock row (`_close_lab_time`).
-        self._close_lab_time()
+        # The last words its lanes sent.
+        self._flush_words()
         self.log.row("closed", self.wall(), by=_actor_map(by), **({"behind": behind} if behind
                                                                    else {}))
         self.ended = True
         if self.pump is not None:
             self.pump.close()
+        # This process's `close` clock row, last: its reading may take seconds (`_close_lab_time`).
+        self._close_lab_time()
 
     # --- the kiosk page (the plan's Task 18; the design §5.8) ---------------------------------------
 

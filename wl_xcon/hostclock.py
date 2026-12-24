@@ -11,9 +11,10 @@ word log (`next_process`); `taskd.Session` decides when (its `open`, `resume`, `
 **Four readers, none of which ever raises.** A fault of any kind is an unknown reading
 (`synchronized` None) with its source named, because lab time never refuses an animal's session:
 - `wl_clock` runs wl-time's `wl-clock` where it is installed (`installed`; XC-930), bounded by
-  `WL_CLOCK_TIMEOUT_S`, and is asked first; where it is not, the other three are all there is and
-  nothing here differs from before it. It alone judges the clock (`Judged`), and its judgment stays
-  with the reading whichever reader then gives the state;
+  `WL_CLOCK_TIMEOUT_S`, read no further than a report may be long and killed with whatever it started
+  (`_first_bytes`), and is asked first; where it is not, the other three are all there is. It alone
+  judges the clock (`Judged`), and its judgment stays with the reading whichever reader then gives the
+  state;
 - `chrony` runs `chronyc -n tracking`, bounded by `CHRONY_TIMEOUT_S`;
 - `kernel` makes one read-only `adjtimex(2)` call, on Linux only. Its `error` is `maxerror`, the
   kernel's bound, and it reads as synchronized only while that is under `KERNEL_SYNC_BOUND_S`;
@@ -71,7 +72,9 @@ import ctypes
 import json
 import math
 import os
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -99,8 +102,8 @@ LONGEST_WAIT_S = WL_CLOCK_TIMEOUT_S + CHRONY_TIMEOUT_S
 WL_CLOCK = "wl-clock"
 WL_CLOCK_SCHEMA = 1
 
-#: **The largest report taken**, in bytes; a larger one is no report. An engineering default: it
-#: bounds a clock row's size.
+#: **The largest report taken**, in bytes; a larger one is no report, and no more than a byte past it is
+#: ever read (`_first_bytes`). An engineering default: it bounds a clock row's size.
 WL_CLOCK_REPORT_LIMIT = 16 * 1024
 
 #: The longest `reason` and `wl_clock` (its version) a row or a warning carries, in characters:
@@ -259,8 +262,43 @@ def installed() -> str | None:
         return None
 
 
+def _first_bytes(program: str, timeout: float, limit: int) -> bytes:
+    """**What `program` writes to its output, up to `limit` bytes**, read as it comes and never more:
+    all of it, where it ends sooner. Raises `subprocess.TimeoutExpired` where neither has happened
+    within `timeout` seconds, and what starting it raises. Its error output goes nowhere.
+
+    **Nothing it started is left**: it runs in a session of its own, and that whole group is killed
+    before this returns or raises, the program itself ended or not. (Not a child that left the group
+    for a session of its own.) The program is waited for only after, so while its group is killed its
+    number is still its own."""
+    until = time.monotonic() + timeout
+    child = subprocess.Popen([program], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+    with child.stdout as output:
+        try:
+            ready = select.poll()
+            ready.register(output, select.POLLIN)
+            said = b""
+            while len(said) < limit:
+                left = until - time.monotonic()
+                if left <= 0 or not ready.poll(left * 1000):
+                    raise subprocess.TimeoutExpired([program], timeout)
+                more = os.read(output.fileno(), limit - len(said))
+                if not more:
+                    break
+                said += more
+            return said
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass                          # nothing left in it to kill (macOS refuses the ended)
+            child.kill()
+            child.wait()
+
+
 def wl_clock(read_at: float, program: str = WL_CLOCK, timeout: float | None = None,
-             run=subprocess.run) -> Reading:
+             run=_first_bytes) -> Reading:
     """wl-time's own report of this computer's clock (XC-930), never raising.
 
     **Source:** wl-time's `docs/wl-clock.md`, "Schema 1, fixed on 2026-12-23", read at its commit
@@ -278,15 +316,13 @@ def wl_clock(read_at: float, program: str = WL_CLOCK, timeout: float | None = No
 
     **No complete report** is a missing or late answer, one over `WL_CLOCK_REPORT_LIMIT` or that is not
     JSON, another schema, and one without a verdict or a clock: everything unknown, the verdict
-    `unknown` with the reason `NO_ANSWER`. `run` is `subprocess.run` unless a test injects one;
-    `timeout` is `WL_CLOCK_TIMEOUT_S` as it reads at the call unless one is given.
+    `unknown` with the reason `NO_ANSWER`. `run` is `_first_bytes`, which reads no more than one byte
+    past that limit and leaves nothing running, unless a test injects one; `timeout` is `WL_CLOCK_TIMEOUT_S` as it reads at the call unless one is given.
     """
     if timeout is None:
         timeout = WL_CLOCK_TIMEOUT_S
     try:
-        done = run([program], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
-                   stdin=subprocess.DEVNULL, check=False)
-        return _from_report(done.stdout, read_at)
+        return _from_report(run(program, timeout, WL_CLOCK_REPORT_LIMIT + 1), read_at)
     except Exception:                         # a reader fault is an unknown reading, never a raise
         return Reading("wl-clock", None, None, None, read_at, Judged("unknown", NO_ANSWER))
 
@@ -645,8 +681,9 @@ class Opening:
     (`for_row("open", ...)`) is taken on a thread of its own, which writes nothing. `settle`, at the
     session's boundaries, **puts the same row with that reading in the first one's place**: never a
     second row, never another order. So a process killed, or closed, before the reading came keeps
-    the first row. An `OSError` from the first write is the caller's, as `write_row`'s is, and
-    nothing is then asked."""
+    the first row, and so does one whose thread cannot start: lab time never refuses a session.
+    An `OSError` from the first write is the caller's, as `write_row`'s is, and nothing is then
+    asked."""
 
     def __init__(self, directory: Path, process: int, *, wall_now: Callable[[], float],
                  host_time: Callable[[], float], opened: float) -> None:
@@ -668,7 +705,10 @@ class Opening:
             finally:
                 self._read.set()
 
-        threading.Thread(target=read, name="wlx open's host clock", daemon=True).start()
+        try:
+            threading.Thread(target=read, name="wlx open's host clock", daemon=True).start()
+        except Exception:                     # no thread to be had: the first row stands
+            self._read.set()
 
     def settle(self) -> bool:
         """Put the row with its reading in the first one's place, once the reading is there: True

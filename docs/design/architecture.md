@@ -2472,7 +2472,12 @@ the limits, not measured). **No command waits on one while a session is open**: 
 written at once with what the kernel says, and its reading, taken on a thread of its own, is put in
 that same row at the first boundary after it comes (`hostclock.Opening`); only a `close` waits. A row then carries its verdict, reason, state,
 offset and bound too, an `open` or a `close` its whole report, and **the open's warning goes by
-its verdict**; where it is not installed nothing differs.
+its verdict**; where it is not installed the keys are left out and the warning goes by chrony's state, as
+before. The `open` row comes in those two steps there too, so one whose process is killed, or whose session
+is closed, before chrony answers keeps the kernel's state. **wl-clock's output is read to
+`hostclock.WL_CLOCK_REPORT_LIMIT` and a byte, never further, and it is killed with every process of its group**
+(`hostclock._first_bytes`). **A kiosk's `close` is the last thing its End or its stop does**, once its session log
+has its last row and its pump is closed (`kiosk.Kiosk._close_lab_time`).
 **A pair takes chrony's latest reading, held** (or wl-clock's; the whole-build review's I1,
 2026-12-03): every chrony read those make is held, and a pair takes it, without a lock and
 never waiting on a read under way, while it is at most `hostclock.HELD_CHRONY_MAX_AGE_S`

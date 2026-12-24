@@ -2427,7 +2427,9 @@ the n-th strobe of each times the n-th such change.
 - **A `pair`** never asks. One that takes a held reading (at most 120 s old) carries that reading's six keys, as of
   its `read_at`; its `offset` is null as on every pair, and its `offset_ns` is the held reading's. One that reads the
   kernel was not judged then: `verdict` `unknown`, `reason` "wl-clock was not asked at this moment", the others null.
-  **In a run nothing asks wl-clock**, so from two minutes after the last reading a run's pairs are all of this kind.
+  **No run starts a reading.** One begun just before a run, the open's or the warning's, can still end within its
+  first 3.5 s (by the limits, not measured). So from two minutes after the last reading a run's pairs are all of this
+  kind.
 - **An `open` and a `close` always ask afresh.** `read_at` is when the program that gave the row's state was asked,
   so after a wl-clock that gave no answer it is later than the row's `at` by up to its 2.5 s limit.
 - **An `open` row is written at once and completed a little later**, so that no Stop or reward waits on a program:
@@ -2435,5 +2437,10 @@ the n-th strobe of each times the n-th such change.
   had not answered when this row was written" and the others null; then, at a boundary soon after the program answers,
   **that same row is replaced** by one with the reading, its other keys unchanged. There is one `open` row for each
   process at every moment, before its pairs. A process killed, or a session closed, before the answer keeps the first
-  form. The file is replaced whole (`.clock.jsonl.<pid>.tmp`, renamed), so a copy taken of an open session may hold
-  either form, and a power cut can leave that temporary file, as `config.json`'s.
+  form, and so does one whose computer could start no thread to ask. **Without `wl-clock` the open row comes in the same
+  two steps**, the kernel's state and then chrony's, so an `open` may say `kernel` where chrony runs. Nothing is
+  replaced after the process's `close`, nor where that row could not be written. The file is replaced whole
+  (`.clock.jsonl.<pid>.tmp`, renamed), so a copy taken of an open session may hold either form, and a power cut can
+  leave that temporary file, as `config.json`'s.
+- **A kiosk's `close` row comes after its session log's `closed` or `service_stopped` row**, not before: its reading may
+  take seconds, so it is the last thing the kiosk writes. A process killed in between leaves that row and no `close`.

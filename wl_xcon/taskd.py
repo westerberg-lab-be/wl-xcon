@@ -10111,12 +10111,13 @@ class Session:
 
     def _settle_open(self) -> None:
         """**The `open` row's reading put in its row, once it has come** (`hostclock.Opening`;
-        XC-930): never waiting for it, nor for `_clock_lock`, as `_pair`. One that cannot be written
-        leaves the row as it was first written, said once."""
+        XC-930): never waiting for it, nor for `_clock_lock`, as `_pair`, and never after `end`. One
+        that cannot be written leaves the row as it was first written, said once."""
         if self._opening is None or not self._clock_lock.acquire(blocking=False):
             return
         try:
-            if self._opening is not None and self._opening.settle():
+            if (self.ended_wall_at is None and self._opening is not None
+                    and self._opening.settle()):
                 self._opening = None
         except OSError as failed:
             self._opening = None
@@ -10176,9 +10177,6 @@ class Session:
                     self.directory, kind, self._process, wall_now=self.wall_now,
                     host_time=self.host_time,
                     opening=self._opening if kind == "close" else None)
-                if kind == "close":
-                    # Nothing is put in the log after its `close`: the folder may be handed over.
-                    self._opening = None
         except OSError as failed:
             self._last_clock_row_at = self.wall_now()
             if not self._clock_unwritten:
@@ -10190,6 +10188,11 @@ class Session:
                     f"session goes on",
                 )
             return
+        finally:
+            if kind == "close":
+                # Nothing is put in the log after its `close`, written or lost: the folder may be
+                # handed over.
+                self._opening = None
         self._clock_unwritten = False
 
     def _flush_words(self) -> None:
