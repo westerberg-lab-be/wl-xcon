@@ -728,7 +728,7 @@ def test_a_clock_set_back_gives_no_more_time(kept):
 def test_one_program_for_each_eye_tracker(tmp_path):
     path = tmp_path / "sub" / "lock"
     first = eyelamp.only_one(path, "process 7, started 2026-12-25 10:00")
-    with pytest.raises(eyelamp.Taken, match="process 7, started 2026-12-25 10:00"):
+    with pytest.raises(eyelamp.TrackerTaken, match="process 7, started 2026-12-25 10:00"):
         eyelamp.only_one(path, "process 8")
     eyelamp.only_one(tmp_path / "other", "process 8").close()
     first.close()
@@ -743,7 +743,7 @@ def test_the_lock_goes_with_a_program_that_is_killed(tmp_path):
                              stdout=subprocess.PIPE)
     try:
         assert other.stdout.readline() == "held\n"
-        with pytest.raises(eyelamp.Taken, match="the other"):
+        with pytest.raises(eyelamp.TrackerTaken, match="the other"):
             eyelamp.only_one(tmp_path / "lock", "us")
     finally:
         other.kill()

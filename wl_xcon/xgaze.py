@@ -489,7 +489,7 @@ class Tracker:
     `wall` stamps the record, `clock` paces the asks. `ended_here(session)` is the `xcon` folder of a
     session that has ended on this rig, or `None`; `waits_here(session)`, of one that is open here or
     waits to be taken up again. `by_hand`: a test takes its threads' steps itself. **Raises
-    `eyelamp.Taken` where another program has this eye tracker**, and `OSError` where nothing can be kept
+    `eyelamp.TrackerTaken` where another program has this eye tracker**, and `OSError` where nothing can be kept
     on the disk for it."""
 
     def __init__(self, wire, *, wall: Callable[[], float],

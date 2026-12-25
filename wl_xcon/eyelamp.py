@@ -253,13 +253,13 @@ def _write(path: Path, row: dict) -> bool:
 # ---- one program for each eye tracker ----------------------------------------------------------
 
 
-class Taken(Exception):
+class TrackerTaken(Exception):
     """Another program of this computer uses that eye tracker; who, in plain words."""
 
 
 def only_one(path: Path, who: str):
     """**This program's alone, until the file given back is closed** or the program is gone, however it
-    ended: a lock on a file named for the eye tracker's address. `Taken` names who holds it."""
+    ended: a lock on a file named for the eye tracker's address. `TrackerTaken` names who holds it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     file = open(os.open(path, os.O_RDWR | os.O_CREAT, 0o666), "r+", encoding="utf-8")
     try:
@@ -267,7 +267,7 @@ def only_one(path: Path, who: str):
     except OSError:
         said = file.read(500).strip()
         file.close()
-        raise Taken(f"another wlx taskd on this computer uses this eye tracker "
+        raise TrackerTaken(f"another wlx taskd on this computer uses this eye tracker "
                     f"({said or 'it does not say which'})") from None
     file.truncate(0)
     file.write(who)

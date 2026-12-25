@@ -13178,7 +13178,7 @@ _EXCEPTION_NAMES = frozenset(
        "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NoAnswer", "NotAllocated",
        "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable", "OtherIssuer",
        "Owed", "PartFailed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch",
-       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
+       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent", "TrackerTaken",
        "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
        "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damage", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unknown", "_Unmeasurable", "_Unread", "_Unreal"})

@@ -1162,7 +1162,7 @@ class Service:
             self.tracker = None if eye_tracker is None else _xgaze.Tracker(
                 eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
                 waits_here=lambda number: self._waiting.get(number), **(eye_tracker_bounds or {}))
-        except _eyelamp.Taken as other:
+        except _eyelamp.TrackerTaken as other:
             raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
                              f"and its session stays as it is: stop that one first") from None
         except OSError as failed:

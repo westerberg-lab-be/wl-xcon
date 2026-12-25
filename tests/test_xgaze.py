@@ -1562,7 +1562,7 @@ def test_a_copy_of_the_record_put_back_lights_for_no_trial_and_not_for_long(rig)
 def test_a_second_program_for_the_same_tracker_is_none_and_closes_nothing(rig):
     rig.open(FIXED)
     asked = list(rig.sim.asked)
-    with pytest.raises(eyelamp.Taken, match=f"process {os.getpid()}"):
+    with pytest.raises(eyelamp.TrackerTaken, match=f"process {os.getpid()}"):
         Tracker(rig.sim, wall=time.time, orders=rig.root / "order")
     assert rig.sim.eye_lamp and rig.sim.asked == asked
     other = Simulated()
