@@ -21,7 +21,7 @@ change (P4).
 > fraction of each channel's own peak**: a display transition is slow, so a comparator edge moves
 > with its threshold, and unequal fractions bias top minus bottom. Either set both thresholds to
 > the same fraction of each channel's measured peak, or take a fixed-fraction crossing offline
-> from the analog copies the recording NI scans at 40 kHz. The patches are drawn by our display;
+> from the analog copies the recording NI scans at 50 kS/s (40 kHz until 2026-12-19). The patches are drawn by our display;
 > V1's other changes are listed in engine spec §22.
 
 ## V2 — Host output latency (TTL loopback)
@@ -86,7 +86,7 @@ same rule V1 applies to graphics (P4).
 > one clock. Its range is ±5 V at ÷1 and ±10 V at ÷2 and it clips beyond, so where the tap is
 > taken matters: a line-level tap fits, a power amplifier's speaker terminals may not. **Where it
 > is taken is the PI's to decide at rig build** (2026-10-18, "Decide at rig build"). It has no anti-alias filter: onset timing is unaffected, but a
-> spectrum taken from the tap would alias at the 40 kHz scan.
+> spectrum taken from the tap would alias at the recording NI's scan (50 kS/s since 2026-12-19, 40 kHz when this was written).
 
 > **Amended 2026-10-18, later: the rig side of V7 is drawn** (wl-sync `0683ad6`, XC-327;
 > [our reading](pending-wl-sync-amendments.md#answered-2026-10-18-later--xc-327-is-drawn-wl-sync-0683ad6)). The
