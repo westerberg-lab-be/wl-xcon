@@ -164,6 +164,7 @@ from wl_xcon import pour as _pour
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
 from wl_xcon import sizes as _sizes
+from wl_xcon import software as _software
 from wl_xcon import touch as _touch
 from wl_xcon import warnlist
 from wl_xcon import welfare as _welfare
@@ -2130,6 +2131,7 @@ class Kiosk:
                      finger_width_mm=self.settings.finger_width_mm,
                      session_kind=session_kind,
                      accepted=[list(pair) for pair in accepted],
+                     software=_software.taken().as_record(),
                      **({"demo": True} if demo else {}))
         _dosing.keep(self.log.path)
         # **This process is the kiosk's first in its lab-time logs** (`_lab_time`; the plan's Task
@@ -2139,6 +2141,13 @@ class Kiosk:
         # The lab day it opened on, which its first `lab_day` row turns from (`_lab_day_boundary`).
         self._said_day(lab_day(at))
         self._read_earlier()
+
+    def _software_warned(self) -> None:
+        """One warning, for the kiosk and all its lanes, where which wl-xcon this is cannot be known
+        (`software`; XC-340)."""
+        why = _software.warning()
+        if why is not None:
+            self._warn(why)
 
     @property
     def opened_at(self) -> float | None:
@@ -2205,8 +2214,11 @@ class Kiosk:
         return "" if earlier is None or earlier.day != today else earlier.said()
 
     def lanes_from(self, parts: LaneParts) -> None:
-        """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
-        self.parts = parts
+        """**What this kiosk opens its lanes with**: its service's (`LaneParts`). The first given is the
+        first a warning can go to, so which wl-xcon this is, where it is not known, is said here."""
+        first, self.parts = self.parts is None, parts
+        if first:
+            self._software_warned()
 
     def calibrate(self, path: Path | None) -> None:
         """**The pump's calibration record, snapshotted for the session** (the design §5.4a; the
@@ -4767,6 +4779,7 @@ class Kiosk:
         if killed is not None:
             self.log.row("numbered", at, by=_actor_map(RESTART), **killed)
         self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=len(torn),
+                     software=_software.taken().as_record(),
                      issued=self._issued, doses=self._issued_doses, skipped=skipped,
                      lanes={animal: state for animal, (state, _, _) in sorted(self._resumed.items())},
                      **({"uncertain": [{"dose": row["dose"], "earned_by": row["earned_by"],
@@ -4792,6 +4805,7 @@ class Kiosk:
         self._flush_doses()
         if found:
             self._warn(_uncertain_sentence(self.session_id, found))
+        self._software_warned()
         if self.held is not None:
             self._warn(f"kiosk session {self.session_id} was open when wlx taskd stopped, and it "
                        f"restarted held, not resumed: {self.held}. It takes no trial and gives no "

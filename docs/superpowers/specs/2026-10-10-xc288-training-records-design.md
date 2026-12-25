@@ -441,7 +441,7 @@ bounded settings it rewards through -- written by class and the fields set away 
 defaults, with the format those defaults were read at (`declarations.FORMAT`, raised when one
 changes), as JSON with sorted keys (`declarations.content_hash`), in each run's start row as
 `versions.task` (REC-24). A comment, the file's name and its between-trial Python are not in it, nor
-is the wl-xcon that ran it (XC-340).
+is the wl-xcon that ran it, which each start row's `software` names since 2026-12-24 (XC-340).
 
 ### 4.5 Steps that may be chosen at random (build D)
 

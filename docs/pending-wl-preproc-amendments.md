@@ -2641,3 +2641,34 @@ feed's reader is not built yet (our XC-934).
   leave that temporary file, as `config.json`'s.
 - **A kiosk's `close` row comes after its session log's `closed` or `service_stopped` row**, not before: its reading may
   take seconds, so it is the last thing the kiosk writes. A process killed in between leaves that row and no `close`.
+
+# TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
+
+> Agreed with you on 2026-12-24. Built on wl-xcon's branch `after-calibration`; not yet on its `main`.
+
+**One new key, `software`, an object of exactly four fields:**
+
+| Field | Value |
+|---|---|
+| `name` | `"wl-xcon"` |
+| `version` | the package's version, or null where it cannot be read |
+| `commit` | the full git commit the program ran from, or null where it cannot be known |
+| `clean` | true: the files the program runs were exactly that commit's; false: they were not; null: not known |
+
+**A null `commit`, or a `clean` that is not true, is "exact program not known".** The commit beside a `clean` of false is
+the one the changed files started from, not the program. No field holds a path, a branch, a computer or a person, so
+the object can be published as written.
+
+- **Where:** in `xcon/config.json`, written at the opening; and on every run's `start` row in `xcon/runs.jsonl`, beside
+  `versions`. A kiosk's lanes have both, and the kiosk's own `kiosk/session.jsonl` has it on its `opened` row and on each
+  `restarted` row.
+- **A session resumed by another version is told by its runs.** A resume leaves `config.json` as the opening wrote it,
+  and never goes on with a run: the trials after it belong to a new run, with its own `start` row. So for a trial, read
+  the `start` row of its `run`; `config.json`'s says which program opened the session.
+- **It is of the process's start**, when its code was loaded: a checkout updated under a running program changes nothing
+  in the record until the program is started again.
+- **`clean` is about** the package `wl_xcon/`, `pyproject.toml` and the display's source, `display/`: a changed, staged or
+  missing file of these is false, and so is a new module in the package. Documents, tools, tests, tasks (each run's
+  `versions.task` names its task) and untracked data are not counted. It does not say that the display's built program
+  is of that commit.
+- **A record from before this build has no `software`**: not known.

@@ -34,9 +34,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from importlib import metadata
 
-from wl_xcon import actor, cam16, cones
+from wl_xcon import actor, cam16, cones, software
 from wl_xcon.photometry import (
     DESIGN_SPACE,
     MACAQUE_2DEG_LM1,
@@ -359,10 +358,7 @@ def numbers_words(method: str, numbers) -> str:
 def version() -> str:
     """This package's version as installed, or `"unknown"` where it is run from a tree that is
     not."""
-    try:
-        return metadata.version("wl-xcon")
-    except metadata.PackageNotFoundError:
-        return "unknown"
+    return software.version() or "unknown"
 
 
 def proposal(colorset: "ColorSet | Frame", name: str, xy, *, method: str, numbers, by,

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from wl_xcon import hostclock
+from wl_xcon import hostclock, software
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -114,6 +114,12 @@ os.environ.setdefault(
 #: defaulted, so a developer's own environment cannot make a test's subprocess read a real clock.
 #: It can only make a reading less certain.
 os.environ[hostclock.ENV] = "unread"
+
+
+#: **Which wl-xcon the suite's own process says it is** (`software`; XC-340): a made one, all of it
+#: known, so no test's record or warnings depend on the checkout running it, and no test asks git
+#: but those of the module itself.
+software._taken = software.Taken("test", "0" * 40, True)
 
 
 @pytest.fixture(autouse=True)

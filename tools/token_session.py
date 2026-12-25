@@ -60,7 +60,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wl_xcon import codelog, handoff  # noqa: E402
+from wl_xcon import codelog, handoff, software  # noqa: E402
 from wl_xcon.actor import Box  # noqa: E402
 from wl_xcon.bounds import Bounds, Ceiling, Floor  # noqa: E402
 from wl_xcon.cli import _load_rig  # noqa: E402
@@ -338,6 +338,7 @@ class Desk(Link):
 
 def session(out: Path, *, start: float) -> Path:
     """The whole session and its account under `out`; returns the session's folder."""
+    software.take()
     expected = account()
     rig = _load_rig(ROOT / "tasks" / "rig.py")
     # The demos' stand-in housings: the rig's own are not measured yet (XC-056).

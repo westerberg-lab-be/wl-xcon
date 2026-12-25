@@ -52,7 +52,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wl_xcon import codelog, handoff, simeye, simulate  # noqa: E402
+from wl_xcon import codelog, handoff, simeye, simulate, software  # noqa: E402
 from wl_xcon.actor import Box  # noqa: E402
 from wl_xcon.bounds import Bounds, Ceiling, Floor  # noqa: E402
 from wl_xcon.calblock import is_block  # noqa: E402
@@ -210,6 +210,7 @@ def session(out: Path, *, start: float, task: str, trials: int = 60, seed: int =
     eye = Kept(accuracy=0.95, rt_median_s=0.2, early_rate=0.0, seed=seed, realism=simeye.Realism(
         LEFT, RIGHT, scatter_deg=SCATTER_DEG, p4_limit_deg=P4_LIMIT_DEG,
         losses=LOSSES, jumps=DRIFT))
+    software.take()
     wall, desk = Wall(start), Desk()
     eye.wall = wall
     out.mkdir(parents=True)
