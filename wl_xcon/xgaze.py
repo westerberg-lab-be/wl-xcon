@@ -425,13 +425,40 @@ class _Press:
 
     __slots__ = ("ending", "visit", "by", "where", "at", "how")
 
-    def __init__(self, ending: bool, visit: "Visit | None", by: Actor, where: str, at: float,
+    def __init__(self, ending: bool, visit: "Visit | None", by: Actor, where: str, at: tuple,
                  how: str):
         self.ending, self.visit, self.by, self.where, self.at, self.how = (
             ending, visit, by, where, at, how)
 
 
 GO, WAIT, PAUSE = "go", "wait", "pause"
+
+#: **The fixed words of an `eyes` row's `why`**, and the sentence beside each.
+EYES_WHY = {
+    "looked_for": "",
+    "without_eyes": "a person went on without eye tracking",
+    "box_memory": "the eye box cannot store the confirmation",
+    "head_free": "the head is free",
+}
+
+#: **What each kind of row holds** beside `at`, `run`, `trial`, `during`, `by` and `what`: always all of
+#: it, null where there is nothing to say. `docs/pending-wl-preproc-amendments.md` says what each means,
+#: and is held to this. **No person's name is in any of them**: a name is in `by`.
+FIELDS = {
+    "head": ("head", "how", "where"),
+    "eye_lamp": ("may_be_lit", "session", "opening", "why", "where"),
+    "asked": ("command", "head", "confirmed", "without_eyes", "eye", "over"),
+    "answered": ("command", "answer", "refused", "why", "recording", "session_is", "starting"),
+    "eyes": ("looked_for", "why", "said", "chosen", "where"),
+    "lamps": ("eye_lamp_on", "behavior_lamps_lit", "behavior_video_recording", "lamp_w_m2", "head",
+              "answered", "not_before"),
+    "pulses": ("left", "right", "not_before"),
+    "warnings": ("warnings", "warning_codes"),
+    "check": ("result", "why", "waited_s"),
+    "paused": ("why",),
+    "joining": ("head", "without_eyes"),
+    "mismatch": ("said", "held", "without_eyes", "held_without_eyes"),
+}
 
 
 class Tracker:
@@ -484,6 +511,7 @@ class Tracker:
         self.silent_why = "it has not been asked yet"
         self._looked_at = self._look_from = -math.inf
         self._look_after: object = None
+        self._look_wall = 0.0
         #: The count check before a session: "", "running", "passed", "failed", "stopped".
         self.check = ""
         self.check_why = ""
@@ -500,7 +528,9 @@ class Tracker:
         #: boundary where no eye is used, which it would hold up each time.
         self._patient = True
         self._last: dict = {}
-        self._place: tuple = (None, None)
+        #: The run, the trial, and whether that trial's frames go on: replaced whole, by the session's
+        #: own thread, and read by any (`moment`).
+        self._place: tuple = (None, None, False)
         self._unwritten = False
         #: The acts that darken whose first silence, or refusal, has been said.
         self._told: set = set()
@@ -518,7 +548,7 @@ class Tracker:
         return said
 
     def _row(self, what: str, *, directory: Path | None = None, by: Actor | None = None,
-             at: float | None = None, **fields) -> bool:
+             at: tuple | None = None, **fields) -> bool:
         """One row of the session's `ROWS`; whether it is on the disk. **None after its `DONE`**,
         which names every file as it is."""
         if directory is None:
@@ -527,10 +557,9 @@ class Tracker:
             directory = self.visit.directory
         if (directory / "DONE").exists():
             return False
-        row = {**self._stamp(by, at), "what": what, **fields}
+        row = {**self._stamp(by, at), "what": what, **dict.fromkeys(FIELDS[what]), **fields}
         try:
-            with (directory / ROWS).open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(row, sort_keys=True) + "\n")
+            eyelamp.append(directory / ROWS, row)
         except OSError as failed:
             if not self._unwritten:
                 self._say("warning", f"the eye tracker's record ({ROWS}) could not be written "
@@ -540,16 +569,23 @@ class Tracker:
         self._unwritten = False
         return True
 
-    def _stamp(self, by: Actor | None, at: float | None = None) -> dict:
-        run, trial = self._place
-        return {"at": self.wall() if at is None else at, "run": run, "trial": trial,
-                "by": to_map_or_none(by)}
+    def moment(self) -> tuple:
+        """**Now**: the wall clock, the run, the trial, and whether it is during that trial or before
+        it. Taken where a thing happens, a trial's middle too, for a row that is written later."""
+        return self.wall(), *self._place
 
-    def _changed(self, what: str, **fields) -> None:
-        """A row, only where it says another thing than the last of its kind."""
-        if self._last.get(what) != fields:
-            self._last[what] = fields
-            self._row(what, **fields)
+    def _stamp(self, by: Actor | None, at: tuple | None = None) -> dict:
+        """What every row holds, of the `moment` given, or of now."""
+        when, run, trial, during = self.moment() if at is None else at
+        return {"at": when, "run": run, "trial": trial, "during": during, "by": to_map_or_none(by)}
+
+    def _changed(self, what: str, asked: float | None = None, **fields) -> None:
+        """A row, only where it says another thing than the last of its kind. `asked`: when what it
+        says was asked for, so that the next can say how long this one still held (`not_before`)."""
+        was, held = self._last.get(what, (None, None))
+        self._last[what] = fields, asked
+        if was != fields:
+            self._row(what, **({} if asked is None else {"not_before": held}), **fields)
 
     # ---- the eye lamp: what `eyelamp` asks of this side ----
 
@@ -627,13 +663,13 @@ class Tracker:
                 if not seen.state.unordered:
                     self._numbered = False
 
-    def darken(self, command: str, session: str | None, recording: int | None, who: str,
+    def darken(self, command: str, session: str | None, recording: int | None, who: Actor | None,
                cut: threading.Event) -> tuple[bool, dict | None, str]:
         """**"free", or `close`, sent once**, by the keeper's thread: whether it was answered as done,
         the answer, and why there is none."""
         fields = {} if session is None else {"session": session, "recording": recording}
         if command == "head":
-            fields.update(head=FREE, who=who or "wl-xcon")
+            fields.update(head=FREE, who="wl-xcon" if who is None else who.name)
         else:
             fields["over"] = (session in self.ended or self.ended_here(session) is not None
                               or self.visit is not None and self.visit.session == session
@@ -653,17 +689,17 @@ class Tracker:
         return done, answer, why
 
     def _no_more(self, why: str, by: Actor | None = None, where: str = "",
-                 at: float | None = None) -> None:
+                 at: tuple | None = None) -> None:
         """**The permission ended**, on the disk before this returns. Nothing goes before it."""
         visit = self.visit
         self.permission.end(None if visit is None else visit.rows,
-                            {**self._stamp(by, at), "why": why, "where": where})
+                            {**self._stamp(by, at), "session": None, "opening": None, "why": why, "where": where})
 
     def release(self, by: Actor, where: str = "", how: str = "released") -> None:
         """**"The head is released", from any thread, at any time and in any phase, a trial's middle
         too, and never refused** (7.3 point 3): the permission ends, then "free" goes from the keeper's
         thread. The trial loop is not asked; one that reads the eyes ends on its next frame."""
-        self._press(_Press(False, self.visit, by, where, self.wall(), how), "head")
+        self._press(_Press(False, self.visit, by, where, self.moment(), how), "head")
 
     def ending(self, session: str | None, by: Actor, where: str = "") -> bool:
         """**The session's End, from any thread and at any time**: the permission ends and `close` goes
@@ -673,7 +709,7 @@ class Tracker:
         if visit is None or session not in (None, visit.session):
             return False
         visit.ending = True
-        self._press(_Press(True, visit, by, where, self.wall(), "ended"), "close")
+        self._press(_Press(True, visit, by, where, self.moment(), "ended"), "close")
         return True
 
     def _press(self, press: _Press, command: str) -> None:
@@ -688,7 +724,7 @@ class Tracker:
             held = (None, None) if command == "head" else None
         if self._dark_from is None:
             self._dark_from = self.clock()
-        self.keeper.stir(*([] if held is None else [(command, *held, press.by.name)]))
+        self.keeper.stir(*([] if held is None else [(command, *held, press.by)]))
         self._heard.set()
 
     def released_said(self) -> tuple[bool, str]:
@@ -768,9 +804,10 @@ class Tracker:
         """The permission, by `by`'s own word just given; `None` where it could not be written, or was
         ended meanwhile."""
         visit = self.visit
-        permit = Permit(visit.session, visit.opening, by.name, self.wall())
+        at = self.moment()
+        permit = Permit(visit.session, visit.opening, by.name, at[0])
         return permit if self.permission.give(
-            visit.rows, permit, {**self._stamp(by, permit.at), "where": where}, ends) else None
+            visit.rows, permit, {**self._stamp(by, at), "why": None, "where": where}, ends) else None
 
     def _send_open(self, head: str, by: Actor, where: str = "", *, without: bool,
                    ends: int | None = None) -> None:
@@ -784,7 +821,7 @@ class Tracker:
             permit = self._given(by, where, self.permission.ends if ends is None else ends)
         if lights and permit is None or not self._asked(
                 "open", by, head=head, without_eyes=without):
-            if permit is not None:
+            if lights:  # Its permission's row may be there all the same.
                 self._no_more("not written")
             visit.phase, visit.word = "choose", "not_written"
             visit.why = ("The choice could not be written to the session's record, so nothing was "
@@ -849,7 +886,7 @@ class Tracker:
         return "busy", f"What the eye tracker lights is not settled yet: {STILL_ANSWERING}."
 
     def _head_said(self, head: str, by: Actor, how: str, where: str = "",
-                   at: float | None = None) -> bool:
+                   at: tuple | None = None) -> bool:
         """**Who said how the head is, and from where** (`link.TrackerCommand.where`)."""
         return self._row("head", at=at, by=by, head=head, how=how, where=where)
 
@@ -966,8 +1003,9 @@ class Tracker:
         if self._acts.out is not None:
             return STILL_ANSWERING
         self._no_more("without eyes", by, where)
-        why = "box_memory" if visit.phase == "open" and visit.memory else visit.word or "not_known"
-        self._row("eyes", by=by, looked_for=False, why=why, chosen=True, where=where)
+        why = "box_memory" if visit.phase == "open" and visit.memory else "without_eyes"
+        self._row("eyes", by=by, looked_for=False, why=why, said=visit.why or EYES_WHY[why],
+                  chosen=True, where=where)
         if visit.phase == "open" and visit.memory:
             visit.gone_on = True
             self._eyes()
@@ -1105,7 +1143,7 @@ class Tracker:
         if visit is not None and visit.session == session:
             self._no_more("ended")
             if visit.recording is not None and not visit.ending:
-                held = [("close", session, visit.recording, "")]
+                held = [("close", session, visit.recording, None)]
             self.visit = None
         self.ended[session] = _Ended(Path(directory))
         self.keeper.stir(*held)
@@ -1128,13 +1166,13 @@ class Tracker:
 
     def between_runs(self) -> None:
         """No run goes on, so the rows of a person's act name none."""
-        self._place = (None, None)
+        self._place = (None, None, False)
 
     def turn(self, run: int | None = None, trial: int | None = None, *,
              between_runs: bool = True) -> None:
         """**One pass**: what was answered since the last is taken, and what is due is sent. Called
         between trials and nowhere else; nothing here waits."""
-        self._place = (run, trial)
+        self._place = (run, trial, False)
         if between_runs:
             self._let_go = self._in_trial = False
             self._patient = True
@@ -1185,6 +1223,7 @@ class Tracker:
         if self.clock() - self._looked_at < self._look_every():
             return
         self._looked_at = self._look_from = self.clock()
+        self._look_wall = self.wall()
         self._look_after = self.last_sent
         self._looks.send("state", {}, self.state_s)
 
@@ -1256,7 +1295,7 @@ class Tracker:
         if directory is not None and (done or not again):
             over = {"over": one is not None or visit.ending} if command == "close" else {"head": FREE}
             if not again:
-                self._row("asked", directory=directory, at=at, command=command, who=who, **over)
+                self._row("asked", directory=directory, by=who, at=at, command=command, **over)
             self._row("answered", directory=directory, at=heard, command=command,
                       answer="yes" if done else "none" if answer is None else "refused",
                       refused=refused[0] if refused else None,
@@ -1419,11 +1458,12 @@ class Tracker:
     def _state_rows(self) -> None:
         """What `state` says, a row at each change; with no answer, every word of it not known."""
         s = self.state
-        self._changed("lamps", eye_lamp_on=s and s.eye_lamp_on, lamp_w_m2=s and s.lamp_w_m2,
+        asked = self._look_wall
+        self._changed("lamps", asked, eye_lamp_on=s and s.eye_lamp_on, lamp_w_m2=s and s.lamp_w_m2,
                       behavior_lamps_lit=s and s.behavior_lamps_lit,
                       behavior_video_recording=s and s.behavior_video_recording,
                       head=s and s.head, answered=s is not None)
-        self._changed("pulses", left=s and s.pulses[0], right=s and s.pulses[1])
+        self._changed("pulses", asked, left=s and s.pulses[0], right=s and s.pulses[1])
         if s is not None:
             self._changed("warnings", warnings=list(s.warnings), warning_codes=list(s.codes))
 
@@ -1483,8 +1523,8 @@ class Tracker:
 
     def _eyes(self) -> None:
         """A row as the eyes begin, or cease, to be looked for."""
-        why = self.not_looked_for()
-        self._changed("eyes", looked_for=not why, why=why or None)
+        why = self._eyes_why()
+        self._changed("eyes", looked_for=why == "looked_for", why=why, said=EYES_WHY[why])
 
     # ---- what may go on ----
 
@@ -1519,16 +1559,16 @@ class Tracker:
 
     def not_looked_for(self) -> str:
         """**Why the eyes are not looked for in this session**, or "" where they are (7.5, 7.2b)."""
+        return "" if self.visit is None else EYES_WHY[self._eyes_why()]
+
+    def _eyes_why(self) -> str:
+        """The same, as one of `EYES_WHY`'s words."""
         visit = self.visit
-        if visit is None:
-            return ""
         if visit.without or visit.phase == "without":
-            return "a person went on without eye tracking"
+            return "without_eyes"
         if visit.memory:
-            return "the eye box cannot store the confirmation"
-        if visit.sent == FREE:
-            return "the head is free"
-        return ""
+            return "box_memory"
+        return "head_free" if visit.sent == FREE else "looked_for"
 
     def run_refused(self, reads_eyes: bool) -> str | None:
         """**Why no run, and no trial, starts now**, or `None`."""
@@ -1631,10 +1671,15 @@ class Tracker:
         if not all(lane.at_rest for lane in (self._acts, self._looks, self._checks)):
             raise RuntimeError("a trial begins with an ask of the eye tracker still out")
         self._in_trial = True
+        run, trial, _ = self._place
+        self._place = run, trial, True
 
     def trial_over(self) -> None:
         """The trial's frames have ended; its `apply` is due at the next boundary."""
         self._in_trial = self._let_go = False
+        run, trial, during = self._place
+        if during:  # What comes now is before the next one.
+            self._place = run, None if trial is None else trial + 1, False
         if self.visit is not None:
             self.visit.applied = ""
 

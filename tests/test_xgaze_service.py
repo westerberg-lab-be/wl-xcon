@@ -302,6 +302,7 @@ def test_a_release_between_runs_names_no_run(tmp_path):
     until(service, lambda f: not sim.eye_lamp, commands=[act("released")])
     (released,) = [r for r in rows(service) if r.get("how") == "released"]
     assert (released["run"], released["trial"], released["by"]["name"]) == (None, None, "jake")
+    assert released["during"] is False
 
 
 def test_our_own_marks_of_a_release_are_never_sent(tmp_path):
@@ -518,6 +519,45 @@ def test_a_release_in_a_trial_that_never_ends_darkens_at_once(tmp_path, monkeypa
     assert row["by"]["name"] == "jake"
 
 
+def test_the_record_says_that_a_release_came_during_a_trial_and_not_before_it(
+        tmp_path, monkeypatch, listening):
+    """As `docs/pending-wl-preproc-amendments.md` tells wl-xsavefile: `eye_lamp` in the trial, the rest
+    after it, each with the moment it happened at."""
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+
+    def press():
+        try:
+            before = service.wall_now()
+            tell(act("released"))
+            return before, service.wall_now(), rows(service)
+        finally:
+            time.sleep(0.05)
+            over.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials and f.tracker.eye_lamp == "off",
+          commands=[_start(trials=2)])
+    thread.join(20)
+    before, after, inside = gave[0]
+    assert inside[-1]["what"] == "eye_lamp" and inside[-1]["may_be_lit"] is False
+    assert not any(row["during"] for row in inside[:-1])
+    late = rows(service)[len(inside):]
+    assert [row["what"] for row in late[:3]] == ["head", "asked", "answered"]
+    told = [inside[-1], *late[:3]]
+    place = [(row["run"], row["trial"], row["during"]) for row in told]
+    assert place == [(place[0][0], 0, True)] * 4 and place[0][0] is not None
+    assert told[0]["at"] == told[1]["at"] and [r["at"] for r in told] == sorted(r["at"] for r in told)
+    assert before <= told[0]["at"] and told[3]["at"] <= after, "the press, not the trial's end"
+    assert told[3]["answer"] == "yes"
+    (lamps,) = [row for row in late if row["what"] == "lamps" and row["eye_lamp_on"] is False][:1]
+    assert lamps["during"] is False and lamps["at"] >= told[3]["at"]
+    assert lamps["not_before"] <= told[0]["at"], "last seen lit before the trial"
+    assert [row["by"] and row["by"]["name"] for row in told] == ["jake", "jake", "jake", None]
+    assert not any(row["during"] for row in late[3:])
+
+
 def test_a_trial_that_reads_the_eyes_ends_on_the_frame_after_a_release(tmp_path, monkeypatch, listening):
     service, sim = opened(tmp_path)
     tell, (over, frames) = line(service, listening), endless(monkeypatch)
@@ -714,3 +754,57 @@ def test_a_release_as_it_opened_holds_after_a_restart_of_ours(tmp_path):
           commands=[ResumeSession(by=BY, session_id=ONE)])
     assert again.tracker.permission.held is None
     assert _refused(_step(again, _start()))
+
+
+def test_no_file_of_the_session_has_a_persons_name_outside_by_for_the_eye_tracker(
+        tmp_path, monkeypatch, listening):
+    """Every press on the eye tracker by one person, a release and an End in a trial among them."""
+    import dataclasses
+
+    from wl_xcon.actor import Box
+
+    by, name = Box("Zebulon"), "Zebulon"
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell = line(service, listening)
+
+    def press(name_of, **more):
+        return dataclasses.replace(act(name_of), by=by, where="the rig PC's page", **more)
+
+    sim.power_cut()
+    until(service, lambda f: f.tracker.question == "head")
+    until(service, lambda f: f.tracker.eye_lamp == "on",
+          commands=[press("fixed", confirmed=service.tracker.changes)])
+    over, frames = endless(monkeypatch)
+
+    def both():
+        try:
+            tell(press("released"))
+            return tell(dataclasses.replace(_end(), by=by))
+        finally:
+            over.set()
+
+    thread, _ = pressing(frames, both)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    _step(service, press("without_eyes"), press("restart"))
+    for _ in range(20):
+        _step(service)
+        time.sleep(0.005)
+
+    def words(value, path=()):
+        if isinstance(value, dict):
+            return [w for key, one in value.items() for w in words(one, (*path, key))]
+        if isinstance(value, list):
+            return [w for one in value for w in words(one, path)]
+        return [path] if name in str(value) else []
+
+    folder, seen = service.root / ONE, []
+    for file in folder.rglob("*.json*"):
+        for text in file.read_text().splitlines() if file.suffix == ".jsonl" else [file.read_text()]:
+            seen += [(file.name, *path) for path in words(json.loads(text))]
+    assert {path[-2:] for path in seen} == {("by", "name")}, seen
+    for row in rows(service):
+        assert set(xgaze.FIELDS[row["what"]]) == set(row) - {"at", "run", "trial", "during", "by", "what"}
+    commands = {(r["what"], r.get("command")) for r in rows(service) if r["by"] and r["by"]["name"] == name}
+    assert commands >= {("head", None), ("eye_lamp", None), ("asked", "head"), ("asked", "close")}

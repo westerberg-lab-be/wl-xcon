@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -111,7 +112,22 @@ class Rig:
 
 @pytest.fixture
 def rig(tmp_path):
-    return Rig(tmp_path)
+    made = Rig(tmp_path)
+    yield made
+    for record in tmp_path.glob("*/xcon/" + xgaze.ROWS):  # Whatever a test did.
+        if record.is_file():
+            held_to_the_table(readable(record))
+
+
+def readable(record):
+    """The rows written by `Tracker`: neither a line a test cut short, nor one it wrote itself."""
+    for text in record.read_text().splitlines():
+        try:
+            row = json.loads(text)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and "during" in row:
+            yield row
 
 
 def _acts(rig) -> list[str]:
@@ -946,6 +962,91 @@ def test_a_tracker_that_lost_its_number_is_sent_free_once_before_anything_opens(
     assert rig.sim.eye_lamp and len(rig.sim.names("open")) == 1
 
 
+def test_a_release_before_a_trial_and_one_after_it_are_not_during_it(rig):
+    rig.open(FIXED)
+    rig.tracker.turn(2, 12, between_runs=False)
+    seen = [rig.tracker.moment()[1:]]
+    rig.tracker.trial_begins()
+    seen.append(rig.tracker.moment()[1:])
+    rig.tracker.trial_over()
+    seen.append(rig.tracker.moment()[1:])
+    assert seen == [(2, 12, False), (2, 12, True), (2, 13, False)]
+
+
+def test_every_row_has_the_fields_the_document_names(rig):
+    """`docs/pending-wl-preproc-amendments.md`'s table is what wl-xsavefile reads."""
+    text = (Path(xgaze.__file__).parents[1] / "docs/pending-wl-preproc-amendments.md").read_text()
+    table = text[text.index("| `what` | Its own fields | It says |"):].split("\n\n")[0]
+    named = {}
+    for line in table.splitlines()[2:]:
+        _, kind, fields, *_ = line.split("|")
+        named[kind.strip().strip("`")] = set(re.findall(r"`(\w+)`", fields))
+    assert named == {kind: set(fields) for kind, fields in xgaze.FIELDS.items()}
+    words = set(re.findall(r'"(\w+)"', next(
+        line for line in table.splitlines() if line.startswith("| `eyes`")).split("|")[2]))
+    assert words == set(xgaze.EYES_WHY)
+
+
+def held_to_the_table(rows):
+    common = {"at", "run", "trial", "during", "by", "what"}
+    for row in rows:
+        assert set(row) == common | set(xgaze.FIELDS[row["what"]]), row
+        assert row["what"] != "eyes" or row["why"] in xgaze.EYES_WHY
+
+
+def test_a_change_says_when_the_former_value_was_last_asked_for(rig):
+    rig.tracker.wall = lambda: 1000 + rig.clock.at
+    rig.open(FIXED)
+    first = rig.rows("lamps")[-1]
+    rig.settle(7)
+    rig.sim.power_cut()
+    cut = 1000 + rig.clock.at
+    rig.settle(3)
+    row = next(r for r in rig.rows("lamps") if r["at"] > cut)
+    assert first["at"] < row["not_before"] <= cut < row["at"], "asked again and again since the first"
+    assert rig.rows("pulses")[0]["not_before"] is None and rig.rows("lamps")[0]["not_before"] is None
+
+
+def test_a_record_cut_anywhere_in_its_last_row_loses_no_row_after_it(rig, tmp_path):
+    rig.open(FIXED)
+    rows = rig.folder() / xgaze.ROWS
+    whole = rows.read_bytes()
+    before = whole[:whole.rstrip(b"\n").rindex(b"\n") + 1]
+    last = json.loads(whole.splitlines()[-1])
+    for cut in range(len(before), len(whole) + 1):
+        rows.write_bytes(whole[:cut])
+        rig.tracker = rig.again()
+        rig.tracker.resume(ONE, rig.folder(), "testmonk")
+        rig.tracker.release(LEE)
+        kept = []
+        for text in rows.read_bytes()[len(before):].decode().splitlines():
+            try:
+                kept.append(json.loads(text))
+            except ValueError:
+                assert cut < len(whole) - 1 and text.encode() == whole[len(before):cut]
+        if cut >= len(whole) - 1:
+            assert kept.pop(0) == last
+        assert [row["what"] for row in kept][-2:] == ["joining", "eye_lamp"]
+        assert eyelamp.Permission.read(rows) is None
+
+
+def test_a_permission_the_disk_did_not_take_for_sure_is_ended_on_it(rig, monkeypatch):
+    """Its line may be there all the same, and would hold after a restart of ours."""
+    rig.checked()
+    real, failed = eyelamp.os.fsync, []
+
+    def fails(file):
+        if not failed and rig.rows("eye_lamp") and rig.rows("eye_lamp")[-1]["may_be_lit"]:
+            failed.append(1)
+            raise OSError("no")
+        return real(file)
+
+    monkeypatch.setattr(eyelamp.os, "fsync", fails)
+    rig.open(FIXED, check=False)
+    assert failed and rig.sim.names("open") == []
+    assert eyelamp.Permission.read(rig.folder() / xgaze.ROWS) is None
+
+
 def test_with_no_number_on_either_side_free_is_sent_once_and_not_for_ever(tmp_path):
     rig = Rig(tmp_path)
     (tmp_path / "file").write_text("")
@@ -1116,7 +1217,7 @@ def test_a_free_that_was_answered_is_no_word_that_it_is_dark(rig, answer):
         rig.sim._box = False
     rig.sim._head = lambda fields: dict(answer)
     rig.tracker.release(LEE)
-    rig.tracker.keeper._send("head", ONE, 1, "Lee")
+    rig.tracker.keeper._send("head", ONE, 1, LEE)
     assert rig.tracker.frame()["eye_lamp"] != "off"
     rig.settle(1)
     said = " ".join(text for _, _, text in rig.tracker.heard())

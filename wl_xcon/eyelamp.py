@@ -19,7 +19,7 @@ head is fixed, in this session, for this opening of it, at a time (`Permit`). Th
 5. What a person reads of a lamp comes from `lamp_word` alone: "off" only from a `state` that was asked
    after the last message of ours that could have changed it.
 
-Standard library only, and POSIX (`fcntl`).
+Standard library only, and POSIX (`fcntl`), but for `codelog.append_lines`.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from .codelog import append_lines
 
 FIXED, FREE = "fixed", "free"
 
@@ -128,6 +130,17 @@ class Permission:
         return permit
 
 
+_APPENDING = threading.Lock()
+
+
+def append(path: Path, row: dict) -> None:
+    """One line more at the end of a session's record, **on a line of its own**, whatever a crash left
+    half written there; all of it or none (`codelog.append_lines`). One thread at a time, since a
+    release writes from its own; never the trial loop's."""
+    with _APPENDING:
+        append_lines(path, json.dumps(row, sort_keys=True) + "\n")
+
+
 def _over(path: Path) -> bool:
     """Whether its session has its `DONE`: it is never taken up again, and no row is added to it."""
     return (path.parent / "DONE").exists()
@@ -138,10 +151,9 @@ def _write(path: Path, row: dict) -> bool:
     if _over(path):
         return True
     try:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, sort_keys=True) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        append(path, row)
+        with path.open("rb") as written:
+            os.fsync(written.fileno())
     except OSError:
         return False
     return True
@@ -280,8 +292,8 @@ def lamp_word(lit: bool | None, seen: Seen, last: object, lighting: Lighting,
 class Keeper:
     """**What darkens, sent until it is proved** (`step`), on a thread of its own that ends once there
     is nothing left to do, so that no trial is waited for. `tracker` is `xgaze.Tracker`, of which it
-    uses `uncovered_by`, `ask_state`, `darken`, `lighting`, `last_sent` and `permission`. `start` starts
-    the thread; a test gives its own and takes the steps itself."""
+    uses `uncovered_by`, `ask_state`, `darken`, `moment`, `lighting`, `last_sent` and `permission`.
+    `start` starts the thread; a test gives its own and takes the steps itself."""
 
     def __init__(self, tracker, start=None):
         self.tracker = tracker
@@ -295,15 +307,15 @@ class Keeper:
         #: being opened, since the tracker then holds none.
         self.watching = False
         #: What a person pressed, newest first, sent before anything is asked: `(command, session,
-        #: recording, who)`.
-        self._pressed: list[tuple[str, str, int, str]] = []
+        #: recording, who)`, `who` the person (`actor.Actor`).
+        self._pressed: list[tuple] = []
         #: The command now out, let go when a person presses.
         self._cut: threading.Event | None = None
         self._last: tuple | None = None
         #: What was sent and what came of it, for the session's own thread to write down.
         self.told: deque = deque()
 
-    def stir(self, *pressed: tuple[str, str, int, str]) -> None:
+    def stir(self, *pressed: tuple) -> None:
         """Look, now; and send `pressed` first. From any thread; it never waits."""
         with self._lock:
             for one in pressed:
@@ -356,7 +368,7 @@ class Keeper:
             if named == self._last and act == "head":
                 act = "close" if state.session is not None else act  # "free" was not enough.
             again = (act, state.session, state.recording) == self._last
-            taken = self._send(act, state.session, state.recording, "")
+            taken = self._send(act, state.session, state.recording, None)
             return 0.0 if taken and not again else REPEAT_S
         if self._pressed:
             return REPEAT_S
@@ -380,11 +392,11 @@ class Keeper:
                 self._cut.set()  # Pressed since this step began: nothing is waited for.
             return self._cut
 
-    def _send(self, command: str, session: str | None, recording: int | None, who: str) -> bool:
+    def _send(self, command: str, session: str | None, recording: int | None, who) -> bool:
         """Sent once; whether it was answered as done."""
-        cut, at = self._going(), self.tracker.wall()
+        cut, at = self._going(), self.tracker.moment()
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
-        self.told.append((command, session, recording, who, at, answer, why, self.tracker.wall()))
+        self.told.append((command, session, recording, who, at, answer, why, self.tracker.moment()))
         if done:
             self._last = command, session, recording
             with self._lock:
