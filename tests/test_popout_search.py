@@ -67,8 +67,10 @@ from wl_xcon.task import (
     ObjectWindows,
     Outcome,
     P,
+    Param,
     Reward,
     Show,
+    Staircase,
     Steps,
     Window,
     actions_of,
@@ -337,14 +339,17 @@ def test_it_holds_the_pis_values(task):
     assert {name: starts.get(name) for name in (
         "disc_size", "ring_radius", "fix_size", "color_luminance", "move_up_bar",
         "move_up_window", "move_back_bar", "move_back_window", "staircase_down", "staircase_up",
-        "fade_in_step", "crowd_step", "fade_in_floor", "crowd_floor", "suggestion_margin")} == {
+        "fade_in_step", "fade_in_floor", "suggestion_margin", "set_size")} == {
         "disc_size": 1.0, "ring_radius": 8.0, "fix_size": 0.3, "color_luminance": 15.0,
-        "move_up_bar": 0.8, "move_up_window": 50, "move_back_bar": 0.5, "move_back_window": 50,
-        "staircase_down": 3, "staircase_up": 1, "fade_in_step": 0.1, "crowd_step": 1,
-        "fade_in_floor": 0.1, "crowd_floor": 4, "suggestion_margin": 3}
+        "move_up_bar": 0.75, "move_up_window": 50, "move_back_bar": 0.5, "move_back_window": 50,
+        "staircase_down": 3, "staircase_up": 1, "fade_in_step": 0.1, "fade_in_floor": 0.1,
+        "suggestion_margin": 3, "set_size": 6}
+    # The bar at 75% and Crowd at one number of discs, 6 to start, no staircase stepping it: the PI,
+    # 2026-12-06 (BAS-01, BAS-06), so `crowd_step` and `crowd_floor` are gone.
+    assert not {"crowd_step", "crowd_floor"} & set(starts)
     for name in ("move_up_bar", "move_up_window", "move_back_bar", "move_back_window",
-                 "staircase_down", "staircase_up", "fade_in_step", "crowd_step", "ring_radius",
-                 "fade_in_floor", "crowd_floor", "suggestion_margin"):
+                 "staircase_down", "staircase_up", "fade_in_step", "ring_radius",
+                 "fade_in_floor", "suggestion_margin"):
         assert task.meanings[name].kind == NOT_DIFFICULTY, name
     assert [param.name for param in task.params if param.start is None] == [
         "odd_color", "distractor_color"]
@@ -389,16 +394,11 @@ def test_it_holds_the_pis_values(task):
     counts = (P("staircase_down"), P("staircase_up"))
     assert (fade_in.staircase.levels, (fade_in.staircase.down, fade_in.staircase.up)) == (
         Steps(P("fade_in_floor"), 1.0, P("fade_in_step")), counts)
-    assert (crowd.staircase.levels, (crowd.staircase.down, crowd.staircase.up)) == (
-        Steps(P("crowd_floor"), 12, P("crowd_step")), counts)
+    assert crowd.staircase is None, "the staircase should not be used for crowding the array"
     faint = fade_in.staircase.at(starts)
     assert (faint.setting, faint.down, faint.up, faint.start) == ("distractor_fraction", 3, 1, None)
     assert faint.levels == (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
     assert faint.nearest(starts["distractor_fraction"]) == 0, "Fade-in starts faint"
-    more = crowd.staircase.at(starts, whole=True)
-    assert (more.setting, more.levels, more.down, more.up, more.start) == (
-        "set_size", (4, 5, 6, 7, 8, 9, 10, 11, 12), 3, 1, None)
-    assert more.nearest(starts["set_size"]) == 0, "Crowd starts at 4"
     for name in ("set_size", "distractor_fraction"):
         assert (task.meanings[name].kind, task.meanings[name].raising) == (EXPECTED, HARDER), name
     assert task.meanings["pairings"].kind == NOT_DIFFICULTY
@@ -1093,7 +1093,7 @@ def test_a_trainer_overrides_a_stages_own_value_live(tmp_path, stage, setting, v
 def test_the_bar_to_move_up_reads_its_window_live(tmp_path):
     """The PI, 2026-11-07: "everything should be adjustable in the console, no?" The trainer sets
     `move_up_window` to 20 before Alone's second trial; the bar reads it at its next judgment and
-    restarts nothing (the window rolls): the rig suggests moving up on 80% of the last 20 answers,
+    restarts nothing (the window rolls): the rig suggests moving up on 75% of the last 20 answers,
     long before 50 are in, the panel's bar a window of 20, and the change is the setting's own
     `set` row."""
     trainer = _Locks("move_up_window", 20.0)
@@ -1107,12 +1107,12 @@ def test_the_bar_to_move_up_reads_its_window_live(tmp_path):
     assert [(row["kind"], row["name"], row["now"]) for row in changes][:1] == [
         ("set", "move_up_window", 20.0)]
     (up, *_) = [row for row in changes if row["kind"] == "suggested" and row["move"] == "up"]
-    assert (up["block"], up["bar"]["of"]) == ("Alone", 20) and up["bar"]["correct"] >= 16
+    assert (up["block"], up["bar"]["of"]) == ("Alone", 20) and up["bar"]["correct"] >= 15
     lines = _rows(session, "trials.jsonl")
     assert len(lines) < 50 and {line["block"] for line in lines} == {"Alone"}
     (first, *_) = [frame for frame in session.link.published
                    if frame.suggestion is not None and frame.suggestion.change == up["change"]]
-    assert (first.bars.up_of, first.bars.up_window, first.bars.up_at) == (20, 20, 0.8)
+    assert (first.bars.up_of, first.bars.up_window, first.bars.up_at) == (20, 20, 0.75)
 
 
 def test_a_staircase_step_changed_live_re_derives_its_levels(tmp_path):
@@ -1736,8 +1736,9 @@ SECTIONS = {
                      "distractor_fraction", "pairings"), "Colors"),
     **dict.fromkeys(("move_up_bar", "move_up_window", "move_back_bar", "move_back_window"),
                     "Training/bars"),
-    **dict.fromkeys(("staircase_down", "staircase_up", "fade_in_step", "crowd_step",
-                     "fade_in_floor", "crowd_floor"), "Training/staircases"),
+    # Fade-in's alone since Crowd lost its staircase (the PI, 2026-12-06, BAS-06).
+    **dict.fromkeys(("staircase_down", "staircase_up", "fade_in_step", "fade_in_floor"),
+                    "Training/staircases"),
     "suggestion_margin": "Training/suggestions",
 }
 
@@ -1809,17 +1810,14 @@ BOUNDS = {
     "suggestion_margin": (0, 20),
     **dict.fromkeys(("staircase_down", "staircase_up"), (1, 10)),
     "fade_in_step": (0.05, 1.0),
-    "crowd_step": (1, 8),
     "fade_in_floor": (0.0, 1.0),
-    "crowd_floor": (1, 11),
 }
 #: Why the training plan's settings keep both ends, as the task file says it.
 PLANNED_WHY = ("the training plan's load checks read its whole range, so it keeps both ends; "
                "the builder's")
 #: The settings that say it.
 PLANNED = ("move_up_bar", "move_up_window", "move_back_bar", "move_back_window",
-           "suggestion_margin", "staircase_down", "staircase_up", "fade_in_step", "crowd_step",
-           "crowd_floor")
+           "suggestion_margin", "staircase_down", "staircase_up", "fade_in_step")
 
 
 def test_the_popouts_bounds_are_impossible_ones_with_reasons(task):
@@ -2118,8 +2116,9 @@ def _play_at(task, moves, **values):
 
 def test_a_stages_floor_is_a_setting_and_a_step_that_makes_no_levels_is_warned(task, tmp_path):
     """The controller's rulings of 2026-11-08 on the re-review: **each staircase's easiest end is a
-    setting** (M-6: `fade_in_floor`, `crowd_floor`, the PI's 0.1 and 4 to start), so a trainer who
-    raises Fade-in's floor to 0.4 has it start there and never step below it; and **a step set far
+    setting** (M-6: `fade_in_floor`, the PI's 0.1 to start; Crowd's `crowd_floor` too, until
+    Crowd lost its staircase, BAS-06), so a trainer who raises Fade-in's floor to 0.4 has it start
+    there and never step below it; and **a step set far
     below its range, which makes no levels, is warned as it is set** (M-4,
     `staircase-steps-unmade`: the staircase keeps the levels it had, while the lines record the
     step set). Nothing is warned inside the declared ranges."""
@@ -2149,27 +2148,34 @@ def test_a_stages_floor_is_a_setting_and_a_step_that_makes_no_levels_is_warned(t
     assert "the staircase keeps the levels it had" in found[0].detail
 
 
-def test_the_pis_margin_holds_a_suggestion_until_37_of_50_and_back_until_27(task):
+def test_the_pis_margin_holds_a_suggestion_until_35_of_50_and_back_until_27(task):
     """The PI, 2026-11-08: "Stay up until 3 below" -- "With the 80% bar, it appears at 40 of 50 and
-    goes only below 37. The 3 is itself a console setting." The pop-out's `suggestion_margin`, 3
-    to start, read live (`Scheduler.holds`): the move up met at 40 of 50 holds at 37 and not at
-    36; at a margin of 0 it holds only where met. In mirror, the move back met under 25 of 50 holds
-    while fewer than 28 are right -- missed by no more than 3 answers -- and goes at 28."""
+    goes only below 37. The 3 is itself a console setting." The bar is 75% since the PI's answer of
+    2026-12-06 (BAS-01), so at the starts it appears at 38 of 50 and goes only below 35. The
+    pop-out's `suggestion_margin`, 3 to start, read live (`Scheduler.holds`): the move up met at 38
+    of 50 holds at 35 and not at 34; at a margin of 0 it holds only where met. In mirror, the move
+    back met under 25 of 50 holds while fewer than 28 are right -- missed by no more than 3 answers
+    -- and goes at 28."""
     from wl_xcon.scheduler import MOVE_BACK, MOVE_UP
 
     values = {param.name: param.start for param in task.params if param.start is not None}
+    assert values["move_up_bar"] == 0.75
     up = _scheduler(task, values)
-    for outcome in [Outcome.CORRECT] * 40 + [Outcome.WRONG_TARGET] * 10:
+    # The window rolls: the next right answer drops the first wrong one, and each wrong one after
+    # drops a right one.
+    for outcome in [Outcome.WRONG_TARGET] + [Outcome.CORRECT] * 37 + [Outcome.WRONG_TARGET] * 12:
         up.judged(outcome, True, True, False, True)
-    assert up.bar(MOVE_UP)[:2] == (40, 50) and up.suggestion.move == "up"
-    for right in (39, 38, 37):
+    assert up.bar(MOVE_UP)[:2] == (37, 50) and up.suggestion is None, "37 of 50 is under 75%"
+    up.judged(Outcome.CORRECT, True, True, False, True)
+    assert up.bar(MOVE_UP)[:2] == (38, 50) and up.suggestion.move == "up"
+    for right in (37, 36, 35):
         up.judged(Outcome.WRONG_TARGET, True, True, False, True)
         assert up.bar(MOVE_UP)[0] == right and up.holds(MOVE_UP) and up.suggestion is None
     values["suggestion_margin"] = 0
     assert not up.holds(MOVE_UP)
     values["suggestion_margin"] = 3
     up.judged(Outcome.WRONG_TARGET, True, True, False, True)
-    assert up.bar(MOVE_UP)[0] == 36 and not up.holds(MOVE_UP)
+    assert up.bar(MOVE_UP)[0] == 34 and not up.holds(MOVE_UP)
 
     back = _scheduler(task, values, start=1)
     for outcome in [Outcome.WRONG_TARGET] * 26 + [Outcome.CORRECT] * 24:
@@ -2208,10 +2214,11 @@ def test_a_stage_the_animal_returns_to_picks_up_where_it_left(task, tmp_path):
     """The PI, 2026-11-08, asked in the UI: "Pick up where it left" -- "Fade-in resumes at the step
     the animal reached before moving up; if it struggles there, the staircase eases" -- and "Pick
     up there too": "Any stage the animal returns to resumes where it left". A run in Fade-in is
-    moved up to Crowd, back to Fade-in, and up to Crowd again: **each return resumes at the level
-    its staircase was at when the run left that stage**, never at its floor or nearest the run's
+    moved up to Crowd, back to Fade-in, and up to Crowd again: **a return to Fade-in resumes at the
+    level its staircase was at when the run left it**, never at its floor or nearest the run's
     value, as a stage first visited starts (TSK-57 as amended), and its line says the staircase
-    gave it."""
+    gave it. Crowd has no staircase since the PI's answer of 2026-12-06 (BAS-06), so both its
+    visits show its one number of discs, 6 to start."""
     trainer = _Moves({26: NextBlock(by=JAKE), 46: BackBlock(by=JAKE), 58: NextBlock(by=JAKE)},
                      stop_at=64)
     session = _opened(replace(_spec(tmp_path, seed=5, start_block="Fade-in"), accuracy=0.95),
@@ -2228,14 +2235,14 @@ def test_a_stage_the_animal_returns_to_picks_up_where_it_left(task, tmp_path):
         visits[-1][1].append(line)
     assert [block for block, _ in visits] == ["Fade-in", "Crowd", "Fade-in", "Crowd"]
     (_, fade_left), (_, crowd_left), _ = trainer.left
-    assert fade_left > 0.1 and crowd_left > 4, "the stages left above where they start"
+    assert fade_left > 0.1, "Fade-in left above where it starts"
+    assert crowd_left is None, "no staircase in Crowd"
     back = visits[2][1][0]
     assert back["params"]["distractor_fraction"] == fade_left
     assert back["drawn"]["distractor_fraction"] == "staircase"
-    up = visits[3][1][0]
-    assert up["params"]["set_size"] == crowd_left and up["drawn"]["set_size"] == "staircase"
-    # A stage first visited starts as it always has: Crowd at 4.
-    assert visits[1][1][0]["params"]["set_size"] == 4
+    for _, crowd in visits[1::2]:
+        assert {line["params"]["set_size"] for line in crowd} == {6}
+        assert all(line["drawn"].get("set_size") != "staircase" for line in crowd)
 
 
 def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, tmp_path):
@@ -2266,7 +2273,8 @@ def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, t
     session.run()
     warned = [said for kind, _, _, said in session.controls if kind == "warning"
               and said.startswith("margin-reaches-bar")]
-    assert len(warned) == 1 and "as few as 4 right answers" in warned[0]
+    # 75% of a 5-answer window, the bar since the PI's answer of 2026-12-06 (BAS-01).
+    assert len(warned) == 1 and "as few as 3.75 right answers" in warned[0]
 
 
 
@@ -2274,10 +2282,10 @@ def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, t
 
 #: **The pop-out's counts** (the console interface design's goal 6; the PI, 2026-11-19, of a set
 #: size: "there should not be a decimal option for entry"): every setting that can only be a whole
-#: number -- the set size, the pool's value, the bars' windows, the margin, the staircases' counts,
-#: Crowd's step and floor -- and nothing legitimately fractional.
+#: number -- the set size, the pool's value, the bars' windows, the margin, the staircases' counts
+#: -- and nothing legitimately fractional.
 WHOLE = ("set_size", "pairings", "move_up_window", "move_back_window", "suggestion_margin",
-         "staircase_down", "staircase_up", "crowd_step", "crowd_floor", "target_absent_percent",
+         "staircase_down", "staircase_up", "target_absent_percent",
          "odd_place_empty_percent", "distractor_alone_percent", "odd_one_alone_percent",
          "target_position")
 #: The units that count, each held whole: a special kind's share of trials among them since the
@@ -2373,7 +2381,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
     item 4); **the two bars are percents**, with the distractors' brightness and Fade-in's
     step and floor (the PI, 2026-11-19), and the fixation point's saturations, and no other
     setting is; at the starts the rules
-    read "Move up when at least 80% of the last 50 answers at the hardest step are right". **The
+    read "Move up when at least 75% of the last 50 answers at the hardest step are right". **The
     path to the page**: a session on the task sends each group and each setting's plain name, help,
     wholeness and percent, and the Training tab draws each rule as one box whose sentence holds its
     fields, its settings drawing no box of their own."""
@@ -2402,7 +2410,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
         "Of every 100 trials: 0 target absent, 0 target place empty, 0 a distractor alone, 0 the "
         "target alone; a catch is held 0.5",
         "The target at any position 0",
-        "Move up when at least 80% of the last 50 answers at the hardest step are right",
+        "Move up when at least 75% of the last 50 answers at the hardest step are right",
         "Move back when fewer than 50% of the last 50 answers are right",
         "One level harder after 3 right in a row, one level easier after 1 wrong in a row"]
 
@@ -2497,7 +2505,9 @@ TARGET_WORDS = {
                                 "place left empty, a catch trial."),
     "odd_one_alone_percent": ("Target alone trials",
                               "The percent of trials with the target alone, scored as a search."),
-    "set_size": ("Number of discs", "How many discs are on the ring, the target included."),
+    # Crowd's one count since the PI's answer of 2026-12-06 (BAS-06), the pop-out's own setting.
+    "set_size": ("Number of discs", "How many discs are on the ring in Crowd, the target included; "
+                 "Alone shows one and Fade-in four."),
     "odd_color": ("Target color",
                   "The target's color, taken each trial from the pairings ticked."),
     "color_luminance": ("Color brightness",
@@ -2790,28 +2800,29 @@ def test_trials_at_a_chosen_position_count_toward_no_move(task, tmp_path, stage,
 def test_a_trial_at_a_chosen_position_leaves_the_staircase_where_it_is(task, tmp_path):
     """The PI, 2026-11-29, on the fix wave's question 9: **"Don't step it"** -- while "Target
     position" is chosen, a trial leaves the stage's staircase where it is, as it is kept out of
-    moving up and back (TRN-15), since the animal could be answering by place. **Crowd at 95%
-    right**, whose staircase on the number of discs steps on right answers at "any" (its lines
-    `stepped`, the set size moving off its floor), **steps nothing at a chosen position over 60
-    trials**: each line's `stepped` false, the set size held at the staircase's floor; and a run
-    gone on from the record (`taskd.went_on`) leaves its staircase where the run did."""
+    moving up and back (TRN-15), since the animal could be answering by place. **Fade-in at 95%
+    right**, whose staircase on the distractors' brightness steps on right answers at "any" (its
+    lines `stepped`, the brightness moving off its floor), **steps nothing at a chosen position over
+    60 trials**: each line's `stepped` false, the brightness held at the staircase's floor; and a
+    run gone on from the record (`taskd.went_on`) leaves its staircase where the run did. Fade-in's,
+    since Crowd has no staircase (the PI, 2026-12-06, BAS-06)."""
     from wl_xcon import resume
     from wl_xcon.taskd import went_on
 
-    floor = {param.name: param.start for param in task.params}["crowd_floor"]
+    floor = {param.name: param.start for param in task.params}["fade_in_floor"]
 
-    anywhere, _ = _watched(tmp_path / "any", stage="Crowd", accuracy=0.95, values={})
+    anywhere, _ = _watched(tmp_path / "any", stage="Fade-in", accuracy=0.95, values={})
     lines = _rows(anywhere, "trials.jsonl")
     assert any(line["stepped"] for line in lines)
-    assert {line["params"]["set_size"] for line in lines} != {floor}
+    assert {line["params"]["distractor_fraction"] for line in lines} != {floor}
 
-    chosen, _ = _watched(tmp_path / "chosen", stage="Crowd", accuracy=0.95, values=CHOSEN)
+    chosen, _ = _watched(tmp_path / "chosen", stage="Fade-in", accuracy=0.95, values=CHOSEN)
     lines = _rows(chosen, "trials.jsonl")[:60]
-    assert len(lines) == 60 and {line["block"] for line in lines} == {"Crowd"}
+    assert len(lines) == 60 and {line["block"] for line in lines} == {"Fade-in"}
     right = [line for line in lines if line["outcome"] == "correct"]
     assert len(right) >= 30, Counter(line["outcome"] for line in lines)
     assert [line["stepped"] for line in lines] == [False] * 60
-    assert {line["params"]["set_size"] for line in lines} == {floor}
+    assert {line["params"]["distractor_fraction"] for line in lines} == {floor}
     restored = resume.read(chosen.directory, departure=1_700_000_000.0)
     went = went_on(task, restored.last_run)
     assert went.climb is not None and went.climb.value == floor, went.climb
@@ -2955,11 +2966,11 @@ def _two_swap(found: list) -> list:
 
 def test_the_popout_as_written_loads_and_starts_with_no_two_disc_warning(task, tmp_path):
     """XC-475, the PI's answer of 2026-12-03 ("Check the actual settings, warn"): the pop-out's
-    pool starts with two pairings that swap, blue among red and red among blue, and its Crowd
-    stage's floor is declared down to 1 -- but **at its starting values no array shows two
-    discs** (Alone 1, Fade-in 4, Crowd from its floor of 4 by 1 to 12, the special kinds' lone
-    discs 1), so it loads, its pre-flight's layout warns of nothing of the kind on the plan or the
-    plain run, and a run starts and plays. XC-343's refusal is unchanged: it gives nothing."""
+    pool starts with two pairings that swap, blue among red and red among blue, and Crowd's number
+    of discs is declared down to 1 -- but **at its starting values no array shows two discs**
+    (Alone 1, Fade-in 4, Crowd 6, the special kinds' lone discs 1), so it loads, its pre-flight's
+    layout warns of nothing of the kind on the plan or the plain run, and a run starts and plays.
+    XC-343's refusal is unchanged: it gives nothing."""
     from wl_xcon import preflight
     from wl_xcon.check import IMPOSSIBLE
 
@@ -2980,13 +2991,32 @@ def test_the_popout_as_written_loads_and_starts_with_no_two_disc_warning(task, t
                 if row["code"] == "pool-swaps-at-two-objects"]
 
 
-def test_a_crowd_floor_of_2_is_warned_at_the_preflight_and_a_pool_that_does_not_swap_is_not(task):
-    """XC-475, at the run's values (`preflight.laid_out`): **Crowd's floor at 2 under the pool as
-    written** lets its staircase step the ring down to two discs, and blue among red beside red
-    among blue then shows one blue disc and one red one, with no right answer: a warning naming
-    the stage, the floor and its step, the pool and its two pairings. **Its floor at 1** by a step
-    of 1 reaches 2 too; by a step of 2 (1, 3, 5 ... 12) it never does. **A pool that does not
-    swap** -- blue among red alone, or with blue among purple -- is not warned at a floor of 2."""
+def _stepped_crowd(task):
+    """**The pop-out with a staircase on Crowd's number of discs**, as it was until 2026-12-06, its
+    floor and step settings (`crowd_floor`, 4; `crowd_step`, 1). The PI's pop-out has none
+    (BAS-06: "the staircase should not be used for crowding the array"); this copy is a fixture for
+    what `check.pool_swaps` reads of any task's staircase on a set size, never a task to run."""
+    settings = [Param("crowd_step", unit="objects", low=1, high=8, start=1, whole=True,
+                      why="a fixture"),
+                Param("crowd_floor", unit="objects", low=1, high=11, start=4, whole=True,
+                      why="a fixture")]
+    plan = task.plans["training"]
+    crowd = replace(plan.blocks[-1], staircase=Staircase(
+        "set_size", Steps(P("crowd_floor"), 12, P("crowd_step"))))
+    assert crowd.name == "Crowd"
+    return replace(
+        task,
+        structures={name: replace(trial, params=[*trial.params, *settings])
+                    for name, trial in task.structures.items()},
+        plans={**task.plans, "training": replace(plan, blocks=[*plan.blocks[:-1], crowd])})
+
+
+def test_two_discs_in_crowd_are_warned_at_the_preflight_and_a_pool_that_does_not_swap_is_not(task):
+    """XC-475, at the run's values (`preflight.laid_out`): **Crowd's number of discs at 2 under the
+    pool as written** shows, with blue among red beside red among blue, one blue disc and one red
+    one, with no right answer: a warning naming the stage, the setting, the pool and its two
+    pairings. One disc and three are not warned. **A pool that does not swap** -- blue among red
+    alone, or with blue among purple -- is not warned at 2."""
     from wl_xcon import preflight
 
     allocation = _load_allocation(Path(ALLOCATION))
@@ -2995,15 +3025,45 @@ def test_a_crowd_floor_of_2_is_warned_at_the_preflight_and_a_pool_that_does_not_
         return [f.detail for f in _two_swap(preflight.laid_out(
             task, given, "training", allocation, DIRECT, SRGB, Deployment.RIG_FIXED))]
 
-    (said,) = warned(crowd_floor=2)
+    (said,) = warned(set_size=2)
     assert said == (
         "in plan 'training', block 'Crowd', condition 'crowd': at the values set, an array can "
-        "show exactly two objects ('set_size' steps to 2 on its staircase, from 'crowd_floor' at "
-        "2 by 'crowd_step' at 1), and the pool 'pairings' holds pairings that swap, each one's odd "
+        "show exactly two objects ('set_size' at 2), and the pool 'pairings' holds pairings that "
+        "swap, each one's odd "
         "look the other's distractors' (blue among red and red among blue): a trial showing two "
         "objects, one in each look (two discs, one of each color), has no right answer, since "
         "neither is the odd one out; show three objects or more, or keep only one of each two "
         "pairings that swap in 'pairings'"), said
+    assert warned(set_size=1) == [] and warned(set_size=3) == []
+
+    alone = task.pool.number([_pairing(task, "blue", "red")])
+    assert warned(set_size=2, pairings=alone) == []
+    chain = task.pool.number([_pairing(task, "blue", "red"), _pairing(task, "blue", "purple")])
+    assert warned(set_size=2, pairings=chain) == []
+
+
+def test_a_staircase_that_steps_a_set_size_to_2_is_warned_at_the_values_set(task):
+    """XC-475, `pool_swaps`' read of a staircase, on a copy of the pop-out that has one on Crowd's
+    number of discs (`_stepped_crowd`; the pop-out itself lost it, the PI, 2026-12-06, BAS-06):
+    **a floor of 2** lets the staircase step the ring down to two discs, which is warned, naming
+    the floor and its step. **A floor of 1** by a step of 1 reaches 2 too; by a step of 2 (1, 3, 5
+    ... 12) it never does."""
+    from wl_xcon import preflight
+    from wl_xcon.check import pool_swaps
+
+    allocation = _load_allocation(Path(ALLOCATION))
+    stepped = _stepped_crowd(task)
+
+    def warned(**given) -> list:
+        return [f.detail for f in _two_swap(preflight.laid_out(
+            stepped, given, "training", allocation, DIRECT, SRGB, Deployment.RIG_FIXED))]
+
+    assert warned() == []
+    (said,) = warned(crowd_floor=2)
+    assert said.startswith(
+        "in plan 'training', block 'Crowd', condition 'crowd': at the values set, an array can "
+        "show exactly two objects ('set_size' steps to 2 on its staircase, from 'crowd_floor' at "
+        "2 by 'crowd_step' at 1), and the pool 'pairings' holds pairings that swap"), said
     assert len(warned(crowd_floor=1)) == 1
     assert warned(crowd_floor=1, crowd_step=2) == []
     assert warned(crowd_floor=3) == []
@@ -3012,27 +3072,21 @@ def test_a_crowd_floor_of_2_is_warned_at_the_preflight_and_a_pool_that_does_not_
     # no two discs whatever its floor. At 2, Fade-in and Crowd are warned, whose distractors can
     # be at full brightness, but not Alone: its distractors stay at the run's 10%, so of its two
     # discs the bright one is the odd one, and each display has its answer (XC-343's rule).
-    from wl_xcon.check import pool_swaps
-
-    starts = {param.name: param.start for param in task.params if param.start is not None}
-    blocks = task.plans["training"].blocks
+    starts = {param.name: param.start for param in stepped.params if param.start is not None}
+    blocks = stepped.plans["training"].blocks
     held = frozenset({"set_size"})
-    assert pool_swaps(task, blocks, {**starts, "crowd_floor": 2, "set_size": 6}, held=held) == []
-    assert [f.subjects for f in pool_swaps(task, blocks, {**starts, "set_size": 2},
+    assert pool_swaps(stepped, blocks, {**starts, "crowd_floor": 2, "set_size": 6},
+                      held=held) == []
+    assert [f.subjects for f in pool_swaps(stepped, blocks, {**starts, "set_size": 2},
                                            held=held)] == [
         ("Fade-in: fade_in",), ("Crowd: crowd",)]
 
-    alone = task.pool.number([_pairing(task, "blue", "red")])
-    assert warned(crowd_floor=2, pairings=alone) == []
-    chain = task.pool.number([_pairing(task, "blue", "red"), _pairing(task, "blue", "purple")])
-    assert warned(crowd_floor=2, pairings=chain) == []
 
-
-def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at_the_start(
+def test_two_discs_in_crowd_join_the_runs_preflight_warnings_and_are_accepted_at_the_start(
         tmp_path):
     """XC-475 on the path the page's Start takes (`CheckRun`, then `StartRun` with the items
     acknowledged, as `test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top`):
-    Crowd's floor given as 2 for the run, under the pool as written, **passes the starting values
+    Crowd's number of discs given as 2 for the run, under the pool as written, **passes the starting values
     item** -- a warning, never a refusal -- and **joins the warnings item**, which asks; the run
     starts once it is acknowledged, and the warning is written as accepted at the start, by whom."""
     import shutil
@@ -3072,7 +3126,7 @@ def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at
         answer=None, amend_to=None, amend_reason="",
         accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))
     assert service.session is not None
-    run = dict(task=TASK_FILE.name, values={"crowd_floor": 2}, plan="training",
+    run = dict(task=TASK_FILE.name, values={"set_size": 2}, plan="training",
                start_block="Crowd")
     checked = step(CheckRun(by=JAKE, **run)).preflight
     items = {item.name: item for item in checked.items}
@@ -3085,13 +3139,13 @@ def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at
 
     folder = root / "2027-01-14_01" / "xcon"
     lines = [json.loads(line) for line in (folder / "trials.jsonl").read_text().splitlines()]
-    assert lines and {line["params"]["crowd_floor"] for line in lines} == {2}
+    assert lines and {line["params"]["set_size"] for line in lines} == {2}
     accepted = [json.loads(line) for line in (folder / "warnings.jsonl").read_text().splitlines()]
     started = [row for row in accepted if row["code"] == "pool-swaps-at-two-objects"]
     assert [(row["how"], row["by"]["name"]) for row in started] == [("start", "jake")], started
 
 
-def test_a_crowd_floor_of_2_is_accepted_at_the_start_however_long_ago_its_typed_times_were_anchored(
+def test_two_discs_are_accepted_at_the_start_however_long_ago_its_typed_times_were_anchored(
     tmp_path, monkeypatch
 ):
     """**The test above, late in a long suite**, as the too-dim start's pin is: its departure is
@@ -3103,17 +3157,19 @@ def test_a_crowd_floor_of_2_is_accepted_at_the_start_however_long_ago_its_typed_
     import _sessions
 
     monkeypatch.setattr(_sessions, "WALL", _sessions.WALL - 31 * 60)
-    test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at_the_start(tmp_path)
+    test_two_discs_in_crowd_join_the_runs_preflight_warnings_and_are_accepted_at_the_start(tmp_path)
 
 
-def test_a_crowd_floor_brought_to_2_mid_session_is_warned_and_the_change_goes_through(tmp_path):
+def test_crowds_discs_brought_to_2_mid_session_are_warned_and_the_change_goes_through(tmp_path):
     """XC-475, live (`taskd.Session._laid_out`, the path every layout warning takes on a change,
-    `specials-over-100`'s and `color-set-desaturated`'s): a trainer bringing Crowd's floor from 4
+    `specials-over-100`'s and `color-set-desaturated`'s): a trainer bringing Crowd's discs from 6
     to 2 during the run, under the pool as written, **is warned**, a warning he accepts by making
     the change (`warnings.jsonl`, `how` `set`), said on the changes feed, naming the stage, the
-    floor and the pool -- and **the change goes through**: no refusal, and the trials after it
-    carry the floor of 2. Bringing it back to 4 and down to 2 again adds nothing new."""
-    trainer = _Sets("crowd_floor", (2.0, 4.0, 2.0))
+    setting and the pool -- and **the change goes through**: no refusal, and the trials after it
+    show two discs. A count set live plays over every stage's own (engine spec §14.7), so Fade-in,
+    whose distractors reach full brightness, is named too, and Alone, whose stay faint, is not.
+    Bringing it to 4 and down to 2 again adds nothing new."""
+    trainer = _Sets("set_size", (2.0, 4.0, 2.0))
     session = _opened(_spec(tmp_path, seed=5, start_block="Crowd"), trainer)
 
     session.run()
@@ -3121,14 +3177,15 @@ def test_a_crowd_floor_brought_to_2_mid_session_is_warned_and_the_change_goes_th
     assert session.refusals == []
     every = [row for row in _rows(session, "warnings.jsonl")
              if row["code"] == "pool-swaps-at-two-objects"]
-    assert [(row["how"], row["by"]) for row in every] == [("set", {"kind": "box",
-                                                                   "name": "jake"})], every
-    assert every[0]["detail"].startswith(
-        "block 'Crowd', condition 'crowd': at the values set, an array can show exactly two "
-        "objects ('set_size' steps to 2 on its staircase, from 'crowd_floor' at 2 by "
-        "'crowd_step' at 1), and the pool 'pairings' holds pairings that swap"), every[0]
+    assert [(row["how"], row["by"]) for row in every] == [
+        ("set", {"kind": "box", "name": "jake"})] * 2, every
+    for row, stage in zip(every, ("block 'Fade-in', condition 'fade_in'",
+                                  "block 'Crowd', condition 'crowd'")):
+        assert row["detail"].startswith(
+            f"{stage}: at the values set, an array can show exactly two objects ('set_size' at "
+            "2), and the pool 'pairings' holds pairings that swap"), row
     fed = [said for kind, _, _, said in session.controls
            if kind == "warning" and said.startswith("pool-swaps-at-two-objects")]
-    assert fed == [f"pool-swaps-at-two-objects: {every[0]['detail']}"]
+    assert fed == [f"pool-swaps-at-two-objects: {row['detail']}" for row in every]
     lines = _rows(session, "trials.jsonl")
-    assert 2 in {line["params"]["crowd_floor"] for line in lines}
+    assert 2 in {line["params"]["set_size"] for line in lines}

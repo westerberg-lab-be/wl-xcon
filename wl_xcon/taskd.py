@@ -142,11 +142,13 @@ from wl_xcon.scheduler import (
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import _GAZE, Census, Subject, Tally, agent
-from wl_xcon.run import LONGEST_TRIAL_S, Result, TokenShow, longest_trial_frames, run_trial
+from wl_xcon.run import (
+    LONGEST_TRIAL_S, Result, TokenShow, longest_trial_frames, rig_rt_s, run_trial,
+)
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, RIGHT, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
-    NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
+    NORMAL, Plan, ReactionTime, SaccadeTo, Scaled, Show, Special, Staircase,
     Task, Trial, actions_of, at_hardest, chosen_places, color_choices, limit_reason, place_targets,
     position_of, set_light,
     size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, turn_settings,
@@ -11871,7 +11873,8 @@ class Session:
                 played = self._play(
                     trial, shown_values, index, make_world=make_world, each_frame=each_frame,
                     begin=begin, sized=sized, task=named,
-                    banked=None if bank is None else _Banked(bank, task, values, condition.name))
+                    banked=None if bank is None else _Banked(bank, task, values, condition.name),
+                    timed=task.reaction_time)
                 result, paid = played.result, played.paid
                 tally.add(result, drummed=drawn.drummed)
                 levels.end_trial(result, drummed=drawn.drummed)
@@ -12017,6 +12020,8 @@ class Session:
                     # start and end and its changes in order, each with its frame; null for a task
                     # declaring none.
                     tokens=None if bank is None else bank.as_line(),
+                    # The rig's own reaction time, no key where the trial had none (XC-953).
+                    rig_rt_s=rig_rt_s(result, self.spec.frame_period),
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
@@ -13121,7 +13126,8 @@ class Session:
                     condition="", structure=task.default, run=self.run_index,
                     position=dot.position, **self._paid_line(task, played),
                     run_s=self._rules_clock(), placed=result.placed,
-                    calibration=self.spec.calibration, mapping_version=dot.version)
+                    calibration=self.spec.calibration, mapping_version=dot.version,
+                    rig_rt_s=rig_rt_s(result, self.spec.frame_period))
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -13336,7 +13342,8 @@ class Session:
                     # Its rewards are its own; the run's rule clock and tokens are none of its.
                     **self._paid_line(task, played),
                     placed=result.placed, calibration=self.spec.calibration,
-                    mapping_version=dot.version, interlude=INTERLUDE)
+                    mapping_version=dot.version, interlude=INTERLUDE,
+                    rig_rt_s=rig_rt_s(result, self.spec.frame_period))
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -13424,7 +13431,8 @@ class Session:
 
         standing = self.table, self.pick
         played = self._play(task.structures[task.default], values, index, make_world=made,
-                            each_frame=each_frame, begin=numbered, sized=sized, task=name)
+                            each_frame=each_frame, begin=numbered, sized=sized, task=name,
+                            timed=task.reaction_time)
         if block.aside:
             # **The run's own table back in force as its dot ends** (the rig's with it), so a
             # person's pay-out of the run's tokens at the next boundary finds its exchange entry.
@@ -13558,7 +13566,8 @@ class Session:
 
     def _play(self, trial: Trial, shown_values: dict, index: int, *, make_world, each_frame,
               begin: Callable[[], tuple[Position, tuple]], sized: Callable[[Position], None],
-              task: str, banked: "_Banked | None" = None) -> Played:
+              task: str, banked: "_Banked | None" = None,
+              timed: "ReactionTime | None" = None) -> Played:
         """**One trial played, from its world's making to its `TRIAL_END`**: its world made
         (`make_world(trial, shown_values, index)`) and paced on the display, its start row written
         as a trial of `task`, its block's words, its `TRIAL_START` and its number strobed, its
@@ -13572,7 +13581,8 @@ class Session:
         trial is played with another's table and a table that cannot be built raises before the
         trial opens. **`banked` is a token task's** (`_Banked`), `None` for every other trial: its
         bank's boundary, its row of tokens, and its outcome's and condition's tokens, strobed before
-        its `TRIAL_END`.
+        its `TRIAL_END`. **`timed` is its task's reaction time** (`Task.reaction_time`), whose
+        frames the loop keeps (`Result.reaction`) for its line's `rig_rt_s`.
 
         **What the trial is to its run is the caller's**: which trial it is, its counts, its
         staircase and its line. A trial that raises leaves its start row and no `TRIAL_END`, and
@@ -13706,6 +13716,7 @@ class Session:
                 each_frame=each_frame,
                 fixation_codes=self.spec.lane is None,
                 tokens=token_show,
+                timed=timed,
                 # Named only to a trial that waits on the key, so every other is called as before.
                 **({"by_hand": self._by_hand} if by_hand else {}),
             )

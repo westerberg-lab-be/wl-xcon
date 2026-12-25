@@ -250,7 +250,8 @@ class Counts:
     (`flagged`). **And for the console and the run's end row** (the PI, 2026-10-18): its `trials`,
     a trial and its drummed repeats one, and the tries recorded, every presentation (`presented`;
     `attempted` counts every draw, a trial that faulted included); every answer, any try's, `right`
-    or `wrong`; and the trials whose first try was right (`right_first`). **And in a training
+    or `wrong`, a break on a catch trial wrong; and the trials whose first try was right
+    (`right_first`). **And in a training
     progression, the trials a live change eased**, on their first try or on the try that paid
     them (`eased`; engine build C3, the PI, 2026-10-30, Q8, "Merge; fix eased trials in C3"; the
     controller's ruling on the engine C3 plan's Task 15), **and the eased tries that paid**
@@ -884,7 +885,8 @@ class Scheduler:
         **Answers only**, as the stage's staircase classes them (`task.staircase_verdict`;
         TSK-33; the design's §3.4): a trial that moves no staircase -- no fixation, an early
         saccade, any whose stimulus never appeared -- is in neither window, and a look to empty
-        space or leaving the target before its hold is a failure in both. A trial a person's
+        space, leaving the target before its hold or a break on a catch trial (the PI, 2026-12-07)
+        is a failure in both. A trial a person's
         change eased is in the window to move back, never in the one to move up (engine build C3;
         the PI, Q8). A met bar to move up counts before one to move back, as `ends` counts a met
         rule before a fall-back. Live: a suggestion standing is withdrawn at the next boundary
@@ -1447,10 +1449,11 @@ class Scheduler:
                 and structure.withholding)
 
     def _scored(self, outcome: Outcome | None) -> bool:
-        """Whether the open block's own table scores `outcome` though it is no answer, so its rule
-        judges it wrong, never right. Two outcomes only, and only where the block's table gives
-        them `COUNTED`: a broken hold (`Family.BREAKS`), for a block training a hold (the PI,
-        2026-10-18, decision 17: "Only where a block itself declares a broken hold as a scored trial
+        """Whether `outcome` is judged wrong though it is no answer. **A break on a catch trial
+        always** (`Outcome.CATCH_BREAK`; the PI, 2026-12-24, "Yes, wrong everywhere"; XC-952),
+        whatever any table pays it. **Of the rest, only what the open block's own table scores**,
+        two kinds, where it gives them `COUNTED`: a broken hold (`Family.BREAKS`), for a block
+        training a hold (the PI, 2026-10-18, decision 17: "Only where a block itself declares a broken hold as a scored trial
         (a hold-training block) does it count as a miss toward the percentage. Everywhere else,
         breaks stay out."), and a failure to acquire fixation (`Outcome.NO_FIXATION`), for a block
         training looking at the fixation point (decision 19: "Yes, where the block says so", "Same
@@ -1458,6 +1461,8 @@ class Scheduler:
         hang, a trial that reached the longest trial (`None`), counts as `HANG_COUNTS_AS`, no
         fixation, and is judged as that is. Never a rig outcome (`Family.RIG`), never no response,
         never anything else, whatever the table pays it."""
+        if outcome is Outcome.CATCH_BREAK:
+            return True
         own = self.block.counting
         if own is None:
             return False
@@ -1986,7 +1991,8 @@ class Scheduler:
         appeared (`task.Counting.of`). A right answer (`task.RIGHT`: correct, or a correct
         rejection) is right for a rule and the correct count. **Every answer is judged** (`_answer`;
         the PI, 2026-10-18), whatever the table says about paying, **and nothing else but what the
-        block's own table scores**: a broken hold or a failure to acquire fixation (`_scored`).
+        block's own table scores**, a broken hold or a failure to acquire fixation, **and a break
+        on a catch trial**, wrong in every block (`_scored`; the PI, 2026-12-24).
         While drumming, a trial that is not right is `OWED` and comes back at once, whatever its
         table says; a streak judges each of its answers, and so does a percentage unless
         `first_answers` is on. An owed trial of a condition whose trial has failed as many tries in
@@ -2047,7 +2053,7 @@ class Scheduler:
                 self._runs[-1][1] += 1
         if judged:
             # Every answer, any try's, right or wrong -- and a break the block's own table scores,
-            # wrong -- for the console and the end row.
+            # and a catch trial's, wrong -- for the console and the end row.
             counts.right += outcome in RIGHT
             counts.wrong += outcome not in RIGHT
         counts.right_first += first_try and outcome in RIGHT
@@ -2059,8 +2065,8 @@ class Scheduler:
             # no answer -- a break, no fixation, a lost tracker, a hang -- neither adds to nor
             # breaks a streak or a percentage -- **but where the block's own table scores it**, a
             # broken hold or a failure to acquire fixation, which is judged a miss (`_scored`;
-            # "Yes, where the block says so"). **Under drumming** a streak judges every answer in
-            # order, drummed tries included ("Every answer counts in order"), and so does a
+            # "Yes, where the block says so"), and a break on a catch trial always is. **Under
+            # drumming** a streak judges every answer in order, drummed tries included ("Every answer counts in order"), and so does a
             # percentage by default ("Every answer"); with the training setting `first_answers`,
             # a percentage judges only each trial's first answer -- after a try that ended before
             # any answer, the first try that answers (2026-10-12, "Leave drummed repeats out";

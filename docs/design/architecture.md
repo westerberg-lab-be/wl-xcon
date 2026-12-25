@@ -1495,7 +1495,10 @@ at random each trial and from what (`Task.draws`, which a block type may replace
 `Block.draws`; since engine build C3), what each of its
 settings means (XC-288 §4.1: clear-cut with a direction, expected with
 a direction and a note, or not a difficulty setting; and whether the setting is a criterion or a
-stimulus), what it offers to choose (or `NO_CHOICE`) and how its reaction time is defined (§4.3),
+stimulus), what it offers to choose (or `NO_CHOICE`) and how its reaction time is defined (§4.3;
+the rig's own online estimate of it is each trial line's `rig_rt_s`, no key where the trial had
+none: two frame numbers the loop stores as it takes the edge, `Result.reaction`, turned into
+seconds between trials, unmeasured; `SessionRecord.trial` says what it runs from and to; XC-953),
 and whether it needs a fixed head. The common settings' meanings are declared once, in
 `wl_xcon/declarations.py`'s shared list, which a task overrides only with a note saying why; the
 bounded settings' are a table there, outside `bounds.py`. `check.check_task` refuses a task that
@@ -1686,7 +1689,8 @@ every block unless the block sets its own). A block may count by a table of its 
 trials, k at least 3, never the very next, unless nothing else can be drawn (§16.3); judges every
 answer for a block's rule, and only answers (a block whose own table pays a broken hold, or a
 failure to acquire the fixation point, as counted -- a hold-training block -- has it judged a miss;
-a lost tracker and a fault never) -- a streak (a proportion of 1.0) every try in order, a percentage
+a lost tracker and a fault never), and a break on a catch trial, wrong in every block (the PI,
+2026-12-24; XC-952) -- a streak (a proportion of 1.0) every try in order, a percentage
 every try unless a trainer sets it to *first answers only* (the recorded setting is
 `first_answers`); ends a criterion block once its criterion is met, every target is used up and no
 drum is waiting, drawing every condition past the targets; drums a block or a run when asked (every
@@ -2073,8 +2077,9 @@ shows, on a trial of exactly two objects, one disc of each color, which has no r
 pool in force as one trial's two looks together (a look a person holds or draws left out, as
 `taskd.Session._pairing` leaves it), and **a block's staircase at the run's values**: its `Steps`
 from the floor and by the step in force (`check._levels_set`), never over their declared ranges
-as the load reads them (`check._staircase_levels`), so the pop-out's Crowd, from a floor of 4,
-shows no two discs and a floor of 2 does. It warns, `pool-swaps-at-two-objects`, in every kind,
+as the load reads them (`check._staircase_levels`), so a staircase on a set size from a floor of 4
+shows no two objects and one from 2 does (the pop-out's Crowd has none since 2026-12-06, BAS-06:
+its one number of discs is judged as set). It warns, `pool-swaps-at-two-objects`, in every kind,
 naming the block, its conditions, the settings that give two objects and the pairings that swap,
 **at a run's start** (`preflight.laid_out`, one of the pre-flight's warnings) **and on a change
 that brings it about** (`taskd.Session._layouts`, so `_laid_out` accepts it by whoever made the

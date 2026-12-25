@@ -2729,14 +2729,18 @@ class Factorial:
 #: **What steps a staircase easier** (TSK-33, the PI, 2026-10-07: "correct is success; wrong target
 #: and no response are failures; trials ending before the decision are ignored"): every answer that
 #: is not right (`ANSWERS - RIGHT`: a wrong target, an early or a late response or error, a false
-#: alarm), no response, and the two endings after the stimulus that the pop-out search scores as
+#: alarm), no response, the two endings after the stimulus that the pop-out search scores as
 #: errors though the engine counts neither as an answer (its design, §3.1: "anything other than
 #: looking at the target with the next saccade from fix to the target is an error") -- a look that
 #: lands on neither the target nor a distractor, empty space (`ABORT`), and leaving the target
-#: before its hold (`TARGET_BREAK`). `adaptive_detection`'s own staircase differs (TSK-34: a target
+#: before its hold (`TARGET_BREAK`) -- **and a break on a catch trial** (`CATCH_BREAK`; the PI,
+#: 2026-12-07: a failure on the rig as it is offline, where wl-xeval already counts it wrong;
+#: XC-952), as in every count of right and wrong (`scheduler.Scheduler._scored`).
+#: `adaptive_detection`'s own staircase differs (TSK-34: a target
 #: break moves it not at all); it is no `Staircase`.
 STAIRCASE_FAILURES = frozenset(
-    (ANSWERS - RIGHT) | {Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.ABORT}
+    (ANSWERS - RIGHT)
+    | {Outcome.NO_RESPONSE, Outcome.TARGET_BREAK, Outcome.CATCH_BREAK, Outcome.ABORT}
 )
 
 
@@ -2744,7 +2748,7 @@ def staircase_verdict(outcome: "Outcome | None", shown: bool) -> "bool | None":
     """**How one trial moves a staircase** (TSK-33): `True`, a success, a right answer
     (`RIGHT`); `False`, a failure (`STAIRCASE_FAILURES`); `None`, neither, and it moves nothing --
     a fixation break (in the pop-out search, an early saccade), no fixation, a break other than the
-    target's, a lost tracker, a fault, a hang (`None`), and **any trial whose stimulus never
+    target's and a catch trial's, a lost tracker, a fault, a hang (`None`), and **any trial whose stimulus never
     appeared** (`shown` false: it entered no state its structure's counting table names,
     `Counting.appears`), which ended before the decision. In the pop-out search the array appears
     with the go, so a trial ending before the go moves nothing. Between trials, never in a
@@ -3021,8 +3025,8 @@ class Block:
     #: may be a setting** (`P`; the PI, 2026-11-07: "everything should be adjustable in the
     #: console"), read at each judgment from the run's live values (`rule_at`), so a change takes
     #: effect at the next judgment and restarts nothing: the window rolls. Judged on
-    #: every answer, and on a broken hold or a failure to acquire fixation where this block's own
-    #: table scores it (`scheduler.Scheduler._scored`); a percentage judges only each trial's first
+    #: every answer, on a break on a catch trial, wrong (the PI, 2026-12-24), and on a broken hold
+    #: or a failure to acquire fixation where this block's own table scores it (`scheduler.Scheduler._scored`); a percentage judges only each trial's first
     #: answer under `first_answers`, a streak never. The block ends once every condition is owed
     #: nothing and, with a criterion, the criterion is met too: **its targets are a minimum**
     #: (`scheduler.Scheduler.finished`).
@@ -3133,8 +3137,8 @@ class ByCriterion(BlockOrder):
     are in and on answers only, as every rule -- **each trial's first answer only**, however the
     stage's own rule counts drummed tries ("First answer only": "so one stubborn trial can't demote
     a stage the animal is otherwise doing well in"), and a broken hold where the stage's own table
-    scores one, as toward moving up ("Yes, the same"). **At the top stage the animal keeps
-    working** once its rule is met, until a time limit, a stop or the session's end; the top
+    scores one, as toward moving up ("Yes, the same"), and a break on a catch trial always. **At the
+    top stage the animal keeps working** once its rule is met, until a time limit, a stop or the session's end; the top
     stage's own time limit, with nowhere to move on to, ends the run. `None`, no fall-back.
 
     **Either number of the fall-back may be a setting** (`P`), read at each judgment from the

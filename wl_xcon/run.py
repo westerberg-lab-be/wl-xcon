@@ -37,6 +37,7 @@ from wl_xcon.task import (
     Onscreen,
     Outcome,
     P,
+    ReactionTime,
     Reward,
     Score,
     Show,
@@ -401,6 +402,21 @@ class Result:
     #: trial with no such hold, one whose every hold on the point broke, and a loop not asked to
     #: strobe the codes (`run_trial`'s `fixation_codes`).
     fixation: tuple[int, int] | None = None
+    #: **The trial's reaction time as two frames** (`task.ReactionTime`; `rig_rt_s`): the frame it
+    #: entered the state the definition names, and the frame it left it for one of the endings
+    #: named, the first time it did; `None` for a trial that never did, and a loop given no
+    #: definition (`run_trial`'s `timed`).
+    reaction: tuple[int, int] | None = None
+
+
+def rig_rt_s(result: Result, frame_period: float) -> "float | None":
+    """**The rig's own reaction time for a trial, in seconds**, its line's `rig_rt_s` (the PI,
+    2026-12-06; XC-953): the frames of `Result.reaction` from one to the other, at `frame_period`;
+    `None` where there was none. Between trials. What it is and is not: `SessionRecord.trial`."""
+    if result.reaction is None:
+        return None
+    began, left = result.reaction
+    return (left - began) * frame_period
 
 
 def _resolve(value: float | P, values: dict[str, float]) -> float:
@@ -726,6 +742,7 @@ def run_trial(
     fixation_codes: bool = False,
     by_hand: "Callable[[bool], bool] | None" = None,
     tokens: "TokenShow | None" = None,
+    timed: "ReactionTime | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -770,11 +787,15 @@ def run_trial(
     a press with nothing on the screen ended a later dot `CORRECT`). `None`, the default, reads no
     press, and a `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log
     or allocate.
+
+    **`timed` is the task's reaction time** (`Task.reaction_time`): the frames it ran from and to
+    are kept as its edges are taken (`Result.reaction`), two numbers the loop already holds.
+    `None`, a bare trial, keeps none.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
     loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes,
-                 by_hand, tokens)
+                 by_hand, tokens, timed)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -812,6 +833,7 @@ class _Loop:
         fixation_codes: bool = False,
         by_hand: "Callable[[bool], bool] | None" = None,
         tokens: "TokenShow | None" = None,
+        timed: "ReactionTime | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
@@ -965,6 +987,11 @@ class _Loop:
         self.fix_from = 0
         self.fixed_from = 0
         self.fixed_to = 0
+        # **The trial's reaction time** (`Result.reaction`), as two frames, `timed_to` 0 for none:
+        # stored by `_take` as the edge that ends it is taken.
+        self.timed = timed
+        self.timed_from = 0
+        self.timed_to = 0
         # **Each token's count this trial** (`_token_counts`), read once here at the trial's values,
         # so a frame finds it by identity and a change takes effect at the next trial.
         self.token_counts = _token_counts(trial, bound)
@@ -1276,6 +1303,13 @@ class _Loop:
             index += 1
             if isinstance(action, Score):
                 self.scored.append(Scored(action.window, action.scored_as, frame))
+        # **The reaction time, as its state is left for one of the endings its task names**
+        # (`Result.reaction`), the first time only: two frames the loop already holds, stored.
+        timed = self.timed
+        if (timed is not None and not self.timed_to and self.current.name == timed.state
+                and edge.to in timed.to):
+            self.timed_from = self.entered_at
+            self.timed_to = frame
         if isinstance(edge.to, Outcome):
             _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed,
                    frame + 1)
@@ -1350,4 +1384,5 @@ class _Loop:
             tuple(self.confirmed),
             _drawn(self.placed, self.shown, last),
             fixation=(self.fixed_from, self.fixed_to) if self.fixed_to else None,
+            reaction=(self.timed_from, self.timed_to) if self.timed_to else None,
         )

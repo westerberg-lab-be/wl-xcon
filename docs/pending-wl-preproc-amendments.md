@@ -2642,6 +2642,27 @@ feed's reader is not built yet (our XC-934).
 - **A kiosk's `close` row comes after its session log's `closed` or `service_stopped` row**, not before: its reading may
   take seconds, so it is the last thing the kiosk writes. A process killed in between leaves that row and no `close`.
 
+# TOLD 2026-12-24: the rig's own reaction time on a trial's line, `rig_rt_s` (XC-953)
+
+> From wl-xcon's branch `popout-scoring`, not yet on its `main`. The PI's of 2026-12-06, for a live panel. Your
+> `rigtrials.py` passes over a key it does not name, so nothing breaks (`tests/test_rig_rt.py` holds it); read it
+> or not as you choose. Nothing is renamed or removed.
+
+- **`rig_rt_s`**, a number of seconds, **optional: no key where the trial had none** (no go, no response, a break
+  before the answer).
+- **From and to** what the task declares (`ReactionTime`): from the frame the trial entered the state named to the frame
+  it left it for an ending named, the first time it did, however the trial ended after. In the pop-out search, the
+  frames `GO_CUE` (4139) and `SACCADE_ONSET` (4098) are strobed on; the go's change on the screen is drawn on the frame
+  after its code.
+- **Its clock is the trial's frame count** at the session's frame period, not the recording's and not the tracker's; a
+  refresh the display missed is not in it. The codes in the event stream time the same interval on your clock.
+- **It is the rig's online estimate, unmeasured, and never the offline measure**: your saccades stay the reaction time an
+  analysis reads.
+
+**The rig's scoring moved in one place** (XC-952): a break on a catch trial (`catch_break`) now counts as a failure on a
+staircase, so `stepped` may be true on such a trial, as it never was, and (the PI, 2026-12-24) as wrong in a block's own rule and in
+each condition's `wrong` on a run's end row.
+
 # TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
 
 > Agreed with you on 2026-12-24. Built on wl-xcon's branch `after-calibration`; not yet on its `main`.
@@ -2671,4 +2692,5 @@ the object can be published as written.
   missing file of these is false, and so is a new module in the package. Documents, tools, tests, tasks (each run's
   `versions.task` names its task) and untracked data are not counted. It does not say that the display's built program
   is of that commit.
-- **A record from before this build has no `software`**: not known.
+- **A record from before this build has no `software`**: not known. Every such record is a simulated one, and those from before
+  XC-952 (above) count a break on a catch trial the old way; every record with `software` counts it the new way.

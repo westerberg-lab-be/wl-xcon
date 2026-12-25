@@ -108,8 +108,9 @@ def test_every_popout_setting_has_a_drawing_but_the_ceilings(popout, direct):
     names = [param.name for param in popout.params]
     # 55 since the drawings' try-out revision: "Target position"'s two and "Target brightness";
     # 57 since main's every task's own two, the screen between trials and its gray (DISP-35); 58
-    # since the settle before FIXATION_ACQUIRED, every fixating task's own (EYE-31).
-    assert len(names) == 58
+    # since the settle before FIXATION_ACQUIRED, every fixating task's own (EYE-31); 56 since Crowd
+    # lost its staircase and its step and floor with it (the PI, 2026-12-06, BAS-06).
+    assert len(names) == 56
     # Every task's own, read by the screen between trials and by the eye-calibration codes, which
     # no structure places, draw nothing ("a setting placed nowhere is absent"; XC-606).
     assert set(direct["drawings"]) == {*names, *GROUPS} - set(EVERY_TASKS)
@@ -166,7 +167,7 @@ def test_the_kinds_follow_the_design_table(direct):
         "suggestion_margin": ("answers",),
         "Staircase": ("staircase-rule",),
         "staircase_down": ("staircase-rule",),
-        "crowd_floor": ("staircase-levels",),
+        "fade_in_floor": ("staircase-levels",),
         "fade_in_step": ("staircase-levels",),
     }
     for name, kinds in expected.items():
@@ -407,10 +408,11 @@ def test_the_colors_linear_are_each_hues_at_its_sets_luminance(popout, direct):
     assert (plan["up"], plan["back"], plan["margin"]) == (
         ["move_up_bar", "move_up_window"], ["move_back_bar", "move_back_window"],
         "suggestion_margin")
-    assert plan["staircases"][1] == {"stage": "Crowd", "setting": "set_size",
-                                     "floor": "crowd_floor", "end": 12, "step": "crowd_step",
-                                     "levels": None, "down": "staircase_down",
-                                     "up": "staircase_up"}
+    # Fade-in's alone since Crowd lost its staircase (the PI, 2026-12-06, BAS-06).
+    assert plan["staircases"] == [{"stage": "Fade-in", "setting": "distractor_fraction",
+                                   "floor": "fade_in_floor", "end": 1.0, "step": "fade_in_step",
+                                   "levels": None, "down": "staircase_down",
+                                   "up": "staircase_up"}]
 
 
 def test_the_description_names_the_targets_fraction(popout, direct):

@@ -926,9 +926,9 @@ def _staircases(plan, params: dict) -> list[str]:
         return []
     return ["Each block's staircase, between trials (TSK-32, TSK-33): a level harder after its run "
             "of right answers, a level easier after its run of failures -- any other answer, no "
-            "response, a look to empty space or leaving the target before its hold -- never past "
-            "either end, a trial ending before its stimulus appears moving nothing; started afresh "
-            "as each block opens" + (
+            "response, a look to empty space, leaving the target before its hold or a break on a "
+            "catch trial -- never past either end, a trial ending before its stimulus appears "
+            "moving nothing; started afresh as each block opens" + (
                 ", but in this training progression a stage the run returns to resumes at the level "
                 "its staircase was at when the run left it, its count fresh (TSK-57, the PI, "
                 "2026-11-08)" if isinstance(plan.order, ByCriterion) else "")

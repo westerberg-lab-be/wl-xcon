@@ -856,7 +856,8 @@ choices"), each random order drawn from the run's recorded seed, a balanced roun
 with the type just played ("Never back-to-back"), and by criterion: up on a stage's own rule,
 back one stage, started fresh, on the
 plan's fall-back rule, judged once its window of answers is in and on each trial's first answer
-only ("First answer only"; a broken hold where the stage scores one, "Yes, the same"), the top
+only ("First answer only"; a broken hold where the stage scores one, "Yes, the same"; a break on a
+catch trial always, §16), the top
 stage working on ("Same, but top keeps going"), and a stage whose time runs out moving on whether
 or not it passed ("Move on anyway"), the top stage's own time limit ending the run. A block ends on
 every target
@@ -980,7 +981,7 @@ block opens; each trial's line marks the value it gave `drawn` `"staircase"`. **
 same for every staircase** (`task.staircase_verdict`; not yet declared per procedure): a right answer a success;
 every other answer, no response, and the two endings the pop-out search scores as errors after the go though they
 are no answer here, a look to empty space (`ABORT`) and leaving the target before its hold (`TARGET_BREAK`), each a
-failure; anything else, and any trial whose stimulus never appeared, moving nothing. **Item 6 is engine build C3's
+failure, and so is a break on a catch trial (`CATCH_BREAK`; the PI, 2026-12-07; wrong in every other count too, §16); anything else, and any trial whose stimulus never appeared, moving nothing. **Item 6 is engine build C3's
 held setting**: a person's value on the setting holds it, and a hand-back resumes it at the level nearest the value
 held. The other methods, item 2's library beside task code (XC-242 calls none yet), item 4's state per animal and
 item 5's other readings remain.
@@ -1048,7 +1049,8 @@ target"), and no drum waits ("Finish the drum first"); a block whose own table c
 as counted -- a hold-training block -- has it judged a miss ("Yes, where the block says so"), and
 so a failure to acquire the fixation point it counts, a trial that reached the longest trial among
 them (decision 19: "Same rule as broken holds ... Lost tracking and rig faults never count against
-the animal"); a
+the animal"); **a break on a catch trial is judged wrong in every block, its table silent or not**
+(`CATCH_BREAK`; the PI, 2026-12-24: "Yes, wrong everywhere"), what it pays staying the table's; a
 trial and its drummed repeats are one trial ("200 trials; drummed repeats inside them"), and the
 console counts trials with the presentations beside them. **Drumming and *clear* are training aids** ("Drumming and 'clear'"): off unless a block
 declares drumming or a trainer switches either on, a standing banner on the console (a warning outside a training session) while one is

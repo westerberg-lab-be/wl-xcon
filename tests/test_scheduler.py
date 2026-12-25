@@ -1260,6 +1260,52 @@ def test_a_hold_training_block_judges_a_broken_hold_it_scores_as_a_miss():
         assert list(scored._window) == before
 
 
+@pytest.mark.parametrize("table", [
+    None,
+    Counting(after_stimulus=OWED),
+    Counting(after_stimulus=OWED, outcomes={"catch_break": UNPAID}),
+], ids=["structure's", "block's", "block's, unpaid"])
+def test_a_break_on_a_catch_trial_is_judged_wrong_whatever_any_table_says(table):
+    """The PI, 2026-12-24 (XC-952), "Yes, wrong everywhere": a break on a catch trial is wrong in
+    the percent correct of a block that moves on by itself and in the console's right and wrong
+    counts, with no table saying so. Every other break stays out there, as he decided on
+    2026-10-18."""
+    block = Block(name="b", conditions=[Condition("a", {}, target=1000)], criterion=(0.75, 4),
+                  counting=table)
+    scheduler = Scheduler([block], seed=1, counting=Counting(after_stimulus=SPENT))
+    _answer(scheduler, Outcome.CORRECT, Outcome.CATCH_BREAK)
+    assert list(scheduler._window) == [1, 0]
+
+    _answer(scheduler, Outcome.FIXATION_BREAK, Outcome.TARGET_BREAK, Outcome.MOTION_BREAK,
+            Outcome.BLINK_BREAK, Outcome.ABORT, Outcome.NO_FIXATION, Outcome.TRACKER_LOST,
+            Outcome.FAULT)
+    assert list(scheduler._window) == [1, 0], "no other break, nor the rig's, is judged"
+    assert [(r.right, r.wrong) for r in scheduler.block_report] == [(1, 1)]
+
+
+def test_a_break_on_a_catch_trial_breaks_a_streak():
+    """The same ruling, for "N correct in a row": the run of right answers starts again."""
+    scheduler = Scheduler([Block(name="b", conditions=[Condition("a", {}, target=1)],
+                                 criterion=(1.0, 3))], seed=1,
+                          counting=Counting(after_stimulus=SPENT))
+    _answer(scheduler, Outcome.CORRECT, Outcome.CORRECT, Outcome.CATCH_BREAK, Outcome.CORRECT,
+            Outcome.CORRECT)
+    assert not scheduler.finished
+    _answer(scheduler, Outcome.CORRECT)
+    assert scheduler.finished
+
+
+@pytest.mark.parametrize("after_stimulus, paid", [(SPENT, SPENT), (OWED, OWED)])
+def test_judging_a_break_on_a_catch_trial_wrong_does_not_change_what_it_pays(after_stimulus, paid):
+    """Only the judging changed: what the trial does to its condition's count, and whether it is
+    shown again, stay the table's, and it is no trial answered (`completed`)."""
+    scheduler = Scheduler([Block(name="b", conditions=[Condition("a", {}, target=5)])], seed=1,
+                          counting=Counting(after_stimulus=after_stimulus))
+    assert scheduler.record(scheduler.next_trial().name, Outcome.CATCH_BREAK) == paid
+    assert scheduler._counts["a"].completed == 0
+    assert scheduler.owed("a") == (4 if paid == SPENT else 5)
+
+
 def test_an_ordinary_repeat_is_a_trial_of_its_own_in_the_conditions_counts():
     """Appendix B 19: "an ordinary repeat -- a break shown again a few trials later -- is a trial of
     its own", counted with the trials and not with the one it repeats: a break, then its repeat
@@ -2060,6 +2106,20 @@ def test_a_broken_hold_a_stage_scores_counts_toward_moving_back_as_toward_moving
 
     assert list(scored._back) == [1, 0, 0, 0] and scored.ends == FALL_BACK
     assert list(plain._back) == [1] and plain.ends is None
+
+
+def test_a_break_on_a_catch_trial_counts_toward_moving_back_with_no_table_saying_so():
+    """The PI, 2026-12-24 (XC-952), "Yes, wrong everywhere": the fall-back rule of a progression
+    that moves on by itself judges it wrong, each trial's first answer only: under drumming the
+    same trial's later tries add nothing."""
+    spent = Counting(after_stimulus=SPENT)
+    plain = _second_stage(drum=False, counting=spent)
+    _answer(plain, Outcome.CORRECT, *[Outcome.CATCH_BREAK] * 3)
+    assert list(plain._back) == [1, 0, 0, 0] and plain.ends == FALL_BACK
+
+    drummed = _second_stage(counting=spent)
+    _answer(drummed, Outcome.CATCH_BREAK, Outcome.CATCH_BREAK, Outcome.CORRECT)
+    assert list(drummed._back) == [0]
 
 
 def test_a_balanced_plans_rounds_never_put_one_block_type_back_to_back():
