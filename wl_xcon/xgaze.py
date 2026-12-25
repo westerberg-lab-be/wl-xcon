@@ -462,10 +462,14 @@ class Tracker:
 
     def _act(self, command: str, fields: dict, reply_s: float | None = None) -> None:
         """**The one place an act leaves from.** A `state` out meanwhile is from before it, so it is
-        let go; and none is sent in a trial."""
+        let go **and asked again as soon as the act is answered**: an `apply` goes at every boundary,
+        and would otherwise let go each `state` that fell due in the trial before, so that a run of
+        long trials never heard one. None is sent in a trial."""
         if self._in_trial or self._let_go:
             raise RuntimeError(f"{command} in a trial: nothing is sent to the eye tracker in one")
-        self._looks.drop()
+        if self._looks.out is not None:
+            self._looks.drop()
+            self._looked_at = -math.inf
         self._acts.send(command, fields, self.reply_s if reply_s is None else reply_s)
 
     def _names(self) -> dict:
@@ -500,6 +504,7 @@ class Tracker:
         confirmation, and it goes at once. It does not go while the count check has not passed (7.4
         point 6) or the session before is still being closed there: a person then chooses again."""
         self._last, self._waiting_from = {}, None
+        self.between_runs()
         self.visit = visit = Visit(session, Path(directory), animal, said=head)
         self._head_said(head, by, "form")
         if self._check_row is not None:
@@ -719,6 +724,10 @@ class Tracker:
         return any(one.over and not one.tried for one in self.closes)
 
     # ---- a pass, between trials ----
+
+    def between_runs(self) -> None:
+        """No run goes on, so the rows of a person's act name none."""
+        self._place = (None, None)
 
     def turn(self, run: int | None = None, trial: int | None = None, *,
              between_runs: bool = True) -> None:
@@ -1024,8 +1033,8 @@ class Tracker:
         if s.head == "unknown" and (not visit.without or s.without_eyes is True):
             visit.phase = "open"
             if not visit.unknown and not visit.memory:
-                self._say("warning", "the eye tracker does not know how the head is; the lamps are "
-                                     "dark until a person says")
+                self._say("warning", "the eye tracker does not know how the head is; the eye lamp "
+                                     "is dark until a person says")
             visit.unknown = True
             self._eyes()
             return

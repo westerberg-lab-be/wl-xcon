@@ -47,7 +47,7 @@ class Simulated:
         self.held: dict | None = None
         self.eye_lamp = self.behavior_lamps = False
         self._starting: dict[str, int] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     # ---- what a test, or a fault, does to it ----
 
@@ -58,6 +58,13 @@ class Simulated:
             if self.held is not None:
                 self.held["head"] = "unknown"
             self.warnings = [("The eye box lost its power. Say how the head is.", "box_power_lost")]
+
+    def box_back(self) -> None:
+        """The box has started again: the behavior lamps come back by themselves, whatever the cause and
+        however long after (wl-xgaze's rule of 2026-12-25), the eye lamp only once a person has said how
+        the head is. So the behavior lamps say nothing of the head."""
+        with self._lock:
+            self.behavior_lamps = self.held is not None and self.behavior_released and self.memory
 
     def names(self, command: str) -> list[dict]:
         """The fields of each ask of `command`, in order."""

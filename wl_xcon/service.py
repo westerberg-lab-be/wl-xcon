@@ -3958,6 +3958,8 @@ class Service:
         """**A person's act on the eye tracker**, in any phase, between trials; one that cannot be
         done is refused, saying why, and nothing is sent."""
         tracker, by, act = self.tracker, command.by, command.act
+        if tracker is not None and (self.session is None or self.session.phase != "running"):
+            tracker.between_runs()
         if tracker is None:
             why = _xgaze.NOT_NAMED
         elif self.session is not None and self.session.tracker is None:

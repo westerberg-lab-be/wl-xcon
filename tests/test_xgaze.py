@@ -257,6 +257,27 @@ def test_a_missing_or_unreadable_head_is_closed_too(rig, held):
     assert len(rig.sim.names("close")) == 1 and rig.tracker.visit.phase == "choose"
 
 
+def test_going_on_without_eyes_is_refused_until_a_refusal_is_settled(rig):
+    """7.2b: not while an `open` is unanswered, nor in an open session, nor after a head that was not
+    the one last sent; and a press there sends nothing."""
+    rig.sim.deaf |= {"open", "state"}
+    rig.open(FIXED)
+    assert rig.tracker.frame()["may_go_without"] is False
+    assert rig.tracker.without_eyes(KIT) and len(rig.sim.names("open")) == 1
+    rig.sim.deaf.clear()
+    rig.settle(3)
+    assert rig.tracker.may_go_without, "`state` settled it: it is not open there"
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(1.5)
+    rig.open(FIXED, session="2027-01-14_02")
+    assert rig.tracker.visit.phase == "open"
+    assert rig.tracker.frame()["may_go_without"] is False and rig.tracker.without_eyes(KIT)
+    rig.sim.held["head"] = FREE
+    rig.settle(3)
+    assert rig.tracker.visit.word == "mismatch"
+    assert rig.tracker.frame()["may_go_without"] is False and rig.tracker.without_eyes(KIT)
+
+
 def test_an_unknown_head_is_asked_and_never_closed(rig):
     rig.open(FIXED)
     rig.sim.power_cut()
@@ -270,6 +291,32 @@ def test_an_unknown_head_is_asked_and_never_closed(rig):
     (sent,) = rig.sim.names("head")
     assert sent["confirmed"] is True and sent["who"] == "Lee" and sent["recording"] == 1
     assert rig.sim.eye_lamp is True and rig.tracker.run_refused(True) is None
+
+
+@pytest.mark.parametrize("head", [FIXED, FREE])
+def test_the_behavior_lamps_coming_back_are_no_word_on_the_head(rig, head):
+    """The box restarts, three times and once hours later: its behavior lamps go off and come on by
+    themselves each time. The question, its warning and the refused run stand until a person says."""
+    rig.sim.behavior_released = True
+    rig.open(head)
+    for away in (1.5, 1.5, 1.5, 4 * 3600.0):
+        rig.sim.power_cut()
+        rig.settle(1.5)
+        assert rig.tracker.frame()["behavior_lamps"] == "off"
+        rig.clock.at += away
+        rig.settle(1.5)
+        rig.sim.box_back()
+        rig.settle(3)
+        frame = rig.tracker.frame()
+        assert (frame["behavior_lamps"], frame["eye_lamp"]) == ("on", "off")
+        assert frame["question"] == "head" and frame["head"] == "unknown" and frame["said"]
+        assert "box_power_lost" in frame["warning_codes"]
+        assert rig.tracker.run_refused(False) and rig.before(reads=False)[0] == PAUSE
+    assert rig.sim.names("head") == [] and rig.sim.names("behavior_lamps") == []
+    assert rig.tracker.say_head(head, LEE) is None
+    rig.settle(1.5)
+    assert rig.tracker.frame()["question"] == "" and rig.sim.eye_lamp is (head == FIXED)
+    assert rig.tracker.run_refused(False) is None
 
 
 def test_fixed_unanswered_is_not_repeated_but_free_is(rig):
@@ -553,6 +600,30 @@ def test_unmatched_by_a_person_goes_on(rig):
     rig.settle(1)
     assert rig.before()[0] == GO
     assert rig.rows("asked")[-1]["by"]["name"] == "Lee"
+
+
+@pytest.mark.parametrize("reads", [True, False])
+def test_a_run_of_long_trials_hears_state_before_each(rig, reads):
+    """Trials longer than the pace of `state`: what happened in one is known before the next."""
+    rig.open(FIXED)
+    for _ in range(3):
+        rig.clock.at += 5
+        assert rig.before(reads)[0] == GO
+        rig.tracker.trial_begins(), rig.tracker.trial_over()
+    rig.sim.power_cut()
+    rig.clock.at += 5
+    said, why = rig.before(reads)
+    assert said == PAUSE and "how the head is" in why
+
+
+def test_no_state_counts_as_off_though_the_tracker_took_the_trials_end(rig):
+    """`apply` was answered, and then `state` was not (7.4 point 5): the pause, saying so."""
+    rig.open(FIXED)
+    rig.sim.deaf.add("state")
+    rig.clock.at += 5
+    said, why = rig.before()
+    assert said == PAUSE and "does not answer" in why
+    assert rig.sim.names("apply"), "it answered this one"
 
 
 @pytest.mark.parametrize("deaf", [{"apply"}, {"apply", "state"}])

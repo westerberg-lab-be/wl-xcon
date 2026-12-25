@@ -197,6 +197,50 @@ def test_a_power_cut_in_a_run_pauses_and_asks_how_the_head_is(tmp_path, monkeypa
     assert len(trials(service)) == 6
 
 
+def test_the_behavior_lamps_back_in_a_run_clear_no_pause_and_no_question(tmp_path, monkeypatch):
+    """The box restarts in a run and its behavior lamps come back by themselves: a person's Resume
+    alone pauses again, and only their word on the head lets a trial start."""
+    link = _Script({})
+    service, sim = opened(tmp_path, link=link)
+    monkeypatch.setattr(xgaze, "LOOK_EVERY_S", 0.001)
+    sim.behavior_released = True
+    real, cut = sim._apply, []
+
+    def apply(fields):
+        if len(sim.names("apply")) == 2 and not cut:
+            cut.append(1)
+            sim.power_cut()
+            sim.box_back()
+        return real(fields)
+
+    sim._apply = apply
+    before = len(link.published)
+    asked, said = [Resume(by=BY), act("fixed"), Resume(by=BY)], []
+    drain = link.drain
+
+    def answering():
+        """Each of `asked`, once the run has stood paused for five frames."""
+        last = link.published[-5:]
+        if asked and len(last) == 5 and all(getattr(f, "paused_at", None) is not None for f in last):
+            link.published.append(None)  # The next waits for five more.
+            if asked[0].KIND == "tracker":
+                said.append(len(link.published))
+            return [*drain(), asked.pop(0)]
+        return drain()
+
+    monkeypatch.setattr(link, "drain", answering)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=6)])
+    told = [f.tracker for f in link.published[before:said[0]]
+            if f is not None and f.tracker.head == "unknown"]
+    assert {(t.question, t.behavior_lamps) for t in told} == {("head", "on")}
+    assert all("box_power_lost" in t.warning_codes for t in told)
+    kinds = [row["kind"] for row in rows(service, "controls.jsonl")
+             if row["kind"] in ("pause", "resume")]
+    assert kinds == ["pause", "resume", "pause", "resume"] and len(trials(service)) == 6
+    assert len(sim.names("head")) == 1 and sim.names("behavior_lamps") == []
+    assert len(told) >= 10, "it stood paused before and after the Resume"
+
+
 def test_released_in_a_run_goes_dark_and_no_eyes_trial_starts_after(tmp_path):
     link = _Script({})
     service, sim = opened(tmp_path, link=link)
@@ -207,6 +251,14 @@ def test_released_in_a_run_goes_dark_and_no_eyes_trial_starts_after(tmp_path):
     assert len(trials(service)) < 5
     assert "reads the eyes" in _refused(_step(service, _start()))[-1] or "released" in _refused(
         _step(service, _start()))[-1]
+
+
+def test_a_release_between_runs_names_no_run(tmp_path):
+    service, sim = opened(tmp_path)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start()])
+    until(service, lambda f: not sim.eye_lamp, commands=[act("released")])
+    (released,) = [r for r in rows(service) if r.get("how") == "released"]
+    assert (released["run"], released["trial"], released["by"]["name"]) == (None, None, "jake")
 
 
 def test_our_own_marks_of_a_release_are_never_sent(tmp_path):
