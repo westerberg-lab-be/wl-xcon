@@ -1,5 +1,5 @@
 """The trial stream: each trial's record line, published at the trial boundary for the live-analysis
-PC (wl-xonline's plan, Task 2; its spec, `2026-12-06-wl-xonline-design.md`, approved by the PI
+PC (wl-xlivefeed's plan, Task 2; its spec, `2026-12-06-wl-xonline-design.md`, approved by the PI
 2026-12-06).
 
 **What goes out.** Each trial's `trials.jsonl` line, the record's own bytes without its `\\n`, as
@@ -16,7 +16,7 @@ one two-part ZeroMQ message (the plan's Call 2):
 envelope names a session, a task and a run, never an animal, which only the line inside does; a
 kiosk session holds several animals, each lane counting its own runs from 0, so two animals' lines
 would share a `session` and a `run`, and the one reader there is takes a session's animal from the
-first line it sees (wl-xonline's `live.py`, `LiveRunner.add`, read at its `96aab81`): it would show
+first line it sees (wl-xlivefeed's `live.py`, `LiveRunner.add`, read at its `96aab81`): it would show
 every animal's trials as the first one's. So a lane is built on `Off()`
 (`service.Service._lane_session`), and `wlx taskd` opens no stream where it serves a kiosk, saying
 why where it was asked for one (`service.KIOSK_UNSTREAMED`). Adding the animal to the envelope is XC-690.

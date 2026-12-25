@@ -632,7 +632,7 @@ class _Stream:
 
 def test_no_kiosk_trial_goes_out_on_the_trial_stream(tmp_path):
     """**The trial stream's envelope names a session and never an animal**, and its one reader
-    takes a session's animal from its first line (wl-xonline's `live.py`), so a kiosk's lanes offer
+    takes a session's animal from its first line (wl-xlivefeed's `live.py`), so a kiosk's lanes offer
     it nothing: ab01 and cd02 each play a trial on a service holding an open stream, each line in
     its own animal's file, and the stream was offered none. **So a kiosk's service binds no port
     for one** (`tests/test_trial_stream_cli.py`)."""

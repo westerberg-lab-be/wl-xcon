@@ -132,7 +132,7 @@ publishes:
     stability: provisional
     what: >-
       Each trial's record line, published at the trial boundary for the
-      live-analysis PC (wl-xonline): a ZeroMQ PUB socket of its own beside the
+      live-analysis PC (wl-xlivefeed): a ZeroMQ PUB socket of its own beside the
       console link, one two-part message a trial -- an envelope (schema 1:
       publisher, seq, session, task, run, demo) and the trials.jsonl line's own
       bytes. A kiosk session's trials are never on it, since the envelope names
@@ -141,7 +141,7 @@ publishes:
       rig's key file lists (CURVE, a keypair per reader, made by `wlx
       trial-stream-key`). The envelope is versioned by trialstream.SCHEMA; the
       line's shape is the record's, and a key renamed or removed is told to
-      wl-xonline as to wl-xpreproc. Contract in docs/design/architecture.md,
+      wl-xlivefeed as to wl-xpreproc. Contract in docs/design/architecture.md,
       "Message contracts".
 
   - name: task-definition
@@ -184,7 +184,7 @@ learnings:
       The controller's risk register (P1 to P53), each with its mitigation:
       unmeasured timing, skipped contract tests, a mutation harness whose exit
       code is not its verdict, a subset that is not the suite, a test's bound
-      mutated with the code under test. wl-xeval and wl-xonline inherited
+      mutated with the code under test. wl-xgameover and wl-xlivefeed inherited
       their pitfalls from it.
 
 tools:

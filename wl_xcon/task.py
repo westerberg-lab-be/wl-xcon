@@ -2734,7 +2734,7 @@ class Factorial:
 #: looking at the target with the next saccade from fix to the target is an error") -- a look that
 #: lands on neither the target nor a distractor, empty space (`ABORT`), and leaving the target
 #: before its hold (`TARGET_BREAK`) -- **and a break on a catch trial** (`CATCH_BREAK`; the PI,
-#: 2026-12-07: a failure on the rig as it is offline, where wl-xeval already counts it wrong;
+#: 2026-12-07: a failure on the rig as it is offline, where wl-xgameover already counts it wrong;
 #: XC-952), as in every count of right and wrong (`scheduler.Scheduler._scored`).
 #: `adaptive_detection`'s own staircase differs (TSK-34: a target
 #: break moves it not at all); it is no `Staircase`.

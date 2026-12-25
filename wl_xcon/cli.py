@@ -85,7 +85,7 @@ def _require_file(path: Path | None, name: str) -> None:
         raise SystemExit(f"refused: {name} {shown} cannot be read: {why.strerror}") from why
 
 
-# --- The trial stream (wl-xonline's plan, Task 3) ------------------------------------------------
+# --- The trial stream (wl-xlivefeed's plan, Task 3) ------------------------------------------------
 
 #: `--trial-stream-hwm`'s default: lines ZeroMQ holds for one reader that falls behind before it
 #: drops newer ones. A choice, unmeasured.
@@ -98,7 +98,7 @@ TRIAL_STREAM_HELP = (
     "publish each trial's record line, exactly as trials.jsonl holds it, on a PUB socket of its "
     "own bound at ENDPOINT, tcp:// only: the rig's own address on the lab network, as "
     "tcp://RIG_LAB_ADDRESS:5590, which binds that interface alone; the rig's firewall should let "
-    "only the live-analysis PC (wl-xonline) reach the port. Off by default. Read-only: it carries every trial's line, with the animal, the "
+    "only the live-analysis PC (wl-xlivefeed) reach the port. Off by default. Read-only: it carries every trial's line, with the animal, the "
     "outcome and the fluid given, and takes nothing back. Only the readers listed in the rig's "
     "key file (--trial-stream-key, required with it) can read it: any other host that reaches "
     "the port, a reader removed from the list among them, gets nothing. It opens no command "
@@ -2493,7 +2493,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"would refuse it; nothing recorded"
             )
         # **The trial stream's flags, and the rig's key read, before anything is loaded, written
-        # or bound** (wl-xonline's plan, Task 3): a key that will not read is a sentence naming the
+        # or bound** (wl-xlivefeed's plan, Task 3): a key that will not read is a sentence naming the
         # file now, never a session that starts and then cannot publish.
         stream_key = _trial_stream_key(
             args, [] if args.link is None else args.link.split(","))
@@ -2777,7 +2777,7 @@ def main(argv: list[str] | None = None) -> int:
         # production yet" was waiting for. `with` is what makes that no longer
         # true, on every exit from this block -- normal return or an exception
         # from `session.run()` alike.
-        # **The trial stream, after the link** (wl-xonline's plan, Task 3): so a link refused
+        # **The trial stream, after the link** (wl-xlivefeed's plan, Task 3): so a link refused
         # (a remote bind) refuses before the stream binds anything, and the stream, a PUB of its
         # own, is closed on every way out of the block, as the link is.
         with ExitStack() as held:

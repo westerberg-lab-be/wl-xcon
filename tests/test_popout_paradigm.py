@@ -232,7 +232,7 @@ def test_the_standard_config_sets_nothing_and_is_offered():
         assert not folder.exists()
         assert offered_configs(root, task) == ((), ())
         return
-    # wl-xeval's declaration of its base analyses lives beside the config (wl-xtasks' CLAUDE.md,
+    # wl-xgameover's declaration of its base analyses lives beside the config (wl-xtasks' CLAUDE.md,
     # "Where things go"; approved by the PI on 2026-12-06), and no config is read from it.
     assert sorted(path.name for path in folder.glob("*")) == ["analysis.toml", "standard.py"]
     config = load_config(root, "popout_search", "standard")

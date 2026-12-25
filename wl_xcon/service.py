@@ -1051,7 +1051,7 @@ class Service:
             )
         self.link = link
         #: **Where every session here publishes each trial's record line** (`trialstream`;
-        #: wl-xonline's plan, Task 3): `--trial-stream`'s `ZmqTrialStream`, one for the service's
+        #: wl-xlivefeed's plan, Task 3): `--trial-stream`'s `ZmqTrialStream`, one for the service's
         #: life, so a reader sees every session it holds on one publisher, `seq` unbroken; or
         #: `trialstream.Off()`, publishing nothing. Owned by `_serve`, which closes it; handed to
         #: each session by `_build`, and never to a kiosk's lane (`_lane_session`).
@@ -4259,7 +4259,7 @@ def run(args) -> int:
     bridge first** (`--bridge`; `_bridge_opened`), refused when its port is missing or its version not
     known, and is then refused for the camera it waits for (`_kiosk_devices`, `KIOSK_WAITS_FOR`),
     before anything else is loaded. **The trial stream's flags are refused, and the rig's key read,
-    before the lock is taken or anything binds** (`cli._trial_stream_key`; wl-xonline's plan, Task
+    before the lock is taken or anything binds** (`cli._trial_stream_key`; wl-xlivefeed's plan, Task
     3); the stream itself is opened after the link (`_serve`), so a link refused binds no stream."""
     _bridge_refused(args)
     if args.kiosk:
@@ -4388,7 +4388,7 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
             "Nothing was made"
         )
     # **The trial stream's flags, and the rig's key read, before anything is made or bound**
-    # (wl-xonline's plan, Task 3): a key that will not read is a sentence naming its file now.
+    # (wl-xlivefeed's plan, Task 3): a key that will not read is a sentence naming its file now.
     stream_key = _cli._trial_stream_key(args, parts)
     if demo is not None:
         return _serve(args, rig, allocation, parts, stream_key)

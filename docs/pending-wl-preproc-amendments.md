@@ -26,8 +26,8 @@ of this file, "TOLD 2026-12-20".
 maps a session puts in force and the eyes it used, two new files, `eye_calibration.yaml` rewritten as the map changes,
 and `mapping_version` on every trial's line; and, with the rerun's build (its Task 11, 2026-12-13), ask 2, trials
 between 258 and 259 that belong to no block, and ask 5's `interlude` lines as built, against the conditions you gave.
-Ask 1, the calibration task's code, is **101** (2026-12-23), and a demo session holding a whole block can be made. Its section is headed "OPEN — the eye maps". wl-xonline is
-told the same by message.
+Ask 1, the calibration task's code, is **101** (2026-12-23), and a demo session holding a whole block can be made. Its section is headed "OPEN — the eye maps". wl-xonline
+(wl-xlivefeed since 2026-12-25) is told the same by message.
 
 **Opened 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** each reward a trial paid, its
 size, why, paid and uncapped amounts and cap, on the trial line; the reward declaration on the run's start row; the
@@ -2566,6 +2566,8 @@ one row each in `kiosk/session.jsonl`:
 It holds what we agreed. These are the points to read it by:
 
 - **`file` is relative to `kiosk/`**, and null where there is no copy.
+- **`rows` includes broken pictures** (`complete` 0 in the log), so it is not the number of whole ones. *(New 2026-12-25;
+  `format` is 2 for logs of wl-xarcade's format 2.)*
 - **The rows come after the `closed` row**, which was the log's last until now.
 - **`copied` has a `boot_id` of its own**, which we did not agree: the close may be finished after the computer started
   again, and then `copied.mono_ns` is of another boot than the run's.
@@ -2660,8 +2662,17 @@ feed's reader is not built yet (our XC-934).
   analysis reads.
 
 **The rig's scoring moved in one place** (XC-952): a break on a catch trial (`catch_break`) now counts as a failure on a
-staircase, so `stepped` may be true on such a trial, as it never was, and (the PI, 2026-12-24) as wrong in a block's own rule and in
-each condition's `wrong` on a run's end row.
+staircase, and (the PI, 2026-12-24) as wrong in a block's own rule and in each condition's `wrong` on a run's end row.
+
+> **Corrected 2026-12-25** (wl-xsavefile read the code and found both; the code is as the PI decided):
+>
+> - **`stepped` stays false on a special trial, a catch break among them**: only normal trials step a staircase (the PI,
+>   2026-11-16, "Only normal trials move it"; TSK-80). A catch break steps one only in a task that declares no special
+>   trials. This note said `stepped` may be true on any such trial.
+> - **`wrong` on a run's end row** counts wrong answers and catch breaks; **no response too, where the condition's
+>   structure makes withholding an answer** (`Counting.withholding`: `fixation_detection`, `adaptive_detection`), and not
+>   in the pop-out search; and broken holds or no fixation where the open block's own table scores them
+>   (`Scheduler._answer`, `_scored`). Percent correct is counted from each trial's `outcome`.
 
 # TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
 
