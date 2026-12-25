@@ -12937,7 +12937,7 @@ _EXCEPTION_NAMES = frozenset(
        "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
        "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
        "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damage", "_Damaged", "_Ended", "_HttpsOff",
-       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unread", "_Unreal"})
+       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unknown", "_Unmeasurable", "_Unread", "_Unreal"})
 
 #: An exception's class name before its message, as Python prints one (`OSError: ...`): one of
 #: `_EXCEPTION_NAMES`, or any name ending as an exception's does (another library's).
