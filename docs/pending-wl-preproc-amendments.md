@@ -2644,7 +2644,7 @@ feed's reader is not built yet (our XC-934).
 
 # TOLD 2026-12-24: the rig's own reaction time on a trial's line, `rig_rt_s` (XC-953)
 
-> From wl-xcon's branch `popout-scoring`, not yet on its `main`. The PI's of 2026-12-06, for a live panel. Your
+> On wl-xcon's `main` since 2026-12-25 (`1d79a558`). The PI's of 2026-12-06, for a live panel. Your
 > `rigtrials.py` passes over a key it does not name, so nothing breaks (`tests/test_rig_rt.py` holds it); read it
 > or not as you choose. Nothing is renamed or removed.
 
@@ -2665,7 +2665,7 @@ each condition's `wrong` on a run's end row.
 
 # TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
 
-> Agreed with you on 2026-12-24. Built on wl-xcon's branch `after-calibration`; not yet on its `main`.
+> Agreed with you on 2026-12-24. On wl-xcon's `main` with the merge of `after-calibration`.
 
 **One new key, `software`, an object of exactly four fields:**
 
