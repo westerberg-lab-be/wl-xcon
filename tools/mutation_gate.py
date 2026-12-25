@@ -190,7 +190,9 @@ RETURNS: dict[str, str] = {
     "syncbox": "None",
     # The eye tracker's session (XC-958) and its stand-in: `None` is "nothing refused", the unsafe
     # answer of most of what decides here.
+    "eyelamp": "None",
     "xgaze": "None",
+    "xgazelink": "None",
     "xgazesim": "None",
     # The kiosk plan's Task 1: who is at the kiosk's screen (`Simulated`, `Keys`, `Absent`,
     # `Asserted`, `Group`, `confirmed`). Its tests need nothing outside the process.

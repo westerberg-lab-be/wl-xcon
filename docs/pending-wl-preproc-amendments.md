@@ -2708,7 +2708,8 @@ control row's), `what`, `run` and `trial` (the run and the index of the trial it
 
 | `what` | Its own fields | It says |
 |---|---|---|
-| `head` | `head` "fixed" or "free"; `how` "form", "chosen again", "the head was asked for" or "released" | What a person said of the head, and when. Never written by a program |
+| `head` | `head` "fixed" or "free"; `how` "form", "form, not sent: asked again", "chosen again", "the head was asked for", "released" or "said to be free"; `where`, the page or the other computer it came from, "" where that is not said | What a person said of the head, and when. Never written by a program |
+| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or that darkens it. It is no word that the lamp was lit: `lamps` says that |
 | `asked` | `command` ("open", "head", "close", "start_eye", "go_on_unmatched", "restart", ...), and `head`, `without_eyes`, `eye` or `over` where it has one | A command that left for the eye tracker |
 | `answered` | `command`; `answer` "yes", "refused" or "none"; `refused` (the fixed word), `why`, `recording`, `session_is`, `starting`, each null or absent where there is none | What came of it. "none": no answer, so whether it was done is not known. `apply`, sent after every trial, has a row only where it was refused, unanswered, or named an eye |
 | `eyes` | `looked_for` true or false; `why`; `chosen`, true on the row of a person's choice to go on without eyes | **From this row on, whether the eyes were looked for.** False: read no eye position, and expect none |

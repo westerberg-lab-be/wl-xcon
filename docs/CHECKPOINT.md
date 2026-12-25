@@ -25,13 +25,14 @@ screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
 ## The session with the eye tracker (branch `gaze-session`, not on `main`)
-**wl-xcon's half of the contract with wl-xgaze, part 7** (XC-958, XC-185): `wl_xcon/xgaze.py`, its stand-in `xgazesim.py`,
+**wl-xcon's half of the contract with wl-xgaze, part 7** (XC-958, XC-185): `wl_xcon/eyelamp.py`, all of the rule on
+when the eye lamp may be lit, `xgaze.py`, its stand-in `xgazesim.py`, `xgazelink.py` (a release or an End past the trial),
 the calls in `service.py` and `taskd.py`, the console's lamps and questions, `link.SCHEMA` 34, and the record
-`xcon/eye_tracker.jsonl`. architecture.md's `xgaze` row says how it works. `wlx taskd --eye-tracker simulated` runs it; an
-address is refused, for wl-xgaze's commands are not built (XC-971). No welfare-listed function changed.
+`xcon/eye_tracker.jsonl`. architecture.md's `eyelamp`, `xgaze` and `xgazelink` rows say how it works.
+`wlx taskd --eye-tracker simulated` runs it; an address is refused, for wl-xgaze's commands are not built (XC-971). No welfare-listed function changed.
 **Before it merges:** the PI's welfare review of it as built (it decides whether the lamp at an animal's eye may be
 lit, and whether its functions join the welfare list), and wl-xsavefile's answer on the record's rows
-(`docs/pending-wl-preproc-amendments.md`, its last section). Left: XC-971 to XC-976.
+(`docs/pending-wl-preproc-amendments.md`, its last section). Left: XC-971, XC-972, XC-974 and XC-975.
 
 ## Which program made a record, and small follow-ups (on `main`)
 **`after-calibration`**: `software` (name, version, commit, clean) in `config.json`, on every run's start row and on a

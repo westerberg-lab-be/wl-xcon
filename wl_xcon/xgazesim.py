@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
+from .eyelamp import ORDERED, lights
 from .xgaze import EYES, MAYBE_ON, REFUSALS, NoAnswer
 
 #: The level a simulated session opens at: the contract's first start level.
@@ -25,6 +26,7 @@ class Simulated:
     - `hold[command]`: an `Event` the answer waits for, or the ask's own time, or its being dropped;
     - `box`: whether the eye box answers; `memory`: whether it can store a confirmation;
     - `counts`: whether the count check passes; `doubt`: the eyes the next `apply` starts again;
+      `highest`: the highest `order` seen, `None` for one that was lost;
       `starts`: how many times `state` says "starting" of one, and then `ends` ("known" or "off")."""
 
     address = "simulated"
@@ -35,7 +37,10 @@ class Simulated:
         self.mute: set[str] = set()
         self.deaf: set[str] = set()
         self.hold: dict[str, threading.Event] = {}
-        self.box, self.memory, self.counts = True, True, True
+        self._box, self.memory, self.counts = True, True, True
+        #: How many times `check` answers "not yet" before it says.
+        self.checking = 0
+        self._not_yet = 0
         self.doubt: tuple[str, ...] = ()
         self.starts, self.ends = 1, "known"
         #: Whether the PI has released the behavior lamps: not yet, so they stay dark (7.1 point 1).
@@ -45,11 +50,29 @@ class Simulated:
         self.pulses = dict.fromkeys(EYES, "known")
         self.recordings = 0
         self.held: dict | None = None
+        self.highest: int | None = 0
+        #: The `order` of each ask that acts, `None` for one without; and how many times a connection
+        #: was closed for good.
+        self.orders: list[int | None] = []
+        self.renewed = 0
         self.eye_lamp = self.behavior_lamps = False
         self._starting: dict[str, int] = {}
         self._lock = threading.RLock()
 
     # ---- what a test, or a fault, does to it ----
+
+    @property
+    def box(self) -> bool:
+        """Whether the eye box answers the tracker. **While it does not, its lamps stay as they are**; once
+        it does again, it is told what holds by then."""
+        return self._box
+
+    @box.setter
+    def box(self, answers: bool) -> None:
+        with self._lock:
+            self._box = answers
+            if answers:
+                self._light()
 
     def power_cut(self) -> None:
         """The box lost its power: every lamp dark, and the head not known until a person says."""
@@ -74,7 +97,9 @@ class Simulated:
 
     def ask(self, command: str, fields: dict, reply_s: float | None,
             dropped: threading.Event) -> dict:
-        self.asked.append((command, dict(fields)))
+        self.asked.append((command, {k: v for k, v in fields.items() if k != "order"}))
+        if command in ORDERED:
+            self.orders.append(fields.get("order"))
         if command in self.deaf:
             raise NoAnswer("no answer came")
         waits = self.hold.get(command)
@@ -87,11 +112,28 @@ class Simulated:
                     raise NoAnswer("no answer came")
         with self._lock:
             queued = self.refuse.get(command)
-            answer = (self._refused(queued.pop(0)) if queued
-                      else getattr(self, f"_{command}")(fields))
+            answer = self._refused(queued.pop(0)) if queued else self.take(command, fields)
         if command in self.mute:
             raise NoAnswer("no answer came")
         return answer
+
+    def renew(self) -> None:
+        self.renewed += 1
+
+    def take(self, command: str, fields: dict) -> dict:
+        """`command`, by the rule of its `order` first: what could light is refused unless its number is
+        above every one seen; what darkens never is."""
+        with self._lock:
+            order = fields.get("order")
+            if command in ORDERED:
+                if lights(command, fields):
+                    if order is None:
+                        return self._refused("bad_request")
+                    if self.highest is None or order <= self.highest:
+                        return self._refused("too_old")
+                if order is not None:
+                    self.highest = max(order, self.highest or 0)
+            return getattr(self, f"_{command}")(fields)
 
     @staticmethod
     def _refused(word: str) -> dict:
@@ -99,9 +141,11 @@ class Simulated:
 
     def _light(self) -> None:
         held = self.held
-        self.eye_lamp = (held is not None and self.box and held["head"] == "fixed"
+        if not self.box:
+            return
+        self.eye_lamp = (held is not None and held["head"] == "fixed"
                          and not held["without_eyes"])
-        self.behavior_lamps = (held is not None and self.box and self.behavior_released
+        self.behavior_lamps = (held is not None and self.behavior_released
                                and held["head"] in ("fixed", "free"))
 
     def _is(self, fields: dict) -> str:
@@ -152,9 +196,18 @@ class Simulated:
             "warnings": [text for text, _ in self.warnings],
             "warning_codes": [code for _, code in self.warnings],
             "reason": "",
+            "highest_order": self.highest,
         }
 
     def _head(self, fields: dict) -> dict:
+        if "session" not in fields and fields["head"] == "free":
+            # Taken at any time: every lamp dark, and the head of a session open here is free.
+            if self.held is not None:
+                self.held["head"] = "free"
+            self._light()
+            if not self.box:
+                raise NoAnswer("no answer came")
+            return {}
         if (known := self._is(fields)) != "open":
             return {"session_is": known}
         if fields["head"] == "fixed":
@@ -165,6 +218,9 @@ class Simulated:
         self.held["head"] = "fixed" if fields["head"] == "fixed" else "free"
         self.warnings = []
         self._light()
+        if fields["head"] == "free" and not self.box:
+            # "free" is answered only once the box has said that the lamps are dark.
+            raise NoAnswer("no answer came")
         return {"session_is": known}
 
     def _close(self, fields: dict) -> dict:
@@ -201,11 +257,10 @@ class Simulated:
         return {}
 
     def _check(self, fields: dict) -> dict:
-        return {"passed": True} if self.counts else (
-            self._refused("count_check") | {"passed": False})
-
-    def _lamp(self, fields: dict) -> dict:
-        return {}
-
-    def _behavior_lamps(self, fields: dict) -> dict:
-        return {}
+        self._not_yet += 1
+        if self._not_yet <= self.checking:
+            return {"passed": None, "stage": "running", "eyes": {eye: {"passed": None} for eye in EYES}}
+        self._not_yet = 0
+        eyes = {eye: {"passed": self.counts} for eye in EYES}
+        return {"passed": True, "stage": "ready", "eyes": eyes} if self.counts else (
+            self._refused("count_check") | {"passed": False, "stage": "ready", "eyes": eyes})

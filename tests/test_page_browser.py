@@ -13080,6 +13080,7 @@ def test_the_starting_values_show_labels_not_names(rig):
 
 from _frames import tracker  # noqa: E402
 from wl_xcon.link import TrackerCommand  # noqa: E402
+from wl_xcon.xgaze import PULL_PLUG  # noqa: E402
 
 #: Whether any two of these cross, or one is cut: each lamp, button and banner line of the panel.
 _TRACKER_CROSSED = """() => {
@@ -13220,6 +13221,20 @@ def test_the_eye_trackers_choices_are_sent_as_pressed(rig):
     rig.wait_for(lambda: _told(rig)[-1] == ("start_eye", "left"))
     time.sleep(0.3)
     assert len(_told(rig)) == 4, "a double click is one press"
+    rig.hub.offer(frame(tracker=tracker(phase="open", question="head", head="unknown", changes=7)))
+    page.click('#tracker [data-act="fixed"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("fixed", None))
+    said = [s for s in rig.dispatch.seen if isinstance(s, TrackerCommand)][-1]
+    assert (said.confirmed, said.where) == (7, "a signed-in page at 127.0.0.1")
+
+
+def test_a_release_not_proved_is_shown_as_a_warning(rig):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=tracker()))
+    rig.dispatch.answers = (200, {"status": "maybe_on", "said": "The release was taken. " + PULL_PLUG})
+    page.click('#tracker [data-act="released"]')
+    page.locator("#sent.crit", has_text="pull the box's plug").wait_for()
 
 
 def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
@@ -13240,7 +13255,7 @@ def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
     phase="choose", question="choose", said="The session's recordings are being copied to the lab's "
     "storage. Wait until that is done, then try again.", may_go_without=True, must_check=True,
     check="failed", check_why="The left eye's counts do not match the box's.",
-    not_looked_for="the head is free, so the eye lamp stays dark",
+    not_looked_for="the head is free", pull_plug=True,
     warnings=("The box restarts in 40 s: " + "say how the head is afterwards " * 4,) * 2,
     warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0)],
     ids=["ordinary", "everything", "doubt"])

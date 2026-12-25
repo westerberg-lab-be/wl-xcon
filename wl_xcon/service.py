@@ -128,6 +128,7 @@ from wl_xcon import syncbox
 from wl_xcon import trialstream
 from wl_xcon import warnlist
 from wl_xcon import xgaze as _xgaze
+from wl_xcon import xgazelink as _xgazelink
 from wl_xcon.actor import Actor, Box
 from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.cli import (
@@ -924,6 +925,11 @@ class _Routed:
         return kept
 
 
+#: Why the head is asked for again after a far departure's question (`Service._tracker_opened`).
+HEAD_ASKED_AGAIN = ("The head choice in the form was made before the question about the departure, so it was "
+                    "not sent. Look at the head now, and say how it is.")
+
+
 class Service:
     """`wlx taskd`'s state and loop: the link, the open session if any, the stranded
     sessions, and the question and refusals an idle frame carries.
@@ -1106,7 +1112,11 @@ class Service:
         #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for.
         self.tracker = None if eye_tracker is None else _xgaze.Tracker(
             eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
-            **(eye_tracker_bounds or {}))
+            waits_here=lambda number: self._waiting.get(number), **(eye_tracker_bounds or {}))
+        #: What the eye tracker's own thread reads: the rig's sessions here whose animal's return is not
+        #: recorded, each its record's folder (`_tracker_waits`), and where they are.
+        self._waiting: dict[str, Path] = {}
+        self._rig_root = root
         self._tracker_broken = ""
         if eye_tracker is not None and (demo_service or bridge is not None or identity is not None):
             raise SystemExit("refused: --eye-tracker is a rig service's; a demo lights no lamp and a "
@@ -3865,6 +3875,7 @@ class Service:
         if self.session is not None and self.session.phase == "awaiting_return":
             # The animal is on its way out, so no lamp stays lit until its return is recorded.
             self._tracker_close(self.session.spec.session_id, self.session.directory)
+        self._tracker_waits()
         closed = []
         if held is not None and self.session is None and self.kiosk is None:
             closed.append(held)
@@ -3939,19 +3950,25 @@ class Service:
         """**The eye tracker told of the session just opened, or taken up again** (its part 7.1), at
         once and once, by the form's own choice: a deployment that says head-fixed is the
         confirmation, and only exactly that one is sent as fixed. **Nothing is sent for a demo, nor
-        for a session at a cage**, where no eye tracker is."""
+        for a session at a cage**, where no eye tracker is.
+
+        **An open that answers a far departure's question never sends the form's head**: that choice
+        was made before the question was read, and may be hours old. The person is asked for the head as
+        it is now, whatever did or did not happen in between."""
         session, tracker = self.session, self.tracker
         spec = session.spec
         if (tracker is None or spec.demo is not None
                 or spec.deployment not in (Deployment.RIG_FIXED, Deployment.RIG_CHAIRED)):
             return
         session.tracker = tracker
+        self._tracker_waits()
         if isinstance(command, _link.ResumeSession):
             tracker.resume(spec.session_id, session.directory, spec.subject)
         else:
             tracker.open(spec.session_id, session.directory, spec.subject,
                          _xgaze.FIXED if spec.deployment is Deployment.RIG_FIXED else _xgaze.FREE,
-                         command.by)
+                         command.by, command.where,
+                         ask="" if command.answer is None else HEAD_ASKED_AGAIN)
         self._tracker_turn()
 
     def _tracker_command(self, command: _link.TrackerCommand) -> None:
@@ -3962,16 +3979,19 @@ class Service:
             tracker.between_runs()
         if tracker is None:
             why = _xgaze.NOT_NAMED
+        elif act == "released":  # Never refused, whatever is open.
+            why = tracker.released(by, command.where)
         elif self.session is not None and self.session.tracker is None:
             why = ("this session has no eye tracker: a demo and a session at the cage light no "
                    "lamp, so nothing was sent")
         elif act in (_xgaze.FIXED, _xgaze.FREE):
-            why = tracker.say_head(act, by)
+            why = tracker.say_head(act, by, command.where, command.confirmed)
         elif act in _link.TRACKER_EYES:
             why = tracker.for_an_eye(act, command.eye, by)
+        elif act == "without_eyes":
+            why = tracker.without_eyes(by, command.where)
         else:
             why = {"check": tracker.start_check, "stop_check": tracker.stop_check,
-                   "released": tracker.released, "without_eyes": tracker.without_eyes,
                    "restart": tracker.restart}[act](by)
         if why is not None:
             self._refuse(command.KIND, by, why)
@@ -3983,11 +4003,11 @@ class Service:
         tracker = self.tracker
         if tracker is None:
             return
+        self._tracker_waits()
         try:
             tracker.turn()
         except Exception as broken:  # noqa: BLE001 -- said; the session's own record goes on
-            tracker.state = None
-            tracker.silent_why = f"this console's side of it failed ({_fault(broken)})"
+            tracker.failed(f"this console's side of it failed ({_fault(broken)})")
             if self._tracker_broken != tracker.silent_why:
                 self._tracker_broken = tracker.silent_why
                 self._tracker_say("warning", None, f"the eye tracker: {tracker.silent_why}. "
@@ -4009,13 +4029,29 @@ class Service:
             self.tracker.close(number, directory)
             self._tracker_turn()
 
+    def _tracker_waits(self) -> None:
+        """**The rig's sessions here whose animal's return is not recorded**, for the eye tracker's own
+        thread, which reads them at any time: made anew here, between trials, and never changed."""
+        if self.tracker is None:
+            return
+        here = [found.session_id for found in self.stranded]
+        if self.session is not None and self.session.tracker is not None:
+            here.append(self.session.spec.session_id)
+        self._waiting = {number: self._rig_root / number / XCON_DIRNAME for number in here
+                         if _folder_name(number)}
+
+    def tracker_left(self) -> None:
+        """**What whoever stops `wlx taskd` reads of the eye lamp** (`xgaze.Tracker.left`)."""
+        said = "" if self.tracker is None else self.tracker.left()
+        if said:
+            print(f"taskd: {said}", file=sys.stderr)
+
     def _ended_here(self, number: str) -> Path | None:
         """The record's folder of session `number` where it is one this rig told the eye tracker of and
         has ended, else `None`: neither the open one nor one stranded."""
-        if not _folder_name(number) or number in {found.session_id for found in self.stranded} or (
-                self.session is not None and self.session.spec.session_id == number):
+        if not _folder_name(number) or number in self._waiting:
             return None
-        directory = self.root / number / XCON_DIRNAME
+        directory = self._rig_root / number / XCON_DIRNAME
         return directory if (directory / _xgaze.ROWS).is_file() else None
 
     def _announce(self) -> None:
@@ -4862,6 +4898,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
                 ("reply_s", getattr(args, "eye_tracker_reply_timeout", None))) if value is not None},
         )
         service.stand_in_housings = stand_in
+        if service.tracker is not None:
+            # *The head is released* and End, heard on a thread of their own, in a trial too.
+            held.enter_context(contextlib.closing(
+                _xgazelink.Listener(service.tracker, link.rep_endpoint)))
         if args.demo_root is not None:
             try:
                 args.demo_root.mkdir(parents=True, exist_ok=True)
@@ -4878,6 +4918,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
         except KeyboardInterrupt:
             open_session = service.session is not None
             service.shutdown()
+            service.tracker_left()
             print(
                 "taskd: interrupted -- the session was open, and the return to the cage "
                 "was not recorded; the next start finds it stranded"
@@ -4904,5 +4945,6 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
                         "next start finds it stranded" if in_session else
                         f"kiosk session {kiosk.session_id} was open; the next start resumes it")
                 print(f"taskd: stopped by {_type_name(fault)} -- {left}", file=sys.stderr)
+            service.tracker_left()
             raise
     return 0

@@ -57,6 +57,7 @@ from pathlib import PurePath
 from wl_xcon import animals as _names
 from wl_xcon import handoff
 from wl_xcon import health as _health
+from wl_xcon.xgaze import MAYBE_ON, PULL_PLUG
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
@@ -4724,15 +4725,21 @@ def _question_banner(question: Question, view: View) -> str:
 #: **The eye tracker's own words on the page** (XC-958; `xgaze`): each lamp's tone by its word -- a
 #: lamp whose state is not known is never drawn as one that is off.
 _LAMP_TONES = {"on": "warn", "off": "neutral", "not known": "crit"}
+#: The button that may light the eye lamp: what a person states, having looked.
+HEAD_IS_FIXED = "The head is fixed: I have looked"
 #: What the head was said to be, as staff say it.
 _HEAD_SAID = {"fixed": "head-fixed", "free": "head free", "unknown": "not known: a person must say",
               "no animal": "no animal in the booth", "not known": "not known"}
-HEAD_GOES_WITH_IT = ("confirming or amending also sends the head choice you made in the form; if the "
-                     "head has changed since, open the form again instead")
+HEAD_ASKED_AGAIN = ("the head choice in the form is not sent with this answer: once the session is open, "
+                    "look at the head, and say how it is")
 
 
-def _tracker_button(act: str, words: str, view: View, *, eye: str = "", tone: str = "") -> str:
+def _tracker_button(act: str, words: str, view: View, *, eye: str = "", tone: str = "",
+                    confirmed: int | None = None) -> str:
+    """`confirmed`: what a "fixed" gives back of what its page showed (`link.TrackerFrame.changes`)."""
     which = f' data-eye="{eye}"' if eye else ""
+    if confirmed is not None:
+        which += f' data-confirmed="{confirmed}"'
     return (f'<button type="button" class="btn small{tone}" data-cmd="tracker" data-act="{act}"'
             f'{which}{_gate(view)}>{_e(words)}</button>')
 
@@ -4747,7 +4754,7 @@ def _tracker(t, view: View) -> str:
         return ""
     lamps = (t.eye_lamp, t.behavior_lamps)
     held = bool(t.session or t.phase in ("opening", "looking", "open", "closing"))
-    lit = "on" if held and "on" in lamps else "maybe" if held and "not known" in lamps else ""
+    lit = "on" if "on" in lamps else "maybe" if held and "not known" in lamps else ""
 
     def lamp(name: str, word: str, more: str = "") -> str:
         return (f'<span class="one"><span class="k">{name}</span><span class="pill '
@@ -4756,6 +4763,7 @@ def _tracker(t, view: View) -> str:
     level = ("" if t.eye_lamp != "on" else
              f'<span class="nm">level {"not known" if t.level_w_m2 is None else f"{t.level_w_m2:g} W/m²"}'
              "</span>")
+    fixed = _tracker_button("fixed", HEAD_IS_FIXED, view, confirmed=t.changes)
     release = (_tracker_button("released", "The head is released", view, tone=" danger")
                if t.may_release else "")
     out = [
@@ -4767,7 +4775,7 @@ def _tracker(t, view: View) -> str:
         + release + "</div>"
     ]
     if t.may_be_on:
-        out.append(_banner("crit", "Lamps", _e("The lamps may still be on.")))
+        out.append(_banner("crit", "Lamps", _e(PULL_PLUG if t.pull_plug else MAYBE_ON)))
     if not t.answers:
         out.append(_banner("crit" if t.phase else "warn", "Eye tracker", _e(
             f"the eye tracker does not answer: {t.silent_why}") + " "
@@ -4777,9 +4785,9 @@ def _tracker(t, view: View) -> str:
         if t.must_check and t.check != "running":
             acts += _tracker_button("check", "Check the eye cameras", view)
         if t.may_fix:
-            acts += _tracker_button("fixed", "The head is fixed: try again", view)
+            acts += fixed
         if t.may_free:
-            acts += _tracker_button("free", "The head is free: try again", view)
+            acts += _tracker_button("free", "The head is free", view)
         if t.may_go_without:
             acts += _tracker_button("without_eyes", "Go on without eye tracking", view)
         if t.answers:
@@ -4789,7 +4797,7 @@ def _tracker(t, view: View) -> str:
     elif t.question == "head":
         acts = ""
         if t.may_fix:
-            acts += _tracker_button("fixed", "The head is fixed", view)
+            acts += fixed
         if t.may_free:
             acts += _tracker_button("free", "The head is free", view)
         if t.may_go_without:
@@ -4800,7 +4808,7 @@ def _tracker(t, view: View) -> str:
         out.append(_banner("info", "Head", _e(
             "the eye box can store a confirmation again. To look for the eyes again, look at the head "
             "and say how it is.") + '<span class="acts">'
-            + _tracker_button("fixed", "The head is fixed", view)
+            + fixed
             + _tracker_button("free", "The head is free", view) + "</span>"))
     elif t.said:
         out.append(_banner("warn" if t.phase in ("without", "open") else "info", "Eye tracker",
@@ -4857,8 +4865,7 @@ def _dn_tracker(t, view: View) -> str:
         "stopped": (f"{t.check_why} The session can open; you then choose how to go on.",
                     _tracker_button("check", "Check again", view)),
     }[t.check]
-    maybe = ('<div class="banner crit"><span class="tag">Lamps</span><span>The lamps may still be on.'
-             "</span></div>" if t.may_be_on or "on" in (t.eye_lamp, t.behavior_lamps) else "")
+    maybe = ('<div class="banner crit"><span class="tag">Lamps</span><span>' + _e(MAYBE_ON) + "</span></div>" if t.may_be_on or "on" in (t.eye_lamp, t.behavior_lamps) else "")
     return (f'<div class="dn-check" data-check="{t.check}"><span class="sub">eye cameras</span>'
             f"<span>{_e(said)} {acts}</span></div>{maybe}")
 
@@ -4944,8 +4951,8 @@ def _idle_banners(frame: Idle, view: View) -> str:
     if frame.question is not None:
         out.append(_question_banner(frame.question, view))
         if frame.tracker is not None and frame.question.mark == "departure":
-            # The answer re-sends the open, and with it the head the form said.
-            out.append(_banner("warn", "Head", _e(HEAD_GOES_WITH_IT)))
+            # The answer re-sends the open, and the form's head may be hours old by then.
+            out.append(_banner("warn", "Head", _e(HEAD_ASKED_AGAIN)))
     if not _blocking(frame):
         out.append(_banner("info", "Idle", f"no session open {_new_session_button(view)}"))
     return "".join(out)
@@ -11295,7 +11302,9 @@ _PAGE_SCRIPT = """
       if (cmd === "tracker") {
         var told = { kind: "tracker", act: button.getAttribute("data-act") };
         if (button.hasAttribute("data-eye")) { told.eye = button.getAttribute("data-eye"); }
-        if (!clearAllowed(e.detail, "tracker/" + told.act + "/" + told.eye)) { return; }
+        if (button.hasAttribute("data-confirmed")) { told.confirmed = Number(button.getAttribute("data-confirmed")); }
+        // A release goes at every press; anything else, once for a double click.
+        if (told.act !== "released" && !clearAllowed(e.detail, "tracker/" + told.act + "/" + told.eye)) { return; }
         post(told);
         return;
       }

@@ -49,7 +49,7 @@ import time
 import weakref
 import re
 import struct
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
@@ -1251,8 +1251,15 @@ class TrackerFrame:
     level_w_m2: float | None
     behavior_lamps: str
     behavior_video: str
-    #: A command that darkens the lamps, or a word on them, is still awaited.
+    #: A lamp's state is not known, or it is lit with no permission to be (`eyelamp`); and a release
+    #: has gone unproved for so long that the box's plug is to be pulled.
     may_be_on: bool
+    pull_plug: bool
+    #: The port on the rig where a release and an End go without waiting for a trial
+    #: (`xgazelink.Listener`), 0 for none; and the count a "fixed" gives back
+    #: (`TrackerCommand.confirmed`).
+    release_port: int
+    changes: int
     #: The refusal or the question, in words; and which: "" for none, `choose` the head's state again
     #: after a refused opening, or `head`, how it is in the open session.
     said: str
@@ -3541,7 +3548,7 @@ def _tracker_in(data: object) -> "TrackerFrame | None":
     if not isinstance(data, dict):
         raise TypeError(f"the eye tracker's frame is a map, not {data!r}")
     read = {"str": _word_of, "bool": _flag, "float | None": _instant_or_none,
-            "tuple[str, ...]": _words_of}
+            "tuple[str, ...]": _words_of, "int": _whole}
     frame = TrackerFrame(**{name: read[made.type](data[name])
                             for name, made in TrackerFrame.__dataclass_fields__.items()})
     for lamp in (frame.eye_lamp, frame.behavior_lamps, frame.behavior_video):
@@ -4763,6 +4770,8 @@ class OpenSession:
     #: from a sender that names none, is the rig's own ticks (`service.Service._systems_ticked`). A
     #: demo's and a kiosk's are not read.
     systems: tuple[str, ...] | None = None
+    #: Where it came from (schema 34; `came_from`), which goes into the record with the head it says.
+    where: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -4995,13 +5004,18 @@ TRACKER_EYES = ("start_eye", "go_on_unmatched")
 class TrackerCommand:
     """**A person's act on the eye tracker** (schema 34; `xgaze.Tracker`), one of `TRACKER_ACTS`,
     taken by `wlx taskd` alone, between trials. **"fixed" may light the lamp at the animal's eye**, so
-    it is a person's press and carries who made it; the tracker's client decides whether it may go."""
+    it is a person's press and carries who made it, **what they were shown as they confirmed it**
+    (`confirmed`, `TrackerFrame.changes` as their page had it; without it no "fixed" is taken) **and
+    where it came from** (`where`; `came_from`). The tracker's client decides whether it may go. "taken
+    between trials": but *released* and an End go another way first (`xgazelink`)."""
 
     KIND: ClassVar[str] = "tracker"
 
     by: Actor
     act: str
     eye: str | None = None
+    confirmed: int | None = None
+    where: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -5547,7 +5561,7 @@ def _encode_command(command: Command) -> bytes:
                    "name": command.name, "value": command.value}
     elif isinstance(command, TrackerCommand):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by), "act": command.act,
-                   "eye": command.eye}
+                   "eye": command.eye, "confirmed": command.confirmed, "where": command.where}
     elif isinstance(command, Mark):
         payload = {
             "kind": "mark",
@@ -5587,6 +5601,8 @@ def _encode_command(command: Command) -> bytes:
             },
             # XC-356: the systems ticked, or none said.
             "systems": None if command.systems is None else list(command.systems),
+            # Schema 34: where the open, and the head it says, came from.
+            "where": command.where,
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -6058,7 +6074,34 @@ def _tracker_command(data: dict) -> TrackerCommand:
         raise CommandRefused(kind, by, f"a 'tracker' command to {act} names "
                                        f"{'the left or the right eye' if act in TRACKER_EYES else 'no eye'}"
                                        f", and {_quoted(eye)} is not that, so it is refused")
-    return TrackerCommand(by=by, act=act, eye=eye)
+    confirmed = data.get("confirmed")
+    if confirmed is not None and (isinstance(confirmed, bool) or not isinstance(confirmed, int)
+                                  or act != "fixed"):
+        raise CommandRefused(kind, by, f"only a 'tracker' command to say that the head is fixed is "
+                                       f"confirmed, by a count, and {_quoted(confirmed)} for {act} is "
+                                       f"not that, so it is refused")
+    return TrackerCommand(by=by, act=act, eye=eye, confirmed=confirmed, where=_where(data, kind, by))
+
+
+def _where(data: dict, kind: str, by: Actor) -> str:
+    """Where a command says that it came from, "" where it says nothing."""
+    where = data.get("where", "")
+    if not isinstance(where, str) or len(where) > TEXT_LIMIT:
+        raise CommandRefused(kind, by, f"where a command came from is a text of at most {TEXT_LIMIT} "
+                                       f"characters, so it is refused")
+    return where
+
+
+def came_from(said: str, frame) -> str:
+    """**Where a command came from**, for the record: what its sender says, and, where it came over the
+    network, the address the socket itself saw, which no sender can choose. `frame`: the message as
+    `zmq` gave it."""
+    try:
+        peer = frame.get("Peer-Address")
+        here = ipaddress.ip_address(peer).is_loopback
+    except Exception:  # noqa: BLE001 -- a transport with no address is this machine's own
+        return said
+    return said if here else f"another computer, {peer}" + (f", which says: {said}" if said else "")
 
 
 def _eye_command(data: dict) -> EyeCommand:
@@ -6403,6 +6446,7 @@ def _command_from(data: dict) -> Command:
             accepted=tuple((code, detail) for code, detail in accepted),
             demo=demo,
             systems=None if systems is None else handoff.ordered(systems),
+            where=_where(data, "open", by),
         )
     if kind in ("check", "start"):
         by = _actor(data.get("by"), kind)
@@ -7621,12 +7665,16 @@ class ZmqLink:
             )
             self.mark_malformed = 0
         while self._rep.poll(timeout=0, flags=zmq.POLLIN):
-            raw = self._rep.recv()
+            came = self._rep.recv(copy=False)
             self._rep.send(b"received")
             # Only when a command came: what `close`'s grace counts from (XC-429).
             self._replied_at = time.monotonic()
             try:
-                commands.append(_decode_command(raw))
+                command = _decode_command(came.bytes)
+                if isinstance(command, (TrackerCommand, OpenSession)):
+                    # Both may say that a head is fixed, so where they came from is recorded.
+                    command = replace(command, where=came_from(command.where, came))
+                commands.append(command)
             except CommandRefused as refused:
                 # M8: a command that decoded and is malformed, named by what it
                 # said of itself -- which setting, and who sent it.

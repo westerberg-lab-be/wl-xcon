@@ -109,7 +109,7 @@ import time
 import traceback
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -122,6 +122,8 @@ from wl_xcon import listing as _listing
 from wl_xcon import pointer as _pointer
 from wl_xcon import web as _web
 from wl_xcon import welfare as _welfare
+from wl_xcon import xgaze as _xgaze
+from wl_xcon import xgazelink as _xgazelink
 from wl_xcon.actor import Actor, Box, Member
 
 if TYPE_CHECKING:  # `signin` imports `jwt`; `serve` must import without it.
@@ -386,6 +388,14 @@ class Hub:
         key list a stream sends beside a drawing is that drawing's."""
         with self._lock:
             return (*self._drawing, self._drawing_keys)
+
+    def release_port(self) -> int:
+        """Where the rig takes a release without waiting for a trial, as its latest frame says
+        (`link.TrackerFrame.release_port`), 0 where it says none."""
+        with self._lock:
+            latest = self._frame
+        tracker = getattr(latest, "tracker", None)
+        return 0 if tracker is None else tracker.release_port
 
     def demo_running(self) -> bool:
         """**Whether the latest frame is a demo session's** (`Telemetry.demo`; demo mode §4.5),
@@ -987,7 +997,7 @@ _SHAPES = {
     # the block ended, a map's kind picked, a poor result's choice, one of the block's settings.
     "eye": frozenset({"act", "dot", "eye", "model", "choice", "name", "value"}),
     # A person's act on the eye tracker (`link.TrackerCommand`).
-    "tracker": frozenset({"act", "eye"}),
+    "tracker": frozenset({"act", "eye", "confirmed"}),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -1483,6 +1493,20 @@ class Outbox:
             job.answer = not_delivered(_link._describe(exc))
         finally:
             job.done.set()
+
+
+def _told(command, port: int) -> Callable[[object], tuple[int, dict]]:
+    """The release thread's work for one release or End (`xgazelink.Releases`). *sent* only where the
+    rig says that the eye lamp is off, `maybe_on` where it took the release and cannot say so."""
+
+    def work(releases) -> tuple[int, dict]:
+        answer = releases.tell(command, port)
+        if answer is None or answer.get("taken") is not True or not answer.get("said"):
+            return not_delivered("the rig did not take it there")
+        return 200, {"status": "sent" if answer.get("off") is True else "maybe_on",
+                     "said": str(answer["said"])}
+
+    return work
 
 
 def _delivered(command, said: str = SENT) -> Callable[[object], tuple[int, dict]]:
@@ -2296,6 +2320,11 @@ def make_handler(
                     },
                 )
                 return
+            if isinstance(request, (_link.TrackerCommand, _link.OpenSession)):
+                # Where it came from, for the record: this process says, never the page.
+                request = replace(request, where=(
+                    "the rig PC's page" if member is None
+                    else f"a signed-in page at {self.client_address[0]}"))
             if member is not None and self._kiosk_command(request):
                 # **A signed-in page sends the kiosk nothing yet** (XC-666; the Task 18 review,
                 # M1): the kiosk page greys its controls there, and the server holds to it.
@@ -2882,6 +2911,14 @@ class Server:
             self._stop,
             busy=DRAFT_BUSY,
         )
+        #: **The release thread** (`xgazelink`): *The head is released*, and an End, to the rig's own
+        #: socket for them, so neither waits behind a command, nor for a trial.
+        self._releases = Outbox(
+            "wlx-serve-releases",
+            lambda: _xgazelink.Releases(req),
+            COMMAND_QUEUE_DEPTH,
+            self._stop,
+        )
         #: The mark thread: it alone owns the PUSH socket to the mark endpoint, so a
         #: mark's signal never waits behind a command (spec §5.3). `None` without a
         #: mark endpoint.
@@ -3008,6 +3045,7 @@ class Server:
         self._started = True
         self._telemetry.start()
         self._commands.start()
+        self._releases.start()
         self._drafts.start()
         if self._marks is not None:
             self._marks.start()
@@ -3031,6 +3069,14 @@ class Server:
             return self._signal(request)
         if isinstance(request, ByHandSignal):
             return self._by_hand()
+        if isinstance(request, _link.TrackerCommand) and request.act in ("released", "free"):
+            return self._released(request)
+        if isinstance(request, _link.EndSession):
+            # **The lamps first** (`xgazelink`), waited for by nobody: the End itself waits for a
+            # trial, as it always did, and closes the session again.
+            port = self.hub.release_port()
+            if port:
+                self._releases.post(_told(request, port))
         if isinstance(request, _link.ManualReward):
             # Its own answers, never a re-send (PI, 2026-09-28): see `_rewarded`.
             return self._commands.submit(_rewarded(request))
@@ -3066,6 +3112,23 @@ class Server:
                 received_at=received_at,
             )
         return self._commands.submit(_delivered(request))
+
+    def _released(self, request: "_link.TrackerCommand") -> tuple[int, dict]:
+        """***The head is released*** (or, in an open session, *The head is free*): to the rig's own
+        socket for it, which waits for no trial, and answered with what the rig says of the lamp. Only
+        where that does not answer does it go as any command does, **said so**: the page never reads
+        that a release was sent and takes the lamp for off."""
+        port = self.hub.release_port()
+        taken = self._releases.submit(_told(request, port)) if port else None
+        if taken is not None and taken[1]["status"] in ("sent", "maybe_on"):
+            return taken
+        code, answer = self._commands.submit(_delivered(request))
+        if request.act == "released":
+            said = ("the rig has it and takes it when its trial is over" if code == 200
+                    else answer["said"])
+            return code, {"status": "maybe_on" if code == 200 else answer["status"],
+                          "said": f"{said}. {_xgaze.PULL_PLUG}"}
+        return code, answer
 
     def steer(self, report: GazeReport | GazeRelease) -> tuple[int, dict]:
         """**One `POST /gaze` past its checks** (demo mode §4.5): a release lets go of the
@@ -3243,7 +3306,7 @@ class Server:
             self._telemetry.join(timeout=5)
         # The outboxes stop on `_stop` too, answering anything still queued, and
         # close their sockets on their own threads (P4d-2b b2a; demo mode's gaze thread).
-        for outbox in (self._commands, self._drafts, self._marks, self._gaze):
+        for outbox in (self._commands, self._releases, self._drafts, self._marks, self._gaze):
             if outbox is not None and outbox.thread.ident is not None:
                 outbox.thread.join(timeout=5)
 

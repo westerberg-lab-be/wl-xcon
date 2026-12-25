@@ -11,9 +11,9 @@ import pytest
 
 from _sync import number
 from test_service import (
-    BY, UNKNOWN, VALUES, TASK, _folders, _made, _open, _refused, _Script, _start, _step, _end,
+    BY, UNKNOWN, VALUES, TASK, _folders, _made, _open, _refused, _Script, _start, _step, _end, typed,
 )
-from wl_xcon import taskd, xgaze
+from wl_xcon import eyelamp, taskd, xgaze, xgazelink
 from wl_xcon.cli import main
 from wl_xcon.link import Idle, Resume, ResumeSession, Stop, Telemetry, TrackerCommand
 from wl_xcon.xgazesim import Simulated
@@ -23,6 +23,41 @@ ONE = number(1)
 
 def act(name, eye=None):
     return TrackerCommand(by=BY, act=name, eye=eye)
+
+
+def fixed(service):
+    """"The head is fixed", confirmed on a page that shows things as they are as this is made."""
+    return TrackerCommand(by=BY, act="fixed", confirmed=service.tracker.changes)
+
+
+def asked_and_paused(frame):
+    return frame.paused_at is not None and frame.tracker.question == "head"
+
+
+def lit_and_paused(frame):
+    return frame.paused_at is not None and frame.tracker.question == "" and (
+        frame.tracker.eye_lamp == "on")
+
+
+def person(link, monkeypatch, *steps):
+    """A person at the page in a run: each step is `(when, act)`, done once five frames in a row have
+    shown what `when` asks for. A pause waits a moment, as the rig's does, so what is out is answered."""
+    left, since, drain, idle = list(steps), [len(link.published)], link.drain, link.idle
+
+    def drained():
+        shown = link.published[since[0]:][-5:]
+        if left and len(shown) == 5 and all(isinstance(f, Telemetry) and left[0][0](f) for f in shown):
+            since[0] = len(link.published)
+            return [*drain(), left.pop(0)[1]()]
+        return drain()
+
+    def waited(seconds):
+        time.sleep(0.001)
+        return idle(seconds)
+
+    monkeypatch.setattr(link, "drain", drained)
+    monkeypatch.setattr(link, "idle", waited)
+    return left
 
 
 def until(service, holds, seconds=10.0, commands=()):
@@ -36,11 +71,16 @@ def until(service, holds, seconds=10.0, commands=()):
     return frame
 
 
+def ready(service):
+    """The cameras' counts checked, and nothing left lit from before this service: a session may open."""
+    until(service, lambda f: f.tracker.check == "passed" and service.tracker.may_open,
+          commands=[act("check")])
+
+
 def opened(tmp_path, sim=None, *, link=None, folders=None, **over):
     sim = sim or Simulated()
     service = _made(folders or _folders(tmp_path), link=link, eye_tracker=sim)
-    # A test does not wait a second for the next `state`.
-    until(service, lambda f: f.tracker.check == "passed", commands=[act("check")])
+    ready(service)
     until(service, lambda f: isinstance(f, Telemetry) and f.tracker.phase not in (
         "opening", "looking"), commands=[_open(**over)])
     return service, sim
@@ -50,7 +90,9 @@ def opened(tmp_path, sim=None, *, link=None, folders=None, **over):
 def quick(monkeypatch):
     """`state` asked every 20 ms, so no test waits a second for it."""
     monkeypatch.setattr(xgaze, "LOOK_EVERY_S", 0.02)
-    monkeypatch.setattr(xgaze, "REPEAT_S", 0.02)
+    monkeypatch.setattr(eyelamp, "REPEAT_S", 0.02)
+    monkeypatch.setattr(eyelamp, "WATCH_S", 0.005)
+    monkeypatch.setattr(eyelamp, "TOO_OLD_S", 0.05)
 
 
 def rows(service, name=xgaze.ROWS, session=ONE):
@@ -76,7 +118,7 @@ def test_the_forms_choice_is_what_is_sent_and_only_head_fixed_lights(tmp_path):
 def test_nothing_is_sent_before_our_own_open_went_through(tmp_path):
     sim = Simulated()
     service = _made(_folders(tmp_path), eye_tracker=sim)
-    until(service, lambda f: f.tracker.check == "passed", commands=[act("check")])
+    ready(service)
     frame = _step(service, _open(accepted=()))
     assert isinstance(frame, Idle) and _refused(frame) and sim.names("open") == []
 
@@ -84,7 +126,7 @@ def test_nothing_is_sent_before_our_own_open_went_through(tmp_path):
 def test_a_cage_session_and_a_demo_open_nothing_there(tmp_path):
     sim = Simulated()
     service = _made(_folders(tmp_path), eye_tracker=sim)
-    until(service, lambda f: f.tracker.check == "passed", commands=[act("check")])
+    ready(service)
     service.session = None
     from wl_xcon.service import Service
 
@@ -130,7 +172,7 @@ def test_the_run_is_refused_while_a_person_has_a_choice(tmp_path):
     frame = _step(service, _start())
     assert frame.tracker.question == "choose" and "eye tracker" in _refused(frame)[-1]
     assert not rows(service, "runs.jsonl")
-    until(service, lambda f: f.tracker.phase == "open", commands=[act("fixed")])
+    until(service, lambda f: f.tracker.phase == "open", commands=[fixed(service)])
     assert sim.eye_lamp and len(sim.names("open")) == 2
     until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start()])
 
@@ -148,20 +190,24 @@ def test_going_on_without_eyes_runs_what_reads_none(tmp_path, monkeypatch):
     assert chosen[0]["by"]["name"] == "jake" and chosen[0]["looked_for"] is False
 
 
-def test_an_eye_that_cannot_be_trusted_pauses_and_a_person_goes_on(tmp_path):
+def test_an_eye_that_cannot_be_trusted_pauses_and_a_person_goes_on(tmp_path, monkeypatch):
     """"off" pauses with a warning; a resume alone pauses again; the eye started, it goes on."""
     link = _Script({})
     service, sim = opened(tmp_path, link=link)
     sim.doubt, sim.ends = ("left",), "off"
-    n = link.drains
-    link.script.update({n + 6: [Resume(by=BY)], n + 12: [act("start_eye", "left")],
-                        n + 20: [Resume(by=BY)]})
+
+    def held(frame):
+        return frame.paused_at is not None and frame.tracker.doubted == ("left",)
+
+    person(link, monkeypatch, (held, lambda: Resume(by=BY)),
+           (held, lambda: act("start_eye", "left")),
+           (lambda f: f.paused_at is not None and not f.tracker.doubted, lambda: Resume(by=BY)))
     real = sim._start_eye
     sim._start_eye = lambda fields: (setattr(sim, "ends", "known"), real(fields))[1]
     before = len(link.published)
     until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start()])
-    held = [f for f in link.published[before:] if getattr(f, "paused_at", None) is not None]
-    assert ("left",) in {f.tracker.doubted for f in held}
+    paused = [f for f in link.published[before:] if getattr(f, "paused_at", None) is not None]
+    assert ("left",) in {f.tracker.doubted for f in paused}
     controls = rows(service, "controls.jsonl")
     pauses = [row for row in controls if row["kind"] == "pause"]
     assert len(pauses) == 2 and pauses[0]["by"] == {"kind": "system", "name": "eye tracker"}
@@ -175,7 +221,6 @@ def test_an_eye_that_cannot_be_trusted_pauses_and_a_person_goes_on(tmp_path):
 def test_a_power_cut_in_a_run_pauses_and_asks_how_the_head_is(tmp_path, monkeypatch):
     link = _Script({})
     service, sim = opened(tmp_path, link=link)
-    n = link.drains
     real = sim._apply
     cut = []
 
@@ -187,7 +232,8 @@ def test_a_power_cut_in_a_run_pauses_and_asks_how_the_head_is(tmp_path, monkeypa
         return real(fields)
 
     sim._apply = apply
-    link.script.update({n + 14: [act("fixed")], n + 18: [Resume(by=BY)]})
+    person(link, monkeypatch, (asked_and_paused, lambda: fixed(service)),
+           (lit_and_paused, lambda: Resume(by=BY)))
     # A simulated trial takes no time, so `state` is asked at every boundary.
     monkeypatch.setattr(xgaze, "LOOK_EVERY_S", 0.001)
     until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=6)])
@@ -215,20 +261,14 @@ def test_the_behavior_lamps_back_in_a_run_clear_no_pause_and_no_question(tmp_pat
 
     sim._apply = apply
     before = len(link.published)
-    asked, said = [Resume(by=BY), act("fixed"), Resume(by=BY)], []
-    drain = link.drain
+    said = []
 
-    def answering():
-        """Each of `asked`, once the run has stood paused for five frames."""
-        last = link.published[-5:]
-        if asked and len(last) == 5 and all(getattr(f, "paused_at", None) is not None for f in last):
-            link.published.append(None)  # The next waits for five more.
-            if asked[0].KIND == "tracker":
-                said.append(len(link.published))
-            return [*drain(), asked.pop(0)]
-        return drain()
+    def says():
+        said.append(len(link.published))
+        return fixed(service)
 
-    monkeypatch.setattr(link, "drain", answering)
+    person(link, monkeypatch, (asked_and_paused, lambda: Resume(by=BY)), (asked_and_paused, says),
+           (lit_and_paused, lambda: Resume(by=BY)))
     until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=6)])
     told = [f.tracker for f in link.published[before:said[0]]
             if f is not None and f.tracker.head == "unknown"]
@@ -241,14 +281,17 @@ def test_the_behavior_lamps_back_in_a_run_clear_no_pause_and_no_question(tmp_pat
     assert len(told) >= 10, "it stood paused before and after the Resume"
 
 
-def test_released_in_a_run_goes_dark_and_no_eyes_trial_starts_after(tmp_path):
+def test_released_in_a_run_goes_dark_and_no_eyes_trial_starts_after(tmp_path, monkeypatch):
     link = _Script({})
     service, sim = opened(tmp_path, link=link)
-    n = link.drains
-    link.script.update({n + 4: [act("released")], n + 10: [Stop(by=BY)]})
+    sent = []
+    person(link, monkeypatch,
+           (lambda f: f.phase != "between_runs", lambda: (sent.append(len(trials(service))),
+                                                          act("released"))[1]),
+           (lambda f: f.paused_at is not None and f.tracker.eye_lamp == "off", lambda: Stop(by=BY)))
     until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=50)])
     assert not sim.eye_lamp and [f["head"] for f in sim.names("head")] == ["free"]
-    assert len(trials(service)) < 5
+    assert len(trials(service)) <= sent[0] + 1
     assert "reads the eyes" in _refused(_step(service, _start()))[-1] or "released" in _refused(
         _step(service, _start()))[-1]
 
@@ -371,15 +414,15 @@ def test_the_trial_is_refused_if_an_ask_is_out(tmp_path, monkeypatch):
     """The path's own guard: were the boundary's question skipped, the run ends before its frames."""
     service, sim = opened(tmp_path)
     monkeypatch.setattr(taskd.Session, "_tracker_ready",
-                        lambda self, index: self.tracker._act("lamp", {}) or True)
-    sim.hold["lamp"] = threading.Event()
+                        lambda self, index: self.tracker._act("restart", {}) or True)
+    sim.hold["restart"] = threading.Event()
     played = []
     monkeypatch.setattr(taskd, "run_trial", lambda *a, **k: played.append(1))
     try:
         _step(service, _start())
     except RuntimeError:
         pass
-    sim.hold["lamp"].set()
+    sim.hold["restart"].set()
     assert played == []
 
 
@@ -390,3 +433,230 @@ def test_the_preflight_still_says_where_the_gaze_comes_from(tmp_path):
     frame = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
     item = {one.name: one for one in frame.preflight.items}[UNKNOWN[2]]
     assert item.result == "unknown" and "simulated animal" in item.said
+
+
+# ---- a trial that never ends (XC-973) ----
+
+
+@pytest.fixture
+def listening():
+    """`Listener`s and `Releases` a test made, closed after it."""
+    made = []
+    yield made
+    for one in reversed(made):
+        one.close()
+
+
+def line(service, listening):
+    """The rig's own socket for a release, and a console's end of it: `(tell, port)`."""
+    listener = xgazelink.Listener(service.tracker, "tcp://127.0.0.1:1")
+    releases = xgazelink.Releases("tcp://127.0.0.1:1")
+    listening += [listener, releases]
+    return lambda command: releases.tell(command, listener.port)
+
+
+def endless(monkeypatch, at=3):
+    """The run's trials, whose frame `at` comes again and again until `over` is set, or 10 s: `(over, frames)`."""
+    over, frames, real = threading.Event(), [], taskd.run_trial
+
+    def play(*args, each_frame, **kwargs):
+        def held(frame):
+            each_frame(frame)
+            limit = time.monotonic() + 10  # It fails then, rather than hang.
+            while frame == at and not over.is_set() and time.monotonic() < limit:
+                frames.append(time.monotonic())
+                time.sleep(0.001)
+                each_frame(frame)
+
+        return real(*args, each_frame=held, **kwargs)
+
+    monkeypatch.setattr(taskd, "run_trial", play)
+    return over, frames
+
+
+def pressing(frames, press):
+    """`press()` once a trial is under way, on a thread of its own; its thread and what it gave."""
+    gave = []
+
+    def run():
+        until = time.monotonic() + 20
+        while len(frames) < 20 and time.monotonic() < until:
+            time.sleep(0.002)
+        try:
+            gave.append(press())
+        except BaseException as broken:  # noqa: BLE001 -- shown by the test
+            gave.append(broken)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread, gave
+
+
+def test_a_release_in_a_trial_that_never_ends_darkens_at_once(tmp_path, monkeypatch, listening):
+    """One that reads no eyes goes on; nobody waits for it."""
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+
+    def press():
+        try:
+            answer = tell(act("released"))
+            lit, count = sim.eye_lamp, len(frames)
+            time.sleep(0.1)
+            return answer, lit, len(frames) - count
+        finally:
+            over.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    answer, lit, more = gave[0]
+    assert answer == {"taken": True, "off": True,
+                      "said": "The release was taken. The eye lamp is off."}
+    assert not lit and more > 5, "dark while the trial went on"
+    (row,) = [r for r in rows(service) if r.get("how") == "released"]
+    assert row["by"]["name"] == "jake"
+
+
+def test_a_trial_that_reads_the_eyes_ends_on_the_frame_after_a_release(tmp_path, monkeypatch, listening):
+    service, sim = opened(tmp_path)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+    thread, gave = pressing(frames, lambda: tell(act("released")))
+    link = service.link
+    frame = _step(service, _start(trials=1))  # Back only once its trial has ended, which nobody else does.
+    assert not over.is_set() and not sim.eye_lamp
+    thread.join(20)
+    assert gave[0]["taken"] is True
+    first = trials(service)[0]
+    assert frames[-1] - frames[0] < 5
+    assert first["outcome"] == "tracker_lost"
+    assert service.tracker.permission.held is None and frame is not None and link is not None
+
+
+def test_an_end_in_a_trial_that_never_ends_darkens_at_once(tmp_path, monkeypatch, listening):
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+
+    def press():
+        try:
+            answer = tell(_end())
+            limit = time.monotonic() + 5
+            while sim.held is not None and time.monotonic() < limit:
+                time.sleep(0.002)
+            return answer, sim.held, sim.eye_lamp
+        finally:
+            over.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    assert gave[0] == ({"taken": True, "off": False, "said": ""}, None, False)
+    assert sim.names("close") == [{"session": ONE, "recording": 1, "over": True}]
+    assert service.session is not None, "our own session ends as it always did"
+    _step(service, _end())
+    assert service.session is None and len(sim.names("close")) == 1
+
+
+def test_a_release_whose_answer_never_comes_holds_up_no_frame(tmp_path, monkeypatch, listening):
+    """The hot path: the trial waits for no lock and no answer of the eye tracker's."""
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    sim.hold["head"] = threading.Event()
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+
+    def press():
+        with service.tracker.permission._lock:
+            count = len(frames)
+            time.sleep(0.1)
+            locked = len(frames) - count
+        try:
+            count, answer = len(frames), tell(act("released"))
+            return locked, answer, len(frames) - count
+        finally:
+            over.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    sim.hold.pop("head").set()
+    locked, answer, more = gave[0]
+    assert locked > 5 and more > 50 and answer["off"] is False
+    assert answer["said"].endswith(xgaze.PULL_PLUG)
+
+
+def test_only_what_darkens_is_taken_beside_the_commands(tmp_path, listening):
+    service, sim = opened(tmp_path)
+    tell = line(service, listening)
+    sim.power_cut()
+    until(service, lambda f: f.tracker.question == "head")
+    for command in (fixed(service), act("restart"), _start(), Stop(by=BY)):
+        assert tell(command)["taken"] is False
+    assert not sim.eye_lamp and sim.names("head") == []
+    assert _step(service).tracker.release_port == listening[0].port
+
+
+def test_a_release_and_free_are_never_refused(tmp_path, listening):
+    """With no session, with one that has no eye tracker, and while a person must choose."""
+    sim = Simulated()
+    service = _made(_folders(tmp_path), eye_tracker=sim)
+    until(service, lambda f: f.tracker.answers)
+    frame = _step(service, act("released"))
+    assert not _refused(frame)
+    until(service, lambda f: sim.names("head"))
+    assert sim.names("head")[0] == {"head": "free", "who": "jake"}
+
+
+@pytest.mark.parametrize("answer", ["confirm", "amend"])
+def test_a_far_departures_answer_never_sends_the_forms_head(tmp_path, answer):
+    """Whatever did or did not happen since: the person is asked for the head as it is now."""
+    sim = Simulated()
+    service = _made(_folders(tmp_path), eye_tracker=sim)
+    ready(service)
+    far = typed(3 * 3600)
+    asked = _step(service, _open(departure=far))
+    assert asked.question.mark == "departure" and service.session is None
+    more = {} if answer == "confirm" else {"amend_to": typed(600), "amend_reason": "typed wrong"}
+    frame = _step(service, _open(departure=far, answer=answer, **more))
+    assert isinstance(frame, Telemetry) and frame.tracker.question == "choose"
+    assert "Look at the head now" in frame.tracker.said and not sim.eye_lamp
+    until(service, lambda f: f.tracker.eye_lamp == "on", commands=[fixed(service)])
+    assert len(sim.names("open")) == 1
+
+
+def test_a_fixed_from_another_computer_is_recorded_as_that(tmp_path):
+    """And one without a person's confirmation, or a name, never goes."""
+    from wl_xcon import link
+
+    class Came:
+        def __init__(self, peer):
+            self.peer = peer
+
+        def get(self, name):
+            return self.peer
+
+    assert link.came_from("the rig PC's page", Came("127.0.0.1")) == "the rig PC's page"
+    assert link.came_from("the rig PC's page", Came("10.0.0.9")) == (
+        "another computer, 10.0.0.9, which says: the rig PC's page")
+    assert link.came_from("", Came("10.0.0.9")) == "another computer, 10.0.0.9"
+    service, sim = opened(tmp_path)
+    sim.power_cut()
+    until(service, lambda f: f.tracker.question == "head")
+    assert "confirms it" in _refused(_step(service, act("fixed")))[-1] and not sim.eye_lamp
+    import dataclasses
+
+    until(service, lambda f: f.tracker.eye_lamp == "on", commands=[
+        dataclasses.replace(fixed(service), where="another computer, 10.0.0.9")])
+    (row,) = [r for r in rows(service) if r["what"] == "head" and "asked for" in r["how"]]
+    assert (row["where"], row["by"]["name"]) == ("another computer, 10.0.0.9", "jake")
+    lit = [r for r in rows(service) if r["what"] == "eye_lamp" and r["may_be_lit"]]
+    assert lit[-1]["where"] == "another computer, 10.0.0.9"
+
+
+def test_who_stops_the_service_reads_that_the_lamp_stays_on(tmp_path, capsys):
+    service, sim = opened(tmp_path)
+    service.tracker_left()
+    assert "stopping wlx taskd does not turn it off" in capsys.readouterr().err and sim.eye_lamp
+    until(service, lambda f: f.tracker.eye_lamp == "off", commands=[act("released")])
+    service.tracker_left()
+    assert capsys.readouterr().err == ""

@@ -5558,7 +5558,8 @@ def _tracker_frame(**over):
         behavior_video="off", may_be_on=False, said="", question="", may_fix=True, may_free=True,
         may_go_without=False, may_release=True, eyes_back=False, must_check=False, check="",
         check_why="", check_s=None, waited_s=None, doubted=("left",), not_looked_for="",
-        warnings=("Soon.",), warning_codes=("box_restart_soon",))
+        warnings=("Soon.",), warning_codes=("box_restart_soon",),
+        pull_plug=False, release_port=5599, changes=3)
     return TrackerFrame(**{**fields, **over})
 
 
@@ -5580,7 +5581,8 @@ def test_schema_34_carries_the_eye_tracker_and_refuses_33_by_name(monkeypatch):
 
 @pytest.mark.parametrize(("field", "value"), [
     ("eye_lamp", None), ("eye_lamp", False), ("behavior_lamps", "dark"), ("may_be_on", None),
-    ("warnings", "Soon."), ("doubted", [1])])
+    ("warnings", "Soon."), ("doubted", [1]), ("pull_plug", None), ("release_port", "5"),
+    ("changes", None)])
 def test_a_tracker_frame_that_is_not_whole_is_refused_and_never_read_as_off(field, value):
     import msgpack
 
@@ -5594,11 +5596,13 @@ def test_the_tracker_command_crosses_the_wire_and_a_malformed_one_is_refused():
     from wl_xcon.link import TRACKER_ACTS, TRACKER_EYES, TrackerCommand
 
     for act in TRACKER_ACTS:
-        sent = TrackerCommand(by=Box("Kit"), act=act, eye="left" if act in TRACKER_EYES else None)
+        sent = TrackerCommand(by=Box("Kit"), act=act, eye="left" if act in TRACKER_EYES else None,
+                              confirmed=3 if act == "fixed" else None, where="the rig PC's page")
         assert _decode_command(_encode_command(sent)) == sent
     by = {"kind": "box", "name": "Kit"}
     for bad in ({}, {"act": "light"}, {"act": ["fixed"]}, {"act": "fixed", "eye": "left"},
                 {"act": "start_eye"}, {"act": "start_eye", "eye": "both"},
-                {"act": "start_eye", "eye": ["left"]}):
+                {"act": "start_eye", "eye": ["left"]}, {"act": "fixed", "confirmed": True},
+                {"act": "fixed", "confirmed": "3"}, {"act": "fixed", "where": 4}):
         with pytest.raises(CommandRefused):
             _command_from({"kind": "tracker", "by": by, **bad})

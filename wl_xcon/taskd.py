@@ -144,6 +144,7 @@ from wl_xcon.scheduler import (
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import _GAZE, Census, Subject, Tally, agent
 from wl_xcon.run import (
+    Interrupted,
     LONGEST_TRIAL_S, Result, TokenShow, longest_trial_frames, rig_rt_s, run_trial,
 )
 from wl_xcon.screen import Resolver
@@ -255,6 +256,24 @@ SYSTEM_PUMP = System("pump")
 #: **The rig itself, for its eye tracker** (`_tracker_ready`; XC-958): who pauses a session whose
 #: eyes cannot be trusted. Never resumed by the rig: a person resumes it, and it is asked again.
 SYSTEM_EYES = System("eye tracker")
+#: **What ends a trial that reads the eyes on the frame after its head was released** (`_play`), or its
+#: End pressed: raised again each time, so ending one builds nothing (`run.Interrupted`).
+_HEAD_RELEASED = Interrupted(Outcome.TRACKER_LOST)
+
+
+def _while_permitted(each_frame: Callable[[int], None], permission) -> Callable[[int], None]:
+    """**`each_frame`, and the permission for the eye lamp looked at after it** (`eyelamp.Permission`):
+    one attribute read a frame, no lock, no wait and nothing built. The thread a release came on has
+    ended it before it sends anything, so the trial ends as the lamp goes dark, not before it."""
+
+    def looked(frame: int) -> None:
+        each_frame(frame)
+        if permission.held is None:
+            raise _HEAD_RELEASED
+
+    return looked
+
+
 #: How long a boundary waits for the eye tracker's answer before it takes another pass, so that an
 #: answer that comes at once costs no pass. An engineering default, unmeasured.
 TRACKER_SETTLE_S = 0.05
@@ -13657,8 +13676,11 @@ class Session:
         nothing (`_press_ended`). A trial of any other task is played as it always was."""
         by_hand = self.spec.lane is None and _waits_by_hand(trial)
         if self.tracker is not None:
-            # Nothing is sent to the eye tracker, waited for or heard until the trial is over.
+            # Nothing is sent to the eye tracker, waited for or heard until the trial is over, but what
+            # darkens its lamps, by a thread of its own (`eyelamp.Keeper`).
             self.tracker.trial_begins()
+            if self._tracker_reads:
+                each_frame = _while_permitted(each_frame, self.tracker.permission)
         made = make_world(trial, shown_values, index)
         # **Its gaze world, for the console's live view** (`_gaze_now`), between trials: sent from
         # its first frame, and let go as its frames end.

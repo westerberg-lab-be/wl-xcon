@@ -53,7 +53,7 @@ def test_the_lamps_as_the_page_says_them_once_it_has_lost_the_rig():
     lit = lambda **f: re.search(r'data-lit="(\w*)"', shown(**f)).group(1)  # noqa: E731
     assert lit() == "on" and lit(eye_lamp="off", behavior_lamps="on") == "on"
     assert lit(eye_lamp="not known") == "maybe" and lit(eye_lamp="off") == ""
-    assert lit(session="", phase="") == ""
+    assert lit(session="", phase="", eye_lamp="off") == "" and lit(session="", phase="") == "on"
 
 
 def test_going_on_without_eyes_only_where_it_is_allowed():
@@ -100,12 +100,12 @@ def test_the_dialogs_check(check, act):
     assert "The lamps may still be on." in shown(base=idle, pane="dn-tracker", may_be_on=True)
 
 
-def test_a_far_departures_question_says_the_head_goes_with_its_answer():
+def test_a_far_departures_question_says_the_head_is_asked_again():
     asked = Question(mark="departure", said="far", at=0.0, answers=("confirm", "amend"), session_id="")
     for told in (tracker(), None):
         html = web.fragments(replace(idle(), question=asked, tracker=told),
                              view(can_write=True))["banners"]
-        assert (web._e(web.HEAD_GOES_WITH_IT) in html) is (told is not None)
+        assert (web._e(web.HEAD_ASKED_AGAIN) in html) is (told is not None)
 
 
 # ---- the whole path ----
@@ -116,6 +116,9 @@ def pressed(html: str, act: str) -> link.TrackerCommand:
     assert act in [name for name, _ in acts(html)], acts(html)
     eye = dict(acts(html)).get(act)
     body = {"kind": "tracker", "act": act} | ({"eye": eye} if eye else {})
+    shown_as = re.search(rf'data-act="{act}"[^>]* data-confirmed="(\d+)"', html)
+    if shown_as:
+        body["confirmed"] = int(shown_as.group(1))
     made = serve.parse_command(body, BY)
     return link._decode_command(link._encode_command(made))
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from wl_xcon import xgaze
+from wl_xcon import eyelamp, xgaze
 from wl_xcon.actor import Box
 from wl_xcon.xgaze import FIXED, FREE, GO, PAUSE, WAIT, Tracker
 from wl_xcon.xgazesim import Simulated
@@ -36,11 +36,25 @@ class Rig:
     def __init__(self, tmp_path: Path):
         self.sim, self.clock = Simulated(), Clock()
         self.root = tmp_path
-        self.ended = {}
+        #: The sessions that ended here, and the ones that wait to be taken up again.
+        self.ended, self.waits = {}, {}
         self.tracker = self.again()
 
     def again(self) -> Tracker:
-        return Tracker(self.sim, wall=lambda: 1.0, clock=self.clock, ended_here=self.ended.get)
+        """`wlx taskd` started again. The keeper's steps are taken by `passes`, on this clock."""
+        self.due = -1.0
+        return Tracker(self.sim, wall=lambda: 1.0, clock=self.clock, ended_here=self.ended.get,
+                       waits_here=self.waits.get, keep=lambda run: None,
+                       orders=self.root / "order")
+
+    def keep(self) -> None:
+        """The keeper's steps that are due, as its thread takes them."""
+        keeper = self.tracker.keeper
+        for _ in range(20):
+            if not keeper.busy or not (keeper._wake.is_set() or self.clock.at >= self.due):
+                return
+            wait = keeper.step()
+            self.due = self.clock.at + (wait or 0.0)
 
     def folder(self, session=ONE) -> Path:
         folder = self.root / session / "xcon"
@@ -58,11 +72,16 @@ class Rig:
             self.clock.at += 0.1
             for _ in range(4):
                 self.tracker.turn()
+                self.keep()
                 for lane in (self.tracker._acts, self.tracker._looks):
                     if lane.out is not None and lane._out.command not in self.sim.hold:
                         lane._out.thread.join(5)
 
     def checked(self):
+        for _ in range(80):  # What was left from before is settled first.
+            if self.tracker.may_open or "state" in self.sim.deaf:
+                break
+            self.settle(0.1)
         self.tracker.start_check(KIT)
         self.tracker._checks._out.thread.join(5)
         self.tracker.turn()
@@ -74,10 +93,15 @@ class Rig:
         self.tracker.open(session, self.folder(session), "testmonk", head, KIT)
         self.settle(1.5)
 
+    def fixed(self, by=None):
+        """"The head is fixed", confirmed by a person who sees things as they are now."""
+        return self.tracker.say_head(FIXED, by or KIT, confirmed=self.tracker.changes)
+
     def before(self, reads=True, eyes=("left", "right"), passes=50):
         """`before_trial` asked until it does not say wait."""
         for _ in range(passes):
             said = self.tracker.before_trial(reads, eyes)
+            self.keep()
             if said[0] != WAIT:
                 return said
             self.clock.at += 0.1
@@ -157,7 +181,9 @@ def test_an_open_that_cannot_be_written_down_is_not_sent(rig):
 def test_every_refusal_is_shown_and_no_run_starts(rig, word):
     rig.sim.refuse["open"] = [word]
     rig.open(FIXED)
+    rig.settle(6 if word == "not_known" else 0)
     assert rig.tracker.visit.phase == "choose"
+    assert rig.tracker.permission.held is None
     assert rig.tracker.run_refused(True) and rig.tracker.run_refused(False)
     assert rig.tracker.frame()["said"]
     assert rig.before(reads=False)[0] == PAUSE
@@ -166,7 +192,7 @@ def test_every_refusal_is_shown_and_no_run_starts(rig, word):
 def test_a_refusals_own_sentence_is_shown_but_for_the_agreed_one():
     assert xgaze.refusal({"refused": "busy", "why": "Theirs."}) == ("busy", "Theirs.")
     assert xgaze.refusal({"refused": "box_memory", "why": "Theirs."})[1].startswith(
-        "The eye box cannot store the confirmation, so the lamps stay dark.")
+        "The eye box cannot store the confirmation, so it does not light the lamps.")
     assert "new_word" in xgaze.refusal({"refused": "new_word"})[1]
     assert xgaze.refusal({"refused": 5}) is not None and xgaze.refusal({}) is None
 
@@ -207,18 +233,28 @@ def test_never_a_third_open_by_itself(rig):
     rig.tracker.without_eyes(KIT)
     rig.settle(30)
     assert len(rig.sim.names("open")) == 2 and rig.tracker.visit.phase == "without"
-    assert "without lamps" in rig.tracker.frame()["said"]
+    assert rig.tracker.frame()["said"] == "Going on without eye tracking."
     assert rig.tracker.run_refused(False) is None
 
 
-def test_after_session_open_nothing_is_sent(rig):
+def test_a_session_held_there_is_closed_before_anything_is_opened(rig):
+    """Whoever's it is: no permission here covers it."""
     rig.sim.held = {"session": "2027-01-13_09", "recording": 7, "head": "fixed",
                     "without_eyes": False}
-    rig.open(FIXED)
-    assert rig.tracker.visit.word == "session_open" and rig.tracker.may_go_without
-    rig.tracker.without_eyes(KIT)
-    rig.settle(5)
-    assert _acts(rig) == ["open"] and rig.tracker.run_refused(False) is None
+    rig.sim.eye_lamp = True
+    rig.sim.refuse["close"] = ["busy"]
+    rig.tracker.turn()
+    rig.tracker._looks._out.thread.join(5)
+    rig.tracker.turn()
+    rig.tracker.check = "passed"
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT)
+    assert rig.sim.names("open") == [] and rig.tracker.visit.phase == "choose"
+    rig.settle(8)
+    assert [f["session"] for f in rig.sim.names("close")] == ["2027-01-13_09"] * 2
+    assert not rig.sim.eye_lamp and rig.sim.names("open") == [], "a person chooses again"
+    assert rig.fixed(LEE) is None
+    rig.settle(1)
+    assert rig.sim.eye_lamp and rig.tracker.visit.phase == "open"
 
 
 def test_a_dead_tracker_still_lets_a_task_without_eyes_run(rig):
@@ -260,12 +296,12 @@ def test_a_missing_or_unreadable_head_is_closed_too(rig, held):
 def test_going_on_without_eyes_is_refused_until_a_refusal_is_settled(rig):
     """7.2b: not while an `open` is unanswered, nor in an open session, nor after a head that was not
     the one last sent; and a press there sends nothing."""
-    rig.sim.deaf |= {"open", "state"}
+    rig.sim.deaf |= {"open"}
     rig.open(FIXED)
     assert rig.tracker.frame()["may_go_without"] is False
     assert rig.tracker.without_eyes(KIT) and len(rig.sim.names("open")) == 1
     rig.sim.deaf.clear()
-    rig.settle(3)
+    rig.settle(6)
     assert rig.tracker.may_go_without, "`state` settled it: it is not open there"
     rig.tracker.close(ONE, rig.folder())
     rig.settle(1.5)
@@ -286,7 +322,7 @@ def test_an_unknown_head_is_asked_and_never_closed(rig):
     assert rig.tracker.run_refused(False), "no run until a person says"
     rig.settle(20)
     assert rig.sim.names("head") == [] and rig.sim.eye_lamp is False, "nothing says it again"
-    assert rig.tracker.say_head(FIXED, LEE) is None
+    assert rig.fixed(LEE) is None
     rig.settle(1.5)
     (sent,) = rig.sim.names("head")
     assert sent["confirmed"] is True and sent["who"] == "Lee" and sent["recording"] == 1
@@ -313,7 +349,7 @@ def test_the_behavior_lamps_coming_back_are_no_word_on_the_head(rig, head):
         assert "box_power_lost" in frame["warning_codes"]
         assert rig.tracker.run_refused(False) and rig.before(reads=False)[0] == PAUSE
     assert rig.sim.names("head") == [] and rig.sim.names("behavior_lamps") == []
-    assert rig.tracker.say_head(head, LEE) is None
+    assert rig.tracker.say_head(head, LEE, confirmed=rig.tracker.changes) is None
     rig.settle(1.5)
     assert rig.tracker.frame()["question"] == "" and rig.sim.eye_lamp is (head == FIXED)
     assert rig.tracker.run_refused(False) is None
@@ -324,7 +360,7 @@ def test_fixed_unanswered_is_not_repeated_but_free_is(rig):
     rig.sim.power_cut()
     rig.settle(1.5)
     rig.sim.deaf.add("head")
-    rig.tracker.say_head(FIXED, KIT)
+    rig.fixed(KIT)
     rig.settle(20)
     assert len(rig.sim.names("head")) == 1
     assert rig.tracker.released(KIT) is None
@@ -339,7 +375,7 @@ def test_fixed_unanswered_is_not_repeated_but_free_is(rig):
 
 def test_fixed_is_refused_where_nobody_is_asking(rig):
     rig.open(FIXED)
-    assert rig.tracker.say_head(FIXED, KIT) and rig.sim.names("head") == []
+    assert rig.fixed(KIT) and rig.sim.names("head") == []
 
 
 def test_released_goes_dark_and_cannot_be_fixed_again_in_the_session(rig):
@@ -352,21 +388,36 @@ def test_released_goes_dark_and_cannot_be_fixed_again_in_the_session(rig):
     assert rig.tracker.run_refused(True) and rig.tracker.run_refused(False) is None
     rig.sim.power_cut()
     rig.settle(1.5)
-    assert rig.tracker.say_head(FIXED, KIT) and len(rig.sim.names("head")) == 1
+    assert rig.fixed(KIT) and len(rig.sim.names("head")) == 1
     said = [(row["head"], row["how"], row["by"]["name"]) for row in rig.rows("head")]
     assert said == [("fixed", "form", "Kit"), ("free", "released", "Lee")]
 
 
-def test_a_release_while_the_open_is_out_goes_as_soon_as_it_is_joined(rig):
+def test_a_release_while_the_open_is_out_goes_before_its_answer(rig):
+    """And the open, taken after it, has the lower number: too old, so it lights nothing."""
     rig.sim.hold["open"] = threading.Event()
     rig.open(FIXED)
+    until = time.monotonic() + 5
+    while not rig.sim.names("open") and time.monotonic() < until:
+        time.sleep(0.005)
     assert rig.tracker.visit.phase == "opening"
     assert rig.tracker.released(KIT) is None
+    rig.keep()
+    assert [f["head"] for f in rig.sim.names("head")] == ["free"], "no answer of the open awaited"
+    out = rig.tracker._acts._out.thread
     rig.sim.hold.pop("open").set()
-    time.sleep(0.05)
-    rig.settle(3)
-    assert [f["head"] for f in rig.sim.names("head")] == ["free"] and rig.sim.eye_lamp is False
-    assert rig.tracker.visit.phase == "open"
+    out.join(5)
+    assert not rig.sim.eye_lamp
+    rig.settle(1)
+    assert rig.tracker.visit.phase == "choose" and rig.tracker.visit.word == "too_old"
+
+
+def test_an_open_not_sent_yet_as_the_head_is_released_is_not_sent(rig):
+    rig.checked()
+    rig.tracker.permission.give = lambda *a: True  # Ended before the open's own thread looks.
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT)
+    rig.settle(1)
+    assert rig.sim.names("open") == [] and rig.tracker.visit.word == "released"
 
 
 def test_a_release_is_sent_though_the_record_cannot_be_written(rig):
@@ -385,11 +436,11 @@ def test_no_memory_in_an_open_session(rig):
     rig.sim.memory = False
     rig.sim.warnings = [("No memory.", "box_memory")]
     rig.settle(1.5)
-    rig.tracker.say_head(FIXED, KIT)
+    rig.fixed(KIT)
     rig.settle(1.5)
     frame = rig.tracker.frame()
     assert frame["said"] == xgaze.REFUSALS["box_memory"] and frame["may_go_without"]
-    assert not frame["may_fix"] and rig.tracker.say_head(FIXED, KIT)
+    assert not frame["may_fix"] and rig.fixed(KIT)
     assert rig.tracker.run_refused(False)
     assert rig.tracker.without_eyes(LEE) is None
     sent = _acts(rig)
@@ -402,7 +453,7 @@ def test_no_memory_in_an_open_session(rig):
     # The eyes come back: head is sent again, and may be refused again.
     rig.sim.warnings, rig.sim.memory = [], True
     rig.settle(1.5)
-    assert rig.tracker.frame()["eyes_back"] and rig.tracker.say_head(FIXED, KIT) is None
+    assert rig.tracker.frame()["eyes_back"] and rig.fixed(KIT) is None
     rig.settle(1.5)
     assert rig.sim.eye_lamp is True and rig.tracker.run_refused(True) is None
     eyes = [(row["looked_for"], row.get("chosen")) for row in rig.rows("eyes")]
@@ -434,12 +485,12 @@ def test_a_resume_compares_with_the_head_last_sent_and_not_refused(rig):
     rig.open(FIXED)
     rig.tracker.released(KIT)
     rig.settle(1.5)
-    assert xgaze.read_back(rig.folder() / xgaze.ROWS) == (FREE, False, False)
-    rig.sim.held["head"] = "fixed"
+    assert xgaze.read_back(rig.folder() / xgaze.ROWS) == xgaze.Back(FREE, released=True)
+    rig.sim.held["head"], rig.sim.eye_lamp = "fixed", True
     rig.tracker = rig.again()
     rig.tracker.resume(ONE, rig.folder(), "testmonk")
     rig.settle(3)
-    assert len(rig.sim.names("close")) == 1
+    assert not rig.sim.eye_lamp and rig.tracker.run_refused(True)
 
 
 def test_a_resume_with_no_record_closes_and_asks(rig):
@@ -461,7 +512,7 @@ def test_close_is_repeated_until_answered_and_named(rig):
     assert rig.tracker.holds_files()
     rig.settle(5)
     assert len(rig.sim.names("close")) >= 3 and not rig.tracker.holds_files()
-    assert rig.tracker.frame()["may_be_on"]
+    assert rig.tracker.frame()["may_be_on"] and rig.sim.eye_lamp
     rig.sim.deaf.clear()
     rig.settle(3)
     assert rig.sim.held is None and rig.sim.eye_lamp is False
@@ -477,11 +528,17 @@ def test_a_close_lost_with_a_restart_of_ours_is_sent_again(rig):
     assert rig.sim.held is None and len(rig.sim.names("close")) == 1
 
 
-def test_a_session_not_ours_is_never_closed(rig):
-    rig.sim.held = {"session": "2027-01-13_09", "recording": 7, "head": "fixed",
-                    "without_eyes": False}
-    rig.settle(5)
-    assert _acts(rig) == []
+def test_a_session_that_waits_here_is_left_as_it_was_said(rig):
+    """7.1 point 5 and 7.3 point 8: killed with a session open, its lamps stay as they are, and it is
+    joined; unless its permission had ended."""
+    rig.open(FIXED)
+    rig.waits[ONE] = rig.folder()
+    rig.tracker = rig.again()
+    rig.settle(10)
+    assert rig.sim.eye_lamp and _acts(rig) == ["open"] and not rig.tracker.keeper.busy
+    rig.tracker.permission.end(rig.folder() / xgaze.ROWS, {"why": "released", "by": None, "at": 1.0})
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and _acts(rig) == ["open", "head"]
 
 
 def test_no_row_after_done(rig):
@@ -501,9 +558,9 @@ def test_no_open_goes_without_a_passed_check(rig):
     assert rig.sim.names("open") == []
     frame = rig.tracker.frame()
     assert frame["question"] == "choose" and frame["must_check"] and not frame["may_fix"]
-    assert rig.tracker.say_head(FIXED, KIT) and rig.sim.names("open") == []
+    assert rig.fixed(KIT) and rig.sim.names("open") == []
     rig.checked()
-    assert rig.tracker.say_head(FIXED, KIT) is None
+    assert rig.fixed(KIT) is None
     rig.settle(1.5)
     assert rig.sim.eye_lamp is True
 
@@ -522,7 +579,7 @@ def test_a_failed_check_waits_for_a_person(rig):
     assert rig.sim.names("open") == [] and rig.tracker.may_go_without
     assert rig.tracker.for_an_eye("go_on_unmatched", "left", LEE) is None
     rig.settle(1.5)
-    assert rig.tracker.say_head(FIXED, KIT) is None
+    assert rig.fixed(KIT) is None
     rig.settle(1.5)
     assert rig.sim.eye_lamp is True
 
@@ -643,23 +700,29 @@ def test_an_unreadable_starting_counts_as_both_eyes(rig, monkeypatch):
     assert rig.before()[0] == GO and len(rig.sim.names("state")) > looks
 
 
-def test_nothing_is_sent_in_a_trial_whatever_is_pressed(rig):
+def test_nothing_is_sent_in_a_trial_but_what_darkens(rig):
+    """And that waits for no trial: this one is never over, and its loop asks for nothing."""
     rig.open(FIXED)
     assert rig.before()[0] == GO
     rig.tracker.trial_begins()
     sent, threads = len(rig.sim.asked), threading.active_count()
     rig.clock.at += 100
     rig.tracker.turn(between_runs=False)
-    rig.tracker.released(KIT)
     assert rig.tracker.start_check(KIT) and rig.tracker.restart(KIT)
+    assert rig.fixed() == xgaze.IN_TRIAL
     rig.tracker.turn(between_runs=False)
     assert len(rig.sim.asked) == sent and threading.active_count() == threads
     with pytest.raises(RuntimeError):
-        rig.tracker._act("lamp", {"w_m2": 2.0})
+        rig.tracker._act("restart", {})
+    rig.tracker.release(LEE)
+    assert rig.tracker.permission.held is None, "what the trial looks at once a frame"
+    rig.keep()
+    assert rig.sim.eye_lamp is False
+    assert [name for name, _ in rig.sim.asked[sent:]] == ["head", "state"]
     rig.tracker.trial_over()
     assert rig.before(reads=True)[0] == PAUSE
-    rig.settle(1)
-    assert rig.sim.eye_lamp is False, "the release goes at the trial's end"
+    (row,) = rig.rows("head")[1:]
+    assert (row["how"], row["by"]["name"]) == ("released", "Lee")
 
 
 def test_no_trial_is_let_go_with_a_thread_alive(rig):
@@ -761,21 +824,18 @@ def test_a_state_that_does_not_name_its_session_is_no_state(answer):
 # ---- what lights a lamp, once ----
 
 
-def test_lamp_and_behavior_lamps_go_once(rig):
-    rig.sim.deaf |= {"lamp", "behavior_lamps"}
-    rig.tracker.lamp(2.0, KIT)
-    rig.settle(20)
-    rig.tracker.behavior_lamps(True, KIT)
-    rig.settle(20)
-    assert _acts(rig) == ["lamp", "behavior_lamps"]
-
-
 def test_nothing_is_queued(rig):
-    rig.sim.hold["lamp"] = threading.Event()
-    rig.tracker.lamp(2.0, KIT)
+    rig.sim.hold["restart"] = threading.Event()
+    rig.tracker.restart(KIT)
     with pytest.raises(RuntimeError):
-        rig.tracker.behavior_lamps(True, KIT)
-    rig.sim.hold["lamp"].set()
+        rig.tracker._act("apply", {})
+    rig.sim.hold["restart"].set()
+
+
+def test_nothing_that_lights_goes_without_a_permission(rig):
+    with pytest.raises(RuntimeError):
+        rig.tracker._act("open", {"head": FIXED})
+    assert rig.sim.names("open") == []
 
 
 def test_acts_leave_from_one_place():
@@ -792,3 +852,401 @@ def test_an_address_is_refused_until_the_commands_exist():
     assert isinstance(xgaze.named("simulated"), Simulated)
     with pytest.raises(xgaze.Unwired):
         xgaze.named("booth:9100")
+
+
+# ---- the number on each request, and the connection ----
+
+
+def test_every_act_carries_a_rising_number_and_nothing_else_does(rig):
+    seen, real = [], rig.sim.ask
+    rig.sim.ask = lambda command, fields, *a: (seen.append((command, fields.get("order"))),
+                                               real(command, fields, *a))[1]
+    rig.open(FIXED)
+    rig.tracker.released(LEE)
+    rig.settle(1)
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(1)
+    numbered = [(name, order) for name, order in seen if order is not None]
+    assert [name for name, _ in numbered] == ["open", "head", "close"]
+    orders = [order for _, order in numbered]
+    assert orders == sorted(set(orders)) and orders[0] >= 1
+
+
+def test_with_no_room_for_the_number_nothing_lights_and_a_release_still_goes(rig, tmp_path):
+    rig.open(FIXED)
+    (tmp_path / "file").write_text("")
+    rig.tracker.orders.path = tmp_path / "file" / "order"
+    rig.tracker.released(LEE)
+    rig.settle(1)
+    assert not rig.sim.eye_lamp and rig.sim.orders[-1] is None
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(1)
+    rig.open(FIXED, session="2027-01-14_02")
+    assert not rig.sim.eye_lamp and len(rig.sim.names("open")) == 1, "it was not sent"
+    assert "Make room on the disk" in rig.tracker.frame()["said"]
+
+
+@pytest.mark.parametrize("command", ["open", "head"])
+def test_an_unanswered_request_that_lights_closes_its_connection_for_good(rig, command):
+    if command == "head":
+        rig.open(FIXED)
+        rig.sim.power_cut()
+        rig.settle(2)
+    else:
+        rig.checked()
+    rig.sim.deaf.add(command)
+    if command == "head":
+        assert rig.fixed(LEE) is None
+    else:
+        rig.open(FIXED, check=False)
+    rig.settle(1)
+    assert rig.sim.renewed == 1
+    rig.sim.deaf |= {"head", "close"}
+    rig.tracker.released(LEE)
+    rig.settle(4)
+    assert rig.sim.renewed == 1, "what darkens goes on, over and over"
+
+
+def test_a_late_open_after_the_close_lights_nothing_and_is_never_repeated(rig):
+    rig.checked()
+    late, real = [], rig.sim.ask
+
+    def slow(command, fields, *more):
+        if command == "open" and not late:
+            late.append(fields)
+            raise xgaze.NoAnswer("no answer came")
+        return real(command, fields, *more)
+
+    rig.sim.ask = slow
+    rig.open(FIXED, check=False)
+    rig.tracker.close(ONE, rig.folder())
+    rig.sim.held = {"session": "X", "recording": 9, "head": "free", "without_eyes": False}
+    rig.settle(2)  # Something that darkens was answered since.
+    assert rig.sim.names("close")
+    assert rig.sim.take("open", late[0]) == rig.sim._refused("too_old") and not rig.sim.eye_lamp
+
+
+def test_too_old_is_a_persons_to_choose_again(rig):
+    rig.checked()
+    rig.sim.highest = 2**62
+    rig.open(FIXED, check=False)
+    rig.settle(10)
+    if not rig.sim.eye_lamp:  # Its highest was not heard before the open went.
+        assert len(rig.sim.names("open")) == 1 and rig.tracker.visit.phase == "choose"
+        assert rig.fixed(LEE) is None
+        rig.settle(1)
+    assert rig.sim.eye_lamp
+
+
+def test_a_tracker_that_lost_its_number_is_sent_free_once_before_anything_opens(rig):
+    rig.sim.highest = None
+    rig.checked()
+    assert rig.sim.names("head") == [{"head": "free", "who": "wl-xcon"}] and rig.sim.highest
+    rig.open(FIXED, check=False)
+    assert rig.sim.eye_lamp and len(rig.sim.names("open")) == 1
+
+
+def test_a_session_nobody_wants_is_closed_as_we_start_with_none_open(rig):
+    """This computer was off for long: its eye lamp is dark, and its behavior lamps come back by
+    themselves for as long as it is open."""
+    rig.sim.held = {"session": "2026-12-01_01", "recording": 4, "head": "fixed", "without_eyes": False}
+    rig.sim.behavior_released = rig.sim.behavior_lamps = True
+    rig.sim.deaf |= {"state"}
+    rig.settle(30)
+    assert rig.sim.names("close") == []
+    rig.sim.deaf.clear()
+    rig.settle(2)
+    assert rig.sim.names("close") == [{"session": "2026-12-01_01", "recording": 4, "over": False}]
+    assert rig.sim.held is None and not rig.sim.behavior_lamps
+    assert rig.tracker.permission.held is None and rig.sim.names("open") == []
+
+
+def test_the_trackers_own_warnings_are_shown_as_they_come(rig):
+    rig.sim.warnings = [("The programs were silent for 70 s.", "a_code_of_their_own")]
+    rig.settle(2)
+    assert rig.tracker.frame()["warnings"] == ("The programs were silent for 70 s.",)
+
+
+# ---- the review of 2026-12-25, case by case ----
+
+TWO = "2027-01-14_02"
+
+
+def restarted(rig, session=ONE):
+    """Killed with `session` open here, started again, and the session taken up again."""
+    rig.waits[session] = rig.folder(session)
+    rig.tracker = rig.again()
+    rig.settle(0.5)
+    rig.tracker.resume(session, rig.waits.pop(session), "testmonk")
+
+
+def dark(rig):
+    return not rig.sim.eye_lamp and rig.tracker.run_refused(True) is not None
+
+
+def test_as_we_start_a_lamp_is_not_called_off_while_a_dead_programs_open_may_come(tmp_path):
+    rig = Rig(tmp_path)  # As `again` makes one after a kill: what was sent before it is not known.
+    rig.settle(4)
+    assert rig.tracker.eye_word() == "not known" and not rig.tracker.may_open
+    rig.settle(1.5)
+    assert rig.tracker.eye_word() == "off" and rig.tracker.may_open
+
+
+def test_a_head_the_box_does_not_know_ends_the_permission_on_the_disk(rig):
+    rig.open(FIXED)
+    rows = rig.folder() / xgaze.ROWS
+    assert eyelamp.Permission.read(rows) is not None
+    rig.sim.power_cut()
+    rig.settle(1.5)
+    assert rig.tracker.permission.held is None and eyelamp.Permission.read(rows) is None
+
+
+def test_an_old_sessions_lamp_goes_dark_before_the_next_animals_session_opens(rig):
+    rig.open(FIXED)
+    rig.sim.deaf |= {"close", "state", "check"}
+    rig.ended[ONE] = rig.folder()
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(3)
+    rig.tracker = rig.again()
+    rig.settle(3)
+    rig.tracker.check = "passed"
+    rig.tracker.open(TWO, rig.folder(TWO), "testmonk", FREE, KIT)
+    rig.settle(1)
+    assert rig.sim.eye_lamp and rig.tracker.frame()["eye_lamp"] == "not known"
+    rig.sim.deaf.clear()
+    rig.settle(3)
+    assert dark(rig) and rig.sim.held is None and rig.tracker.visit.phase == "choose"
+    assert rig.sim.names("close")[-1]["over"] is True
+
+
+@pytest.mark.parametrize("answer", ["busy", "lost", "late open"])
+def test_a_release_outlives_a_restart_of_ours(rig, answer):
+    if answer == "late open":
+        rig.checked()
+        gate = rig.sim.hold["open"] = threading.Event()
+        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT)
+        until = time.monotonic() + 5
+        while not rig.sim.names("open") and time.monotonic() < until:
+            time.sleep(0.005)
+        rig.tracker.release(LEE)
+        old = rig.tracker._acts._out.thread
+        gate.set()
+        old.join(5)
+    else:
+        rig.open(FIXED)
+        rig.sim.refuse["head"] = ["busy"] * 9 if answer == "busy" else []
+        rig.sim.deaf |= {"head"} if answer == "lost" else set()
+        rig.tracker.release(LEE)
+        rig.tracker.keeper.step()
+    assert rig.sim.eye_lamp
+    rig.sim.deaf.clear()
+    rig.sim.refuse.clear()
+    restarted(rig)
+    rig.settle(8)
+    assert dark(rig)
+
+
+def test_an_end_outlives_a_restart_of_ours(rig):
+    rig.open(FIXED)
+    rig.sim.deaf.add("close")
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(2)
+    assert rig.sim.eye_lamp
+    rig.sim.deaf.clear()
+    restarted(rig)
+    rig.settle(8)
+    assert dark(rig)
+
+
+def test_a_release_while_a_person_must_choose_counts_when_the_open_lands_late(rig):
+    rig.checked()
+    rig.sim.deaf.add("open")
+    rig.open(FIXED, check=False)
+    rig.tracker.release(LEE)
+    rig.sim.deaf.clear()
+    rig.sim._open(rig.sim.names("open")[0])
+    assert rig.sim.eye_lamp
+    rig.settle(8)
+    assert dark(rig) and rig.tracker.frame()["eye_lamp"] == "off"
+
+
+@pytest.mark.parametrize("command", ["open", "head"])
+def test_the_page_says_nothing_of_a_lamp_whose_answer_is_still_out(rig, command):
+    if command == "open":
+        rig.checked()
+    else:
+        rig.open(FIXED)
+        rig.sim.power_cut()
+        rig.settle(2)
+    assert rig.tracker.frame()["eye_lamp"] == "off"
+    acted, go, real = threading.Event(), threading.Event(), getattr(rig.sim, f"_{command}")
+
+    def slow(fields):
+        answer = real(fields)
+        acted.set()
+        go.wait(5)
+        return answer
+
+    setattr(rig.sim, f"_{command}", slow)
+    if command == "open":
+        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT)
+    else:
+        assert rig.fixed(LEE) is None
+    assert acted.wait(5) and rig.sim.eye_lamp
+    frame = rig.tracker.frame()
+    go.set()
+    assert frame["eye_lamp"] == "not known" and frame["may_be_on"] and frame["may_release"]
+
+
+@pytest.mark.parametrize("answer", [
+    {"session_is": "not known"}, {"session_is": "open", "why": xgaze.MAYBE_ON}])
+def test_a_free_that_was_answered_is_no_word_that_it_is_dark(rig, answer):
+    rig.open(FIXED)
+    if "why" in answer:
+        rig.sim._box = False
+    rig.sim._head = lambda fields: dict(answer)
+    rig.tracker.release(LEE)
+    rig.tracker.keeper._send("head", ONE, 1, "Lee")
+    assert rig.tracker.frame()["eye_lamp"] != "off"
+    rig.settle(1)
+    said = " ".join(text for _, _, text in rig.tracker.heard())
+    assert "dark" not in said and (rig.sim.eye_lamp is False
+                                   or rig.tracker.frame()["eye_lamp"] != "off")
+
+
+def test_an_open_beside_a_restart_that_is_out_is_a_persons_to_choose_again(rig):
+    rig.checked()
+    gate = rig.sim.hold["restart"] = threading.Event()
+    assert rig.tracker.restart(KIT) is None
+    rig.tracker.check = "passed"
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT)
+    assert rig.tracker.visit.phase == "choose" and rig.sim.names("open") == []
+    gate.set()
+    rig.sim.hold.clear()
+    rig.settle(3)
+    assert rig.fixed(KIT) is None
+    rig.settle(1)
+    assert rig.tracker.visit.phase == "open" and rig.sim.eye_lamp
+
+
+def test_fixed_on_one_page_then_free_on_another_is_dark(rig):
+    rig.sim.refuse["open"] = ["busy"]
+    rig.open(FIXED)
+    assert rig.fixed(KIT) is None
+    rig.tracker.say_head(FREE, LEE)
+    rig.settle(8)
+    assert dark(rig)
+
+
+def test_the_plug_is_to_be_pulled_once_a_release_is_not_proved(rig):
+    rig.open(FIXED)
+    rig.sim.box = False
+    rig.tracker.release(LEE)
+    rig.settle(0.4)
+    assert rig.tracker.frame()["may_be_on"] and not rig.tracker.frame()["pull_plug"]
+    rig.settle(0.3)
+    assert rig.tracker.frame()["pull_plug"] and rig.sim.eye_lamp
+    rig.sim.box = True
+    rig.settle(3)
+    assert not rig.tracker.frame()["pull_plug"] and rig.tracker.frame()["eye_lamp"] == "off"
+
+
+def test_a_lamp_may_be_on_with_no_session_and_no_answer(rig):
+    rig.open(FIXED)
+    rig.waits[ONE] = rig.folder()
+    rig.tracker = rig.again()
+    rig.settle(2)
+    rig.sim.deaf.add("state")
+    rig.settle(3)
+    frame = rig.tracker.frame()
+    assert frame["eye_lamp"] == "not known" and frame["may_be_on"] and frame["may_release"]
+
+
+def test_killed_after_box_memory_a_person_still_chooses(rig):
+    rig.open(FIXED)
+    rig.sim.power_cut()
+    rig.sim.memory = False
+    rig.settle(2)
+    assert rig.fixed(KIT) is None
+    rig.settle(2)
+    assert rig.before(False)[0] == PAUSE
+    restarted(rig)
+    rig.settle(2)
+    assert rig.before(False)[0] == PAUSE
+
+
+def test_a_state_of_nonsense_is_read_and_raises_nothing(rig):
+    real = rig.sim._state
+    for bad in ({"lamp_w_m2": 10**400}, {"head": ["a"]}, {"pulses": [1]}, {"warnings": 3},
+                {"highest_order": "x"}, {"highest_order": -1}, {"highest_order": 2**70}):
+        rig.sim._state = lambda fields, bad=bad: {**real(fields), **bad}
+        rig.settle(2)
+        assert rig.tracker.frame()["level_w_m2"] is None
+
+
+def test_a_passed_check_ends_with_the_program_that_passed_it(rig):
+    rig.checked()
+    assert rig.tracker.restart(KIT) is None and rig.tracker.check == ""
+    rig.settle(1)
+    rig.checked()
+    rig.sim.deaf.add("state")
+    rig.settle(2)
+    assert rig.tracker.check == ""
+
+
+def test_a_check_that_has_not_ended_has_not_passed(rig):
+    rig.sim.checking = 3
+    rig.tracker.start_check(KIT)
+    rig.settle(2)
+    assert rig.tracker.check == "running"
+    rig.settle(3)
+    assert rig.tracker.check == "passed"
+    assert xgaze._passed({"passed": True, "eyes": {"left": {"passed": None}}})[0] is None
+    assert xgaze._passed({"passed": True, "eyes": {"left": {"passed": False}}}) == (False, ["left"])
+
+
+def test_a_far_departures_form_never_says_the_head(rig):
+    rig.checked()
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Look at the head now.")
+    rig.settle(1)
+    assert rig.sim.names("open") == [] and rig.tracker.frame()["said"] == "Look at the head now."
+    assert rig.tracker.say_head(FIXED, LEE, "the rig PC's page",
+                                confirmed=rig.tracker.changes) is None
+    rig.settle(1)
+    assert rig.sim.eye_lamp
+    (row,) = [r for r in rig.rows("eye_lamp") if r["may_be_lit"]]
+    assert (row["by"]["name"], row["where"]) == ("Lee", "the rig PC's page")
+
+
+@pytest.mark.parametrize("since", ["released", "power cut", "silence"])
+def test_fixed_from_a_page_of_before_is_refused(rig, since):
+    rig.open(FIXED)
+    rig.sim.power_cut()
+    rig.settle(2)
+    shown = rig.tracker.changes
+    if since == "released":
+        rig.tracker.release(LEE)
+    elif since == "power cut":
+        rig.sim.warnings = []
+        rig.settle(2)
+        rig.sim.power_cut()
+    else:
+        rig.sim.deaf.add("state")
+        rig.settle(2)
+        rig.sim.deaf.clear()
+    rig.settle(2)
+    assert rig.tracker.say_head(FIXED, KIT, confirmed=shown) == xgaze.LOOK_AGAIN
+    assert rig.tracker.say_head(FIXED, KIT) and not rig.sim.eye_lamp
+
+
+def test_no_text_of_ours_says_dark_or_off():
+    """Only `eyelamp.lamp_word` says that a lamp is off."""
+    import re
+    from pathlib import Path
+
+    texts = [*xgaze.REFUSALS.values(), xgaze.MAYBE_ON, xgaze.PULL_PLUG, xgaze.LOOK_AGAIN]
+    texts += re.findall(r'"([^"\n]*)"', re.sub(r'""".*?"""', "", Path(xgaze.__file__).read_text(),
+                                              flags=re.S))
+    for text in texts:
+        if text != "The eye lamp is off.":  # `released_said`, on `lamp_word`'s own word.
+            assert not re.search(r"\b(dark|is off|are off|goes out)\b", text), text
