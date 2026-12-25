@@ -155,6 +155,15 @@ RUN_END_MARKER = 4
 #: either is an unallocated code, refused at load.
 FIXATION_ACQUIRED = 256
 FIXATION_END = 257
+#: **wl-preproc's `TaskEvent.CALIBRATION_START` and `CALIBRATION_END`** (258 and 259), which bound
+#: a calibration epoch inside any task (`wl_xpreproc/contracts/events.py`, read at their main
+#: `cc7eb6ec`, 2026-12-13): the framework strobes them around a rerun of the calibration dots in the
+#: middle of a task's run (`taskd.Session._step_aside`; the eye-calibration block's design §9 and
+#: §12), the first just before its first trial's `TRIAL_START` and the second after its last
+#: trial's `TRIAL_END`, inside the task's open block and with no `BLOCK_START` between. Emitted,
+#: not allocated, as the two above.
+CALIBRATION_START = 258
+CALIBRATION_END = 259
 _TRIAL_CORRECT = 34
 _TRIAL_ERROR = 35
 _TRIAL_ABORT = 36

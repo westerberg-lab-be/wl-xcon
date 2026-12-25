@@ -12057,6 +12057,580 @@ def test_the_longest_names_are_never_cut_or_overlapping(rig):
              (_FLAGS_BROKEN, [2, []]))
 
 
+# --- The eye calibration (the eye-calibration block's Task 12; its design §8, §10 and §13) -------
+
+from wl_xcon.link import EyeDot, EyeFrame, EyeLogRow, GazeNow, ParamRow  # noqa: E402
+from wl_xcon.serve import ByHandSignal  # noqa: E402
+
+#: **The block's 19 dots** (the design's §10, as corrected: 19 dots and 95 holds): the center, six
+#: at 5°, eight at 10° and four at 14° on the diagonals, each needing five good holds.
+EYE_DOTS = ((0.0, 0.0), *((round(5 * math.cos(math.radians(a)), 2),
+                           round(5 * math.sin(math.radians(a)), 2)) for a in range(0, 360, 60)),
+            *((round(10 * math.cos(math.radians(a)), 2), round(10 * math.sin(math.radians(a)), 2))
+              for a in range(0, 360, 45)),
+            (-14.0, 10.0), (14.0, 10.0), (-14.0, -10.0), (14.0, -10.0))
+#: **The longest words the eye screens carry**: the longest shift reason drift gives, and a warning.
+LONGEST_SHIFT_WHY = ("the dots are being run again against the map in force, which does not move "
+                     "under them until they are over")
+LONGEST_WARNING = ("the right eye's map is only fair and the left eye's is poor, so the tasks use "
+                   "the right eye alone until the calibration is run again; " * 2).strip()
+
+
+class _EyeRig(_BoxRig):
+    """The rig PC's own page with a mark endpoint, so the calibration key can be sent."""
+
+    def __init__(self, browser) -> None:
+        super().__init__(browser)
+        self.hub._marks = True
+
+
+@pytest.fixture
+def eyes():
+    with browser() as launched:
+        made = _EyeRig(launched)
+        try:
+            yield made
+        finally:
+            made.close()
+
+
+def _eye_dots(done: int = 0, current: int | None = None, aside: dict | None = None) -> tuple:
+    """The 19 dots, the first `done` done, the one at `current` part held, `aside` by index the
+    reason a dot is set aside."""
+    made = []
+    for index, (x, y) in enumerate(EYE_DOTS):
+        closed = (aside or {}).get(index, "done" if index < done else "")
+        held = 5 if closed == "done" else 3 if index == current else 0
+        made.append(EyeDot(x, y, held, held if closed == "done" else max(0, held - 1), 5, closed))
+    return tuple(made)
+
+
+def _eye_settings_held() -> tuple:
+    from wl_xcon import calblock, drift
+
+    return tuple((item.name, getattr(settings, item.name))
+                 for settings in (calblock.Settings(), drift.Settings())
+                 for item in dataclasses.fields(settings))
+
+
+def _eye_frame(**over) -> EyeFrame:
+    fields = dict(version=7, shift_left=(0.75, -0.27), shift_right=(0.68, -0.31),
+                  quality_left="good", quality_right="fair", used="both", awaiting="",
+                  drift_used=(0.31, -0.12), drift_left=(0.33, -0.1), drift_right=(0.29, -0.14),
+                  drift_count=10, drift_over=10, drift_measured=True, drift_warning=True,
+                  calibrated_at=frame().wall_at - 3600, settings=_eye_settings_held(),
+                  log=(EyeLogRow(frame().wall_at - 60, 318, "shift", (0.27, -0.16), (0.24, -0.18),
+                                 "Box Op (box, unverified)", 6, 7),
+                       EyeLogRow(frame().wall_at - 900, 203, "shift", (0.08, -0.05), (0.1, -0.07),
+                                 "rig, automatic", 5, 6),
+                       EyeLogRow(frame().wall_at - 3600, None, "calibrated", None, None,
+                                 "the block", 2, 3)))
+    fields.update(over)
+    return EyeFrame(**fields)
+
+
+def _calibrating(**over) -> EyeFrame:
+    fields = dict(dots=_eye_dots(done=6, current=7, aside={17: "out of the tracker's reach"}),
+                  current=EYE_DOTS[7], miss_left=0.21, miss_right=0.74, start_left=1.32,
+                  start_right=1.41, kind_left="second_order", kind_right="affine",
+                  affine_left=0.38, affine_right=0.74, second_left=0.21, second_right=None,
+                  seconds=372.0, rewards=51, ml=2.55, by_key=4, set_aside=1, shift_why=
+                  "the calibration block is running, and its map is shifted on its own center")
+    fields.update(over)
+    return _eye_frame(**fields)
+
+
+def _poor_eye(**over) -> EyeFrame:
+    aside = {15: "never held", 16: "never held", 18: "out of the tracker's reach"}
+    # Each eye off by its miss toward a direction of its own, so the arrows can be checked.
+    per_dot = tuple((x, y, 0.1 + 0.02 * index, x + (0.1 + 0.02 * index) * 0.6,
+                     y - (0.1 + 0.02 * index) * 0.8)
+                    for index, (x, y) in enumerate(EYE_DOTS) if index not in aside)
+    fields = dict(dots=_eye_dots(done=19, aside=aside), awaiting="choice", quality_left="good",
+                  quality_right="poor", used="left", miss_left=0.21, miss_right=1.42,
+                  kind_left="second_order", kind_right="second_order", affine_left=0.3,
+                  affine_right=0.93, second_left=0.21, second_right=1.42,
+                  per_dot_left=per_dot,
+                  per_dot_right=tuple((x, y, miss * 6, x - miss * 6, y)
+                                      for x, y, miss, _, _ in per_dot),
+                  choices=(("repeat", "", "Shows the missing and worst dots again, then judges "
+                                          "the map again."),
+                           ("simpler", "left", "The straight-line map, which needs fewer dots. "
+                                               "Left eye off by about 0.30°: good; right eye off "
+                                               "by about 0.93°: fair."),
+                           ("last", "both", "Shifted to today's center and scored on today's dots. "
+                                            "Left eye off by about 0.25°: good; right eye off by "
+                                            "about 0.41°: good."),
+                           ("anyway", "left", "Keeps today's maps as they are.")),
+                  seconds=410.0, rewards=88, ml=4.4, set_aside=3)
+    fields.update(over)
+    return _eye_frame(**fields)
+
+
+def _eye_telemetry(eye: EyeFrame, *, long: bool = True, **over):
+    """A running frame of the calibration task carrying `eye`, with the longest animal name and
+    a long warning where `long`."""
+    from wl_xcon.link import WarningRow
+
+    fields = dict(eye=eye, params=(
+        ParamRow("cal_hold", "s", 0.0, 10.0, 0.6, False),
+        ParamRow("reward_calibration", "mL", 0.0, 0.4, 0.05, True),
+        ParamRow("target_size", "deg", 0.0, None, 0.3, False),
+        ParamRow("target_luminance", "cd/m2", 0.0, 80.0, 40.0, False),
+        ParamRow("fix_acquisition", "s", 0.0, None, 4.0, False),
+        ParamRow("lost_for", "s", 0.0, None, 2.0, False)))
+    if long:
+        fields.update(subject=LONGEST_FOLDER, nickname=LONGEST_NICKNAME, warnings=(
+            WarningRow("EYE_FAIR", LONGEST_WARNING, (), None, None),))
+    fields.update(over)
+    return frame(**fields)
+
+
+def _eye_open(rig, telemetry) -> None:
+    rig.hub.offer(telemetry)
+    rig.page.goto(rig.url)
+    rig.page.wait_for_selector("#eye-tab .cal")
+
+
+def _sent(rig, kind):
+    return [one for one in rig.dispatch.seen if isinstance(one, kind)]
+
+
+def test_the_eye_calibration_tab_shows_the_choosers_counts(eyes):
+    """The design's §10, as corrected: a block begins at 0 of 19 dots and 0 of 95 holds, its tab
+    opened by itself; the next frame's counts replace them; a dot out of the tracker's reach is
+    drawn hollow, named on the field, and named apart under it by its place."""
+    _eye_open(eyes, _eye_telemetry(_calibrating(dots=_eye_dots(), current=EYE_DOTS[0],
+                                                set_aside=0, miss_left=None, miss_right=None,
+                                                start_left=None, start_right=None), long=False))
+    page = eyes.page
+    assert page.is_checked("#t-eye") and page.is_visible("#tp-eye")
+    assert page.inner_text("#eye-tab .counts") == "0 of 19 dots done · 0 of 95 holds"
+    eyes.hub.offer(_eye_telemetry(_calibrating(), long=False))
+    page.wait_for_function(
+        "() => document.querySelector('#eye-tab .counts').textContent.includes('of 95 holds') && "
+        "!document.querySelector('#eye-tab .counts').textContent.startsWith('0 of')")
+    # Each dot counts the eye with fewer good holds (§2, §10): the dot up now is 3 left, 2 right.
+    assert page.inner_text("#eye-tab .counts") == "6 of 19 dots done · 32 of 95 holds"
+    hollow = page.locator("#eye-tab .field-wrap circle.hollow")
+    assert hollow.count() == 1
+    assert "out of the tracker's reach" in hollow.first.inner_html()
+    assert page.locator("#eye-tab .field-wrap text.named").all_text_contents() == ["out of reach"]
+    assert page.inner_text("#eye-tab .aside-dots") == "Out of the tracker's reach: 14° left, 10° down"
+
+
+def test_the_live_eye_marks_follow_the_gaze(eyes):
+    """The design's §10, "live eye marks": each `gaze` event places each eye's mark on the field at
+    its degrees, hides an eye with no position, and fills the hold's bar, "held 0.4 of 0.6 s"."""
+    _eye_open(eyes, _eye_telemetry(_calibrating(), long=False))
+    page = eyes.page
+    eyes.hub.offer_gaze(GazeNow((5.0, 5.0), None, (5.0, 5.0), "left", 0.4, frame().wall_at))
+    page.wait_for_function("() => document.getElementById('gz-l').getAttribute('visibility') "
+                           "=== 'visible'")
+    placed = page.evaluate("""() => {
+      const svg = document.querySelector('#eye-tab svg[data-ppd]');
+      const ppd = Number(svg.dataset.ppd), cx = Number(svg.dataset.cx), cy = Number(svg.dataset.cy);
+      return [document.getElementById('gz-l').getAttribute('transform'), cx + 5 * ppd, cy - 5 * ppd,
+              document.getElementById('gz-r').getAttribute('visibility')];
+    }""")
+    assert placed[0] == f"translate({placed[1]:.1f} {placed[2]:.1f})" and placed[3] == "hidden"
+    assert page.inner_text("#hold-said") == "held 0.4 of 0.6 s"
+    width = page.evaluate("() => document.getElementById('hold-fill').style.width")
+    assert width == "66.7%"
+
+
+def test_a_poor_result_opens_with_its_reasons_and_four_choices(eyes):
+    """The design's §7 and §10: a poor result opens on its reasons -- the poor eye's miss, the dots
+    never held and out of reach by their places, the good eye -- and four choices, each saying which
+    eyes the tasks would use; a click sends that choice as an `eye` command. Either eye's misses are
+    shown at a time, and the one chosen stays across frames."""
+    from wl_xcon.link import EyeCommand
+
+    _eye_open(eyes, _eye_telemetry(_poor_eye(), long=False))
+    page = eyes.page
+    banner = page.inner_text("#eye-tab .eyepoor")
+    for said in ("CALIBRATION IS POOR", "The right eye's map is off by about 1.4° on average.",
+                 "2 dots were never held: 14° left, 10° up; 14° right, 10° up.",
+                 "1 dot was out of the tracker's reach: 14° right, 10° down.",
+                 "The left eye's map is good."):
+        assert said.lower() in banner.lower(), said
+    options = page.locator("#eye-tab .opt")
+    assert options.count() == 4
+    uses = [" ".join(options.nth(index).locator(".then").inner_text().split())
+            for index in range(4)]
+    assert uses == ["tasks use decided after the repeat", "tasks use L the left eye alone",
+                    "tasks use L R both, averaged", "tasks use L the left eye alone"]
+    assert page.get_attribute("#errs", "data-eye") == "l"
+    page.click('#eye-tab [data-show="r"]')
+    assert page.get_attribute("#errs", "data-eye") == "r"
+    eyes.hub.offer(_eye_telemetry(_poor_eye(miss_right=1.62), long=False))
+    page.wait_for_function("() => document.getElementById('eye-tab').textContent.includes('1.6°') "
+                           "&& document.querySelector('#eye-tab .eyecard[data-eye=right] .big')"
+                           ".textContent === '1.6°'")
+    assert page.get_attribute("#errs", "data-eye") == "r", "the eye chosen stays across frames"
+    for choice, label in (("simpler", "Use simpler map"), ("last", "Use last session's")):
+        page.click(f'#eye-tab [data-choice="{choice}"]')
+        eyes.wait_for(lambda: any(one.choice == choice for one in _sent(eyes, EyeCommand)))
+        assert page.inner_text(f'#eye-tab [data-choice="{choice}"]') == label
+    sent = _sent(eyes, EyeCommand)
+    assert [(one.act, one.choice) for one in sent] == [("choose", "simpler"), ("choose", "last")]
+    assert all(one.by.name == "Box Op" for one in sent)
+
+
+def test_the_drift_strip_stands_above_every_tab(eyes):
+    """The design's §8 and §10: on every tab the drift strip stands above the tabs and says how far
+    the gaze in use is off and over how many fixations, past the warning; each eye's correction
+    since calibration across, up and in all; the eyes in use; when calibrated; and the map's
+    version. Its log opens on *Show log*, newest first, and stays open across frames."""
+    eyes.hub.offer(_eye_telemetry(_eye_frame(), long=False))
+    page = eyes.page
+    page.goto(eyes.url)
+    page.wait_for_selector("#drift .driftline")
+    for tab in ("t-eye", "t-runtime", "t-task", "t-training", "t-setup", "t-warn", "t-end"):
+        page.click(f'label[for="{tab}"]')
+        assert page.is_visible("#drift .driftline"), tab
+        strip = page.locator("#drift").bounding_box()
+        tabs = page.locator(".tabs").bounding_box()
+        assert strip["y"] + strip["height"] <= tabs["y"], tab
+    said = page.inner_text("#drift").replace("\n", " ")
+    for part in ("GAZE IS OFF BY", "0.33°", "PAST 0.30°",
+                 "middle of the last 10 central fixations, of 10",
+                 "CORRECTED SINCE CALIBRATION", "0.75° right", "0.27° down", "0.80° in all",
+                 "0.68° right", "0.31° down", "0.75° in all", "EYES IN USE", "both, averaged",
+                 f"calibrated {web._wall_minute(frame().wall_at - 3600)} · map 7"):
+        assert part.lower() in said.lower(), part
+    assert not page.is_visible("#eye-log")
+    page.click("#eye-log-btn")
+    assert page.is_visible("#eye-log")
+    # A frame that changes the strip alone, so its log is put back by the strip's own swap.
+    eyes.hub.offer(_eye_telemetry(_eye_frame(drift_count=9), long=False))
+    page.wait_for_function("() => document.getElementById('drift').textContent.includes('last 9')")
+    assert page.is_visible("#eye-log") and page.inner_text("#eye-log-btn") == "Hide log"
+    rows = page.locator("#eye-log tbody tr")
+    assert rows.count() == 3 and "6 → 7" in rows.first.inner_text()
+
+
+def test_key_a_sends_by_hand_only_outside_a_text_box(eyes):
+    """The design's §2: the A key presses the calibration key while its button stands, once a
+    press: held down, its repeats send nothing more. In the mark's note, or a setting's box, A types
+    an a and sends nothing."""
+    _eye_open(eyes, _eye_telemetry(_calibrating(), long=False))
+    page = eyes.page
+    page.click("body", position={"x": 5, "y": 5})
+    page.keyboard.down("a")
+    for _ in range(5):
+        page.keyboard.down("a")
+    page.keyboard.up("a")
+    eyes.wait_for(lambda: len(_sent(eyes, ByHandSignal)) == 1)
+    time.sleep(0.3)
+    assert len(_sent(eyes, ByHandSignal)) == 1
+    page.click('#eye-tab [data-cmd="by_hand"]')
+    eyes.wait_for(lambda: len(_sent(eyes, ByHandSignal)) == 2)
+    page.evaluate("() => { document.getElementById('mark-form').hidden = false; }")
+    page.fill("#mark-note", "")
+    page.focus("#mark-note")
+    page.keyboard.type("aaa")
+    assert page.input_value("#mark-note") == "aaa"
+    page.click('label[for="t-eye"]')
+    box = '#eye-settings input[data-eye-set="holds_per_dot"]'
+    page.fill(box, "")
+    page.focus(box)
+    page.keyboard.type("a")
+    time.sleep(0.3)
+    assert len(_sent(eyes, ByHandSignal)) == 2
+    assert page.input_value(box) == "a"
+
+
+def test_a_calibration_setting_is_sent_by_enter(eyes):
+    """The design's §13: a block's setting typed and sent by Enter goes as an `eye` command's
+    `set`; the calibration task's own as any task's setting does; a word that is no number is not
+    sent, and the page says so."""
+    from wl_xcon.link import EyeCommand, SetParameter
+
+    _eye_open(eyes, _eye_telemetry(_calibrating(), long=False))
+    page = eyes.page
+    page.click('label[for="t-eye"]')
+    # First, before any answer could overwrite what the page says.
+    page.fill('#eye-settings input[data-eye-set="window_deg"]', "wide")
+    page.press('#eye-settings input[data-eye-set="window_deg"]', "Enter")
+    page.wait_for_function("() => document.getElementById('sent').textContent.includes('not sent')")
+    page.fill('#eye-settings input[data-eye-set="holds_per_dot"]', "6")
+    page.press('#eye-settings input[data-eye-set="holds_per_dot"]', "Enter")
+    eyes.wait_for(lambda: _sent(eyes, EyeCommand))
+    assert [(one.act, one.name, one.value) for one in _sent(eyes, EyeCommand)] == [
+        ("set", "holds_per_dot", 6.0)]
+    page.fill('#eye-settings input[data-task-set="cal_hold"]', "0.8")
+    page.press('#eye-settings input[data-task-set="cal_hold"]', "Enter")
+    eyes.wait_for(lambda: _sent(eyes, SetParameter))
+    assert [(one.name, one.value) for one in _sent(eyes, SetParameter)] == [("cal_hold", 0.8)]
+    assert len(_sent(eyes, EyeCommand)) == 1, "the word was never sent"
+
+
+#: **What on the eye screens is cut or overlaps** (the PI, 2026-11-20: "i hate unpolished
+#: elements"): in each region given, every shown element whose content is wider than its box
+#: (cut, or spilling out), every one past its panel's edge, and every two neighbors in a row of words, buttons
+#: or cells that overlap; and the page scrolling across.
+_EYE_UNPOLISHED = """(roots) => {
+  const found = [];
+  const shown = (node) => { const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const name = (node) => node.tagName.toLowerCase() + '.' + (node.getAttribute('class') || '').split(' ').join('.') +
+    ' "' + (node.textContent || '').trim().slice(0, 40) + '"';
+  for (const root of roots) {
+    for (const node of document.querySelectorAll(root + ' *')) {
+      if (!shown(node) || node.closest('svg') && node.tagName.toLowerCase() !== 'svg') { continue; }
+      if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(node.tagName) && node.tagName.toLowerCase() !== 'svg' &&
+          node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0) {
+        found.push('cut: ' + name(node) + ' ' + node.scrollWidth + ' in ' + node.clientWidth);
+      }
+      const panel = node.closest('.panel, .driftline, .elogp, .banner');
+      if (panel && panel !== node) {
+        const r = node.getBoundingClientRect(), p = panel.getBoundingClientRect();
+        if (r.right > p.right + 0.5 || r.left < p.left - 0.5) {
+          found.push('past its panel: ' + name(node) + ' by ' + Math.round(Math.max(r.right - p.right, p.left - r.left)));
+        }
+      }
+    }
+    for (const row of document.querySelectorAll(root + ' .top, ' + root + ' .driftline, ' + root + ' .acts, ' +
+                                                 root + ' .net, ' + root + ' .opt, ' + root + ' .erow, ' +
+                                                 root + ' .holdline, ' + root + ' .doneline, ' + root + ' .key, ' +
+                                                 root + ' .two, ' + root + ' .eyes2, ' + root + ' .calcols, ' +
+                                                 root + ' .poorcols, ' + root + ' .qual, ' + root + ' .maps, ' +
+                                                 root + ' .cells, ' + root + ' .ends')) {
+      const kids = Array.from(row.children).filter(shown);
+      for (let i = 0; i < kids.length; i++) {
+        for (let j = i + 1; j < kids.length; j++) {
+          const a = kids[i].getBoundingClientRect(), b = kids[j].getBoundingClientRect();
+          const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (w > 0.5 && h > 0.5) { found.push('overlap in ' + name(row) + ': ' + name(kids[i]) + ' and ' + name(kids[j])); }
+        }
+      }
+    }
+  }
+  // On the field: no word over another, or over a dot it does not belong to (its own dot's marks
+  // are the ones in its group, `g.dot`).
+  for (const svg of document.querySelectorAll('#eye-tab .field-wrap svg')) {
+    const words = Array.from(svg.querySelectorAll('text')).filter((t) => !t.closest('.gz'));
+    const marks = Array.from(svg.querySelectorAll('circle, path.seg')).filter((c) => !c.closest('.gz'));
+    const boxes = words.map((t) => t.getBoundingClientRect());
+    const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+    for (let i = 0; i < words.length; i++) {
+      for (let j = i + 1; j < words.length; j++) {
+        if (over(boxes[i], boxes[j])) { found.push('field words overlap: ' + words[i].textContent + ' / ' + words[j].textContent); }
+      }
+      const group = words[i].closest('g.dot');
+      for (const mark of marks) {
+        if (group && mark.closest('g.dot') === group) { continue; }
+        if (over(boxes[i], mark.getBoundingClientRect())) {
+          found.push('field word over a dot: ' + words[i].textContent);
+          break;
+        }
+      }
+    }
+  }
+  // Hairline gray is for rules only, never text (the lab's colors): no word drawn in it.
+  for (const root of roots) {
+    for (const node of document.querySelectorAll(root + ', ' + root + ' *')) {
+      const own = Array.from(node.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim());
+      if (!own || !shown(node)) { continue; }
+      const style = getComputedStyle(node);
+      const ink = node.closest('svg') ? style.fill : style.color;
+      if (ink.replace(/ /g, '') === 'rgb(136,148,166)') { found.push('hairline gray as text: ' + name(node)); }
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+#: **The three screens of the design's §10**, the poor one with each eye's misses shown, each a
+#: frame and the tab it is seen on, and whether
+#: the drift strip's log is open.
+EYE_SCREENS = (("calibrating", "t-eye", False), ("poor", "t-eye", False),
+               ("poor-right", "t-eye", False), ("drift", "t-runtime", True))
+
+
+def _eye_screen(kind: str):
+    if kind == "calibrating":
+        return _eye_telemetry(_calibrating())
+    if kind in ("poor", "poor-right"):
+        return _eye_telemetry(_poor_eye())
+    return _eye_telemetry(_eye_frame(shift_why=LONGEST_SHIFT_WHY, rerun_suggested=True,
+                                     automatic=True))
+
+
+def test_nothing_is_cut_or_overlapping(eyes, tmp_path):
+    """The PI's rule (2026-11-20): nothing on a shown screen is cut, overlaps or is unpolished. The
+    three screens -- the block running, a poor result (each eye's misses), drift during a task with
+    its log open --
+    at 1024, 1280 and 1440 px, dark and light, with the longest animal name, reason and warning:
+    the session's head with that name, the banners, the drift strip, the tab and its settings each
+    inside their panels, every row of words, buttons and cells clear of its neighbors, no word in
+    hairline gray, and the page never scrolling across. Each screen is shot, into
+    `WLX_EYE_SHOTS` where that names a folder (the PI's screenshots), else the test's own."""
+    import os
+    from pathlib import Path
+
+    shots = Path(os.environ.get("WLX_EYE_SHOTS") or tmp_path)
+    shots.mkdir(parents=True, exist_ok=True)
+    page = eyes.page
+    found = {}
+    for kind, tab, log in EYE_SCREENS:
+        eyes.hub.offer(_eye_screen(kind))
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme)
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": LAPTOP_H})
+                page.goto(eyes.url)
+                page.wait_for_selector("#drift .driftline")
+                page.click(f'label[for="{tab}"]')
+                if log:
+                    page.click("#eye-log-btn")
+                if kind == "poor-right":
+                    page.click('#eye-tab [data-show="r"]')
+                page.evaluate("() => document.fonts.ready")
+                where = f"{kind} {scheme} {width}"
+                found[where] = page.evaluate(
+                    _EYE_UNPOLISHED, ["#head-id", "#banners", "#drift"]
+                    + (["#eye-tab", "#eye-settings"] if tab == "t-eye" else []))
+                if width in (1280, 1024):
+                    page.screenshot(path=str(shots / f"eye-{kind}-{scheme}-{width}.png"),
+                                    full_page=True)
+    assert {where: said for where, said in found.items() if said} == {}
+
+
+def test_a_session_without_gaze_shows_no_eye_calibration(eyes):
+    """No gaze, no eye frame: neither the drift strip nor the Eye calibration tab is shown, and the
+    Runtime tab is the one open; the frame that brings an eye shows both. Run in WebKit too, for
+    Safari's `:has`."""
+    eyes.hub.offer(frame())
+    page = eyes.page
+    page.goto(eyes.url)
+    page.wait_for_selector('label[for="t-runtime"]')
+    assert not page.is_visible('label[for="t-eye"]') and not page.is_visible("#drift")
+    assert page.is_checked("#t-runtime")
+    eyes.hub.offer(_eye_telemetry(_eye_frame(), long=False))
+    page.wait_for_selector("#drift .driftline")
+    assert page.is_visible('label[for="t-eye"]') and page.is_visible("#drift")
+    # Its tab open, then a frame without gaze: never a blank panel left showing.
+    page.click('label[for="t-eye"]')
+    eyes.hub.offer(frame(trial_index=3))
+    page.wait_for_function("() => !document.getElementById('eye-tab').firstElementChild")
+    assert page.is_checked("#t-runtime") and page.is_visible("#tp-runtime")
+
+
+def test_the_poor_result_draws_each_eyes_miss_toward_where_the_map_puts_the_gaze(eyes):
+    """The approved mock-up (the PI, 2026-12-13): on a poor result, an arrow per dot per eye, from
+    the dot toward where the map puts the gaze there, drawn `web._MISS_DRAWN` times longer, in the
+    eye's own color -- left sky, right violet -- one eye at a time, and the key drawn as the field
+    draws the eye shown."""
+    _eye_open(eyes, _eye_telemetry(_poor_eye(), long=False))
+    page = eyes.page
+    poor = _poor_eye()
+    drawn = page.evaluate("""() => {
+      const svg = document.querySelector('#errs svg');
+      const shown = (n) => getComputedStyle(n).display !== 'none';
+      const arrows = (eye) => Array.from(svg.querySelectorAll('g.miss.' + eye)).map((g) => ({
+        d: g.querySelector('path.ray').getAttribute('d'), shown: shown(g),
+        ink: getComputedStyle(g.querySelector('path.ray')).stroke,
+        cut: g.classList.contains('cut'), bar: Boolean(g.querySelector('path.cap')),
+        disc: Boolean(g.querySelector('circle'))}));
+      const key = (eye) => { const g = document.querySelector('#errs-key g.miss.' + eye);
+        return {shown: shown(g), ink: getComputedStyle(g.querySelector('path.ray')).stroke}; };
+      return {ppd: Number(svg.dataset.ppd), cx: Number(svg.dataset.cx), cy: Number(svg.dataset.cy),
+              l: arrows('l'), r: arrows('r'), kl: key('l'), kr: key('r')};
+    }""")
+    sky, violet = "rgb(103, 178, 234)", "rgb(69, 45, 129)"
+    assert len(drawn["l"]) == len(poor.per_dot_left) == 16
+    assert len(drawn["r"]) == len(poor.per_dot_right) == 16
+    assert all(one["shown"] and one["ink"] == sky for one in drawn["l"])
+    assert not any(one["shown"] for one in drawn["r"]) and all(one["ink"] == violet
+                                                               for one in drawn["r"])
+    assert drawn["kl"] == {"shown": True, "ink": sky} and not drawn["kr"]["shown"]
+    ppd, cx, cy = drawn["ppd"], drawn["cx"], drawn["cy"]
+    for eye, rows in (("l", poor.per_dot_left), ("r", poor.per_dot_right)):
+        for one, (x, y, miss, gx, gy) in zip(drawn[eye], rows):
+            start, end = one["d"][1:].split("L")
+            x0, y0 = (float(v) for v in start.split())
+            x1, y1 = (float(v) for v in end.split())
+            assert (x0, y0) == (pytest.approx(cx + x * ppd, abs=0.06),
+                                pytest.approx(cy - y * ppd, abs=0.06))
+            dx, dy = (gx - x) * web._MISS_DRAWN, (gy - y) * web._MISS_DRAWN
+            longest = math.hypot(dx, dy)
+            cut = longest > web._MISS_LONGEST
+            # Cut at the longest drawn, it ends in a bar across it and no disc; else in a disc.
+            assert (one["cut"], one["bar"], one["disc"]) == (cut, cut, not cut), (eye, x, y)
+            if cut:
+                dx, dy = dx * web._MISS_LONGEST / longest, dy * web._MISS_LONGEST / longest
+            # Right on the field is right on the screen, and up is up.
+            assert (x1 - x0, y1 - y0) == (pytest.approx(dx * ppd, abs=0.15),
+                                          pytest.approx(-dy * ppd, abs=0.15)), (eye, x, y)
+    cuts = [one["cut"] for one in drawn["l"] + drawn["r"]]
+    assert any(cuts) and not all(cuts), "the fixture draws both kinds"
+    assert page.get_attribute("#errs svg", "aria-label") == web.MISS_SAID
+    key = page.inner_text("#errs-key")
+    assert "drawn 4 times longer, at most 3° on the field" in key and "a longer miss, cut at 3°" in key
+    page.click('#eye-tab [data-show="r"]')
+    assert page.evaluate("""() => [
+      getComputedStyle(document.querySelector('#errs g.miss.r')).display !== 'none',
+      getComputedStyle(document.querySelector('#errs g.miss.l')).display === 'none',
+      getComputedStyle(document.querySelector('#errs-key g.miss.r')).display !== 'none',
+      getComputedStyle(document.querySelector('#errs-key g.miss.l')).display === 'none']""") == [
+        True, True, True, True]
+
+
+def test_a_switch_in_the_settings_turns_with_its_frame_while_it_has_focus(eyes):
+    """Chromium focuses a button on a click, which Safari does not: the settings panel is held from
+    frames only while a text box in it has focus, so the early-stop switch clicked, and still
+    focused, shows the frame that turned it. A box being typed in is still never written over."""
+    from wl_xcon.link import EyeCommand
+
+    _eye_open(eyes, _eye_telemetry(_calibrating(), long=False))
+    page = eyes.page
+    switch = '#eye-settings button[data-name="early"]'
+    assert page.get_attribute(switch, "aria-checked") == "true"
+    page.click(switch)
+    eyes.wait_for(lambda: _sent(eyes, EyeCommand))
+    assert [(one.act, one.name, one.value) for one in _sent(eyes, EyeCommand)] == [
+        ("set", "early", "off")]
+    assert page.evaluate(f"() => document.activeElement === document.querySelector('{switch}')")
+    turned = tuple((name, False if name == "early" else value)
+                   for name, value in _eye_settings_held())
+    eyes.hub.offer(_eye_telemetry(_calibrating(settings=turned), long=False))
+    page.wait_for_function(f"() => document.querySelector('{switch}')"
+                           f".getAttribute('aria-checked') === 'false'")
+    assert page.inner_text(switch) == "off"
+    box = '#eye-settings input[data-eye-set="window_deg"]'
+    page.fill(box, "5")
+    eyes.hub.offer(_eye_telemetry(_calibrating(settings=_eye_settings_held(), seconds=999.0),
+                                  long=False))
+    page.wait_for_function("() => document.getElementById('eye-tab').textContent.includes('16:39')")
+    assert page.input_value(box) == "5" and page.get_attribute(switch, "aria-checked") == "false"
+
+
+def test_every_miss_drawn_stays_inside_the_field(eyes):
+    """The longest miss drawn, from the outermost dot, and the bar that ends it, stay inside the
+    poor screen's grid -- the field's degrees, not its margin of labels -- with half a degree to
+    spare, for either eye. Each eye is measured while it is the one shown: a hidden mark has no box
+    (Chrome 161 gives it an empty one at the corner)."""
+    _eye_open(eyes, _eye_telemetry(_poor_eye(), long=False))
+    page = eyes.page
+    for eye in ("l", "r"):
+        page.click(f'#eye-tab [data-show="{eye}"]')
+        drawn, room = page.evaluate("""(eye) => {
+          const svg = document.querySelector('#errs svg');
+          const ppd = Number(svg.dataset.ppd), cx = Number(svg.dataset.cx), cy = Number(svg.dataset.cy);
+          const half = cx - 40;  // the grid runs from the 40-unit margin to its mirror
+          const boxes = Array.from(svg.querySelectorAll(`g.miss.${eye}`)).map((g) => g.getBBox());
+          return [boxes.filter((b) => b.width > 0 && b.height > 0).length,
+                  Math.min(...boxes.map((b) => Math.min(
+                    b.x - (cx - half), (cx + half) - (b.x + b.width), b.y - (cy - half),
+                    (cy + half) - (b.y + b.height)) / ppd))];
+        }""", eye)
+        assert drawn == len(_poor_eye().per_dot_left), (eye, drawn)
+        assert room >= 0.5, (eye, room)
+
+
 # --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
 
 #: The offered tasks' titles as the rig reads them (`offered_titles`, `(file, name, title)`): one

@@ -24,6 +24,7 @@ from wl_xcon.task import (
     FIXATION_SETTLE,
     Action,
     After,
+    ByHand,
     Entered,
     Exchange,
     Exited,
@@ -394,6 +395,12 @@ class Result:
     #: when its presentation went off (XC-399, `_drawn`): where each stimulus was, which `shown`
     #: and `changed` name but do not say.
     placed: tuple[Placed, ...] = ()
+    #: **The trial's first completed hold on its fixation point** (the eye-calibration block's
+    #: design §8; `drift`): the frame `FIXATION_ACQUIRED` was strobed for it, its settle run, and
+    #: the frame it completed on, `FIXATION_END`'s, whatever the trial did after; `None` for a
+    #: trial with no such hold, one whose every hold on the point broke, and a loop not asked to
+    #: strobe the codes (`run_trial`'s `fixation_codes`).
+    fixation: tuple[int, int] | None = None
 
 
 def _resolve(value: float | P, values: dict[str, float]) -> float:
@@ -717,6 +724,7 @@ def run_trial(
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
     fixation_codes: bool = False,
+    by_hand: "Callable[[bool], bool] | None" = None,
     tokens: "TokenShow | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
@@ -751,10 +759,22 @@ def run_trial(
     reward structure plan's Task 18): each frame draws the stimulus its bank's balance picks, and
     each `Token` strobes its code as the bank takes it (`_emit`). `None`, a trial of a task with no
     tokens, or a bare trial, draws no row and strobes no token code.
+
+    **`by_hand` is the calibration key** (`task.ByHand`; the eye-calibration block's design §3):
+    asked on **every** frame, after `each_frame` (which reads the press off the mark socket) and
+    **before the gaze signal's test**, so a press is taken while no eye is tracked, and told whether
+    the state the trial is in waits on a `ByHand`. It takes any press waiting, whatever its answer:
+    `True`, given `True`, takes the state's first `ByHand` edge on that frame, before any other of
+    its edges is judged; given `False`, a press is taken and pays nothing, so a press made in a state
+    that does not wait on the key never carries into a later one that does (the Task 7 review's I1:
+    a press with nothing on the screen ended a later dot `CORRECT`). `None`, the default, reads no
+    press, and a `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log
+    or allocate.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
-    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes, tokens)
+    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes,
+                 by_hand, tokens)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -790,12 +810,21 @@ class _Loop:
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
         fixation_codes: bool = False,
+        by_hand: "Callable[[bool], bool] | None" = None,
         tokens: "TokenShow | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
         self.effects = Unwired() if effects is None else effects
         self.each_frame = each_frame
+        #: **The calibration key** (`run_trial`'s `by_hand`), and each state's first `ByHand` edge,
+        #: `None` where it waits on none: built here, between trials, so a frame reads a key. Asked
+        #: every frame, so a press in a state that does not wait on it is taken there, for nothing.
+        self.by_hand = by_hand
+        self.by_hand_edges: "dict[str, On | None]" = {
+            state.name: next((edge for edge in state.go if isinstance(edge.guard, ByHand)), None)
+            for state in trial.states
+        }
         #: The values a frame resolves against: the trial's own, read as a frame reads them
         #: (`values or ...`), or this, one empty dict for the trial rather than a new one a frame.
         self.values = values
@@ -930,6 +959,12 @@ class _Loop:
         self.fix_hold: "Hold | None" = self.fix_holds[self.current.name]
         self.fix_words = () if fixed is None else _eyecodes.target_words(trial, fixed, bound)
         self.fix_acquired = False
+        # **The trial's first completed fixation hold** (`Result.fixation`), as two frames, 0 for
+        # none, so a frame stores an int and builds no pair: the frame the hold now running was
+        # acquired on, and the first completed hold's two.
+        self.fix_from = 0
+        self.fixed_from = 0
+        self.fixed_to = 0
         # **Each token's count this trial** (`_token_counts`), read once here at the trial's values,
         # so a frame finds it by identity and a change takes effect at the next trial.
         self.token_counts = _token_counts(trial, bound)
@@ -1016,6 +1051,15 @@ class _Loop:
                 if placement.draws(stimulus):
                     self.asked.update(members)
                     break
+        # **The calibration key, before the gaze signal's test** (`task.ByHand`; the eye-calibration
+        # block's design §3), so a press is taken while no eye is tracked: asked every frame, told
+        # whether this state waits on it, and its edge taken on this frame, before any other edge
+        # is judged. A press in a state that does not wait is taken all the same, and pays nothing.
+        by_hand = self.by_hand
+        if by_hand is not None:
+            pressed = self.by_hand_edges[self.current.name]
+            if by_hand(pressed is not None) and pressed is not None:
+                return self._take(pressed, frame)
         frame_period = self.frame_period
         elapsed = (frame - self.entered_at) * frame_period
         bound = self.values or self.no_values
@@ -1139,6 +1183,7 @@ class _Loop:
                 if self.fix_settle <= held < _resolve(fix_hold.seconds, bound):
                     self.effects.mark(FIXATION_ACQUIRED)
                     self.fix_acquired = True
+                    self.fix_from = frame
 
         was_inside = self.was_inside
         # **An eye already inside a window as its state begins has entered it** (the PI, during
@@ -1186,6 +1231,9 @@ class _Loop:
                 )
             elif isinstance(guard, Untouched):
                 fired = self.was_touching[guard.window] and not touching_now[guard.window]
+            elif isinstance(guard, ByHand):
+                # The key is read above, before the signal's test, never asked of the world.
+                continue
             else:
                 fired = world.happened(guard, current.name, frame)
             if not fired:
@@ -1194,6 +1242,9 @@ class _Loop:
                 # **`FIXATION_END`: the acquired hold on the fixation point completed**, strobed
                 # before the edge's own actions. Never on a break: no other edge strobes it.
                 self.effects.mark(FIXATION_END)
+                if not self.fixed_to:
+                    self.fixed_from = self.fix_from
+                    self.fixed_to = frame
             if self._take(edge, frame):
                 return True
             break
@@ -1298,4 +1349,5 @@ class _Loop:
             tuple(self.changed),
             tuple(self.confirmed),
             _drawn(self.placed, self.shown, last),
+            fixation=(self.fixed_from, self.fixed_to) if self.fixed_to else None,
         )

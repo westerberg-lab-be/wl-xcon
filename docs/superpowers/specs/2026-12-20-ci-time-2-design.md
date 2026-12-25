@@ -1,5 +1,19 @@
 # CI time, revision 2: the likely catcher first, the merge sweep on the branch only, lighter push checks
 
+**Amended 2026-12-24 (the PI, in the UI: "Only changes, full monthly").** This replaces two things below. **The full
+sweep is monthly, not weekly** (§3's B, §6.5): the first Saturday's night, or by hand with `scope: full`, in 54 parts.
+**A branch's sweep never becomes a full one** (§3's "Shared files force a full pre-merge sweep", §6.1's rows for a
+shared file, a paired wl-xtasks branch, a lone test helper and a missing base's map): it takes what `--changed-only`
+takes on a push, from the merge-base, in 16 parts, and prints which shared files changed. The accepted risk: a test
+weakened elsewhere can go unnoticed for up to a month, where §11 says 7 days. An engineering call beside it: a push to
+`main` whose changes a sweep already judged mutates nothing.
+
+*Built that day*: `scope`, the base, the two names of passes (§6.3), and the look-ups (`tools/sweep_passed.py`). *Still
+to be built*, and still approved: the probe and its record (§5), the split push suite (§7.2), the report job (§8.2) and
+the deadline (§8.1); where they say weekly, read monthly. The record's artifact must then outlive 35 days (§5.1). *Not
+built, and not needed for the PI's choice*: the base's map (§6.2) and the rules that read it. So a changed line outside
+every function, and a test edited until it no longer reaches a function, also wait for the monthly sweep (§6.6).
+
 **Status: APPROVED by the PI, 2026-12-20 ("Approve, plan it").** The PI picked the changes in today's brainstorm, and answered two
 follow-up questions the same day (§3). Everything else here is an engineering call by the controller or by this
 design, and each one is marked so (§15). The Python version is the lab's ruling of 2026-12-20, 3.13 only (§7.3). Until the PI approves this design, the CI-time design (`2026-11-21-ci-time-design.md`, with its

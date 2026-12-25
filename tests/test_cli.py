@@ -2696,6 +2696,30 @@ def test_wlx_check_holds_the_task_object_to_its_declarations(tmp_path, capsys):
     assert "undeclared-meaning" in capsys.readouterr().out
 
 
+def test_wlx_run_refuses_a_calibration_its_bounds_file_cannot_pay_before_anything_is_recorded(
+    tmp_path, monkeypatch
+):
+    """The Task 7 review's I2: `wlx run` takes no pre-flight, so a calibration on a bounds file
+    without `reward_calibration` (`_FAR_BOUNDS`, as every animal's file was) is refused before its
+    session opens, with the `reward sizes` item's sentence naming the file and the line to add,
+    half its `reward_correct` with the same maximum -- never a `KeyError` at its first hold. The
+    detection task, paying through `reward_correct`, is not refused by it."""
+    bounds = _far_bounds(tmp_path)
+    argv = ["run", "tasks/calibration.py", *_SETUP, "--allocation", "tasks/allocation.py",
+            "--bounds", bounds, "--root", str(tmp_path), "--session-id", "2027-01-14_01",
+            "--subject", "testmonk", "--delivered-today", "0", "--trials", "2",
+            "--set", "target_x=0", "--set", "target_y=0", "--out-of-cage-at", _hhmm()]
+
+    with pytest.raises(SystemExit) as refused:
+        main(argv)
+
+    said = str(refused.value)
+    assert said.startswith("task refused, session not started, nothing recorded: ")
+    assert "'reward_calibration'" in said and bounds in said
+    assert '"reward_calibration": Ceiling(value=0.025, maximum=10, unit="mL"),' in said
+    assert not (tmp_path / "2027-01-14_01").exists() and not (tmp_path / "sessions").exists()
+
+
 def test_wlx_run_refuses_a_task_its_kind_does_not_accept_before_anything_is_recorded(
     tmp_path, monkeypatch
 ):

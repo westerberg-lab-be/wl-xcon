@@ -24,6 +24,7 @@ import pytest
 
 from _rig import PATH as RIG_FILE
 from _sessions import OPEN_ACCEPTED, WALL
+from test_lab_time_clock import no_new_thread
 from test_service import (
     BY,
     TASK,
@@ -38,11 +39,12 @@ from test_service import (
     _start,
     _step,
 )
-from wl_xcon import hostclock, service as service_module, warnlist
+from wl_xcon import hostclock, link, service as service_module, warnlist
 from wl_xcon.cli import main
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.hostclock import Reading
-from wl_xcon.link import CheckRun, Idle, ManualReward, ResumeSession, Telemetry
+from wl_xcon.link import (CheckRun, Idle, ManualReward, ResumeSession, Simulated, Stop,
+                          Telemetry)
 from wl_xcon.service import Service
 
 #: The PI's sentence, which every one of the warning's sentences ends with (spec §4).
@@ -50,6 +52,10 @@ SYNC_BOX = ("If the sync box fails, the eye tracker and cameras cannot be placed
             "session's clock")
 #: The session the service tests open.
 SESSION = "2027-01-14_01"
+
+
+#: The entry point itself, kept from the suite's fixture.
+_FOR_ROW = hostclock.for_row
 
 
 def _unknown() -> Reading:
@@ -128,6 +134,67 @@ def test_a_reading_the_environment_suppressed_says_so(monkeypatch):
         monkeypatch.setenv(hostclock.ENV, value)
         (entry,) = warnlist.of_host_clock(nothing)
         assert "no time daemon could be read" in entry.detail and "WLX_HOST_CLOCK" not in entry.detail
+
+
+def _judged(verdict, reason, synchronized=True, source="wl-clock") -> Reading:
+    return Reading(source, synchronized, None, None, WALL, hostclock.Judged(verdict, reason))
+
+
+def test_wl_clocks_verdict_decides_where_there_is_one():
+    """XC-930: `ok` alone gives none, whatever `synchronized` says; each other verdict gives one, in
+    every kind, with wl-clock's reason. A reason's figures never reach the key, and a clock's name
+    does."""
+    assert warnlist.of_host_clock(_judged("ok", "following", None)) == []
+
+    def said(*args, **kwargs):
+        (entry,) = warnlist.of_host_clock(_judged(*args, **kwargs))
+        assert (entry.code, entry.accepted_in) == ("host clock", SESSION_KINDS)
+        assert entry.detail.endswith(". " + SYNC_BOX)
+        return entry.detail[: -len(SYNC_BOX) - 1]
+
+    assert said("degraded", "following nothing now", False) == (
+        "this computer's clock is not fully confirmed: following nothing now.")
+    assert said("down", "the clock may be 12 ms off") == said("down", "the clock may be 340 ms off") == (
+        "this computer's clock is not good enough for lab time: the clock may be … ms off.")
+    assert said("unknown", "wl-clock gave no answer", source="chrony") == (
+        "this computer's clock could not be confirmed synchronized: wl-clock gave no answer.")
+    assert said("unknown", "wl-clock gave no answer", False, "chrony") == (
+        "this computer's clock is not synchronized: wl-clock gave no answer.")
+    assert said("degraded", None) == (
+        "this computer's clock is not fully confirmed (as wl-clock reports it).")
+    assert said("degraded", "this clock is -380 ns ahead by PTP, 1.5 ns by NTP") == (
+        "this computer's clock is not fully confirmed: this clock is … ns ahead by PTP, … ns by NTP.")
+    named = "PTP follows another clock, 001122.fffe.334455, not the lab clock at 192.0.2.1"
+    assert said("degraded", named).endswith(f": {named}.")
+
+
+def test_the_longest_reason_fits_an_open():
+    (entry,) = warnlist.of_host_clock(_judged("down", "x" * hostclock.REASON_LIMIT))
+    assert len(entry.detail) <= link.NOTE_LIMIT
+
+
+def test_a_clock_just_started_warns_and_clears_by_itself(tmp_path, monkeypatch):
+    """wl-clock says `degraded` for up to a minute after chrony starts, counting the seconds. What the
+    idle frame offered still opens a session after a reading with another count; and once a reading is
+    `ok` the idle list holds nothing of it, with nobody doing anything."""
+    now = [_judged("degraded", "chrony started 8 s ago", False)]
+    monkeypatch.setattr(hostclock, "for_warning", lambda read_at: now[0])
+    folders = _folders(tmp_path)
+    service = _made(folders)
+    offered = tuple((row.code, row.detail) for row in _step(service).warnings)
+    assert [detail for code, detail in offered if code == "host clock"] == [
+        f"this computer's clock is not fully confirmed: chrony started … s ago. {SYNC_BOX}"]
+    now[0] = _judged("degraded", "chrony started 59 s ago")
+    service.wall_clock.at = WALL + 60.0
+    assert len(_asked(_read(service))) == 1
+    now[0] = _judged("ok", "following the lab clock")
+    service.wall_clock.at = WALL + 120.0
+    assert _asked(_read(service)) == []
+
+    now[0] = _judged("degraded", "chrony started 31 s ago")
+    service.wall_clock.at = WALL + 180.0
+    _read(service)
+    assert isinstance(_step(service, _open(accepted=offered)), Telemetry)
 
 
 # --- the open ------------------------------------------------------------------------------------
@@ -436,3 +503,79 @@ def test_a_manual_reward_beside_a_pre_flight_never_waits_for_chrony(tmp_path, mo
     assert given == pytest.approx(0.05), "the reward was given"
     assert waited == [], "the pass waited for chrony"
     assert answered == [WALL + 61.0], "chrony read once, in the background, not again meanwhile"
+
+
+class _StopsARun(Simulated):
+    """A person's Stop, sent at the first boundary of a run once `armed`."""
+
+    armed, drains = False, 0
+
+    def drain(self) -> list:
+        if self.armed:
+            self.drains += 1
+            if self.drains == 3:
+                self.queue(Stop(by=BY))
+        return super().drain()
+
+
+@pytest.mark.parametrize("how", ["open", "resume"])
+def test_a_stop_and_a_reward_never_wait_for_a_wl_clock_that_hangs(tmp_path, monkeypatch, how):
+    """XC-930: a wl-clock that hangs as a session opens, or is resumed. The open or the resume
+    returns, a hand reward is given and a run is stopped, all **while the program still hangs** --
+    shown by the program's own event, which nothing has set, never by a time."""
+    folders = _folders(tmp_path)
+    link = _StopsARun()
+    if how == "resume":
+        _step(_made(folders), _open())
+    service = _made(folders, link=link)
+    inside, release, answered = threading.Event(), threading.Event(), []
+
+    def hangs(read_at, program):
+        inside.set()
+        release.wait(20.0)
+        answered.append(read_at)
+        return Reading("wl-clock", None, None, None, read_at,
+                       hostclock.Judged("unknown", hostclock.NO_ANSWER))
+
+    monkeypatch.delenv(hostclock.ENV)
+    monkeypatch.setattr(hostclock, "for_row", _FOR_ROW)
+    monkeypatch.setattr(hostclock, "installed", lambda: "/opt/wl-clock")
+    monkeypatch.setattr(hostclock, "wl_clock", hangs)
+    monkeypatch.setattr(hostclock, "chrony", lambda at: Reading("chrony", True, 0.0, 1e-3, at))
+    try:
+        frame = _step(service, _open() if how == "open"
+                      else ResumeSession(by=BY, session_id=SESSION))
+        assert isinstance(frame, Telemetry) and inside.wait(5.0)
+        _step(service, ManualReward(by=BY))
+        assert service.session.welfare.session_total() == pytest.approx(0.05)
+        link.armed = True
+        stopped = _step(service, _start())
+        assert (stopped.phase, stopped.stop_kind) == ("between_runs", "operator")
+        assert answered == [] and not release.is_set(), "nothing waited for the program"
+        rows = _jsonl(folders[2] / SESSION / "xcon" / hostclock.CLOCK)
+        assert rows[-1]["kind"] == "open" and rows[-1]["sync"]["reason"] == hostclock.NOT_YET
+    finally:
+        release.set()
+    assert service.session._opening._read.wait(5.0)
+    _step(service)
+    rows = _jsonl(folders[2] / SESSION / "xcon" / hostclock.CLOCK)
+    assert [row["process"] for row in rows] == ([0] if how == "open" else [0, 1])
+    assert (rows[-1]["sync"]["source"], rows[-1]["sync"]["reason"]) == (
+        "chrony", hostclock.NO_ANSWER)
+
+
+def test_a_reader_that_cannot_start_stops_no_step(tmp_path, monkeypatch):
+    """No thread to be had for the warning's next reading: the housekeeping pass goes on with the one
+    held, asks again at the next, and holds a new one once a thread starts."""
+    wall = [WALL]
+    service = _made(_folders(tmp_path), wall=lambda: wall[0])
+    held = service._host_clock
+    with monkeypatch.context() as patched:
+        tried = no_new_thread(patched, "wlx host clock")
+        wall[0] += service_module.HOST_CLOCK_EVERY_S
+        service.step()
+        service.step()
+        assert len(tried) == 2 and service._host_clock is held
+    service.step()
+    service._host_clock_thread.join(5.0)
+    assert service._host_clock[0] == wall[0]

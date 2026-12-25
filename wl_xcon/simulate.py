@@ -30,10 +30,12 @@ from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING
 
+from wl_xcon.eye import SourceFacts
 from wl_xcon.run import Result, run_trial
 from wl_xcon.simeye import Eye
 from wl_xcon.task import (
     After,
+    ByHand,
     ObjectWindows,
     Entered,
     expand_windows,
@@ -370,7 +372,9 @@ def gazes(trial: Trial) -> bool:
     for state in trial.states:
         for edge in state.go:
             for guard in (edge.guard, getattr(edge.guard, "since", None)):
-                if guard is None or isinstance(guard, After):
+                # The calibration key (`task.ByHand`) is a person's, read by the loop before any
+                # world is asked (`run_trial`'s `by_hand`), so a gaze world plays a trial with it.
+                if guard is None or isinstance(guard, (After, ByHand)):
                     continue
                 if not isinstance(guard, _GAZE):
                     return False
@@ -378,20 +382,37 @@ def gazes(trial: Trial) -> bool:
     return asked
 
 
-def agent(subject: Subject, eye: Eye, frame_period: float):
+#: **What a simulated eye with optics says of itself** (`eye.SourceFacts`), saved with every map
+#: made on it: its speed is the rig's frame rate, since it gives one sample a frame.
+SIMULATED_EYE = "simulated eye"
+
+
+def agent(subject: Subject, eye: Eye, frame_period: float, *,
+          facts: "SourceFacts | None" = None):
     """**A simulated session's worlds**, one a trial, as `taskd.Session.world` takes them,
     `(trial, values, index) -> World`: a trial with gaze guards (`gazes`) through the simulated eye
     and `gaze.Tracked` (`simeye.Eye.world`), any other through the hazard `Subject`, told the
     trial's windows (`prepare`). One of each for the session, since each generator carries the
-    session's randomness and the eye looks next trial from where it looked last."""
+    session's randomness and the eye looks next trial from where it looked last.
 
-    def make(trial: Trial, values: dict, index: int):
+    **An eye with optics (`simeye.Realism`) is a gaze source a session maps** (the eye-calibration
+    block's Task 8): its worlds carry `facts`, what it says of itself, by default `SIMULATED_EYE`
+    at the frame rate, and take the session's map in force and its eyes (`mapping`, `eyes`), which
+    the session passes to every gaze trial's world. An eye without optics reads in degrees through
+    the identity, so its session has no gaze to map, and its worlds no `facts`."""
+
+    def make(trial: Trial, values: dict, index: int, *, mapping=None, eyes=None):
         if gazes(trial):
-            return eye.world(trial, values, frame_period)
+            if mapping is None and eyes is None:
+                return eye.world(trial, values, frame_period)
+            return eye.world(trial, values, frame_period, mapping=mapping, eyes=eyes)
         subject.new_trial()
         prepare(subject, trial, frame_period, values)
         return subject
 
+    if eye.realism is not None:
+        make.facts = facts if facts is not None else SourceFacts(
+            SIMULATED_EYE, speed_hz=round(1.0 / frame_period, 6))
     return make
 
 

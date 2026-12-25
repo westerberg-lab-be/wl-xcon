@@ -381,11 +381,11 @@ def test_a_reader_of_18_refuses_a_later_frame_and_a_later_reader_refuses_18_by_n
     value."""
     sent = frame()
 
-    assert SCHEMA == sent.schema == 32
-    with pytest.raises(SchemaMismatch, match="carried schema 18 and this console reads schema 32"):
+    assert SCHEMA == sent.schema == 33
+    with pytest.raises(SchemaMismatch, match="carried schema 18 and this console reads schema 33"):
         decode(encode(replace(sent, schema=18)))
     monkeypatch.setattr(wire, "SCHEMA", 18)
-    with pytest.raises(SchemaMismatch, match="carried schema 32 and this console reads schema 18"):
+    with pytest.raises(SchemaMismatch, match="carried schema 33 and this console reads schema 18"):
         decode(encode(sent))
 
 

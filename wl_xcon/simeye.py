@@ -68,20 +68,38 @@ macaque, and no timing claim rests on it.
 gaze in degrees, so its samples pass through `gaze.Tracked`'s map, staleness and usability tests as
 a tracker's do, without a calibration to invert.
 
+**Given a `Realism`, it is an eye a calibration has work to do on** (the eye-calibration block's
+design, §16): each eye's raw vector comes from its own curved optics (`Optics`), what that vector
+means drifts and jumps, P4 is lost past an eccentricity, an eye is lost for a stretch, flickering or
+for good (`EyeLoss`), and where it looks scatters about the dot, by habit to one side, and never at
+a dot it refuses. `Eye.truth` keeps which eyes were truly seen and where it truly looked. It looks
+**at** the dot then, not merely into its window: a calibration's window holds the next dot too, and
+an eye left on one would be read as held on the other. Each trial begins with a fixation of its own,
+on what the last one left it looking at, so two holds of one dot are two landings. The noise stays
+in degrees of gaze, the same in both eyes. **`MAPPING` is not its map**: until a world is given one
+fitted to its optics, its readings mean nothing in degrees. Its optics are the design tool's
+(`tools/calibration_design.py`), an assumption and not a measurement of the rig, and its faults are
+settings, not findings. With `realism=None` every draw and sample is as it was.
+
 **Hot path.** `Seeing.display` and `Seeing.began` run on the trial loop's path, and so do the eye's
 `see`, `began` and `poll`: everything they read was built between trials (`new_trial`), a decision
 or a saccade's launch builds nothing, and a frame builds only the eye's sample (its reading's image
-position, the pair `(x, y)`; `tests/test_simeye.py` measures the whole frame).
+position, the pair `(x, y)`; `tests/test_simeye.py` measures the whole frame). With realism the
+decisions still build nothing, but the sample builds more (`_observed`): two readings, the truth's
+row and, for OpenIris's form, a datagram. It is a simulator's cost, on no rig's path.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import random
+from dataclasses import dataclass
 
 from wl_xcon.calibration import EyeMap, Mapping, Model
-from wl_xcon.eye import EyeReading, Sample, Tracker
+from wl_xcon.eye import WHY, EyeReading, Sample, Tracker, lost, parse
 from wl_xcon.geometry import separation_deg
+from wl_xcon.eyes import Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.task import (
     RIGHT,
@@ -128,6 +146,15 @@ TRIES = 32
 _PUPIL = (0.0, 0.0)
 _PUPIL_AREA = 1.0
 _P4 = (0.0, 0.0)
+#: Where P4 lies in an OpenIris datagram, on both axes, its P1 the raw vector from there, and the
+#: pupil's width and height: `eye.parse` reads an exact zero in any of them as a lost eye, and the
+#: optics' raw vector is well under 1.
+_P4_AT = 64.0
+_PUPIL_SIZE = 30.0
+#: What a moment is given to fall on the near side of a time, in seconds, samples being counted and
+#: times written in decimals; and how near a dot is the same dot, in degrees.
+_TICK_S = 1e-9
+_SAME_DEG = 1e-6
 #: The display before a trial's first frame shows it.
 _NOTHING: dict = {}
 
@@ -138,6 +165,141 @@ _ANSWER = 2
 _EARLY = 3
 _AWAY = 4
 _ALARM = 5
+
+
+@dataclass(frozen=True, slots=True)
+class Optics:
+    """**One eye's optics: gaze to the raw Purkinje vector**, the forward model of
+    `tools/calibration_design.py` (`forward`, which says what each term stands for), on plain
+    floats. An assumption that gives a fit something curved to find, not our rig's."""
+
+    #: How far off the eye's axis the camera stands, across and up.
+    yaw_deg: float
+    pitch_deg: float
+    #: The radial distortion a cornea that is no sphere adds.
+    kappa: float
+
+    def raw(self, x: float, y: float) -> tuple[float, float]:
+        """The raw vector, P1 less P4, in arbitrary sensor units, of gaze at `(x, y)` degrees."""
+        tx, ty = math.radians(x), math.radians(y)
+        gx, gy, gz = math.sin(tx) * math.cos(ty), math.sin(ty), math.cos(tx) * math.cos(ty)
+        a, b = math.radians(self.yaw_deg), math.radians(self.pitch_deg)
+        sin_a, cos_a, sin_b, cos_b = math.sin(a), math.cos(a), math.sin(b), math.cos(b)
+        # Gaze along the camera's three axes: right, up, and right x up, away from it.
+        across = gx * cos_a - gz * sin_a
+        up = gx * (sin_a * sin_b) + gy * cos_b + gz * (cos_a * sin_b)
+        ahead = gx * (sin_a * cos_b) - gy * sin_b + gz * (cos_a * cos_b)
+        depth = 6.0 + ahead
+        across /= depth
+        up /= depth
+        bent = 1.0 + self.kappa * (across * across + up * up) * 100.0
+        return (across * bent, up * bent)
+
+
+@dataclass(frozen=True, slots=True)
+class EyeLoss:
+    """**A stretch of time one eye, or both, is lost**, in the eye's own seconds (`Realism`)."""
+
+    #: `"left"`, `"right"` or `"both"`.
+    which: str
+    from_s: float
+    #: When it is seen again; `None` is never.
+    to_s: float | None = None
+    #: Lost for this long, seen for as long, and so on through the stretch; `None` is lost
+    #: throughout.
+    flicker_s: float | None = None
+    #: What our own tracker's mark says of it, one of `eye.WHY`. OpenIris's zeros say only which
+    #: reflection is missing: P4 for `"P4 lost"` and `"no P4"`, P1 for `"no P1"`, else the whole
+    #: eye.
+    why: str = "other loss"
+
+    def __post_init__(self) -> None:
+        if self.which not in ("left", "right", "both"):
+            raise ValueError(f"an eye loss's which is 'left', 'right' or 'both', "
+                             f"not {self.which!r}")
+        if not math.isfinite(self.from_s):
+            raise ValueError(f"an eye loss's from_s is a number of seconds, not {self.from_s!r}")
+        if self.to_s is not None and not self.to_s > self.from_s:
+            raise ValueError(f"an eye loss's to_s is after its from_s, {self.from_s!r}, or None, "
+                             f"not {self.to_s!r}")
+        if self.flicker_s is not None and not self.flicker_s > 0.0:
+            raise ValueError(f"an eye loss's flicker_s is a number of seconds above 0, or None, "
+                             f"not {self.flicker_s!r}")
+        if not self.why or self.why == "map" or self.why not in WHY:
+            raise ValueError(f"an eye loss's why is a tracker's reason, one of eye.WHY, "
+                             f"not {self.why!r}")
+
+    def covers(self, which: str, at_s: float) -> bool:
+        """Whether eye `which` is lost by it at `at_s`."""
+        if self.which != which and self.which != "both":
+            return False
+        if at_s < self.from_s or (self.to_s is not None and at_s >= self.to_s):
+            return False
+        return self.flicker_s is None or int((at_s - self.from_s) / self.flicker_s) % 2 == 0
+
+
+@dataclass(frozen=True, slots=True)
+class Realism:
+    """**What a simulated eye does that a perfect one does not** (the module docstring). **Times
+    are the eye's own seconds**: the samples it has given before this one, by the frame period, so
+    its first is at 0 and time stands still between trials."""
+
+    left: Optics
+    right: Optics
+    #: How fast what the raw signal means moves, across and up, in both eyes: the dot seems to
+    #: move, and where the eye looks does not.
+    drift_deg_per_hour: tuple[float, float] = (0.0, 0.0)
+    #: Sudden moves of the same kind, `(at_s, dx, dy)`, each kept from its instant on.
+    jumps: tuple[tuple[float, float, float], ...] = ()
+    #: The eccentricity past which P4 is lost, in both eyes, in true degrees from straight ahead,
+    #: and the spread of the limit drawn about it for each fixation; `None` is never lost.
+    p4_limit_deg: float | None = None
+    p4_scatter_deg: float = 1.0
+    losses: tuple[EyeLoss, ...] = ()
+    #: How far each fixation lands from what it aims at: a Gaussian on each axis, about a habit of
+    #: its own.
+    scatter_deg: float = 0.0
+    habit_deg: tuple[float, float] = (0.0, 0.0)
+    #: The dots it never looks at, in degrees.
+    refuses: tuple[tuple[float, float], ...] = ()
+    #: How validity is sent: `"marks"`, as our own tracker's word, or `"openiris"`, a datagram
+    #: whose lost part is exact zeros, read by `eye.parse`.
+    message: str = "marks"
+
+    def __post_init__(self) -> None:
+        if self.message not in ("marks", "openiris"):
+            raise ValueError(f"a simulated eye's message is 'marks' or 'openiris', "
+                             f"not {self.message!r}")
+        for name in ("scatter_deg", "p4_scatter_deg"):
+            value = getattr(self, name)
+            if not (value >= 0.0 and math.isfinite(value)):
+                raise ValueError(f"a simulated eye's {name} is a number of degrees from 0, "
+                                 f"not {value!r}")
+        if self.p4_limit_deg is not None and not math.isfinite(self.p4_limit_deg):
+            raise ValueError(f"a simulated eye's p4_limit_deg is a number of degrees, or None, "
+                             f"not {self.p4_limit_deg!r}")
+
+
+def _marked(frame: int, raw: tuple[float, float], why: str) -> EyeReading:
+    """One eye as our own tracker would mark it: lost for `why`, or, for `""`, valid."""
+    if why:
+        return lost(why, "tracker", frame)
+    return EyeReading(frame, _PUPIL, _PUPIL_AREA, raw, _P4, said_by="tracker")
+
+
+def _struct(frame: int, raw: tuple[float, float], why: str) -> dict:
+    """One eye's part of an OpenIris datagram, what `why` loses at exact zeros (`EyeLoss.why`)."""
+    size, p1, p4 = _PUPIL_SIZE, (_P4_AT + raw[0], _P4_AT + raw[1]), (_P4_AT, _P4_AT)
+    if why in ("P4 lost", "no P4"):
+        p4 = (0.0, 0.0)
+    elif why == "no P1":
+        p1 = (0.0, 0.0)
+    elif why:
+        size, p1, p4 = 0.0, (0.0, 0.0), (0.0, 0.0)
+    return {"FrameNumber": frame,
+            "Pupil": {"Center": {"X": p4[0], "Y": p4[1]}, "Size": {"Width": size, "Height": size}},
+            "CRs": [{"X": p1[0], "Y": p1[1]}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0},
+                    {"X": p4[0], "Y": p4[1]}]}
 
 
 def _lost(trial: Trial) -> frozenset:
@@ -166,7 +328,8 @@ class Eye:
     looked last."""
 
     def __init__(self, accuracy: float, rt_median_s: float, early_rate: float, seed: int,
-                 engagement: float = 1.0, false_alarm_rate: float = 0.0) -> None:
+                 engagement: float = 1.0, false_alarm_rate: float = 0.0,
+                 realism: "Realism | None" = None) -> None:
         for name, value in (("accuracy", accuracy), ("early_rate", early_rate),
                             ("engagement", engagement), ("false_alarm_rate", false_alarm_rate)):
             if not 0.0 <= value <= 1.0:
@@ -186,6 +349,20 @@ class Eye:
         #: what it decides next. A string seeds `random` the same way in every process.
         self._rng = random.Random(seed)
         self._noise = random.Random(f"{seed}: the simulated eye's noise")
+        #: **Its optics and faults, `None` for the eye without them**, and a third generator, all
+        #: they draw from, so the two above draw what they would have.
+        self.realism = realism
+        self._faults = random.Random(f"{seed}: the simulated eye's faults")
+        #: **With realism, the truth of each sample given**: the eyes truly valid (`"both"`,
+        #: `"left"`, `"right"` or `"none"`), and where it truly looked, in degrees, without its
+        #: noise.
+        self.truth: list[tuple[str, float, float]] = []
+        #: The object it looks at, if it looks at one, and what this fixation drew: how far from it
+        #: the eye lands, and the P4 limit (`_fixation`).
+        self._at_object = False
+        self._aim_x = self._aim_y = 0.0
+        self._off_x = self._off_y = 0.0
+        self._p4_limit = math.inf
         self._log_rt = math.log(rt_median_s)
         #: Where it looks, in degrees, kept across trials: a trial begins where the last left it.
         self._x = 0.0
@@ -198,13 +375,20 @@ class Eye:
 
     # --- Between trials ---------------------------------------------------------------------
 
-    def world(self, trial: Trial, values: "dict | None", frame_period: float) -> "Seeing":
+    def world(self, trial: Trial, values: "dict | None", frame_period: float, *,
+              mapping: "Mapping | None" = None, eyes: "Eyes | None" = None) -> "Seeing":
         """**A trial's world**: `gaze.Tracked`, its gaze this eye's (`Seeing`), the eye readied for
         the trial first (`new_trial`). The shape `taskd.Session.world` takes, given the frame
-        period, as `gaze.Calibrating.world` gives one (`simulate.agent`)."""
+        period (`simulate.agent`).
+
+        **`mapping` is the session's map in force** (the eye-calibration block's Task 8), and
+        `eyes` the session's choice of eyes (`eyes.Eyes`), each handed to `gaze.Tracked`. Without a
+        map the world reads through `MAPPING`, the identity, which is this eye's map only without
+        `realism`: with its optics on, the readings mean nothing in degrees until a map fitted to
+        them is given, which a session does (`simulate.agent`)."""
         values = values or {}
         self.new_trial(trial, values, frame_period)
-        return Seeing(self, trial, frame_period, values)
+        return Seeing(self, trial, frame_period, values, mapping=mapping, eyes=eyes)
 
     def new_trial(self, trial: "Trial | None", values: dict, frame_period: float) -> None:
         """Ready for a trial: what each state asks (`_read`), where each window is in every way
@@ -214,6 +398,12 @@ class Eye:
         if self._flying:
             self._x = self._to_x
             self._y = self._to_y
+        if self.realism is not None:
+            # The trials a gap apart, each begins with a fixation of its own, on what it looked at.
+            self._fixation()
+            if self._at_object:
+                self._x = self._aim_x + self._off_x
+                self._y = self._aim_y + self._off_y
         self._frame_period = frame_period
         self._visible = _NOTHING
         self._flying = False
@@ -410,13 +600,52 @@ class Eye:
 
     def poll(self, at: float) -> Sample:
         """**The sample** `gaze.Tracked` reads: where the eye is, with its noise, in both eyes (one
-        reading, the two eyes conjugate). Its image position is the one thing a frame builds."""
+        reading, the two eyes conjugate). Its image position is the one thing a frame builds. With
+        realism, each eye has a reading of its own (`_observed`)."""
+        if self.realism is not None:
+            return self._observed(at)
         noise = self._noise
         self._samples += 1
         reading = EyeReading(self._samples, _PUPIL, _PUPIL_AREA,
                              (self._x + noise.gauss(0.0, NOISE_DEG),
                               self._y + noise.gauss(0.0, NOISE_DEG)), _P4)
         return Sample(at, reading, reading)
+
+    def _observed(self, at: float) -> Sample:
+        """**A sample with realism**: where the eye is, with its noise, moved by what drift and
+        jumps have made the signal mean, through each eye's own optics; each eye lost or not, in
+        the form `Realism.message` names; and the truth kept."""
+        realism = self.realism
+        noise = self._noise
+        now = self._samples * self._frame_period
+        self._samples += 1
+        x = self._x + noise.gauss(0.0, NOISE_DEG) + realism.drift_deg_per_hour[0] * now / 3600.0
+        y = self._y + noise.gauss(0.0, NOISE_DEG) + realism.drift_deg_per_hour[1] * now / 3600.0
+        for since, dx, dy in realism.jumps:
+            if now + _TICK_S >= since:
+                x += dx
+                y += dy
+        left = self._why_lost("left", now + _TICK_S)
+        right = self._why_lost("right", now + _TICK_S)
+        seen = ("none" if right else "right") if left else ("left" if right else "both")
+        self.truth.append((seen, self._x, self._y))
+        raw_left = realism.left.raw(x, y)
+        raw_right = realism.right.raw(x, y)
+        if realism.message == "openiris":
+            return parse(json.dumps({"Left": _struct(self._samples, raw_left, left),
+                                     "Right": _struct(self._samples, raw_right, right)}), at)
+        return Sample(at, _marked(self._samples, raw_left, left),
+                      _marked(self._samples, raw_right, right))
+
+    def _why_lost(self, which: str, now: float) -> str:
+        """Why eye `which` is lost at `now`, or `""`: a stretch declared for it, or else P4 past
+        this fixation's limit, judged on where the eye truly looks."""
+        for loss in self.realism.losses:
+            if loss.covers(which, now):
+                return loss.why
+        if separation_deg(0.0, 0.0, self._x, self._y) > self._p4_limit:
+            return "P4 lost"
+        return ""
 
     def _decide(self, frame: int) -> None:
         """What the eye does next, from what the state asks and the display draws (the module
@@ -446,9 +675,16 @@ class Eye:
         while index < len(seek):
             name = seek[index]
             index += 1
-            if not self._where(name):
+            if not self._shown(name):
                 continue
-            if separation_deg(self._x, self._y, self._wx, self._wy) > self._wr:
+            outside = separation_deg(self._x, self._y, self._wx, self._wy) > self._wr
+            if self._refused(self._wx, self._wy):
+                if outside:
+                    continue
+                # Where it looks is inside the window of a dot it refuses: it looks away.
+                self._plan(_AWAY, frame)
+                return
+            if outside or self._elsewhere():
                 self._plan_name = name
                 self._plan(_FIXATE, frame)
             elif self._early and not self._broke and self._fixating:
@@ -467,12 +703,11 @@ class Eye:
         self._plan_kind = _NONE
         if kind == _FIXATE:
             if self._where(self._plan_name):
-                self._go(frame, self._wx, self._wy)
+                self._look(frame)
             return
         if kind == _AWAY:
             self._away = True
-            self._empty()
-            self._go(frame, self._wx, self._wy)
+            self._look_away(frame)
             return
         if kind == _ALARM:
             # A catch's false alarm: off the window to an object drawn, else to empty space.
@@ -481,9 +716,9 @@ class Eye:
             if count > 0:
                 pick = int(self._rng.random() * count)
                 self._distractor(pick if pick < count else count - 1, self._lures)
+                self._look(frame)
             else:
-                self._empty()
-            self._go(frame, self._wx, self._wy)
+                self._look_away(frame)
             return
         if kind == _ANSWER:
             self._answered = True
@@ -492,15 +727,67 @@ class Eye:
             self._broke = True
             aims = self._targets
         if self._rng.random() < self.accuracy and self._aimed(aims):
-            self._go(frame, self._wx, self._wy)
+            self._look(frame)
             return
         count = self._distractor(-1)
         if count > 0:
             pick = int(self._rng.random() * count)
             self._distractor(pick if pick < count else count - 1)
+            self._look(frame)
         else:
-            self._empty()
+            self._look_away(frame)
+
+    def _look(self, frame: int) -> None:
+        """A saccade to the object whose center is in `_wx`, `_wy`, which with realism lands this
+        fixation's scatter and the eye's habit from it."""
+        if self.realism is None:
+            self._go(frame, self._wx, self._wy)
+            return
+        self._at_object = True
+        self._aim_x = self._wx
+        self._aim_y = self._wy
+        self._fixation()
+        self._go(frame, self._aim_x + self._off_x, self._aim_y + self._off_y)
+
+    def _look_away(self, frame: int) -> None:
+        """A saccade to empty space (`_empty`), which has no center to scatter about: it lands where
+        that is drawn, so outside every window."""
+        self._empty()
+        if self.realism is not None:
+            self._at_object = False
+            self._fixation()
         self._go(frame, self._wx, self._wy)
+
+    def _fixation(self) -> None:
+        """**What a fixation draws, once**, with realism: how far from its object it lands on each
+        axis, and the P4 limit. Always all three, so no fault set or unset moves another's."""
+        realism = self.realism
+        faults = self._faults
+        self._off_x = realism.habit_deg[0] + realism.scatter_deg * faults.gauss(0.0, 1.0)
+        self._off_y = realism.habit_deg[1] + realism.scatter_deg * faults.gauss(0.0, 1.0)
+        limit = realism.p4_scatter_deg * faults.gauss(0.0, 1.0)
+        if realism.p4_limit_deg is not None:
+            self._p4_limit = realism.p4_limit_deg + limit
+
+    def _elsewhere(self) -> bool:
+        """With realism, whether it looks at anything but the object in `_wx`, `_wy`: an eye inside
+        a window is not looking at its dot for that (the module docstring). Without, never."""
+        if self.realism is None:
+            return False
+        return not (self._at_object and self._aim_x == self._wx and self._aim_y == self._wy)
+
+    def _refused(self, x: float, y: float) -> bool:
+        """Whether `(x, y)` is a dot it never looks at (`Realism.refuses`)."""
+        if self.realism is None:
+            return False
+        refuses = self.realism.refuses
+        index = 0
+        while index < len(refuses):
+            dot = refuses[index]
+            index += 1
+            if abs(dot[0] - x) < _SAME_DEG and abs(dot[1] - y) < _SAME_DEG:
+                return True
+        return False
 
     def _go(self, frame: int, x: float, y: float) -> None:
         """A saccade from where the eye is to `(x, y)`, starting on `frame`."""
@@ -538,6 +825,11 @@ class Eye:
         return False
 
     def _where(self, name: str) -> bool:
+        """Whether window `name` has something drawn now that the eye will look at (`_shown`), one
+        it does not refuse."""
+        return self._shown(name) and not self._refused(self._wx, self._wy)
+
+    def _shown(self, name: str) -> bool:
         """**Whether window `name` has something drawn to look at now**, its center and radius into
         `_wx`, `_wy` and `_wr` if so: a plain window's stimulus on the display (or the window
         `REMEMBERED`, or scoring none), an array's object where the array is drawn now. An alias,
@@ -616,7 +908,7 @@ class Eye:
             while member < len(members):
                 center = option[1].get(members[member])
                 member += 1
-                if center is None:
+                if center is None or self._refused(center[0], center[1]):
                     continue
                 if count == pick:
                     self._wx = center[0]
@@ -684,8 +976,10 @@ class Seeing(Tracked):
     each state's first frame before `Tracked` is, so its sample for a frame answers that frame."""
 
     def __init__(self, eye: Eye, trial: Trial, frame_period: float,
-                 values: "dict | None" = None) -> None:
-        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=eye)
+                 values: "dict | None" = None, *, mapping: "Mapping | None" = None,
+                 eyes: "Eyes | None" = None) -> None:
+        Tracked.__init__(self, Tracker(), MAPPING if mapping is None else mapping, trial,
+                         frame_period, values, source=eye, eyes=eyes)
         self.eye = eye
 
     def began(self, state: str, frame: int) -> None:

@@ -296,10 +296,13 @@ def carry(start: dict, lines: Iterable[dict], counting: Counting,
     rebuilt over its lines (`Tally.rebuild`, by `counting`, or each line's `table_of`), its clock
     where its last line left it (`run_s`), and the last paid timed pick: the boundary of the last
     line holding a reward a timed schedule picked, which is where the line before it ended. A line
-    with no `run_s` (written before the field) leaves the clock where it was. Pure; between runs,
-    never in a frame."""
+    with no `run_s` (written before the field) leaves the clock where it was. **A trial of an
+    interlude** (`record.INTERLUDE`: a rerun of the calibration dots, stepped aside into in the
+    middle of the run) is no trial of the run's, so it counts toward no streak, no schedule and no
+    clock, as it did live. Pure; between runs, never in a frame."""
     began = Carried.of(start)
-    lines = [line for line in lines if line.get("kind", "trial") == "trial"]
+    lines = [line for line in lines if line.get("kind", "trial") == "trial"
+             and line.get("interlude") is None]
     tally = Tally(counting, began.paid_in_row, began.paid_trials).rebuild(lines, table_of)
     clock, last = began.run_s, began.last_timed_pick_s
     for line in lines:

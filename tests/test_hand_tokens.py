@@ -453,3 +453,25 @@ def test_the_token_settings_are_console_boxes_the_bank_reads_at_the_next_boundar
     assert not [row for row in _jsonl(_xcon(folders) / "parameter_changes.jsonl")
                 if row.get("name") == "tokens:debt_warn_trials"]
     assert any(name == "tokens:debt_warn_trials" for name, _, _ in session.refusals)
+
+
+def test_a_rerun_of_the_calibration_dots_hides_no_token_a_resume_carries():
+    """`bank_carried` and `in_flight` over a run with a rerun of the calibration dots in its middle:
+    the dots' lines, numbered after a hand token's row, hold no balance and count toward none, and
+    do not make that row look counted by a line; a dot in flight is no trial whose tokens were
+    lost, and a trial in flight still is."""
+    from wl_xcon.resume import BankCarried, LastRun, bank_carried, in_flight
+
+    lines = ({"trial_number": 1, "counting": "counted", "tokens": {"end": 2}},
+             {"trial_number": 3, "counting": "counted", "tokens": None,
+              "interlude": "eye_calibration"},
+             {"trial_number": 4, "counting": "counted", "tokens": None,
+              "interlude": "eye_calibration"})
+    run = LastRun(session_id=SESSION, run=0, start={}, end=None, lines=lines, changes=(),
+                  controls=({"kind": "tokens", "trial_number": 2, "count": 3},))
+    starts = [{"run": 0, "trial_number": 1, "trial_in_run": 1},
+              *({"run": 0, "trial_number": n, "trial_in_run": 0} for n in (3, 4, 5))]
+
+    assert bank_carried(run) == BankCarried(5, 1)
+    assert in_flight(run, starts) == 0
+    assert in_flight(run, [*starts, {"run": 0, "trial_number": 6, "trial_in_run": 2}]) == 1

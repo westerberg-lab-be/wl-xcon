@@ -6217,6 +6217,41 @@ def test_a_manual_reward_with_no_reward_correct_in_the_bounded_config_is_refused
     assert REWARD_CODE not in session.card.codes
 
 
+def test_a_press_in_a_calibration_with_no_reward_correct_is_refused(
+    tmp_path,
+):
+    """One press is "Same as a correct trial": the bounded config's `reward_correct`. A
+    config without that entry gives a press no size, so it is refused naming the entry
+    -- and **never** paid from another entry, even one that is there.
+
+    Played in a calibration, which pays through its own entry: since the eye-calibration
+    block's Task 7 (the review's I2) a run whose task pays through an entry its bounds lack is
+    refused before it starts, so a task paying through `reward_correct` no longer runs here."""
+    bounds = Bounds(
+        subject="A",
+        ceilings={
+            "reward_large": Ceiling(value=0.3, maximum=0.4, unit="mL"),
+            "reward_calibration": Ceiling(value=0.2, maximum=0.4, unit="mL"),
+            "out_of_cage": Ceiling(value=800.0, maximum=100_000.0, unit="s"),
+        },
+        minima={"daily_fluid": Floor(value=250.0, unit="mL")},
+    )
+    link = _Scripted(script={1: [ManualReward(by=Box("jake"))], 2: [Stop(by=Box("jake"))]})
+    link.queue(Pause(by=Box("jake")))
+    session, wall = _walled(tmp_path, link, bounds=bounds, task="tasks/calibration.py",
+                            values={"target_x": 0.0, "target_y": 0.0})
+    link.wall = wall
+
+    session.run()
+
+    ((name, by, why),) = session.refusals
+    assert (name, by) == ("reward", Box("jake"))
+    assert "has no 'reward_correct' entry" in why
+    assert "never taken from another entry" in why
+    assert session.welfare.deliveries == 0 and session.pump.delivered == []
+    assert REWARD_CODE not in session.card.codes
+
+
 def test_a_manual_reward_is_refused_when_the_allocation_cannot_mark_it(tmp_path):
     """A reward the recording could not show is refused, as a pause is: without
     `MANUAL_REWARD` a delivery in the event stream would look like nothing, or like a

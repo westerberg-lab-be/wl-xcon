@@ -288,3 +288,26 @@ def test_rebuild_from_lines_gives_the_tally_the_run_had():
     assert (rebuilt.paid_in_row, rebuilt.paid_trials) == (3, 6)
     # A line with no rewards key paid nothing.
     assert Tally(TABLE).rebuild([{"outcome": "correct", "shown": True}]).paid_trials == 0
+
+
+def test_a_rerun_of_the_calibration_dots_moves_no_count_a_resume_carries():
+    """A calibration dot stepped aside into in the middle of a run (`interlude`) is no trial of the
+    run's: a run that goes on from the stopped one carries the same streak, paid trials, clock and
+    last timed pick with the dots' lines as without them, though the dots were paid."""
+    from wl_xcon.rewardrules import carry
+
+    def line(outcome, run_s, **over):
+        return {"outcome": outcome, "shown": True, "run_s": run_s,
+                "rewards": [{"size": "reward_correct", "why": "default", "ml": 0.1}]
+                if outcome == "correct" else [], **over}
+
+    theirs = [line("correct", 4.0), line("correct", 8.0)]
+    dots = [line("correct", None, interlude="eye_calibration", trial_in_task=n) for n in range(3)]
+    dots += [line("fixation_break", None, interlude="eye_calibration", trial_in_task=3)]
+
+    start = {"seed": 7, "run": 0}
+    alone = carry(start, theirs, TABLE)
+
+    assert (alone.paid_in_row, alone.paid_trials, alone.run_s) == (2, 2, 8.0)
+    assert carry(start, theirs + dots, TABLE) == alone
+    assert carry(start, theirs[:1] + dots + theirs[1:], TABLE) == alone

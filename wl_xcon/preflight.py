@@ -8,8 +8,9 @@ refuses only on evidence of a problem and records acceptance where evidence is m
 absent. `gate` is the rule; the items are what it is asked about: the task's load-time
 checks in the session's setup, the run's warnings not yet accepted this session (engine
 build B), its starting values, the animal's bounded config and, in the stereoscope, its
-settings, the out-of-cage mark and limit, and the two things nothing measures yet; and, in a
-demo, whether the task's inputs each have a number key (`demo_inputs`; demo mode §3.4).
+settings, each reward entry the task pays through (`rewards`), the out-of-cage mark and limit,
+and the two things nothing measures yet; and, in a demo, whether the task's inputs each have a
+number key (`demo_inputs`; demo mode §3.4).
 
 **Welfare-critical: `out_of_cage` and `gate`** (`docs/design/architecture.md`). The first
 is what refuses a new run once the out-of-cage limit is reached between runs (spec §6.1);
@@ -38,7 +39,7 @@ from wl_xcon import actor as actors
 from wl_xcon import link as _link
 from wl_xcon import pointer, warnlist
 from wl_xcon.actor import Actor, Box, Member
-from wl_xcon.bounds import Exceeded
+from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.check import (
     IMPOSSIBLE, _outside, _staircase_levels, beyond_range, check_task, impossible,
     in_reach, parameters_used, pool_swaps, undrawable, unplaced, unpooled, unstarted,
@@ -732,6 +733,35 @@ def files(bounds_path: Path, subject: str, settings_path: Path | None) -> list[P
     return items
 
 
+#: **The entry a calibration pays through, and the one it is started from** (the eye-calibration
+#: block's design §11; the PI, 2026-12-12): half of it, the same maximum.
+CALIBRATION_ENTRY, CORRECT_ENTRY = "reward_calibration", "reward_correct"
+
+
+def _line_to_add(ref: str, bounds: Bounds) -> str:
+    """The calibration's ceiling, `ref`, as a person types it into a bounds file's `ceilings`: half
+    the file's `reward_correct` and its maximum (the design's §11). **Never the full reward**."""
+    correct = bounds.ceilings[CORRECT_ENTRY]
+    return (f'"{ref}": Ceiling(value={correct.value / 2:g}, maximum={correct.maximum:g}, '
+            f'unit="{correct.unit}"),')
+
+
+def reward_sizes(task: Task, bounds: Bounds, where: "str | None" = None) -> PreflightItem:
+    """**The run's `reward sizes` item**: `missing_sizes`, whose result and sentence are its own, and,
+    for a calibration whose own entry is the one lacking (the eye-calibration block's design §11;
+    the PI, 2026-12-13, W1: "start at half reward_correct, same maximum, refuse to start without
+    it"), **the line its entry starts from**, so a person answering the page's ask, or adding it to
+    the file, sees the numbers. Never the full reward, and never entered by itself. Also `wlx run`'s
+    refusal (`cli.main`), `Session.trials`' backstop and a rerun's (`Session._rerun_task`)."""
+    item = missing_sizes(task, bounds, where)
+    if item.result != FAIL or CALIBRATION_ENTRY not in sizes_lacking(rewards_of(task), bounds) \
+            or CORRECT_ENTRY not in bounds.ceilings:
+        return item
+    return dataclasses.replace(item, said=(
+        f"{item.said}; a calibration's starts at half the correct-trial reward, with the same "
+        f"maximum: {_line_to_add(CALIBRATION_ENTRY, bounds)}"))
+
+
 def out_of_cage(session) -> PreflightItem:
     """**Welfare-critical.** The out-of-cage mark and limit, on the session's own clock:
     **fail** when `welfare.preflight` refuses (no departure, the animal recorded home, a
@@ -807,7 +837,8 @@ def _odd_calibration(calibration, today: date, resumed: bool) -> list[tuple[str,
 
 
 def unmeasured(pump: object, demo: bool = False, calibration=None,
-               today: date | None = None, resumed: bool = False) -> list[PreflightItem]:
+               today: date | None = None, resumed: bool = False,
+               eye_source: str = "") -> list[PreflightItem]:
     """The items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
@@ -837,7 +868,9 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
 
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
-    health, and whoever starts the run reads, and acknowledges, that the eye is a hand."""
+    health, and whoever starts the run reads, and acknowledges, that the eye is a hand. **With a live
+    source** (`eye_source`, its name; the eye-calibration block's Task 9) the item says the gaze is
+    that tracker's, still an unknown to acknowledge."""
     if isinstance(pump, (Simulated, Absent)):
         pump_items = [PreflightItem(
             PUMP_CALIBRATION,
@@ -874,6 +907,11 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
             "none reports its health, and a hand is slower than an eye, so no time window "
             "can be judged (demo mode §3.3)"
             if demo else
+            f"this session's gaze is a live tracker, --eye-source {eye_source}, polled by a thread "
+            f"of its own so no frame waits on it; nothing reports its health yet (V3, the eye "
+            f"loop's stall census, is the measurement it waits on), and what a poll costs a frame "
+            f"is measured on the dev machine alone (docs/measurements/dev-machine)"
+            if eye_source else
             "nothing reports the eye tracker's health yet (V3, the eye loop's stall "
             "census, is the measurement it waits on); this rig's gaze is the simulated "
             "animal's",

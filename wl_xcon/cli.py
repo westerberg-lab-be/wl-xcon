@@ -1931,6 +1931,8 @@ def main(argv: list[str] | None = None) -> int:
         "while paused), `tokens` (tokens given or taken, at the next trial), `pay_out` (the "
         "tokens held paid out as fluid), `schedule` and `cancel` (a scheduled stop), `mark` (a mark's "
         "note), `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
+        "`eye` (the eye-calibration block's: a dot skipped or repeated, the block ended, a map's "
+        "kind, a poor result's choice, or one of its settings), "
         "`hand_back`, `range`, `form`, `color`, `choice` (one of a setting's choices, by its "
         "words), `apply_many` (several settings together), "
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
@@ -2115,6 +2117,12 @@ def main(argv: list[str] | None = None) -> int:
         help="the folder of task files a run may use",
     )
     service_parser.add_argument(
+        "--eye-source", default=None, metavar="openiris:HOST[:PORT]",
+        help="a live eye tracker for the session's gaze, polled by a thread of its own so no frame "
+        "waits on it (port 9003 by default). Omitted, the session's gaze is the simulated animal's. "
+        "A demo's is the mouse, so it refuses this",
+    )
+    service_parser.add_argument(
         "--allocation", type=Path, default=None,
         help="the event-code allocation. It must carry HEAD_FIXED, HEAD_RELEASED, "
         "PARAM_CHANGED, RUN_START and RUN_END, which every session here strobes, so the "
@@ -2204,6 +2212,12 @@ def main(argv: list[str] | None = None) -> int:
         "fault (default 0.1, unmeasured; the bridge's own promise is 0.02)",
     )
     service_parser.add_argument(
+        "--kiosk-pictures", type=Path, default=None, metavar="DIR",
+        help="where the kiosk's camera program keeps its pictures (its settings' pictures.folder, "
+        "/var/lib/wl-kiosk/pictures as wl-xarcade installs it): the logs of the pictures taken in a "
+        "kiosk session are copied into its folder once it has closed. Beside --kiosk alone",
+    )
+    service_parser.add_argument(
         "--demo-kiosk", nargs="+", default=None, metavar="ANIMAL",
         help="with --demo alone: a demo kiosk's service (`wlx demo --kiosk` starts it), these "
         "animals each a demo subject in the demo's folder, the keys 1 to 9 choosing who is at the "
@@ -2240,7 +2254,8 @@ def main(argv: list[str] | None = None) -> int:
         "reward, also while the animal's return is awaited), `tokens` (also between runs, for "
         "the next), `pay_out` (also the tokens a run held), `schedule`, `cancel`, "
         "`mark`, `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
-        "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and `revert`; "
+        "`eye`, `hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and "
+        "`revert`; "
         "see `wlx run "
         "--link-allow-remote` for the rest of what it exposes",
     )
@@ -2409,6 +2424,11 @@ def main(argv: list[str] | None = None) -> int:
         "--again", action="store_true",
         help="write xcon/DONE again over the one there, after a file of the record was repaired by "
         "hand; a session the pipeline took in before stays as it took it",
+    )
+    hand_parser.add_argument(
+        "--kiosk-pictures", type=Path, default=None, metavar="DIR",
+        help="a kiosk session's: where its camera program keeps its pictures, as wlx taskd is given "
+        "it, whose logs are copied in before kiosk/DONE is first written; without it none is",
     )
 
     args = parser.parse_args(argv)
@@ -2839,8 +2859,8 @@ def main(argv: list[str] | None = None) -> int:
             # item 10; its plan's Call 7): `wlx run` has no console to ask on, so it refuses here,
             # before the session's clock starts and its departure is asked about, with the
             # pre-flight item's sentence. Imported here: `preflight` imports this module.
-            from wl_xcon.preflight import PASS, missing_sizes
-            asked = missing_sizes(task, session.spec.bounds, where=str(args.bounds))
+            from wl_xcon.preflight import PASS, reward_sizes
+            asked = reward_sizes(task, session.spec.bounds, where=str(args.bounds))
             if asked.result != PASS:
                 raise SystemExit(
                     f"task refused, session not started, nothing recorded: {_printable(asked.said)}")
@@ -3089,8 +3109,9 @@ def main(argv: list[str] | None = None) -> int:
                 # exit on a natural end instead of after 5 idle seconds.
                 while True:
                     frame = console.receive()
-                    if isinstance(frame, _link.Drawn):
-                        # A demo's screen (demo mode §3.9): not a frame this console shows, and
+                    if isinstance(frame, (_link.Drawn, _link.GazeNow)):
+                        # A demo's screen (demo mode §3.9), or where the eyes are now (the
+                        # eye-calibration block's Task 12): not a frame this console shows, and
                         # alive all the same -- it ended this receive's wait, so a demo that is
                         # only drawing never reads as a session gone quiet.
                         continue

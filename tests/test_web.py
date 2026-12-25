@@ -1275,8 +1275,9 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     assert 'method: "POST"' in _SCRIPT
     assert "var headers = { \"Content-Type\": \"application/json\" };" in _SCRIPT
     radios = re.findall(r'<input type="radio"[^>]*>', document)
-    # Six tabs since the console settings build's Task 10 added Training (its design's §8).
-    assert len(radios) == 6
+    # Six tabs since the console settings build's Task 10 added Training (its design's §8), and
+    # seven since the eye-calibration block's Task 12 added Eye calibration, shown only with gaze.
+    assert len(radios) == 7
 
 
 def test_the_script_does_only_what_spec_4_3_and_5_2_ask():
@@ -1307,9 +1308,11 @@ def test_the_script_does_only_what_spec_4_3_and_5_2_ask():
     # drawing and its key list (demo mode's Task 9), each rendered by `wlx serve` too
     # (`demoscreen.render`, `web.demo_keys`) and sent as its own event, `drawn`. The boxes' own
     # fragment is parsed into a `<template>` and patched in box by box (the console interface
-    # rework's Task 6, `patchCards`): the first `html`.
+    # rework's Task 6, `patchCards`): the first `html`. And the calibration's settings, a fragment
+    # held while a person types in it and shown as the typing leaves (the eye-calibration block's
+    # Task 12): `heldEyeSettings`, as `heldMoments` is.
     assert re.findall(r"\.innerHTML\s*\+?=\s*([^;]+);", _SCRIPT) == [
-        "html", "html", "heldMoments", "payload.keys", "payload.svg"]
+        "html", "html", "heldMoments", "payload.keys", "payload.svg", "heldEyeSettings"]
     patch = _SCRIPT.split("  function patchCards(id, html) {", 1)[1].split("\n  }\n", 1)[0]
     assert 'var made = document.createElement("template");' in patch
     assert "made.innerHTML = html;" in patch
@@ -6902,6 +6905,198 @@ def test_a_page_off_the_box_greys_every_kiosk_control(tmp_path):
     live = [c for c in controls if not re.search(r"\sdisabled[\s>]", c)
             and 'id="mode"' not in c and 'id="close"' not in c and 'class="tabradio"' not in c]
     assert live == []
+
+
+# --- The eye calibration (the eye-calibration block's Task 12; its design §10 and §13) -----------
+
+
+#: An instant on the session's anchored clock, the frames' own.
+WALL_AT = frame().wall_at
+
+
+def _eye_frame(**over):
+    """An eye frame between trials, no block: both maps good, both eyes used, map 7."""
+    from wl_xcon.link import EyeFrame
+
+    fields = dict(version=7, shift_left=(0.75, -0.27), shift_right=(0.68, -0.31),
+                  quality_left="good", quality_right="good", used="both", awaiting="",
+                  drift_used=(0.3, -0.12), drift_left=(0.32, -0.1), drift_right=(0.28, -0.14),
+                  drift_count=10, drift_over=10, drift_measured=True, calibrated_at=WALL_AT,
+                  settings=(("warn_deg", 0.3),))
+    fields.update(over)
+    return EyeFrame(**fields)
+
+
+def test_the_set_aside_words_are_the_blocks():
+    """The page names a dot set aside by `calblock`'s own words, which it does not import."""
+    from wl_xcon import calblock
+    from wl_xcon import web
+
+    assert (web._OUT_OF_REACH, web._NEVER_HELD) == (calblock.OUT_OF_REACH, calblock.NEVER_HELD)
+
+
+def test_a_session_without_gaze_has_no_eye_calibration():
+    """No gaze, no eye frame: the drift strip, the tab and its settings are empty, so the page
+    shows none of them (`.drift-strip:empty`, `#eye-tab:empty`)."""
+    parts = fragments(frame(), view())
+    assert parts["drift"] == parts["eye-tab"] == parts["eye-settings"] == ""
+
+
+def test_a_fair_eye_reads_as_used():
+    """The design's §10, as corrected: a fair eye is used. With the left map good and the right
+    fair, the right eye's card says it is used beside its word, and the tasks are said to use both,
+    averaged -- on the tab, in the block and out of it, and on the drift strip."""
+    from html.parser import HTMLParser
+
+    for eye in (_eye_frame(quality_right="fair"),
+                _eye_frame(quality_right="fair", dots=_dots(), current=(0.0, 0.0))):
+        parts = fragments(frame(eye=eye), view())
+        right = parts["eye-tab"].split('data-eye="right"', 1)[1].split("</section>", 1)[0]
+        assert '<span class="pill warn">fair</span>' in right and ">used</span>" in right
+        assert "both, averaged" in parts["eye-tab"]
+        assert "both, averaged" in parts["drift"]
+
+        class Words(HTMLParser):
+            said = []
+
+            def handle_data(self, data):
+                self.said.append(data)
+
+        Words().feed(parts["eye-tab"])
+        assert "not used" not in " ".join(Words.said)
+
+
+def _dots():
+    from wl_xcon.link import EyeDot
+
+    return (EyeDot(0.0, 0.0, 5, 5, 5, "done"), EyeDot(5.0, 0.0, 2, 3, 5, ""),
+            EyeDot(-14.0, 10.0, 0, 0, 5, "out of the tracker's reach"))
+
+
+def test_the_shift_button_is_gray_with_its_reason_under_three_fixations():
+    """The design's §8: a shift needs three central fixations since the last change. With two,
+    drift's own reason (`drift.Drift.why_not`) grays *Shift the map now* and stands under it, in
+    words a person reads without hovering; with three the button can be pressed and says nothing."""
+    from wl_xcon.drift import Drift
+
+    drift = Drift()
+    for number in (1, 2):
+        drift.seen(number, WALL_AT, (0.0, 0.0), 0.5, (0.2, 0.1), (0.2, 0.1), (0.2, 0.1))
+    why = drift.why_not()
+    assert why == "only 2 central fixations since the last change, and a shift needs 3"
+    strip = fragments(frame(eye=_eye_frame(shift_why=why, drift_count=2)), view())["drift"]
+    button = re.search(r'<button[^>]*id="shift-now"[^>]*>', strip).group(0)
+    assert " disabled" in button and f'title="{why}"' in button
+    assert f'<span class="sub why" id="shift-why">{why}</span>' in strip
+
+    drift.seen(3, WALL_AT, (0.0, 0.0), 0.5, (0.2, 0.1), (0.2, 0.1), (0.2, 0.1))
+    assert drift.why_not() == ""
+    strip = fragments(frame(eye=_eye_frame(shift_why="")), view())["drift"]
+    button = re.search(r'<button[^>]*id="shift-now"[^>]*>', strip).group(0)
+    assert "disabled" not in button and 'id="shift-why"' not in strip
+
+
+def test_between_runs_the_rerun_and_the_switch_are_gray_and_say_why():
+    """The design's §8: "between runs they are gray and say why". `taskd` refuses every `eye`
+    command outside a run, so *Shift the map now*, *Rerun the dots* (on the strip and in the tab) and
+    the automatic switch are gray, each titled with the reason, and one sentence under them says it;
+    in a run the rerun and the switch can be pressed."""
+    from wl_xcon import web
+
+    said = web.EYE_IDLE_SAID
+    for phase in ("between_runs", "awaiting_return"):
+        parts = fragments(frame(phase=phase, eye=_eye_frame(
+            shift_why="no run is in progress, and a shift is made only in one")), view())
+        strip, tab = parts["drift"], parts["eye-tab"]
+        for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', strip),
+                      re.search(r'<button[^>]*data-act="rerun"[^>]*>', tab),
+                      re.search(r'<button[^>]*data-act="automatic"[^>]*>', strip)):
+            assert " disabled" in found.group(0) and f'title="{said}"' in found.group(0), phase
+        assert f'<span class="sub why" id="shift-why">{said}</span>' in strip
+        assert f'<span class="sub why">{said}</span>' in tab
+    parts = fragments(frame(eye=_eye_frame()), view())
+    for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["drift"]),
+                  re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["eye-tab"]),
+                  re.search(r'<button[^>]*data-act="automatic"[^>]*>', parts["drift"])):
+        assert "disabled" not in found.group(0)
+    assert said not in parts["drift"] + parts["eye-tab"]
+
+
+def test_each_dot_counts_the_eye_with_fewer_good_holds_and_skipped_dots_are_counted():
+    """The design's §2 and §10: a dot's count on screen is that of the eye with fewer good holds,
+    up to what it needs; and *This block* says how many dots were skipped, apart from those set
+    aside."""
+    from wl_xcon.link import EyeDot
+
+    dots = (EyeDot(0.0, 0.0, 5, 5, 5, "done"), EyeDot(5.0, 0.0, 4, 2, 5, ""),
+            EyeDot(-5.0, 0.0, 1, 3, 5, ""), EyeDot(0.0, 5.0, 2, 0, 5, "skipped"),
+            EyeDot(0.0, -5.0, 0, 1, 5, "skipped"),
+            EyeDot(10.0, 10.0, 0, 0, 5, "out of the tracker's reach"))
+    tab = fragments(frame(eye=_eye_frame(dots=dots, current=(5.0, 0.0), set_aside=1)),
+                    view())["eye-tab"]
+    assert "1 of 6 dots done · 8 of 30 holds" in tab
+    assert "now · 2 of 5" in tab
+    assert re.search(r'<text class="count"[^>]*>1</text>', tab)
+    assert "<dt>skipped</dt><dd>2</dd><dt>set aside</dt><dd>1</dd>" in tab
+
+
+#: **The design's §13, row by row** (`docs/superpowers/specs/2026-12-12-eye-calibration-block-
+#: design.md`), as the page must name each and its start, written out here from the section and not
+#: read from `web.EYE_SETTING_ROWS`, so a row dropped there is a row missing here.
+SECTION_13 = (
+    ("Hold on a dot", "0.6 s"), ("Good holds per dot", "5"),
+    ("Calibration reward", "half the correct-trial reward"),
+    ("Dot size / luminance", "0.3° / 40 cd/m²"), ("Window / first dot's window", "4° / 8°"),
+    ("Time to look at the dot", "4 s"), ("Tracker-loss tolerance, this task", "2 s"),
+    ("Reading taken from the last", "0.3 s"), ("Least valid share", "half"),
+    ("Steadiness limit", "0.5°"), ("Plausible gaze", "25°"),
+    ("Tries before out of reach / never held", "3 / 10"), ("Early stop", "on, 2, 0.1°"),
+    ("Good / fair limits", "0.5° / 1°"),
+    ("Eye return delay / difference average", "0.05 s / 0.1 s"),
+    ("Drift warning; fixations used", "0.3°; 10"), ("Central means within; least hold", "1°; 0.3 s"),
+    ("Automatic correction", "off; acts at the warning limit"),
+    ("Suggest a rerun at a total of", "1°"),
+    ("Rerun holds per dot; dots per extra pass", "1; 6"),
+)
+
+
+def test_every_setting_of_the_block_is_on_the_page():
+    """The design's §13 (the PI, 2026-11-07: every number a console setting): each row by its name
+    and its start; every field of the block's settings and drift's in a box or a switch, at the
+    value the frame says it stands at; and the calibration task's own, and its reward, boxes that
+    send as any task setting does while its dots run, gray with why before."""
+    import dataclasses
+    from html import unescape
+
+    from wl_xcon import calblock, drift
+    from wl_xcon.link import ParamRow
+    from wl_xcon.web import EYE_TASK_LATER
+
+    held = tuple((item.name, getattr(settings, item.name))
+                 for settings in (calblock.Settings(), drift.Settings())
+                 for item in dataclasses.fields(settings))
+    page = unescape(fragments(frame(eye=_eye_frame(settings=held)), view())["eye-settings"])
+    for name, start in SECTION_13:
+        row = page.split(f'<span class="elab">{name}</span>', 1)
+        assert len(row) == 2, name
+        assert f'<span class="sub start">start {start}</span>' in row[1].split('class="erow"', 1)[0]
+    for name, value in held:
+        if isinstance(value, bool):
+            assert re.search(rf'role="switch" aria-checked="{str(value).lower()}" data-cmd="eye" '
+                             rf'data-act="(automatic|set)"( data-name="{name}")?', page), name
+        else:
+            assert f'data-eye-set="{name}" value="{value:g}"' in page, name
+    for name in ("cal_hold", "reward_calibration", "target_size", "target_luminance",
+                 "fix_acquisition", "lost_for"):
+        box = re.search(rf'<input[^>]*data-task-set="{name}"[^>]*>', page).group(0)
+        assert f'disabled title="{EYE_TASK_LATER}"' in box, name
+    running = frame(eye=_eye_frame(settings=held),
+                    params=(ParamRow("cal_hold", "s", 0.0, 10.0, 0.8, False),
+                            ParamRow("reward_calibration", "mL", 0.0, 0.4, 0.07, True)))
+    page = fragments(running, view())["eye-settings"]
+    for name, value in (("cal_hold", "0.8"), ("reward_calibration", "0.07")):
+        box = re.search(rf'<input[^>]*data-task-set="{name}"[^>]*>', page).group(0)
+        assert "disabled" not in box and f'value="{value}"' in box
 
 
 # --- what the kiosk sweep found unpinned (run 49119030463) ------------------------------------------

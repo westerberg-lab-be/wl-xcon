@@ -175,13 +175,18 @@ def bank_carried(run: LastRun) -> BankCarried:
     trial has no line, its tokens kept and its completed count (spent, never paid again), and a
     person's hand tokens before a trial that has no line (the controller's ruling F25), and a person's
     pay-out before one, its tokens kept (the PI's ruling of 2026-12-20). **Never
-    zero for a run that had tokens.** A trial in flight's own changes, never on a line, are not
+    zero for a run that had tokens.** **An interlude's lines** (`record.INTERLUDE`: a rerun of the
+    calibration dots in the middle of the run) hold none of it and are passed over, their trial
+    numbers too, so a hand token or a pay-out made before a rerun is not taken for one a later line
+    of the run counted. A trial in flight's own changes, never on a line, are not
     restored; `Session.resume` says how many trials' may be missing (`in_flight`)."""
     opened = run.start.get(TOKENS_KEY) or {}
     balance = int(opened.get("balance", 0))
     completed = int(opened.get("completed", 0))
     last = 0
     for line in run.lines:
+        if line.get("interlude") is not None:
+            continue
         held = line.get("tokens")
         if held is not None:
             balance = int(held["end"])
@@ -208,12 +213,14 @@ def bank_carried(run: LastRun) -> BankCarried:
 def in_flight(run: "LastRun | None", starts: list) -> int:
     """**How many trials of `run` started and wrote no line** (item T6): its `trial_starts.jsonl`
     rows, `starts`, whose trial number no line of it holds -- the trial its process was stopped in,
-    whose token changes are not restored. 0 for none."""
+    whose token changes are not restored. 0 for none. A calibration dot's among them is none of
+    these: it changes no token (its row's `trial_in_run` is 0, `Levels.start_aside`)."""
     if run is None:
         return 0
     lined = {line.get("trial_number") for line in run.lines}
     return len({row.get("trial_number") for row in starts
-                if row.get("run") == run.run and row.get("trial_number") not in lined})
+                if row.get("run") == run.run and row.get("trial_number") not in lined
+                and row.get("trial_in_run") != 0})
 
 
 def _exchanged_unlined(controls: list, lines: list) -> list:
@@ -709,6 +716,9 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     strobed = [row for row in changes if row.get("kind", "set") in STROBED]
 
     hand = [row for row in controls if row["kind"] == "reward"]
+    # **Every trial's line, an interlude's among them** (`record.INTERLUDE`; the eye-calibration
+    # block's design §9): a rerun's dots were paid, so their fluid is the session's, though they are
+    # no trial of the run they stepped aside from.
     commanded = sum(float(line["fluid_ml"]) for line in lines)
     commanded += sum(float(row["ml"]) for row in hand)
     # **A token exchange whose trial wrote no line** (the token design's §10, item T6): charged as
@@ -757,6 +767,10 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         levels.blocks = max(levels.blocks, int(row["block_in_session"]))
         levels.task_trials[name] = max(levels.task_trials.get(name, 0), int(row["trial_in_task"]))
         levels.task_blocks[name] = max(levels.task_blocks.get(name, 0), int(row["block_in_task"]))
+        # **A trial stepped aside into names a task that may have no run** (`Levels.start_aside`;
+        # the eye-calibration block's design §9): a rerun of the calibration dots in a session whose
+        # block never ran. Its tally is the session's and that task's, as it was live.
+        levels.task_tallies.setdefault(name, Tally())
     tasks = {int(row["trial_number"]): counted(row["task"]) for row in starts}
     for line in lines:
         number = int(line["trial_number"])
@@ -826,6 +840,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         )
         stop_kind = "operator"
     accepted, damaged = _warnings(directory, session_kind, extra)
+    damaged = damaged + _eye_maps_damaged(directory)
     last_run = _last(directory.parent.name, runs, lines, changes, controls, chained=True)
     return Restoration(
         session_id=str(config["session_id"]),
@@ -883,3 +898,18 @@ def is_demo(directory: Path) -> bool:
     except (OSError, ValueError):
         return False
     return isinstance(config, dict) and "demo" in config
+
+
+def _eye_maps_damaged(directory: Path) -> tuple:
+    """**Why the eye map in force cannot be read back**, where it cannot (the eye-calibration
+    block's Task 8; `eyemaps.last`): the session goes on with no map in force, its trials scored
+    through version 0, and the next map is numbered above every earlier one. Half a last row is
+    no damage: no trial cites it."""
+    from wl_xcon import eyemaps
+
+    mapping, highest = eyemaps.last(directory)
+    if mapping is not None or not highest:
+        return ()
+    return (f"{eyemaps.EYE_MAPS} names map {highest} and the map in force cannot be read back "
+            f"from it, so the session goes on with no eye map in force, its trials scored "
+            f"through version 0, until another is put in force as version {highest + 1}",)

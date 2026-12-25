@@ -159,6 +159,7 @@ from wl_xcon import dosing as _dosing
 from wl_xcon import hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
+from wl_xcon import picturelog as _picturelog
 from wl_xcon import pour as _pour
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
@@ -210,7 +211,7 @@ KINDS = (
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
     "charged", "attributed", "service_stopped", "numbered", "lane_row", "mended",
-    "restart_acknowledged", "ended",
+    "restart_acknowledged", "ended", "picture_log",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -995,6 +996,10 @@ class Inbox:
     def publish(self, telemetry) -> None:
         self.latest = telemetry
 
+    def publish_gaze(self, packet: bytearray) -> None:
+        # A lane has no gaze, so it never sends one (the calibration plan's Call 11).
+        return None
+
     def drain(self) -> list:
         taken, self._queued = self._queued, []
         return taken
@@ -1720,16 +1725,22 @@ def _summed(one: _welfare.DayFigures | None, two: _welfare.DayFigures) -> _welfa
 
 
 def _closed_before(log: Path, day: str) -> bool:
-    """**Whether a session closed on a lab day before `day`**, from its log's last line alone (nothing
-    is written after a `closed` row), so a host's old sessions are not read through at every open."""
+    """**Whether a session closed on a lab day before `day`**, from its log's last lines alone (only
+    the camera's `picture_log` rows are written after a `closed` row; `picturelog`), so a host's old
+    sessions are not read through at every open. One with more of those than fit in
+    `_LAST_LINE_BYTES` is read through."""
     with log.open("rb") as raw:
         size = raw.seek(0, 2)
         raw.seek(max(0, size - _LAST_LINE_BYTES))
-        last = raw.read().strip().rpartition(b"\n")[2]
-    rows = _resume.passing_over(last.decode("utf-8", errors="replace")).rows
-    if not rows or rows[0].get("kind") != "closed" or not _number(rows[0].get("at")):
-        return False
-    return lab_day(rows[0]["at"]) < day
+        lines = raw.read().strip().split(b"\n")
+    for line in reversed(lines):
+        rows = _resume.passing_over(line.decode("utf-8", errors="replace")).rows
+        if rows and rows[0].get("kind") == _picturelog.ROW:
+            continue
+        if not rows or rows[0].get("kind") != "closed" or not _number(rows[0].get("at")):
+            return False
+        return lab_day(rows[0]["at"]) < day
+    return False
 
 
 def _may_be_of(name: str, log: Path, day: str) -> bool:
@@ -2087,6 +2098,8 @@ class Kiosk:
         #: each outage is said once (`_lab_time`).
         self._process: int | None = None
         self._last_clock_row_at: float | None = None
+        #: Its `open` clock row while its reading is awaited (`hostclock.Opening`; `_settle_open`).
+        self._opening: hostclock.Opening | None = None
         self._words_unwritten = False
         self._clock_unwritten = False
         #: **What the kiosk page was last built from** (`frame`; the plan's Task 18).
@@ -2662,9 +2675,24 @@ class Kiosk:
         if self._process is None:
             return
         self._flush_words()
+        self._settle_open()
         last = self._last_clock_row_at
         if last is None or self.wall() - last >= hostclock.PAIR_EVERY_S:
             self._clock_row("pair")
+
+    def _settle_open(self) -> None:
+        """The `open` clock row's reading put in its row once it has come, never waiting for it (as
+        `taskd.Session._settle_open`; XC-930)."""
+        if self._opening is None:
+            return
+        try:
+            if self._opening.settle():
+                self._opening = None
+        except OSError as failed:
+            self._opening = None
+            self._warn(f"what the clock program said as kiosk session {self.session_id} opened could "
+                       f"not be written to its clock log ({hostclock.CLOCK}; {_cause(failed)}); its "
+                       f"open row stands without it, and the kiosk goes on")
 
     def _flush_words(self) -> None:
         """The word log's new rows written (`codelog.Timed.flush`). **A failed write never stops the
@@ -2692,9 +2720,14 @@ class Kiosk:
         if self._process is None:
             return
         try:
-            self._last_clock_row_at = hostclock.write_row(
-                self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
-                opened=opened)
+            if kind == "open":
+                self._opening = hostclock.Opening(self.directory, self._process, wall_now=self.wall,
+                                                  host_time=time.time, opened=opened)
+                self._last_clock_row_at = self._opening.at
+            else:
+                self._last_clock_row_at = hostclock.write_row(
+                    self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
+                    opening=self._opening if kind == "close" else None)
         except OSError as failed:
             self._last_clock_row_at = self.wall()
             if not self._clock_unwritten:
@@ -2703,12 +2736,15 @@ class Kiosk:
                            f"not be written ({_cause(failed)}); its {kind} row is "
                            f"lost, and the kiosk goes on")
             return
+        finally:
+            if kind == "close":
+                self._opening = None    # Nothing is put in the log after its `close`, lost or not.
         self._clock_unwritten = False
 
     def _close_lab_time(self) -> None:
-        """**This process's lab time, closed** (`end`, `stopped`): its words written, then its `close`
-        clock row; nothing after."""
-        self._flush_words()
+        """**This process's lab time, closed** (`end`, `stopped`), its words written before: its `close`
+        clock row; nothing after. **The last thing either does**, since its reading may take
+        `hostclock.LONGEST_WAIT_S`: the session log has its last row by then, and the pump is closed."""
         self._clock_row("close")
         self._process = None
 
@@ -4413,9 +4449,13 @@ class Kiosk:
         # Each animal's own dose rows: one that cannot be written is warned, never raised, and
         # made whole from the session log at the restart (`_flush_doses`, `_mend_doses`).
         self._flush_doses()
-        # This process's words, and its `close` clock row, before it goes (`_close_lab_time`).
-        self._close_lab_time()
-        self.log.row("service_stopped", self.wall(), why=why, how=how)
+        # This process's words, before it goes; and once the stop is recorded, its `close` clock row,
+        # whose reading may take seconds (`_close_lab_time`).
+        self._flush_words()
+        try:
+            self.log.row("service_stopped", self.wall(), why=why, how=how)
+        finally:
+            self._close_lab_time()
         if unwritten is not None:
             raise unwritten
 
@@ -4914,13 +4954,15 @@ class Kiosk:
             except Exception:  # noqa: BLE001 -- a pause's fault, said at the boundaries
                 reading = None
             self._staff(reading)
-        # The last words its lanes sent, and this process's `close` clock row (`_close_lab_time`).
-        self._close_lab_time()
+        # The last words its lanes sent.
+        self._flush_words()
         self.log.row("closed", self.wall(), by=_actor_map(by), **({"behind": behind} if behind
                                                                    else {}))
         self.ended = True
         if self.pump is not None:
             self.pump.close()
+        # This process's `close` clock row, last: its reading may take seconds (`_close_lab_time`).
+        self._close_lab_time()
 
     # --- the kiosk page (the plan's Task 18; the design §5.8) ---------------------------------------
 

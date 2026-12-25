@@ -145,6 +145,11 @@ CLOSED = object()
 #: What `Hub.take` returns when only a new drawing woke a stream (demo mode §4.4): the stream
 #: sends the drawing, and no frame event.
 DRAWN = object()
+#: What `Hub.take` returns when only where the eyes are now woke a stream (`link.GazeNow`; the
+#: eye-calibration block's Task 12): the stream sends it, and no frame event.
+GAZED = object()
+#: The wake-ups that are no frame's: a frame outranks either (`Hub.take`).
+_ASIDE = (DRAWN, GAZED)
 #: What a handler's write checks return once they have refused a request (`_writer`).
 _REFUSED = object()
 
@@ -164,12 +169,13 @@ def _put_dropping_oldest(subscriber: queue.Queue, item: object) -> None:
                 pass
 
 
-def _wake(subscriber: queue.Queue) -> None:
-    """Wake a stream to send the newest drawing (demo mode §4.4), **evicting nothing**: a full
-    queue wakes its stream anyway, and every wake-up looks for a newer drawing, so a drawing never
-    pushes out the frame or the `CLOSED` waiting there."""
+def _wake(subscriber: queue.Queue, why: object = DRAWN) -> None:
+    """Wake a stream to send the newest drawing (demo mode §4.4), or where the eyes are now
+    (`GAZED`), **evicting nothing**: a full queue wakes its stream anyway, and every wake-up looks
+    for a newer drawing and a newer gaze, so neither ever pushes out the frame or the `CLOSED`
+    waiting there."""
     try:
-        subscriber.put_nowait(DRAWN)
+        subscriber.put_nowait(why)
     except queue.Full:
         pass
 
@@ -208,6 +214,12 @@ class Hub:
     the first and closed with the hub, which draws on its own thread and gives each drawing to
     `_drawn`: kept as the latest, numbered, and every stream woken (`_wake`) to send it as its
     own event. A drawing never enters the frame, the rate window or `/health`.
+
+    **Where the eyes are now is kept apart too** (`link.GazeNow`; the eye-calibration block's Task
+    12): `offer_gaze` keeps the newest alone, numbered, and wakes every stream (`_wake`, `GAZED`) to
+    send it as its own event, `event: gaze`. **Only the newest is ever sent**: one a stream had not
+    sent before a newer came is dropped, never queued, so a page that falls behind skips to where
+    the eyes are, as telemetry does. A gaze never enters the frame, the rate window or `/health`.
     """
 
     def __init__(
@@ -249,6 +261,8 @@ class Hub:
         #: The latest drawing's keys, `Drawn.keys` (key `k`'s input at index `k - 1`), which the
         #: page's key list names beside B (demo mode §3.4, §4.3); `()` before any.
         self._drawing_keys: tuple = ()
+        #: The newest gaze, `(its number, the GazeNow)`, counted from 1; `(0, None)` before any.
+        self._gazed: tuple = (0, None)
         #: **An open kiosk's pauses at the last `/health` answer** (the kiosk plan's Task 19):
         #: `(session, KioskFrame.pauses)`, or `None` before any; and the lock one answer holds from
         #: reading it to writing it, so two answers at once hold `down` for one of them alone.
@@ -342,6 +356,24 @@ class Hub:
             subscribers = list(self._subscribers)
         for subscriber in subscribers:
             _wake(subscriber)
+
+    def offer_gaze(self, gaze: _link.GazeNow) -> None:
+        """**Where the eyes are now** (`link.GazeNow`), from the telemetry thread: kept as the newest
+        under the next number, the one before it dropped, and every stream woken to send it
+        (`_wake`, `GAZED`). Never a frame. Dropped once the hub is closed."""
+        with self._lock:
+            if self._closed:
+                return
+            self._gazed = (self._gazed[0] + 1, gaze)
+            subscribers = list(self._subscribers)
+        for subscriber in subscribers:
+            _wake(subscriber, GAZED)
+
+    def gazed(self) -> tuple:
+        """The newest gaze, `(its number, the GazeNow)`, numbered from 1 in the order offered, so a
+        stream sends one only when it is newer than the last it sent; `(0, None)` before any."""
+        with self._lock:
+            return self._gazed
 
     def drawing(self) -> tuple[int, str | None]:
         """The latest drawing, `(its number, its SVG)`, numbered from 1 in the order drawn, so a
@@ -477,8 +509,9 @@ class Hub:
 
     def take(self, subscriber: queue.Queue, timeout: float) -> object:
         """The newest item waiting on `subscriber` -- a frame, `None` when a refusal
-        woke it before any frame arrived, `DRAWN` when only a new drawing did, or
-        `CLOSED` -- waiting up to `timeout` seconds and raising `queue.Empty` after that.
+        woke it before any frame arrived, `DRAWN` when only a new drawing did, `GAZED` when only
+        where the eyes are now did, or `CLOSED` -- waiting up to `timeout` seconds and raising
+        `queue.Empty` after that.
 
         **Older frames are skipped, not rendered**: telemetry is latest-wins, so a
         browser that fell behind catches up in one render rather than replaying what
@@ -492,7 +525,7 @@ class Hub:
                 later = subscriber.get_nowait()
             except queue.Empty:
                 break
-            if later is not DRAWN or item is DRAWN:
+            if later not in _ASIDE or item in _ASIDE:
                 item = later
         return item
 
@@ -687,7 +720,8 @@ def _console_at(host: str, port: int, name: str) -> str:
 
 def event(payload: dict, *, name: str = "frame") -> bytes:
     """One server-sent event named `name`: `frame`, or since demo mode `drawn`, a demo's
-    screen drawn (§4.4), its own kind so a page never takes one for the other. `json.dumps`
+    screen drawn (§4.4), or since the eye-calibration block's Task 12 `gaze`, where the eyes are
+    now, each its own kind so a page never takes one for another. `json.dumps`
     escapes every newline and control character, so the payload is one `data:` line
     whatever telemetry held."""
     return f"event: {name}\ndata: ".encode("ascii") + json.dumps(payload).encode("utf-8") + b"\n\n"
@@ -833,6 +867,24 @@ class MarkSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class ByHandSignal:
+    """**The calibration key pressed at the box** (`task.ByHand`; the eye-calibration block's
+    design §3): `link.BY_HAND`, sent now on the mark socket as a mark's signal is, ahead of every
+    command. Nothing else rides with it: the rig takes it in the frame it arrives, or says it paid
+    nothing (`taskd.Session._stamp`)."""
+
+    by: Actor
+
+
+#: What the page is told once the calibration key reached the rig's mark socket: whether it paid is
+#: the rig's to say, on its changes feed.
+BY_HAND_SENT = (
+    "the calibration key reached the rig: it accepts the hold on the dot up now, or the rig says "
+    "it paid nothing"
+)
+
+
+@dataclass(frozen=True, slots=True)
 class MarkNote:
     """The note typed after M -- empty after Esc -- for mark `mark`: sent to the rig as
     a `link.Mark` command, with the instants `wlx serve` kept for that mark."""
@@ -856,6 +908,8 @@ _SHAPES = {
     "schedule": frozenset({"at", "trials", "ml"}),
     "mark": frozenset({"pressed_at"}),
     "note": frozenset({"mark", "note"}),
+    # The calibration key (the eye-calibration block's Task 7): nothing but itself.
+    "by_hand": frozenset(),
     # P4d-2b b3a-2: `wlx taskd`'s own, by the wire's field names (`link._command_from`).
     # And since demo mode's Task 9 whether the session is a demo (`link.OpenSession.demo`).
     "open": frozenset({
@@ -929,6 +983,9 @@ _SHAPES = {
     "approve_assignment": frozenset({"animal", "acknowledged"}),
     # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
     "acknowledge_restart": frozenset(),
+    # The eye-calibration block's say (its Task 8; `link.EyeCommand`): a dot skipped or repeated,
+    # the block ended, a map's kind picked, a poor result's choice, one of the block's settings.
+    "eye": frozenset({"act", "dot", "eye", "model", "choice", "name", "value"}),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -954,6 +1011,8 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 # The kiosk page's (the kiosk plan's Task 18; XC-686).
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
                                 "approve_assignment", "acknowledge_restart",
+                                # The eye-calibration block's (its Task 8).
+                                "eye",
                                 # The ask for a missing size (the reward structure's §8, item 10):
                                 # its shape checked by the wire's rule (`link._add_size`).
                                 "add_size",
@@ -1244,6 +1303,8 @@ def parse_command(data: object, actor: Member | None = None):
         ):
             raise BadCommand("a mark's pressed_at is the browser's clock, in seconds")
         return MarkSignal(by=by, pressed_at=None if pressed is None else float(pressed))
+    if kind == "by_hand":
+        return ByHandSignal(by=by)
     if kind == "note":
         number, note = data.get("mark"), data.get("note")
         if (
@@ -2566,7 +2627,9 @@ def make_handler(
             render on connect, the latest drawing if there is one; then after every wake-up
             the latest drawing if it is newer than the last this stream sent, so they arrive
             in order, the newest winning. A wake-up only a drawing made (`DRAWN`) sends no
-            frame event."""
+            frame event. **And where the eyes are now** (`Hub.offer_gaze`; the eye-calibration
+            block's Task 12), likewise its own event, `gaze`, the newest only; a wake-up only a
+            gaze made (`GAZED`) sends no frame event either."""
             box = on_box(self.client_address[0])
             can_write = self.may_write()
             try:
@@ -2584,6 +2647,7 @@ def make_handler(
                 answered: dict = {}
                 self._send_frame(box, can_write, sent, answered)
                 drawn = self._send_drawing(0)
+                gazed = self._send_gaze(0)
                 while True:
                     try:
                         item = self._hub.take(subscriber, timeout=self._keepalive_s)
@@ -2592,9 +2656,10 @@ def make_handler(
                         continue
                     if item is CLOSED:
                         return
-                    if item is not DRAWN:
+                    if item not in _ASIDE:
                         self._send_frame(box, can_write, sent, answered)
                     drawn = self._send_drawing(drawn)
+                    gazed = self._send_gaze(gazed)
             except OSError:
                 # A broken pipe, a reset, or a write that timed out: the browser went
                 # away. There is nobody to tell; `finally` forgets it.
@@ -2662,6 +2727,17 @@ def make_handler(
                     }
                 )
             )
+
+        def _send_gaze(self, after: int) -> int:
+            """**Where the eyes are now** as its own event, `gaze` (`link.GazeNow`; the
+            eye-calibration block's Task 12), if it is newer than gaze `after`, the last this stream
+            sent; the number of the last sent. Its payload is the page's: each position a pair of
+            degrees or `null`, the eyes in use, the hold's seconds and when (`web.gaze_payload`)."""
+            number, gaze = self._hub.gazed()
+            if number <= after or gaze is None:
+                return after
+            self.wfile.write(event(_web.gaze_payload(gaze), name="gaze"))
+            return number
 
         def _send_drawing(self, after: int) -> int:
             """The hub's latest drawing as its own event, `drawn`, its payload `{"svg": ...,
@@ -2944,12 +3020,15 @@ class Server:
     def dispatch(self, request) -> tuple[int, dict]:
         """Send one parsed command (`parse_command`) and say what became of it.
 
-        A `MarkSignal` goes to the mark thread, ahead of every command; the rest go
+        A `MarkSignal` goes to the mark thread, ahead of every command, and so does a
+        `ByHandSignal`, the calibration key (`link.BY_HAND`); the rest go
         to the command thread's queue (`wlx taskd`'s own -- `open`, `check`, `start`, `end` and
         `resume_session` -- answered with `SERVICE_SENT`), a `MarkNote` as the `link.Mark` it is, with
         the instants this process kept for that mark."""
         if isinstance(request, MarkSignal):
             return self._signal(request)
+        if isinstance(request, ByHandSignal):
+            return self._by_hand()
         if isinstance(request, _link.ManualReward):
             # Its own answers, never a re-send (PI, 2026-09-28): see `_rewarded`.
             return self._commands.submit(_rewarded(request))
@@ -3023,6 +3102,22 @@ class Server:
 
         return self._marks.submit(work)
 
+    def _by_hand(self) -> tuple[int, dict]:
+        """**The calibration key** (`link.BY_HAND`; the eye-calibration block's design §3): sent on
+        the mark thread, as a mark's signal is, ahead of every command; answered *pressed*, or *not
+        delivered* with no rig listening."""
+        if self._marks is None:
+            return not_delivered(_web.NO_MARK_ENDPOINT)
+
+        def work(marks) -> tuple[int, dict]:
+            try:
+                marks.signal(_link.BY_HAND)
+            except _link.NotDelivered as exc:
+                return not_delivered(str(exc))
+            return 200, {"status": "pressed", "said": BY_HAND_SENT}
+
+        return self._marks.submit(work)
+
     def _remember(self, number: int, pressed_at: float | None, received_at: float) -> None:
         with self._marked_lock:
             self._marked[number] = (pressed_at, received_at)
@@ -3078,6 +3173,10 @@ class Server:
                         continue
                     if isinstance(frame, _link.Drawn):
                         self.hub.offer_drawn(frame)
+                    elif isinstance(frame, _link.GazeNow):
+                        # Where the eyes are now (the eye-calibration block's Task 12): never a
+                        # frame, which `offer` would raise on.
+                        self.hub.offer_gaze(frame)
                     else:
                         self.hub.offer(frame)
         except Exception as exc:  # noqa: BLE001 -- ends the process, never hidden (I1)

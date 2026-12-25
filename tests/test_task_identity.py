@@ -24,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 #: **Every task's content hash at Task 0** (`.superpowers/paradigms/hashes-T0.json`, computed by
 #: `content_hash(cli._load_task(path))` at the paradigms branch after its merges of main b71281be,
 #: drawings 73372a67 and lab-time e656e371): the seven fields arrive at their defaults and move none.
+#: `calibration`'s is as the eye-calibration block left it (its key, its settings' starts and its one
+#: declared size), merged 2026-12-23.
 HASHES_T0 = {
     "adaptive_detection": "sha256:6292bc68ce117b20aba2e3fda852ef3493ea3116ff7e89aba71386508a468ab5",
-    "calibration": "sha256:8e62dd2ca84b4633c2a587e205c8c86ef8afb5afe6553a8b0172dd0cf3d8068c",
+    "calibration": "sha256:52c7a26e709a4a5c03e2a3866c16c3ebd868a73a3f4887909407fdf9becec823",
     "fixation_detection":
         "sha256:6a464d9c89f9d0227f68ab788f7e5857a1f8f751b38efbf5cdffad9089e76878",
     "visual_search": "sha256:f639465d5567be3cf37c616f0cb25da3b984274043756aaf4f046079acb3d827",

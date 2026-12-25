@@ -98,9 +98,9 @@ POPOUT = next((candidate / "tasks" / "popout_search.py"
 
 @pytest.mark.parametrize("name", [
     "fixation_detection", "adaptive_detection", "visual_search", "visual_search_training",
-    "calibration", "popout_search"])
-def test_the_five_reference_tasks_and_the_popout_search_load_unchanged(name):
-    """Each declares nothing, gives no finding of the declaration's, checks as the animal's
+    "popout_search"])
+def test_the_reference_tasks_and_the_popout_search_load_unchanged(name):
+    """Each but the calibration, which declares its one size (below), declares nothing, gives no finding of the declaration's, checks as the animal's
     default declared in so many words does, and keeps its content hash: the reference tasks'
     as pinned before every task carried the screen between trials, the pop-out search's with no
     `rewards` in it."""
@@ -124,6 +124,18 @@ def test_the_five_reference_tasks_and_the_popout_search_load_unchanged(name):
     assert "rewards" not in content(task)["task"]["fields"]
     if name in HASHES_BEFORE:
         assert content_hash(task) == HASHES_BEFORE[name]
+
+
+def test_the_calibration_declares_its_own_size_alone():
+    """The eye-calibration block's design §11: a calibration pays `reward_calibration`, the animal's
+    own size, and no other, with no rule that could pick one; the declaration has no finding."""
+    from wl_xcon.task import ANIMAL, Rewards, Size
+
+    task = _load_task(ROOT / "tasks" / "calibration.py")
+
+    assert task.rewards == Rewards(ANIMAL, (Size("reward_calibration"),), "reward_calibration")
+    assert _found(task) == []
+    assert [size.name for size in task.rewards.sizes] == ["reward_calibration"]
 
 
 def test_a_task_declaring_both_kinds_is_refused():

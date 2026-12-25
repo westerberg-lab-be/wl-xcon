@@ -262,6 +262,8 @@ def _session_with(
         withdrawals=(),
         # `Session.display_state` (schema 25, build E's Task 6): no run yet, so nothing shown.
         display_state=None,
+        # `Session.eye_frame` (schema 33, the eye-calibration block's Task 8): no gaze.
+        eye_frame=None,
     )
 
 
@@ -1861,6 +1863,25 @@ def test_a_mark_signal_reaches_the_rig_as_its_number(zmq_cleanup):
     assert link.mark_signal() == 0, "each signal is read once"
 
 
+def test_the_calibration_key_reaches_the_rig_on_the_mark_socket_as_no_mark_number(zmq_cleanup):
+    """`link.BY_HAND` (the eye-calibration block's Task 7): eight bytes with the top bit set, sent
+    as a mark's signal is and read as one, and past every number a mark can have (`MARK_ID_LIMIT`,
+    2^53 − 1), so `taskd` tells the two apart by the number alone."""
+    from wl_xcon.link import BY_HAND, MARK_LIMIT
+    from wl_xcon.serve import MARK_ID_LIMIT
+
+    link = _marked_link(zmq_cleanup)
+    marks = zmq_cleanup(ZmqMarks(link.mark_endpoint))
+
+    marks.signal(BY_HAND)
+    marks.signal(MARK_ID_LIMIT)
+
+    assert BY_HAND == 2**63 and MARK_ID_LIMIT < BY_HAND <= MARK_LIMIT
+    assert BY_HAND.to_bytes(MARK_BYTES, "big")[0] == 0x80
+    assert _signalled(link) == BY_HAND
+    assert _signalled(link) == MARK_ID_LIMIT
+
+
 def test_with_nothing_waiting_the_check_answers_zero_every_time(zmq_cleanup):
     link = _marked_link(zmq_cleanup)
 
@@ -2616,7 +2637,7 @@ def test_schema_8_reads_the_pause_the_schedule_and_the_feed_from_the_session():
 
     telemetry = Telemetry.of(session, Tally(), _scheduler(), index=40)
 
-    assert telemetry.schema == SCHEMA == 32
+    assert telemetry.schema == SCHEMA == 33
     assert telemetry.paused_at == 1_700_000_100.0
     assert telemetry.scheduled_stop == ScheduledStop(
         kind="trials", target=48.0, by=Box("jake"), said="after trial 48"
@@ -2679,7 +2700,7 @@ def test_a_frame_carries_the_setup_the_session_runs_in():
     assert decode(encode(stereo)).view == "stereoscope"
     assert decode(encode(stereo)).half_ipd_cm == 1.6
     assert decode(encode(_telemetry())).half_ipd_cm is None
-    assert SCHEMA == 32
+    assert SCHEMA == 33
 
 
 def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
@@ -2687,7 +2708,7 @@ def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
     field (`SchemaMismatch`), and says which it reads."""
     old = encode(replace(_telemetry(), schema=7))
 
-    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 33"):
         decode(old)
 
 
@@ -2861,7 +2882,7 @@ def test_schema_10_survives_the_wire_with_its_absences_intact():
         assert decode(encode(original)) == original
     assert type(decode(encode(populated)).preflight.items[0]) is PreflightItem
     assert type(decode(encode(populated)).question) is Question
-    assert SCHEMA == 32
+    assert SCHEMA == 33
 
 
 def test_a_session_before_its_first_run_has_no_block_task_or_counts():
@@ -2917,7 +2938,7 @@ def test_an_idle_frame_carries_the_last_closed_sessions_summary_across_the_wire(
     assert type(restored.closed) is Telemetry and restored.closed.phase == "closed"
     assert (restored.closed.fluid_today_ml, restored.closed.shortfall_ml) == (None, None)
     assert decode(encode(replace(idle, closed=None))).closed is None
-    assert SCHEMA == 32
+    assert SCHEMA == 33
 
 
 def test_idle_of_carries_what_it_is_given_as_the_closed_summary():
@@ -2939,7 +2960,7 @@ def test_an_idle_frame_of_another_schema_is_refused_by_name():
         )
     )
 
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 33"):
         decode(old)
 
 
@@ -3083,7 +3104,7 @@ def test_the_strips_levels_and_the_return_survive_the_wire():
     assert decode(encode(original)) == original
     # 12 added `performance` (the strip's session, task, run and block counts) and
     # `returned_at` (the recorded return).
-    assert SCHEMA == 32
+    assert SCHEMA == 33
 
 
 def test_a_frame_between_runs_carries_the_session_alone():
@@ -3161,7 +3182,7 @@ def test_the_instant_a_session_was_resumed_survives_the_wire_and_none_stays_none
     assert decode(encode(resumed)).resumed_at == 1_700_000_050.0
     assert decode(encode(_telemetry())).resumed_at is None
     # 13 added `Stranded.resumable` and `why`, and `Telemetry.resumed_at`.
-    assert SCHEMA == 32
+    assert SCHEMA == 33
 
 
 def test_the_frame_reads_the_resume_from_the_session():
@@ -3178,7 +3199,7 @@ def test_the_frame_reads_the_resume_from_the_session():
 def test_a_schema_13_frame_is_refused_by_name():
     """b2b (schema 14): a frame whose `by`s are strings is refused by its schema, by
     name, before any `by` is read."""
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 33"):
         decode(encode(replace(_telemetry(), schema=13)))
 
 
@@ -3215,7 +3236,7 @@ def test_schema_15_carries_the_kind_the_calibration_and_the_warnings_both_ways()
         warnings=(WarningRow("default calibration", "the standard's", SESSION_KINDS, None, None),),
     )
 
-    assert (sent.schema, decode(encode(sent))) == (32, sent)
+    assert (sent.schema, decode(encode(sent))) == (33, sent)
     assert type(decode(encode(sent)).warnings[0]) is WarningRow
     assert decode(encode(unloaded)).calibration is None
     assert decode(encode(idle)) == idle
@@ -3254,7 +3275,7 @@ def test_schema_16_carries_each_shortfall_drumming_the_training_aids_and_each_co
         only = replace(sent, rule="streak", **flags)
         assert decode(encode(only)) == only
     assert decode(encode(replace(sent, rule=None))).rule is None
-    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 33"):
         decode(encode(replace(sent, schema=15)))
 
 
@@ -3342,7 +3363,7 @@ def test_a_schema_14_frame_of_either_shape_is_refused_by_name():
 
     for old in (replace(_telemetry(), schema=14), idle):
         with pytest.raises(
-                SchemaMismatch, match="carried schema 14 and this console reads schema 32"):
+                SchemaMismatch, match="carried schema 14 and this console reads schema 33"):
             decode(encode(old))
 
 
@@ -3398,7 +3419,7 @@ def test_schema_17_carries_the_plan_the_next_block_the_time_left_and_the_plans_o
     assert decode(encode(replace(sent, plan=None, next_block=None, block_left_s=None,
                                  run_left_s=None, preflight=replace(preflight, plan=None,
                                                                     plans=())))).plan is None
-    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 33"):
         decode(encode(replace(sent, schema=16)))
 
 
@@ -3503,15 +3524,15 @@ def test_schema_32_carries_the_offered_configs_and_titles_and_refuses_31(monkeyp
             data["offered_titles"] = broken
             with pytest.raises(FrameError):
                 decode(msgpack.packb(data, use_bin_type=True))
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     for shape in (sent, idle, _drawn()):
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 31 and this console reads schema 32"):
+                           match="carried schema 31 and this console reads schema 33"):
             decode(encode(replace(shape, schema=31)))
     monkeypatch.setattr(wire, "SCHEMA", 31)
     for shape in (sent, idle, _drawn()):
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 32 and this console reads schema 31"):
+                           match="carried schema 33 and this console reads schema 31"):
             decode(encode(shape))
 
 
@@ -3655,9 +3676,9 @@ def test_schema_18_carries_a_settings_position_and_refuses_17_by_name():
         ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False),
     ))
 
-    assert (sent.schema, decode(encode(sent))) == (32, sent)
+    assert (sent.schema, decode(encode(sent))) == (33, sent)
     assert decode(encode(sent)).params[1].position is None
-    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 33"):
         decode(encode(replace(sent, schema=17)))
 
 
@@ -3804,7 +3825,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
     read as a real session's; and a frame of schema 20 is refused by name, each shape."""
     from _frames import idle as idle_frame
 
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     running = _telemetry()
     assert running.demo is False, "a real session's frame unless it says otherwise"
     for demo in (True, False):
@@ -3830,7 +3851,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
         decode(_repacked(idle_frame(closed=running), lambda data: data["closed"].pop("demo")))
 
     for frame in (running, idle_frame(), _drawn()):
-        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 32"):
+        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 33"):
             decode(encode(replace(frame, schema=20)))
 
 
@@ -3860,7 +3881,7 @@ def test_drawn_round_trips_whole_under_the_schema_check():
     assert decode(encode(blank)).mask_deg == 12.0
     assert decode(encode(blank)).vergence_half_deg == STEREOSCOPE.vergence_half_deg > 1.0
 
-    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 33"):
         decode(encode(replace(sent, schema=20)))
 
 
@@ -4251,8 +4272,8 @@ def test_a_card_carries_its_switch_and_the_shape_in_force_over_the_wire():
     assert restored.params == rows
     assert (restored.params[0].switch, restored.params[0].shape) == ("drawn", shape)
     assert (restored.params[1].switch, restored.params[1].shape) == (None, None)
-    assert SCHEMA == 32
-    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 32"):
+    assert SCHEMA == 33
+    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 33"):
         decode(encode(replace(sent, schema=21)))
 
 
@@ -4427,8 +4448,8 @@ def test_a_row_carries_what_a_box_needs_over_the_wire():
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
 
-    assert SCHEMA == 32
-    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 32"):
+    assert SCHEMA == 33
+    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 33"):
         decode(encode(replace(sent, schema=22)))
 
 
@@ -4854,7 +4875,7 @@ def test_drawings_round_trip_in_telemetry():
     assert decode(encode(_telemetry())).drawings is None
     assert decode(encode(sent)).drawings == _description()
     assert decode(encode(sent)) == sent
-    with pytest.raises(SchemaMismatch, match="carried schema 26 and this console reads schema 32"):
+    with pytest.raises(SchemaMismatch, match="carried schema 26 and this console reads schema 33"):
         decode(encode(replace(sent, schema=26)))
 
 
@@ -4907,8 +4928,8 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     for change, said in bad:
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
-    assert SCHEMA == 32
-    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 32"):
+    assert SCHEMA == 33
+    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 33"):
         decode(encode(replace(sent, schema=24)))
 
 
@@ -4942,16 +4963,16 @@ def test_schema_26_carries_which_sync_box_and_refuses_25_by_name(monkeypatch):
         with pytest.raises(FrameError, match=said):
             decode(_repacked(idle, change))
 
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     shapes = (_telemetry(), idle, _drawn())
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 25 and this console reads schema 32"):
+                           match="carried schema 25 and this console reads schema 33"):
             decode(encode(replace(sent, schema=25)))
     monkeypatch.setattr(wire, "SCHEMA", 25)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 32 and this console reads schema 25"):
+                           match="carried schema 33 and this console reads schema 25"):
             decode(encode(sent))
 
 
@@ -4979,16 +5000,16 @@ def test_schema_28_carries_the_kiosk_open_and_refuses_27_by_name(monkeypatch):
         with pytest.raises(FrameError, match=said):
             decode(_repacked(idle, change))
 
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     shapes = (_telemetry(), idle, _drawn())
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 27 and this console reads schema 32"):
+                           match="carried schema 27 and this console reads schema 33"):
             decode(encode(replace(sent, schema=27)))
     monkeypatch.setattr(wire, "SCHEMA", 27)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 32 and this console reads schema 27"):
+                           match="carried schema 33 and this console reads schema 27"):
             decode(encode(sent))
 
 
@@ -5010,16 +5031,16 @@ def test_schema_30_carries_the_rigs_systems_and_refuses_29_by_name(monkeypatch):
         with pytest.raises(FrameError, match=f"KeyError: '{field}'"):
             decode(_repacked(idle, lambda data: data.pop(field)))
 
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     shapes = (_telemetry(), idle, _drawn())
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 29 and this console reads schema 32"):
+                           match="carried schema 29 and this console reads schema 33"):
             decode(encode(replace(sent, schema=29)))
     monkeypatch.setattr(wire, "SCHEMA", 29)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 32 and this console reads schema 29"):
+                           match="carried schema 33 and this console reads schema 29"):
             decode(encode(sent))
 
 
@@ -5029,16 +5050,16 @@ def test_schema_31_the_reward_structure_refuses_30_by_name(monkeypatch):
     three shapes, so a console of either build never reads the other's frames as its own."""
     from wl_xcon import link as wire
 
-    assert SCHEMA == 32
+    assert SCHEMA == 33
     shapes = (_telemetry(), _idle_24(), _drawn())
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 30 and this console reads schema 32"):
+                           match="carried schema 30 and this console reads schema 33"):
             decode(encode(replace(sent, schema=30)))
     monkeypatch.setattr(wire, "SCHEMA", 30)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 32 and this console reads schema 30"):
+                           match="carried schema 33 and this console reads schema 30"):
             decode(encode(sent))
 
 
@@ -5311,3 +5332,213 @@ def test_a_kiosk_services_frame_crosses_the_wire_whole(tmp_path):
     (cd02,) = [row for row in k.assignments if row.animal == "cd02"]
     assert ("fix_hold", "0.4") in cd02.values_json
     assert _link.decode(_link.encode(sent)) == sent
+
+
+# --- The eye-calibration block's commands and frame (schema 33, its Task 8) ----------------------
+
+
+@pytest.mark.parametrize("sent", [
+    {"act": "skip", "dot": (7.0, 0.0)},
+    {"act": "repeat", "dot": (-14.0, 14.0)},
+    {"act": "end"},
+    {"act": "kind", "eye": "left", "kind": "affine"},
+    {"act": "kind", "eye": "right", "kind": None},
+    {"act": "choose", "choice": "simpler"},
+    {"act": "set", "name": "holds_per_dot", "value": 3},
+    {"act": "set", "name": "good_deg", "value": 0.4},
+    {"act": "set", "name": "warn_deg", "value": 0.25},
+    {"act": "set", "name": "automatic", "value": "on"},
+    {"act": "shift"},
+    {"act": "automatic", "choice": "on"},
+    {"act": "automatic", "choice": "off"},
+    {"act": "rerun"},
+    {"act": "use_new"},
+    {"act": "keep_old"},
+])
+def test_an_eye_command_crosses_the_wire_whole(sent):
+    from wl_xcon.link import EyeCommand
+
+    command = EyeCommand(by=Box("jake"), **sent)
+
+    assert _decode_command(_encode_command(command)) == command
+
+
+@pytest.mark.parametrize(("fields", "said"), [
+    ({"act": "fly"}, "an 'eye' command's act is one of skip, repeat, end, kind, choose, set"),
+    ({"act": "skip"}, "to skip a dot names it by two finite numbers of degrees"),
+    ({"act": "skip", "dot": [1.0, float("nan")]}, "two finite numbers"),
+    ({"act": "repeat", "dot": [True, 0.0]}, "two finite numbers"),
+    ({"act": "kind", "eye": "both", "model": "affine"}, "eye is 'left' or 'right'"),
+    ({"act": "kind", "eye": "left", "model": "cubic"}, "a map's kind is 'affine'"),
+    ({"act": "choose", "choice": "later"}, "one of repeat, simpler, last, anyway"),
+    ({"act": "set", "value": 3}, "name"),
+    ({"act": "automatic"}, "turned 'on' or 'off'"),
+    ({"act": "automatic", "choice": True}, "turned 'on' or 'off'"),
+])
+def test_an_eye_command_that_is_not_one_is_refused_where_it_is_decoded(fields, said):
+    with pytest.raises(CommandRefused) as refused:
+        _decode_command(_packed(kind="eye", by=JAKE, **fields))
+
+    assert said in refused.value.why and refused.value.by == Box("jake")
+
+
+def test_the_eye_frame_crosses_the_wire_whole_and_is_none_without_gaze():
+    from wl_xcon.link import EyeDot, EyeFrame
+
+    frame = EyeFrame(version=4, shift_left=(0.5, -0.25), shift_right=(0.0, 0.0),
+                     quality_left="good", quality_right="no map", used="left", awaiting="choice",
+                     dots=(EyeDot(0.0, 0.0, 5, 0, 5, "done"), EyeDot(7.0, 0.0, 2, 0, 5, "")),
+                     miss_left=0.31, miss_right=None, set_aside=1, seconds=42.5, rewards=12,
+                     ml=0.9, by_key=3, drift_left=(0.31, -0.02), drift_right=None,
+                     drift_used=(0.3, 0.0), drift_count=7, drift_over=10, drift_warning=True,
+                     drift_measured=True, shift_why="", automatic=True, rerun_suggested=True,
+                     rerun="awaiting", old_miss_left=0.42, old_miss_right=None,
+                     new_miss_left=0.21, new_miss_right=0.3, old_quality_left="fair",
+                     old_quality_right="no map", new_quality_left="good",
+                     new_quality_right="good")
+
+    assert SCHEMA == 33
+    assert decode(encode(_telemetry(eye=frame))).eye == frame
+    quiet = EyeFrame(version=0, shift_left=(0.0, 0.0), shift_right=(0.0, 0.0),
+                     quality_left="no map", quality_right="no map", used="none", awaiting="",
+                     shift_why="no eye has a map to shift")
+    assert decode(encode(_telemetry(eye=quiet))).eye == quiet
+    assert decode(encode(_telemetry())).eye is None
+
+
+def test_the_page_sends_an_eye_command_by_the_wire_s_own_rule():
+    """`wlx serve` takes an `eye` command from the page by the wire's field names and checks it by
+    the rig's own rule (`link._command_from`), so the page's word for a refusal is the rig's."""
+    from wl_xcon.link import EyeCommand
+    from wl_xcon.serve import BadCommand, parse_command
+
+    assert parse_command({"kind": "eye", "act": "skip", "dot": [7, 0], "by": "jake"}) == (
+        EyeCommand(by=Box("jake"), act="skip", dot=(7.0, 0.0)))
+    assert parse_command({"kind": "eye", "act": "kind", "eye": "left", "model": "affine",
+                          "by": "jake"}) == EyeCommand(by=Box("jake"), act="kind", eye="left",
+                                                       kind="affine")
+    with pytest.raises(BadCommand, match="one of repeat, simpler, last, anyway"):
+        parse_command({"kind": "eye", "act": "choose", "choice": "later", "by": "jake"})
+    with pytest.raises(BadCommand, match="takes no trials"):
+        parse_command({"kind": "eye", "act": "end", "trials": 3, "by": "jake"})
+
+
+# --- Where the eyes are now (the eye-calibration block's Task 12; its design §10) ----------------
+
+
+def test_gaze_now_round_trips_and_a_missing_position_is_none():
+    """`GazeNow` on the wire is the packet a session fills (`GazePacket`), read by `decode` as any
+    frame, by its schema first: each eye's position and the one in use, `None` for none, the eyes
+    in use, the hold and when."""
+    from wl_xcon.link import GAZE_EYES, GazeNow, GazePacket, decode, encode
+
+    sent = GazeNow(left=(1.25, -0.5), right=None, used=(1.25, -0.5), eyes="left", hold_s=0.4,
+                   at=1_800_000_000.5)
+    assert decode(encode(sent)) == sent
+    for eyes in GAZE_EYES:
+        assert decode(encode(replace(sent, eyes=eyes))).eyes == eyes
+    packet = GazePacket()
+    made = packet.buffer
+    filled = packet.fill(0.0, 0.0, float("nan"), 1.0, float("nan"), float("nan"), 3, 0.0, 5.0)
+    assert filled is made, "the one buffer, filled in place"
+    assert decode(bytes(filled)) == GazeNow((0.0, 0.0), None, None, "both", 0.0, 5.0)
+
+
+def test_a_gaze_report_out_of_shape_is_refused_as_a_malformed_frame():
+    """A gaze report carries exactly its fields: one more or less, an eye number past the four, or
+    an instant that is no number or not finite is a malformed frame, never a `GazeNow`."""
+    import msgpack
+
+    from wl_xcon.link import SCHEMA, FrameError, GazeNow, decode, encode
+
+    good = msgpack.unpackb(encode(GazeNow(None, None, None, "none", 0.0, 1.0)))
+    for bad in ({**good, "extra": 1}, {k: v for k, v in good.items() if k != "at"},
+                {**good, "eyes": 4}, {**good, "eyes": True}, {**good, "at": "now"},
+                {**good, "at": float("inf")}):
+        with pytest.raises(FrameError, match="TypeError: a gaze report"):
+            decode(msgpack.packb(bad))
+    assert good["schema"] == SCHEMA
+
+
+def test_the_eye_frames_console_fields_round_trip():
+    """The block's Task 12 adds to `EyeFrame` what the console's screens show: the dot up now, each
+    eye's kind and both kinds' scores, its first score, each dot's miss, the four choices, the
+    settings, when calibrated and the correction log. Each comes back as it went."""
+    from wl_xcon.link import EyeFrame, EyeLogRow, decode, encode
+
+    eye = EyeFrame(
+        version=7, shift_left=(0.75, -0.27), shift_right=(0.68, -0.31), quality_left="good",
+        quality_right="fair", used="both", awaiting="choice", current=(5.0, -5.0),
+        kind_left="second_order", kind_right="affine", affine_left=0.4, affine_right=0.9,
+        second_left=0.2, second_right=None, start_left=1.3, start_right=1.4,
+        per_dot_left=((0.0, 0.0, 0.1, 0.1, 0.0), (5.0, 5.0, 0.3, 4.8, 5.2)),
+        per_dot_right=((0.0, 0.0, 0.5, -0.3, -0.4),),
+        choices=(("repeat", "", "Shows the dots again."), ("simpler", "left", "Fewer dots."),
+                 ("last", "none", "None found."), ("anyway", "both", "Keeps them.")),
+        settings=(("holds_per_dot", 5), ("early", True), ("warn_deg", 0.3)),
+        calibrated_at=1_800_000_000.0,
+        log=(EyeLogRow(1_800_000_100.0, 318, "shift", (0.27, -0.16), None, "Box Op", 6, 7),
+             EyeLogRow(1_800_000_000.0, None, "calibrated", None, None, "the block", 2, 3)))
+    from _frames import frame as telemetry
+
+    back = decode(encode(telemetry(eye=eye)))
+    assert back.eye == eye
+    assert type(back.eye.settings[0][1]) is int and type(back.eye.settings[1][1]) is bool
+
+
+def test_schema_33_the_eye_calibration_block_refuses_32_by_name(monkeypatch):
+    """Schema 33 (the eye-calibration block, which took 30 on its branch and became 33 at its merge
+    after the paradigms build's 32): a reader of 32 refuses 33 and 33 refuses 32, by name, for all
+    four shapes, `GazeNow` among them, so a console of either build never reads the other's frames
+    as its own."""
+    from wl_xcon import link as wire
+    from wl_xcon.link import GazeNow
+
+    gaze = GazeNow(left=(0.1, 0.2), right=None, used=(0.1, 0.2), eyes="left", hold_s=0.2, at=3.0)
+    assert SCHEMA == 33
+    shapes = (_telemetry(), _idle_24(), _drawn())
+    for sent in shapes:
+        with pytest.raises(SchemaMismatch,
+                           match="carried schema 32 and this console reads schema 33"):
+            decode(encode(replace(sent, schema=32)))
+    now = [encode(sent) for sent in shapes]
+    monkeypatch.setattr(wire, "SCHEMA", 32)
+    old = encode(gaze)
+    for payload in now:
+        with pytest.raises(SchemaMismatch,
+                           match="carried schema 33 and this console reads schema 32"):
+            decode(payload)
+    monkeypatch.setattr(wire, "SCHEMA", 33)
+    with pytest.raises(SchemaMismatch, match="carried schema 32 and this console reads schema 33"):
+        decode(old)
+
+
+def test_a_frame_that_sends_gaze_allocates_nothing_more(zmq_cleanup):
+    """The plan's Task 12: `GazeNow` is sent from a frame only as a copy into a buffer allocated
+    once. Read from the instructions (`_builds.builds_of`): filling the packet and the link's send
+    build nothing of their own; and measured (`tracemalloc`, as the mark check is) over ten thousand
+    sends on a real PUB socket with nobody listening: nothing allocated in this module is held."""
+    import tracemalloc
+
+    import wl_xcon.link as link_module
+    from wl_xcon.link import GazePacket
+
+    assert builds_of(GazePacket.fill) == []
+    assert builds_of(ZmqLink.publish_gaze) == []
+    assert builds_of(Absent.publish_gaze) == []
+    link = zmq_cleanup(ZmqLink(pub_endpoint="tcp://127.0.0.1:0", rep_endpoint="tcp://127.0.0.1:0"))
+    packet = GazePacket()
+    send, fill = link.publish_gaze, packet.fill
+    for n in range(100):
+        send(fill(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 3, 0.01 * n, 1.0 * n))
+    tracemalloc.start()
+    try:
+        before = tracemalloc.take_snapshot()
+        for n in range(10_000):
+            send(fill(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 3, 0.01 * n, 1.0 * n))
+        after = tracemalloc.take_snapshot()
+    finally:
+        tracemalloc.stop()
+    held = [stat for stat in after.compare_to(before, "filename")
+            if stat.size_diff > 0 and stat.traceback[0].filename == link_module.__file__]
+    assert held == []

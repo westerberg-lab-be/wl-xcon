@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-23**, on the branch `paradigms`, with `main` (`bf168fde`, rewards and tokens on it) merged in, at the
+**Last updated 2026-12-24**, for the merge of `calibration-block` into `main`, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -10,11 +10,10 @@ updating this page (CLAUDE.md).
 2. **`docs/backlog.md`**: everything open, one line per item; a decision for the PI is asked, never filed there.
 3. **`CLAUDE.md`**: the conventions every session is bound by.
 4. **The spec your work names** (`docs/superpowers/specs/2026-08-31-spec-map.md` says which) and architecture.md's
-   section for your modules. On this branch: the paradigms design, `docs/superpowers/specs/2026-12-02-paradigms-design.md`
-   (ledger `.superpowers/sdd/2026-12-02-paradigms/`, git-ignored), and the reward structure and token economy designs,
-   `docs/superpowers/specs/2026-12-19-reward-structure-design.md` and `2026-12-19-token-economy-design.md`, the plan
-   `docs/superpowers/plans/2026-12-19-reward-structure.md`, and its ledger
-   `.superpowers/sdd/2026-12-19-reward-structure/progress.md` (git-ignored).
+   section for your modules. For the eye calibration: its design,
+   `docs/superpowers/specs/2026-12-12-eye-calibration-block-design.md`, its plan
+   `docs/superpowers/plans/2026-12-12-eye-calibration-block.md`, and its ledger
+   `.superpowers/sdd/2026-12-12-eye-calibration-block/progress.md` (git-ignored).
 
 ## The goal, and the four day-one legs
 A real animal's session on a rig, its data read by wl-xpreproc, in January 2027 (hardware is bought at KU Leuven
@@ -25,10 +24,27 @@ bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and onlin
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## Where this branch is
+## The eye calibration (on `main` since 2026-12-24)
+**`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
+**Tasks 1 to 13, the plan's last, are built.** The whole-build review's findings are fixed, and the PI approved
+its three welfare items ("Approve all three", 2026-12-23). Swept by hand before the merge (run 51614660497, its changes
+only): what it found unheld has tests, each proved to fail.
+- **`paradigms` was merged in on 2026-12-23.** What the merge joined: a calibration dot pays from a size table of its own,
+  `reward_calibration` alone, no rule and no token; a rerun's dots move no token, streak or schedule of the run they
+  interrupt, live or on a resume; the calibration's missing entry is the one `reward sizes` refusal, with the line it
+  starts from; and the lifted boundary and trial leave byte for byte what `paradigms`' loop leaves
+  (`tests/test_play_one_trial.py`). **`link.SCHEMA` is 33.** This branch's XC-743 is XC-906.
+- **The block's task is wl-xtasks' `gaze_calibration`, code 101** (on its `main` with this one; the PI approved its `calibration` paradigm's title and one line). `tasks/calibration.py`
+  is the same block with no code, the engine's fixture. wl-xpreproc is to mirror 101 (XC-618), and
+  `tools/calibration_session.py` makes the demo session it asked for, with a drift shift and a rerun's `use_new` in it.
+- **The mutation check is cut down here** (the PI, 2026-12-24, "Only changes, full monthly"): the CI paragraph below.
+- **What the review changed**: a map is in force however its pass ends; a task with no eye in use is warned of; an eye
+  refused when last judged is not carried to another day; *Repeat* keeps the holds. Before a live tracker: XC-918.
+
+## Paradigms (on `main` since 2026-12-24)
 **`paradigms`: every task declares its name, title, designer, paradigm and code; configs; the library's index**
-(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`), **unmerged**.
-- **`reward-structure-design` was merged in on 2026-12-23**, and is on `main` since that evening. What the merge
+(`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean then (47539866157, on `f9be72dd`) and again before its merge.
+- **`reward-structure-design` was merged in on 2026-12-23**, before both reached `main`. What the merge
   joined (`tests/test_rewards_paradigms.py`): a resumed session finds its sizes by the start row's `task_file`; a
   config may set a token setting, never a reward setting or a size; a config is attached in `Service._routed`,
   `Service._route` being welfare-listed now; and a kiosk's approval page checks a lane's sizes at the kiosk's
@@ -43,9 +59,10 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
   it; its index is current by this branch's `wlx describe`. Then its index check is made required on its `main` (the PI,
   2026-12-06), and XC-880, XC-618 and XC-619 follow.
 - **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
-  --check`; the pop-out has 100, and 101 is free.
-- **Before the merge**: one push, the hand sweep (the joins and all merged since are new to this branch's sweep) and
-  clean CI. The PI said yes by name on 2026-12-23: "Push, sweep, merge if clean".
+  --check`; the pop-out has 100; the gaze calibration 101, on `calibration-block`.
+- **On `main` since 2026-12-24**, swept clean at `16c87940` (run 51481926874), with wl-xtasks' `paradigms`.
+- **The clock rows and the open's warning read wl-time's `wl-clock` where it is installed** (XC-930, `hostclock.wl_clock`);
+  the first rig's check is XC-940.
 
 ## Rewards and tokens (on `main` since 2026-12-23)
 **Named reward sizes, the rules that pick them, and tokens** (XC-451 and XC-289, both
@@ -65,6 +82,9 @@ XC-824, XC-870.
 **The session manifest is on `main`** (XC-356, XC-678; `wl_xcon/handoff.py`): `session_manifest.yaml` as a session
 opens and `xcon/DONE` once it has closed, a kiosk's per animal. Left: XC-740, XC-741, XC-742, XC-791, XC-660.
 **`blake3` is a dependency**: install it into each environment (`pip install -e .`).
+**Picture logs, on `main` with the calibration**: a closed kiosk session's folder gets its camera's
+picture logs before `kiosk/DONE` (`wl_xcon/picturelog.py`, the kiosk design §5.4b). The copying is a
+process of its own (`handoff.Apart`). Left: XC-934 to XC-937; XC-937, its cost beside trials, before an animal uses it.
 
 ## The kiosk (on `main` since 2026-12-19)
 One kiosk session, several face-identified animals, each in its own lane, and a source of their water (the kiosk
@@ -99,24 +119,30 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
   hardware form and the panel's mapping wait on wl-xarcade (XC-681).
 
 ## What is next
-1. **This branch**, then wl-xtasks' `paradigms`; then `calibration-block`, with its wl-xtasks branch.
-2. **Stage E** of the rewards (XC-872) once `rust-engine-build` is on `main`, and the other merges on `main`, each on
-   the PI's yes by name after clean CI.
-3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
+1. **The kiosk's pump, protocol 4** (XC-749, XC-746, XC-894): the branch `kiosk-pump-v4`, its design approved by the PI on
+   2026-12-24, 13 tasks, each welfare-listed function's new code shown to the PI before its hash changes.
+2. **`popout-analysis`** with wl-xtasks' branch of that name; then wl-xeval's and wl-xonline's first builds, which are then
+   renamed wl-xgameover and wl-xlivefeed (the PI, 2026-12-24); then the settings of one animal (`animal-settings-design`).
+3. **Stage E** of the rewards (XC-872), and the Rust trial engine's Tasks 6 to 16, on `rust-engine-build`. Merging finished
+   work needs no question to the PI since 2026-12-24; anything on welfare still does.
+4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the
-whole build, and his welfare review of any welfare-listed change; every merge waits for his yes by name and clean CI.
+whole build, and his welfare review of any welfare-listed change; a merge waits for clean checks (the PI's standing approval, 2026-12-24).
 
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9729 passed on this
-  branch** at `172aec36`, 179 display tests deselected off Linux; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`. Under `-n auto` a browser
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **10324 passed** with
+  the calibration review's fixes (2026-12-23), 179 display tests deselected off Linux; none skipped. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
-- **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). Each push to `main` and each pull request sweeps with mutants only
-  what its diff touched (`tools/mutation_gate.py`'s `narrow`), in 12 shards; the nightly sweeps all, in 45 (the PI, 2026-12-23; 42 before), skipping a
-  tree already swept (`tools/sweep_passed.py`). A branch's whole range is swept once by hand before its merge
-  (`gh workflow run ci.yml --ref <branch>`). One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
+- **CI**: Python 3.13 only (since 2026-12-20); a branch's pushes run the suite and no mutation (the PI, 2026-12-08). **Mutation checks only
+  what changed** (the PI, 2026-12-24, "Only changes, full monthly"): a branch is swept once by hand before its merge
+  (`gh workflow run ci.yml --ref <branch>`), what it changed since it left `main` (`tools/mutation_gate.py`'s
+  `narrow`), in 16 parts, whatever shared file changed. The push to `main` that follows mutates nothing when that
+  sweep passed its tree (`tools/sweep_passed.py --push`), else its own diff in 12, as a pull request does. Everything is swept on
+  the first Saturday's night, or by hand with `-f scope=full`, in 54 parts; the other nights run the suite and the map.
+  The accepted risk: a test weakened elsewhere can go unnoticed for up to a month. One coverage map a run, kept in the Actions cache (`tools/mutate.py --map`;
   the CI-time design §11). Read every shard's log to its closing line, and its `SELECTION NOT INDEPENDENT` and
   `QUICK AND FULL DISAGREE` lists; the run's summary can be wrong. Where the job-hours go: `tools/ci_usage.py`
   (`docs/measurements/github-actions/`).

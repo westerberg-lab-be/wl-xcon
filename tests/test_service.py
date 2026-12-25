@@ -30,7 +30,7 @@ from _sessions import (
     OPEN_ACCEPTED, WALL, cue_task, fixture_text, malformed_task, planned_task, typed,
 )
 from _zmq_release import _every_zmq_context_released  # noqa: F401
-from wl_xcon import preflight, resume, stranded, warnlist
+from wl_xcon import preflight, resume, stranded, syncbox, warnlist
 from wl_xcon.actor import Box
 from wl_xcon.cli import _load_allocation, _load_rig, main
 from wl_xcon.bounds import Exceeded
@@ -128,7 +128,8 @@ def _folders(tmp_path, bounds: Path = EIGHT_HOURS, animals=("testmonk",)):
 
 
 def _made(
-    folders, *, link=None, wall=None, seed=lambda: 7, card=None, rig=RIG, rig_path=RIG_FILE
+    folders, *, link=None, wall=None, seed=lambda: 7, card=None, rig=RIG, rig_path=RIG_FILE,
+    **more
 ) -> Service:
     subjects, tasks, root = folders
     wall = wall if wall is not None else _Wall()
@@ -137,7 +138,7 @@ def _made(
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=link if link is not None else Simulated(), seed=seed,
         wall_clock=wall, sync_box=_sync.box(root),
-        **({} if card is None else {"card": card}),
+        **({} if card is None else {"card": card}), **more,
     )
 
 
@@ -1798,6 +1799,79 @@ def test_the_search_task_runs_on_the_default_and_records_the_light_the_panel_sho
         "5,392 with one per light and per isoluminant color")
 
 
+#: **The calibration's own reward entry's line** in the reference bounds (the eye-calibration
+#: block's design §11), as `_folders` copies it.
+CALIBRATION_LINE = '        "reward_calibration": Ceiling(value=0.025, maximum=10.0, unit="mL"),\n'
+
+
+def test_a_bounds_file_without_the_entry_refuses_a_calibration_and_not_a_task(tmp_path):
+    """The design's §11, the block's one refusal: an animal's bounds file without
+    `reward_calibration` refuses a calibration run before it starts -- its `reward sizes` item
+    fails, naming the file and the line to add, half its `reward_correct` with the same maximum,
+    never the full reward -- with no word strobed and nothing delivered; and the visual search,
+    which pays through `reward_correct`, starts in the same session."""
+    service = _service(tmp_path)
+    bounds = service.subjects / "testmonk" / "bounds.py"
+    assert bounds.read_text().count(CALIBRATION_LINE) == 1
+    bounds.write_text(bounds.read_text().replace(CALIBRATION_LINE, ""))
+    for task in ("calibration.py", "visual_search.py"):
+        shutil.copy(f"tasks/{task}", service.tasks)
+    _step(service, _open())
+    codes = list(service.session.card.codes)
+
+    refused = _step(service, _start(task="calibration.py",
+                                    values={"target_x": 0.0, "target_y": 0.0}))
+
+    assert refused.run_index is None and refused.preflight is not None, "the calibration started"
+    item = {i.name: i for i in refused.preflight.items}["reward sizes"]
+    line = '"reward_calibration": Ceiling(value=0.025, maximum=10, unit="mL"),'
+    assert item.result == "fail"
+    assert "subjects/testmonk/bounds.py" in item.said and line in item.said
+    assert "pre-flight failed, so the run does not start: reward sizes: " in _refused(refused)[-1]
+    assert (refused.phase, refused.run_index) == ("between_runs", None)
+    assert service.session.card.codes == codes, "no word strobed"
+    assert service.session.pump.delivered == [] and _runs(service.root) == []
+
+    started = _step(service, _start(task="visual_search.py", values=dict(SEARCH_VALUES)))
+
+    assert started.run_index == 0
+    (start, _) = _runs(service.root)
+    items = {row["name"]: row for row in start["preflight"]}
+    assert items["reward sizes"]["result"] == "pass"
+
+
+def test_a_calibration_lacking_its_own_entry_is_told_the_line_it_starts_from(tmp_path):
+    """`preflight.reward_sizes`, by itself: `missing_sizes`' own result and sentence, and for a
+    calibration without `reward_calibration` the line it starts from, half its `reward_correct` at
+    the same maximum (the PI, 2026-12-13, W1); none where there is no `reward_correct` to halve, nor
+    for another task's missing size."""
+    from wl_xcon.bounds import Bounds, Ceiling
+    from wl_xcon.cli import _load_task
+
+    calibration = _load_task(Path("tasks/calibration.py"))
+    search = _load_task(Path("tasks/visual_search.py"))
+    where = str(tmp_path / "bounds.py")
+    correct = {"reward_correct": Ceiling(value=0.2, maximum=0.5, unit="mL")}
+    own = {"reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL")}
+    line = '"reward_calibration": Ceiling(value=0.1, maximum=0.5, unit="mL"),'
+
+    def items(task, ceilings):
+        bounds = Bounds(subject="testmonk", ceilings=ceilings)
+        return (preflight.reward_sizes(task, bounds, where),
+                preflight.missing_sizes(task, bounds, where))
+
+    passed, plain = items(calibration, {**correct, **own})
+    assert passed == plain and (passed.name, passed.result) == ("reward sizes", "pass")
+    failed, plain = items(calibration, correct)
+    assert failed.result == plain.result == "fail"
+    assert failed.said.startswith(plain.said) and failed.said.endswith(line)
+    assert where in failed.said
+    bare, plain = items(calibration, {})
+    assert bare == plain and bare.result == "fail"
+    other, plain = items(search, own)
+    assert other == plain and other.result == "fail"
+
+
 def _narrow(service) -> str:
     """`fixation_detection`, its target held to ±10° so the stereoscope's ±12° mask shows it."""
     text = fixture_text("fixation_detection")
@@ -2250,7 +2324,7 @@ CHECKED = {
     [
         ("task", ("task checks",)),
         # The reward structure's §8, item 10: the sizes its task pays that the animal lacks.
-        ("missing_sizes", ("reward sizes",)),
+        ("reward_sizes", ("reward sizes",)),
         ("warnings", ("warnings",)),
         ("values", ("starting values",)),
         ("files", ("bounded config",)),
@@ -4034,7 +4108,8 @@ def test_a_stranded_session_past_its_lowered_limit_is_refused_though_inside_its_
 @pytest.mark.parametrize(
     ("was", "now", "named"),
     [
-        ("maximum=10.0", "maximum=9.0", "reward_correct"),
+        ('"reward_correct": Ceiling(value=0.05, maximum=10.0',
+         '"reward_correct": Ceiling(value=0.05, maximum=9.0', "reward_correct"),
         ('Floor(value=20.0, unit="mL")', 'Floor(value=25.0, unit="mL")', "daily_fluid"),
         (
             '"out_of_cage": Ceiling(',
@@ -5602,3 +5677,121 @@ def test_wlx_taskd_says_a_missing_rig_or_allocation_in_a_sentence(tmp_path):
             main(args)
         assert isinstance(refused.value.code, str)
         assert flag in refused.value.code and missing in refused.value.code
+
+
+# --- a live eye source (the eye-calibration block's Task 9) ---------------------------------
+
+
+class _Quiet:
+    """A gaze source that has nothing to say."""
+
+    facts = None
+
+    def poll(self, at):
+        return None
+
+    def close(self) -> None:
+        pass
+
+
+def _live(tmp_path, name="openiris:10.0.0.7"):
+    from wl_xcon.eye import Newest, SourceFacts
+
+    newest = Newest(_Quiet(), SourceFacts("OpenIris"))
+    return _made(_folders(tmp_path), eye_source=newest, eye_source_name=name), newest
+
+
+def test_a_real_session_with_a_source_has_tracked_worlds_with_eyes_and_one_without_is_as_today(
+        tmp_path):
+    """The session's worlds read the source (`gaze.Tracked`, given the map in force and the eyes in
+    use), carry its facts so the session has gaze, and a trial that asks nothing of gaze is the
+    hazard `Subject` as ever; a service with no source leaves the session's worlds as they were."""
+    from tasks.calibration import calibration
+    from test_gaze import _fitted_mapping
+    from wl_xcon.eyes import EyeRule, Eyes
+    from wl_xcon.gaze import Tracked
+    from wl_xcon.simulate import Subject
+    from wl_xcon.task import After, On, Outcome, State, Trial
+    from wl_xcon.taskd import RunSpec
+
+    service, newest = _live(tmp_path / "live")
+    plain = _service(tmp_path / "plain")
+    try:
+        _step(service, _open())
+        _step(plain, _open())
+        assert plain.session.run_world is None and plain.session.eye_facts is None
+        run = RunSpec(task=TASK, trials=1, seed=3, values={})
+        worlds = service.session.run_world(run)
+        assert worlds.facts is newest.facts
+        eyes = Eyes(EyeRule(), service.session.spec.frame_period)
+        values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0, "fix_acquisition": 3.0,
+                  "cal_hold": 2.0, "target_size": 0.3, "lost_for": 2.0}
+
+        seen = worlds(calibration, values, 0, mapping=_fitted_mapping(), eyes=eyes)
+        blind = worlds(Trial(start="s", states=[State("s", go=[On(After(0.1), Outcome.CORRECT)])]),
+                       {}, 1, mapping=_fitted_mapping(), eyes=eyes)
+
+        assert isinstance(seen, Tracked) and seen.source is newest and seen.eyes is eyes
+        assert isinstance(blind, Subject)
+        assert service.session._gaze_facts(worlds) is newest.facts
+    finally:
+        newest.close()
+
+
+def test_a_preflight_names_the_live_source_and_says_what_is_unmeasured(tmp_path):
+    service, newest = _live(tmp_path, "openiris:10.0.0.7:9100")
+    try:
+        _step(service, _open())
+
+        frame = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+        item = {i.name: i for i in frame.preflight.items}["eye tracker"]
+        assert item.result == "unknown"
+        assert "--eye-source openiris:10.0.0.7:9100" in item.said
+        assert "no frame waits on it" in item.said and "dev-machine" in item.said
+    finally:
+        newest.close()
+
+
+def test_a_demo_or_a_kiosk_is_refused_a_live_source(tmp_path):
+    from wl_xcon.eye import Newest
+
+    newest = Newest(_Quiet())
+    try:
+        with pytest.raises(SystemExit, match="a demo's is the mouse"):
+            subjects, tasks, root = _folders(tmp_path)
+            Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+                    allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+                    root=root, link=Simulated(), demo_service=True, sync_box=syncbox.Absent(),
+                    eye_source=newest)
+    finally:
+        newest.close()
+
+
+def test_wlx_taskd_stops_a_bad_eye_source_with_a_sentence_and_closes_a_good_one(
+        tmp_path, monkeypatch):
+    folders = _folders(tmp_path)
+
+    def served(self, stop):
+        raise AssertionError("wlx taskd served when it should have refused")
+
+    monkeypatch.setattr(Service, "serve", served)
+    for name, said in (("openirs:1.2.3.4", "is not a gaze source; the form is openiris:HOST"),
+                       ("openiris:1.2.3.4:70000", "not a whole number from 1 to 65535")):
+        with pytest.raises(SystemExit, match=said) as stopped:
+            main(_taskd_args(folders, "--allocation", ALLOCATION, "--eye-source", name))
+        assert "Nothing was made" in str(stopped.value)
+    assert not any((tmp_path / "sessions").iterdir())
+
+    held = []
+
+    def served_once(self, stop):
+        held.append(self.eye_source)
+        assert self.eye_source.alive and self.eye_source_name == "openiris:127.0.0.1:9"
+
+    monkeypatch.setattr(Service, "serve", served_once)
+
+    assert main(_taskd_args(folders, "--allocation", ALLOCATION, "--eye-source",
+                            "openiris:127.0.0.1:9")) == 0
+    (source,) = held
+    assert not source.alive and source.source._socket is None, "closed as the service ended"

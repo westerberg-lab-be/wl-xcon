@@ -106,7 +106,9 @@ from typing import NoReturn, TypeVar
 from wl_xcon import animals as _names
 from wl_xcon import assignment as _assignment
 from wl_xcon import bridge as _bridge
+from wl_xcon import calblock
 from wl_xcon import cli as _cli
+from wl_xcon import eye as _eye
 from wl_xcon import display as _display
 from wl_xcon import dosing as _dosing
 from wl_xcon import handoff
@@ -162,8 +164,9 @@ HOUSEKEEPING_S = 1.0
 #: **Seconds between readings of the host clock for the open's warning**
 #: (`Service._host_clock_reading`; the lab-time spec §4): an engineering default, chosen, not
 #: measured. A housekeeping pass that finds the reading held this old starts a new one on a thread
-#: of its own (`hostclock.for_warning`: chrony, bounded by `hostclock.CHRONY_TIMEOUT_S`), so the
-#: idle list follows the clock within it and a pass, and no command waits on the read.
+#: of its own (`hostclock.for_warning`: wl-clock, then chrony, bounded by
+#: `hostclock.LONGEST_WAIT_S`), so the idle list follows the clock within it and a pass, and no
+#: command waits on the read.
 HOST_CLOCK_EVERY_S = 60.0
 
 #: The framework events every session here strobes on paths any session can reach:
@@ -848,7 +851,9 @@ class _Routed:
     `publish`, once per trial boundary and never per frame, is the link's too, and also
     keeps the frame a session closes with for the idle frames that follow
     (`Service.closed`); a demo's world also publishes its screen through it inside a trial, a
-    `link.Drawn`, which passes through as it is (demo mode §3.9)."""
+    `link.Drawn`, which passes through as it is (demo mode §3.9). **And `publish_gaze`**, where the
+    eyes are now, from a frame (`link.GazeNow`; the eye-calibration block's Task 12), the link's own
+    bound method."""
 
     def __init__(self, link, service: "Service") -> None:
         self._link = link
@@ -856,6 +861,9 @@ class _Routed:
         self.mark_signal = link.mark_signal
         self.idle = link.idle
         self.gaze_into = link.gaze_into
+        # Where the eyes are now, from a frame (the eye-calibration block's Task 12): the real
+        # link's own bound method, so the frame's call is that send and nothing more.
+        self.publish_gaze = link.publish_gaze
 
     @property
     def gaze_endpoint(self) -> str | None:
@@ -954,6 +962,9 @@ class Service:
         reservoir=None,
         trial_stream=trialstream.Off(),
         bridge: "_bridge.Port | None" = None,
+        eye_source: "_eye.Newest | None" = None,
+        eye_source_name: str = "",
+        kiosk_pictures: Path | None = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -1074,6 +1085,16 @@ class Service:
         #: panel (`panel`, a `pointer.Panel`) and each lane's worlds (`_demo_lane_worlds`) read; or
         #: `None`, for every other service. Only a demo service is given one.
         self.pointer_source = pointer_source
+        #: **A live gaze source** (`--eye-source`; `eye.Newest`, polled by a thread of its own) and
+        #: the name it was given by: every rig session built here reads its gaze (`_live_worlds`),
+        #: and its pre-flight says so. `None`, today's, leaves the simulated animal. Never a
+        #: demo's (the mouse) or a kiosk lane's (`_lane_session`).
+        self.eye_source = eye_source
+        self.eye_source_name = eye_source_name
+        if eye_source is not None and (demo_service or bridge is not None):
+            raise SystemExit("refused: a live eye tracker is a rig service's gaze, and a demo's "
+                             "is the mouse and a kiosk's lanes read none, so it was given beside "
+                             "one. Nothing was made")
         #: Whether this service's rig carries the stand-in housings in the place of unmeasured ones
         #: (demo mode §3.6), as a demo kiosk's does (`_serve`): its drawing says so.
         self.stand_in_housings = False
@@ -1095,6 +1116,9 @@ class Service:
         self.bridge = bridge
         if bridge is not None:
             bridge.wall = self.wall_now
+        #: **Where this kiosk's camera program keeps its pictures** (`--kiosk-pictures`; XC-933), whose
+        #: logs go into each kiosk session's folder once it has closed (`_hand_over`), or `None`.
+        self.kiosk_pictures = kiosk_pictures
         self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
@@ -1133,6 +1157,8 @@ class Service:
         #: without either. And the one being written, its folder and its writer.
         self._owed: deque = deque([*handoff.owed(self.root), *handoff.owed(self.demo_root)])
         self._handed: tuple | None = None
+        #: The kiosk sessions a process of its own is handing over (`handoff.Apart`).
+        self._apart: list[handoff.Apart] = []
         #: A departure, or a stranded session's return, a console owes an answer on:
         #: kept until it is answered or another replaces it (`_unasked`).
         self.question: _link.Question | None = None
@@ -1208,9 +1234,10 @@ class Service:
     def _refresh_host_clock(self) -> None:
         """**A new reading started, on a thread of its own, once the one held is
         `HOST_CLOCK_EVERY_S` old** on the service's wall, and none is under way: read through
-        `hostclock.for_warning` (chrony, then the kernel, then none; it never raises), bounded by
-        `hostclock.CHRONY_TIMEOUT_S`, and held once it answers. Called at each housekeeping
-        pass's start, so never in a run, and no command waits on it."""
+        `hostclock.for_warning` (wl-clock, chrony, the kernel, then none; it never raises), bounded by
+        `hostclock.LONGEST_WAIT_S`, and held once it answers. Called at each housekeeping
+        pass's start, so never in a run, and no command waits on it. **A thread that cannot start
+        stops nothing**: the reading held stays, and the next pass tries again."""
         now = self.wall_now()
         if now - self._host_clock[0] < HOST_CLOCK_EVERY_S:
             return
@@ -1222,7 +1249,10 @@ class Service:
 
         self._host_clock_thread = threading.Thread(target=read, name="wlx host clock",
                                                    daemon=True)
-        self._host_clock_thread.start()
+        try:
+            self._host_clock_thread.start()
+        except Exception:  # noqa: BLE001 -- no thread to be had: lab time never stops a step
+            self._host_clock_thread = None
 
     def open_warnings(self, deployment: Deployment) -> list:
         """The warnings an open lists (engine spec §19.3: "at open"): the rig's calibration's,
@@ -1299,7 +1329,7 @@ class Service:
 
         **With nothing open, a closed session's files for the data pipeline are written** (XC-356),
         one slice to a pass that took no command (`_hand_over`), the passes then not waiting for a
-        console between them."""
+        console between them; a kiosk's with its camera's logs, by a process of its own."""
         self._refresh_host_clock()
         if self.open_kiosks and self.kiosk is None and self.session is None:
             self._restart_kiosk(self.open_kiosks.pop(0))
@@ -1347,8 +1377,10 @@ class Service:
                     stand_in=self.stand_in_housings).field(self.kiosk.upcoming_index()))
             return
         if self._starting is None:
-            if not commands and self._handing():
-                self._hand_over()
+            if not commands:
+                self._apart_heard()
+                if self._handing():
+                    self._hand_over()
             return
         run, rows, by, accepted = self._starting
         self._starting = None
@@ -1466,7 +1498,11 @@ class Service:
                       file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
-            if self._handing():
+            if self._apart:
+                print("wlx taskd: stopped while a closed kiosk session's camera logs were being "
+                      "copied; the copying goes on by itself, or the next start does it again",
+                      file=sys.stderr)
+            if not self.open_kiosks and (self._handed is not None or self._owed):
                 # Nothing is lost: the next start finds them (`handoff.owed`; XC-356).
                 print("wlx taskd: stopped before every closed session's files for the data "
                       "pipeline were written; the next start writes them", file=sys.stderr)
@@ -2255,7 +2291,38 @@ class Service:
             display=self.display,
             display_setup=display_setup,
         )
+        if record is None and self.eye_source is not None:
+            session.run_world = self._live_worlds(session, self.eye_source)
         return session, bounds
+
+    @staticmethod
+    def _live_worlds(session: Session, source: "_eye.Newest") -> Callable[[RunSpec], Callable]:
+        """**A rig session's worlds on a live gaze source** (`--eye-source`; the eye-calibration
+        block's Task 9), made for each run (`Session.run_world`): a trial that asks about gaze is
+        `gaze.Tracked`, the rig's gaze world, whose source is `source` (`eye.Newest`, which a frame
+        reads without waiting) and which is given the map in force and the eyes in use as a
+        simulated session's is; any other trial is the hazard `Subject`, as in `simulate.agent`.
+        The worlds carry the source's `facts`, which makes the session one with gaze."""
+        from wl_xcon import gaze, simulate
+
+        spec = session.spec
+
+        def run_world(run: RunSpec):
+            subject = simulate.Subject(seed=run.seed, hazards=spec.hazards,
+                                       engagement=spec.engagement, lapse=spec.lapse)
+
+            def make(trial, values: dict, index: int, *, mapping=None, eyes=None):
+                if simulate.gazes(trial):
+                    return gaze.Tracked(gaze.Tracker(), mapping, trial, spec.frame_period, values,
+                                        source=source, eyes=eyes)
+                subject.new_trial()
+                simulate.prepare(subject, trial, spec.frame_period, values)
+                return subject
+
+            make.facts = source.facts
+            return make
+
+        return run_world
 
     def _open_demo_kiosk(self, command: _link.OpenSession) -> None:
         """**A demo kiosk opened** (`wlx demo --kiosk`; the kiosk plan's Task 13): on a demo service
@@ -2439,10 +2506,10 @@ class Service:
                 f"kiosk session {kiosk.session_id}'s session log could not be written "
                 f"({_kiosk._cause(unwritten)}), so its restart is not acknowledged"))
 
-    def _kiosk_warning(self, sentence: str) -> None:
-        """A warning on the idle feed: a kiosk's, as its open's are, or a session's that could not be
-        handed to the data pipeline (`_hand_over`)."""
-        self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+    def _kiosk_warning(self, sentence: str, kind: str = "warning") -> None:
+        """A warning on the idle feed, or a note: a kiosk's, as its open's are, or a session's that
+        could not be handed to the data pipeline (`_hand_over`)."""
+        self.controls.append(_link.Control(kind=kind, by=None, at=self.wall_now(),
                                            said=_link.cut(sentence, _link.NOTE_LIMIT)))
         del self.controls[: -_link.CONTROL_HISTORY]
 
@@ -3376,6 +3443,10 @@ class Service:
         # shows is left as asked, for the starting values item to refuse; a fault here leaves them
         # all as asked, that item saying what raised.
         reached: list = []
+        if loaded is not None and calblock.is_block(loaded):
+            # **A calibration block gives each dot's place itself** (`calblock.places`; the block's
+            # Task 8), so the pre-flight asks no one to type one.
+            values = {**calblock.places(loaded), **values}
         if loaded is not None:
             try:
                 used, reached, _ = in_reach(loaded, _preflight.starting(loaded, values),
@@ -3492,7 +3563,7 @@ class Service:
                 *checked,
                 *(() if loaded is None else _contained(
                     (_preflight.REWARD_SIZES,),
-                    lambda: _preflight.missing_sizes(loaded, session.welfare.bounds))),
+                    lambda: _preflight.reward_sizes(loaded, session.welfare.bounds))),
                 *_contained((_preflight.WARNINGS,), warned),
                 *_contained(
                     (_preflight.STARTING_VALUES,),
@@ -3515,7 +3586,8 @@ class Service:
                     lambda: _preflight.unmeasured(
                         _dosing.behind(session.pump), demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
-                        else self.kiosk.calibration, today=self._today(), resumed=resumed),
+                        else self.kiosk.calibration, today=self._today(), resumed=resumed,
+                        eye_source=self.eye_source_name if self.eye_source is not None else ""),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())
@@ -3787,8 +3859,12 @@ class Service:
             # **A kiosk session this End closed is owed its files** (XC-678), after the box's answer
             # in its `kiosk/sync_box.jsonl`; and so is every other kiosk session here still owed one,
             # a closed one whose record a lane of this one mended among them (`handoff.behind`).
+            theirs = [*self._owed, *(apart.folder for apart in self._apart)]
             self._owed.extend(folder for folder in handoff.owed(self.root)
-                              if (folder / handoff.KIOSK).is_dir() and folder not in self._owed)
+                              if (folder / handoff.KIOSK).is_dir() and folder not in theirs)
+            for apart in self._apart:
+                # It may have read an animal's record before a lane of this kiosk mended it.
+                apart.again = True
 
     def _unclosed(self) -> list[Path]:
         """The folder of every session here whose animal's return is not recorded: the open one's
@@ -3832,21 +3908,53 @@ class Service:
             self.session.say("warning", None, handoff.said(folder, broken))
 
     def _handing(self) -> bool:
-        """Whether a session's files are owed and may be written now: only with nothing open."""
+        """Whether a session's files are owed and may be written now: only with nothing open, and one
+        session at a time, a process of its own past its time (`handoff.APART_S`) not waited for."""
         return (self.session is None and self.kiosk is None and not self.open_kiosks
-                and (self._handed is not None or bool(self._owed)))
+                and (self._handed is not None or bool(self._owed))
+                and all(apart.late for apart in self._apart))
+
+    def _apart_heard(self) -> None:
+        """**What the processes handing kiosk sessions over have said since**, on the idle feed
+        (`handoff.Apart.heard`), which never waits for them. One that has ended is let go, and **its
+        session owed again where a kiosk has ended since it began**: an animal's record it found
+        behind may be whole now. Nothing is written twice (`handoff.write`)."""
+        for apart in list(self._apart):
+            try:
+                ended, told = apart.heard()
+            except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service
+                ended, told = True, [("warning", handoff.said(
+                    apart.folder, handoff.NotWritten(_fault(broken))))]
+            for kind, sentence in told:
+                self._kiosk_warning(sentence, kind)
+            if ended:
+                self._apart.remove(apart)
+                if apart.again:
+                    self._owed.append(apart.folder)
+                elif apart.behind is not None:
+                    self._kiosk_warning(apart.behind)
 
     def _hand_over(self) -> None:
         """**One slice of the files owed the data pipeline** (`handoff.write`), taken by a pass that
         found nothing open and no command waiting (`step`), so an open waits for one slice at most
         and nothing here is reached in a run. A session that cannot be handed over is said on the
-        idle feed and left to the next start or to `wlx hand-over`; its end stands."""
+        idle feed and left to the next start or to `wlx hand-over`; its end stands. **A kiosk's whose
+        camera's logs are to be copied in is given to a process of its own** (`handoff.Apart`)."""
         if self._handed is None:
             folder = self._owed.popleft()
-            self._handed = folder, handoff.write(folder, now=self.wall_now)
+            if self.kiosk_pictures is not None and handoff.copies(folder):
+                try:
+                    self._apart.append(handoff.Apart(folder, self.kiosk_pictures, self.wall_now))
+                except Exception as broken:  # noqa: BLE001 -- as below
+                    self._kiosk_warning(handoff.said(folder, handoff.NotWritten(_fault(broken))))
+                return
+            self._handed = folder, handoff.write(folder, now=self.wall_now,
+                                                 pictures=self.kiosk_pictures)
         folder, writing = self._handed
         try:
-            next(writing)
+            told = next(writing)
+            if told is not None:
+                self._kiosk_warning(told[1], told[0])
             return
         except (StopIteration, handoff.Undeclared, handoff.StillOpen):
             # Written; or handed to nobody; or stranded, so its banner asks for its return first.
@@ -3856,7 +3964,7 @@ class Service:
             # 2026-12-20): every other file of the session is written.
             self._kiosk_warning(handoff.said_behind(folder, late))
         except handoff.NotWritten as broken:
-            self._kiosk_warning(handoff.said(folder, broken))
+            self._kiosk_warning(handoff.said(folder, broken), broken.kind)
         except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service
             self._kiosk_warning(handoff.said(folder, handoff.NotWritten(_fault(broken))))
         self._handed = None
@@ -4163,7 +4271,8 @@ def run(args) -> int:
             if port is None:
                 raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
                                  "it strobes its events and gives water. Nothing was loaded or made")
-            return _run(args, {**devices, "bridge": port})
+            return _run(args, {**devices, "bridge": port,
+                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)})
     return _run(args)
 
 
@@ -4174,8 +4283,9 @@ def _kiosk_devices(args) -> dict:
     refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
 
 
-#: The USB bridge's flags, as `(flag, args name)`: a kiosk's alone.
-BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"))
+#: The USB bridge's flags and the camera's pictures', as `(flag, args name)`: a kiosk's alone.
+BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"),
+                ("--kiosk-pictures", "kiosk_pictures"))
 
 
 def _bridge_refused(args) -> None:
@@ -4229,6 +4339,17 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
         refused = demo_kiosk_refused(demo_kiosk, kiosk_task, args.tasks)
         if refused is not None:
             raise SystemExit(f"refused: {refused}. Nothing was made")
+    eye_name = getattr(args, "eye_source", None)
+    if eye_name is not None:
+        # **A source's name is read before anything is made** (`eye.source_address`); a demo's gaze
+        # is the mouse and a kiosk's lanes read none, so beside either it is refused.
+        if args.demo is not None or kiosk_parts or demo_kiosk is not None:
+            raise SystemExit("refused: --eye-source is a rig service's gaze; a demo's is the mouse "
+                             "and a kiosk's lanes read none. Nothing was made")
+        try:
+            _eye.source_address(eye_name)
+        except _eye.BadSource as bad:
+            raise SystemExit(f"{bad}. Nothing was made") from None
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -4546,6 +4667,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             held.callback(lambda: print(
                 f"  trial stream: {_cli._trial_stream_closing_words(stream)}", flush=True))
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
+        eye_name = getattr(args, "eye_source", None)
+        # **Closed as the service ends**, its thread joined and its socket freed (`eye.Newest`).
+        eye_source = None if eye_name is None else held.enter_context(
+            contextlib.closing(_eye.named(eye_name)))
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
@@ -4572,6 +4697,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             sync_box=box,
             **kiosk_parts,
             trial_stream=stream,
+            eye_source=eye_source,
+            eye_source_name=eye_name or "",
         )
         service.stand_in_housings = stand_in
         if args.demo_root is not None:

@@ -7,7 +7,10 @@ lab's `pending-wl-*-amendments.md` convention; wl-xonline's own asks of wl-xcon 
 (wl-xonline's plan, Call 1).
 
 **Told, not asked, 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** four new keys on every
-trial line, and later a fifth. Nothing renamed or removed. The last section of this file.
+trial line, and later a fifth. Nothing renamed or removed. The first section below.
+
+**Told, not asked, 2026-12-23, not yet delivered (the eye-calibration block's design, §12):** `mapping_version` on every
+trial's line, the lines of dots run again in the middle of a task, and two new files. The last section of this file.
 
 ---
 
@@ -37,3 +40,23 @@ Every trial line gains, beside the keys you read:
 **`fluid_ml`, which you read, is unchanged in meaning**: the trial's whole commanded difference, equal to the sum of
 its `rewards[].ml`. A live view that groups trials by the size paid, or marks capped trials, can read `rewards`; none
 is asked for.
+
+---
+
+# TOLD, NOT ASKED — the eye calibration: `mapping_version`, `interlude` lines and two new files (2026-12-23)
+
+> From wl-xcon's branch `calibration-block`, not yet on its `main`; the design is
+> [`superpowers/specs/2026-12-12-eye-calibration-block-design.md`](superpowers/specs/2026-12-12-eye-calibration-block-design.md)
+> §6, §9 and §12. The full account of each file is in
+> [`pending-wl-preproc-amendments.md`](pending-wl-preproc-amendments.md), "the eye maps a session puts in force".
+
+- **Every trial's line gains `mapping_version`**: the eye map in force as the trial started, `0` while there is none, null
+  in a session with no gaze.
+- **Lines to leave out of a task's counts.** The dots can be run again in the middle of a task. Each such trial is a line
+  with **`interlude`** `"eye_calibration"`, a key no other line has; its `index` is −1, its `block` and `condition` null,
+  and every place in the run 0. A live view that counts, or averages over, a run's trials should pass them over; their
+  `fluid_ml` is real and counts toward the session's fluid.
+- **The session-start block is a run of its own**, its task `gaze_calibration`, code 101.
+- **`eye_maps.jsonl` and `eyes_used.jsonl`** are new files in `xcon/`: each map put in force, a shift for drift among
+  them, and which eyes each trial used. The map row an earlier session left has `carried` true; an `unused` row puts an
+  earlier map back in force. Neither file goes out on the trial stream.

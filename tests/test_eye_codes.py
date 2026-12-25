@@ -21,6 +21,7 @@ import json
 
 from wl_xcon import check, codes, encode
 from wl_xcon.actor import Box
+from wl_xcon.bounds import Ceiling
 from wl_xcon.cli import _load_task
 from wl_xcon.eyecodes import SETTLE_S, fixation, fixation_holds
 from wl_xcon.dio import Simulated as Card
@@ -520,7 +521,10 @@ def test_a_sessions_stream_gives_wl_xpreproc_one_window_for_each_completed_fixat
 def _service_session(tmp_path: Path) -> Session:
     """A `wlx taskd` session, opened, between runs, on the simulated card, pump and eye."""
     built = _sessions.session(tmp_path)
-    made = Session(dataclasses.replace(built.spec, task="", trials=0, values={}),
+    # The calibration pays from its own entry (the eye-calibration block's design §11).
+    bounds = _sessions.bounds()
+    bounds.ceilings["reward_calibration"] = Ceiling(value=0.075, maximum=0.40, unit="mL")
+    made = Session(dataclasses.replace(built.spec, task="", trials=0, values={}, bounds=bounds),
                    card=Card(), pump=Pump(), link=Simulated(), service=True)
     made.wall_clock = lambda: _sessions.WALL + made.now()
     made.left_cage(at=_sessions.WALL)

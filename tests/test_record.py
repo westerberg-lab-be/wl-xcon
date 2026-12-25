@@ -49,10 +49,10 @@ def _their_folder_name() -> str | None:
     plain literal assignment raises: the constant moving is exactly what this test is
     here to notice, and it must not pass because it could not find it.
     """
-    # wl-xpreproc's name first (renamed 2026-12-06, its `6f39f2e`): what is left under
-    # `wl_preproc` there is an alias with no source files, so its folder holds no `contracts/`.
-    # The old name is for a checkout from before the rename, and goes with the alias.
-    for name in ("wl_xpreproc", "wl_preproc"):
+    # The newest name first (wl-xpreproc since 2026-12-06, its `6f39f2e`; wl-xsavefile next): what
+    # is left under an old name is an alias with no source files, so its folder holds no `contracts/`.
+    # An old name is for a checkout from before its rename, and goes with the alias.
+    for name in ("wl_xsavefile", "wl_xpreproc", "wl_preproc"):
         spec = importlib.util.find_spec(name)
         if spec is not None and spec.submodule_search_locations:
             break
@@ -1411,3 +1411,46 @@ def test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them(tmp
         ("pause", "system", "display", None, None, True, 1),
         ("resume", "system", "display", None, None, True, 1),
     ]
+
+
+def test_the_eye_files_are_rows_on_lines_of_their_own_and_one_map_file(tmp_path):
+    """The eye-calibration block's Task 8: `eye_maps.jsonl` and `eyes_used.jsonl` take rows on
+    lines of their own, a torn last line a killed process left ended first (P38); a score that is
+    no number is refused rather than written as `NaN`, which no JSON reader takes; and
+    `eye_calibration.yaml` is rewritten whole, or taken away where no eye is usable."""
+    from wl_xcon.record import EYE_CALIBRATION, EYE_MAPS, EYES_USED
+
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    for name in (EYE_MAPS, EYES_USED):
+        (record.directory / name).write_text('{"row": "map", "version": 1}\n{"row": "ma')
+
+    record.eye_map({"row": "map", "version": 2, "was": 1})
+    record.eyes_used({"trial_number": 4, "frame": 1, "eyes": "both", "why": "start"})
+    with pytest.raises(ValueError):
+        record.eye_map({"row": "map", "version": 3, "miss_deg": float("nan")})
+
+    for name, kept in ((EYE_MAPS, {"row": "map", "version": 2, "was": 1}),
+                       (EYES_USED, {"trial_number": 4, "frame": 1, "eyes": "both",
+                                    "why": "start"})):
+        lines = (record.directory / name).read_text().splitlines()
+        assert lines[1] == '{"row": "ma' and [json.loads(line) for line in lines[2:]] == [kept]
+    record.eye_calibration("one: 1\n")
+    record.eye_calibration("two: 2\n")
+    assert (record.directory / EYE_CALIBRATION).read_text() == "two: 2\n"
+    assert sorted(path.name for path in record.directory.iterdir()
+                  if path.suffix == ".yaml") == [EYE_CALIBRATION]
+    record.eye_calibration(None)
+    assert not (record.directory / EYE_CALIBRATION).exists()
+
+
+@pytest.mark.parametrize("version", [None, 0, 7])
+def test_a_trial_line_names_the_eye_map_it_was_scored_through(tmp_path, version):
+    """Each trial's line carries `mapping_version`: the map in force as it started, 0 with none in
+    force, and null in a session with no gaze to map."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+
+    record.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+                 fluid_ml=0.0, last_reward_at=None, placed=(), mapping_version=version)
+
+    line = json.loads((record.directory / "trials.jsonl").read_text())
+    assert "mapping_version" in line and line["mapping_version"] == version

@@ -24,7 +24,9 @@ the same root, box and apparatus.
 
 from __future__ import annotations
 
+import errno
 import json
+import threading
 
 import pytest
 
@@ -34,6 +36,7 @@ from test_kiosk_doses import ANIMALS, _earn, _lanes, _opened
 from test_kiosk_lanes import _warnings
 from test_kiosk_open import FIRST, _log
 from test_kiosk_restart import _restarted
+from test_lab_time_clock import no_new_thread
 from test_service import BY, _end, _step
 from wl_xcon import actor as actors
 from wl_xcon import assignment, codelog, hostclock, kiosk, link
@@ -107,6 +110,125 @@ def test_the_kiosk_folder_holds_the_shared_files_and_each_animal_its_own(tmp_pat
         assert rows and {row["subject"] for row in rows} == {animal}
         numbers += [row["trial_number"] for row in _jsonl(folder / "trial_starts.jsonl")]
     assert sorted(numbers) == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("how", ["open", "restart"])
+def test_a_kiosk_never_waits_for_its_open_rows_reading(tmp_path, monkeypatch, how):
+    """XC-930: a clock program that hangs as a kiosk opens, or is restarted at `wlx taskd`'s start.
+    Its trials run and pay while it hangs, shown by the program's event; its reading is put in the
+    one `open` row at a boundary after it comes, and the close follows it."""
+    cage = None
+    if how == "restart":
+        cage, first = _opened(tmp_path)
+        _lanes(first, cage, *ANIMALS)
+    inside, release, answered = threading.Event(), threading.Event(), []
+
+    def hangs(kind, read_at):
+        if kind == "open":
+            inside.set()
+            release.wait(20.0)
+            answered.append(kind)
+        return hostclock.Reading("chrony", True, None, 1e-3, read_at)
+
+    monkeypatch.setattr(hostclock, "for_row", hangs)
+    try:
+        if how == "restart":
+            service, _ = _restarted(cage)
+        else:
+            cage, service = _opened(tmp_path)
+        _lanes(service, cage, *ANIMALS)
+        assert inside.wait(5.0)
+        _earn(service, "ab01")
+        assert answered == [], "nothing waited for the program"
+        clock = cage.sessions / FIRST / "kiosk" / hostclock.CLOCK
+        assert (_jsonl(clock)[-1]["kind"], _jsonl(clock)[-1]["sync"]["source"]) == ("open", "none")
+        opening = service.kiosk._opening
+    finally:
+        release.set()
+    assert opening._read.wait(5.0)
+    service.kiosk._lab_time()
+    assert _jsonl(clock)[-1]["sync"]["source"] == "chrony" and service.kiosk._opening is None
+    _step(service, _end(returned=None))
+    kinds = [(row["kind"], row["process"]) for row in _jsonl(clock) if row["kind"] != "pair"]
+    assert kinds == ([("open", 0), ("close", 0)] if how == "open"
+                     else [("open", 0), ("open", 1), ("close", 1)])
+
+
+@pytest.mark.parametrize("how, last", [("end", "closed"), ("stop", "service_stopped")])
+def test_a_kiosk_is_closed_and_its_pump_too_before_it_waits_for_the_clock(tmp_path, monkeypatch,
+                                                                          how, last):
+    """XC-930: what the close's clock reading, which may take `LONGEST_WAIT_S`, finds as it is asked:
+    the pump gives no dose more, and the session log has its last row. The clock's `close` follows."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    held, found = service.kiosk, []
+    assert held.pump._open
+
+    def reads(kind, read_at):
+        if kind == "close":
+            found.append((held.pump._open, held.ended, _log(cage.sessions)[-1]["kind"],
+                          len(_jsonl(held.directory / codelog.WORDS))))
+        return hostclock.unread(read_at)
+
+    monkeypatch.setattr(hostclock, "for_row", reads)
+    if how == "end":
+        _step(service, _end(returned=None))
+        assert service.kiosk is None
+    else:
+        service.shutdown()
+    words = len(_jsonl(held.directory / codelog.WORDS))
+    assert found == [(False, how == "end", last, words)]
+    assert _jsonl(held.directory / hostclock.CLOCK)[-1]["kind"] == "close"
+
+
+@pytest.mark.parametrize("how", ["end", "stop"])
+def test_a_kiosks_close_that_could_not_be_written_ends_its_clock_log(tmp_path, monkeypatch, how):
+    """The `close` row lost to a full disk while the open's reading is held: nothing is put in the log
+    after."""
+    release = threading.Event()
+
+    def hangs(kind, read_at):
+        if kind == "open":
+            release.wait(20.0)
+        return hostclock.Reading("chrony", True, None, 1e-3, read_at)
+
+    monkeypatch.setattr(hostclock, "for_row", hangs)
+    append = codelog.append_lines
+
+    def full(path, text):
+        if '"kind": "close"' in text:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return append(path, text)
+
+    monkeypatch.setattr(codelog, "append_lines", full)
+    try:
+        cage, service = _opened(tmp_path)
+        held = service.kiosk
+        opening = held._opening
+        if how == "end":
+            _step(service, _end(returned=None))
+        else:
+            service.shutdown()
+        before = (held.directory / hostclock.CLOCK).read_bytes()
+    finally:
+        release.set()
+    assert opening._read.wait(5.0)
+    held._lab_time()
+    held._settle_open()
+    assert (held.directory / hostclock.CLOCK).read_bytes() == before
+    assert [row["kind"] for row in _jsonl(held.directory / hostclock.CLOCK)] == ["open"]
+
+
+def test_a_kiosk_whose_reader_cannot_start_opens_and_works(tmp_path, monkeypatch):
+    tried = no_new_thread(monkeypatch, "wlx open's host clock")
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    assert len(tried) == 1
+    _step(service, _end(returned=None))
+    clock = _jsonl(cage.sessions / FIRST / "kiosk" / hostclock.CLOCK)
+    assert [row["kind"] for row in clock if row["kind"] != "pair"] == ["open", "close"]
 
 
 # --- gap rows ----------------------------------------------------------------------------------------

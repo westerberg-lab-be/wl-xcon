@@ -862,16 +862,19 @@ _AT_BASE = {
             "target_break": 28, "wrong_target": 203},
         11: {"correct": 171, "fixation_break": 78, "no_fixation": 111, "no_response": 13,
              "target_break": 25, "wrong_target": 202}},
+    # At the eye-calibration block's starts (its design §13; its plan's Task 7): a 0.6 s hold in a
+    # 4° window, where the 0.3 s and 2° this ran at before gave 396/96/108 and 421/86/93, which the
+    # task still gives at those values.
     "calibration": {
-        3: {"correct": 396, "fixation_break": 96, "no_fixation": 108},
-        11: {"correct": 421, "fixation_break": 86, "no_fixation": 93}},
+        3: {"correct": 318, "fixation_break": 174, "no_fixation": 108},
+        11: {"correct": 335, "fixation_break": 163, "no_fixation": 102}},
 }
 
 #: A value for each setting a reference task gives no start, the timings `tests/test_reference_tasks.py`
 #: runs them at and windows of the sizes the tasks start theirs at.
 _UNSTARTED = {"fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6,
               "target_hold": 0.2, "fix_window": 2.0, "target_window": 3.0, "target_x": 10.0,
-              "target_y": 0.0, "cal_window": 2.0, "cal_hold": 0.3}
+              "target_y": 0.0}
 
 
 @pytest.mark.parametrize("name", sorted(_AT_BASE))
@@ -991,3 +994,43 @@ def test_the_loop_pays_from_one_place_at_three_moments():
     assert calls("reward") == [("_emit", "action.ref.name")]
     assert calls("_emit") == [("__init__", "self.current.enter"), ("_take", "current.enter"),
                               ("_take", "do"), ("_take", "do")]
+
+
+# --- The first completed fixation hold (the eye-calibration block's Task 10; its design §8) ------
+
+
+def _fixate_twice() -> Trial:
+    """Fixate and hold 0.1 s on the point, then hold on it again in a second state: two completed
+    holds, each strobed, of which the first is the trial's."""
+    point = Stimulus("fix", at=(0.0, 0.0), looks=Disc(size=0.3))
+    return Trial(
+        start="await_fix",
+        windows=[Window("fix", at=(0.0, 0.0), radius=2.0, on="fix")],
+        states=[
+            State("await_fix", enter=[Show(point)],
+                  go=[On(Entered("fix"), "hold_fix"), On(After(1.0), Outcome.NO_FIXATION)]),
+            State("hold_fix", go=[On(Hold("fix", 0.1), "again"),
+                                  On(After(1.0), Outcome.NO_FIXATION)]),
+            State("again", go=[On(Hold("fix", 0.1), Outcome.WRONG_TARGET),
+                               On(After(1.0), Outcome.NO_RESPONSE)]),
+        ],
+    )
+
+
+def test_the_result_names_the_first_completed_fixation_hold_whatever_follows():
+    """`Result.fixation`: the frames of `FIXATION_ACQUIRED` and `FIXATION_END` of the trial's first
+    completed hold on its fixation point. A hold that lapses before completing is not it; one after
+    it is not either; the outcome does not matter; and a loop not strobing the codes gives none."""
+    gaze = {**{f: "fix" for f in range(3, 7)}, **{f: "fix" for f in range(9, 60)}}
+    result = run_trial(_fixate_twice(), Scripted({}, inside=gaze), 0.01, fixation_codes=True,
+                       effects=Recorded())
+
+    assert result.outcome is Outcome.WRONG_TARGET
+    # Held from 4, lapsed at 7, held again from 9: acquired at 13, the settle's fifth frame, and
+    # completed at 18; the second hold, from 19, is not the trial's.
+    assert result.fixation == (13, 18)
+    assert run_trial(_fixate_twice(), Scripted({}, inside=gaze), 0.01,
+                     effects=Recorded()).fixation is None
+    broke = run_trial(_fixate_twice(), Scripted({}, inside={f: "fix" for f in range(3, 7)}), 0.01,
+                      fixation_codes=True, effects=Recorded())
+    assert broke.outcome is Outcome.NO_FIXATION and broke.fixation is None

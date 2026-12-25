@@ -31,14 +31,12 @@ ALLOCATION: Allocation = replace(
         4102: "REWARD_COMMANDED",
         4103: "ARRAY_ON",
         4104: "DISTRACTOR_ACQUIRED",
-        # The calibration block (S5 sec 7). START/END bound the block; the per-trial
-        # pair marks each target. `TaskEvent.CALIBRATION_START` is what S5 names, but
-        # 256-4095 is not ours to allocate into until wl-preproc agrees ADR-0007, so
-        # these live in the undisputed range like everything else here.
+        # The calibration block (S5 sec 7): the per-trial pair marks each target. 4107
+        # and 4108 (CALIBRATION_START, CALIBRATION_END) were strobed by nothing and are
+        # gone (the eye-calibration block's design §12): a rerun is bounded by
+        # wl-preproc's own 258 and 259. Never to be given another name.
         4105: "CALIBRATION_TARGET_ON",
         4106: "CALIBRATION_TARGET_HELD",
-        4107: "CALIBRATION_START",
-        4108: "CALIBRATION_END",
         # Outcome reasons. A task's eighteen outcomes share five markers, so these are
         # what distinguish them in a recording -- strobed immediately before the marker.
         # A kiosk's two (`animal_changed`, `left`) are the framework's and have none.

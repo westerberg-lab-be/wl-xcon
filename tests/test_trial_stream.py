@@ -76,6 +76,15 @@ needs_xtasks = pytest.mark.skipif(
 # --- Helpers -------------------------------------------------------------------------------------
 
 
+@pytest.fixture
+def steady(monkeypatch):
+    """`hostclock`'s steady clock held, so an open's reading, taken on a thread of its own, is dated
+    alike in every run."""
+    from wl_xcon import hostclock
+
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
+
+
 class _StopAt(Simulated):
     """A person's stop, queued at drain `stop`: `stop - 1` trials, one drain a boundary."""
 
@@ -226,7 +235,7 @@ def test_the_line_on_the_wire_is_the_line_in_the_file(tmp_path, readers):
 
 
 @needs_xtasks
-def test_the_record_is_byte_identical_with_the_stream_on_or_off(tmp_path, readers):
+def test_the_record_is_byte_identical_with_the_stream_on_or_off(tmp_path, readers, steady):
     """Global Constraints, "the record does not move": one seed, three runs -- `Off`; a stream
     nobody reads; a stream whose (keyed) reader connects and never reads, `hwm=1`. Every file of
     the record folder is byte-identical across the three (the host clock is held, so
@@ -279,7 +288,7 @@ def test_no_trial_waits_on_a_subscriber_that_never_reads(tmp_path, readers):
 
 
 @needs_xtasks
-def test_a_broken_socket_never_reaches_the_trial_loop(tmp_path, monkeypatch):
+def test_a_broken_socket_never_reaches_the_trial_loop(steady, tmp_path, monkeypatch):
     """Every send raises `zmq.ZMQError`: the session runs to its trial count, each offer is
     counted `failed`, and its record is the `Off` run's, byte for byte."""
     keys = _keys(tmp_path)
@@ -364,33 +373,38 @@ def _statement_lists(node: ast.AST):
 
 def test_the_offer_is_at_the_boundary_and_nowhere_else():
     """Global Constraints, "no trial waits on the stream": `.offer(` on a `trial_stream` is
-    called once in the package, in `Session.trials`, the trial loop (`Session.run` drives it, and a
-    kiosk its lanes', since the kiosk plan's Task 4), as the statement right after the one that
-    assigns `record.trial(...)`'s return -- after the line is written and flushed, never in a
-    frame. And `trialstream` is imported by no module of the frame loop."""
+    called in the package only by the trial loops, once in each: `Session.trials` (`Session.run`
+    drives it, and a kiosk its lanes', since the kiosk plan's Task 4) and, since the eye-calibration
+    block's Task 8, `Session._calibrate`, the block's own pass through the same boundary and trial
+    player, and since its Task 11 `Session._step_aside`, a rerun of the dots in the middle of a
+    task's run, through them too; each as the statement right after the one that assigns
+    `record.trial(...)`'s return --
+    after the line is written and flushed, never in a frame. And `trialstream` is imported by no
+    module of the frame loop."""
     found = []
     for path in sorted(PACKAGE.glob("*.py")):
         for node in ast.walk(_parsed(path)):
             if _is_offer(node):
                 found.append((path.name, node.lineno))
-    assert len(found) == 1 and found[0][0] == "taskd.py", found
+    assert len(found) == 3 and {name for name, _ in found} == {"taskd.py"}, found
 
     taskd = _parsed(PACKAGE / "taskd.py")
     (session,) = [n for n in taskd.body if isinstance(n, ast.ClassDef) and n.name == "Session"]
-    (run,) = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name == "trials"]
-    placed = []
-    for block in _statement_lists(run):
-        for at, statement in enumerate(block):
-            if isinstance(statement, ast.Expr) and _is_offer(statement.value):
-                placed.append((block, at))
-    assert len(placed) == 1, "the offer is in Session.trials"
-    block, at = placed[0]
-    before = block[at - 1]
-    assert at > 0 and isinstance(before, ast.Assign), ast.dump(before)
-    call = before.value
-    assert (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-            and call.func.attr == "trial" and isinstance(call.func.value, ast.Name)
-            and call.func.value.id == "record"), "right after the line is written"
+    for loop in ("trials", "_calibrate", "_step_aside"):
+        (run,) = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name == loop]
+        placed = []
+        for block in _statement_lists(run):
+            for at, statement in enumerate(block):
+                if isinstance(statement, ast.Expr) and _is_offer(statement.value):
+                    placed.append((block, at))
+        assert len(placed) == 1, f"the offer is in Session.{loop}"
+        block, at = placed[0]
+        before = block[at - 1]
+        assert at > 0 and isinstance(before, ast.Assign), ast.dump(before)
+        call = before.value
+        assert (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "trial" and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "record"), f"right after the line is written ({loop})"
 
     for name in ("run", "gaze", "display", "shm", "pointer", "simeye"):
         for node in ast.walk(_parsed(PACKAGE / f"{name}.py")):

@@ -73,7 +73,8 @@ is not used (`nickname not used`), each asked with a session's first run, never 
 test monkey `testmonk`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
 unknown too"), **the host clock** (`host clock`, `of_host_clock`): this computer's clock not
 confirmed synchronized -- chrony or the kernel says not, or answers without a state, or nothing
-could be read -- so a session whose sync box fails cannot place the eye tracker and cameras on its
+could be read, or, where wl-time's `wl-clock` is installed, its verdict is
+not `ok` (XC-930) -- so a session whose sync box fails cannot place the eye tracker and cameras on its
 clock, accepted in every kind and asked at the open, on the idle list and by every run's
 pre-flight that finds it not yet accepted. **What later builds add**, each waiting on the build named: a timing
 record older than a graphics change (V1, which `display-timing-unvalidated` stands for until it
@@ -103,6 +104,7 @@ boundary (`taskd.SYSTEM_DISPLAY`) is the pause it can follow.
 
 from __future__ import annotations
 
+import re
 import string
 import unicodedata
 from collections.abc import Collection, Iterable
@@ -191,6 +193,17 @@ UNLISTED = "warnings"
 #: The host clock not confirmed synchronized (`of_host_clock`; the lab-time spec §4).
 HOST_CLOCK = "host clock"
 
+#: **The eye calibration's** (`of_eye_calibration`; the eye-calibration block's design §3, §8, §11):
+#: a task run with no block this session; a map put in force though poor; a map made on another
+#: tracker speed or optical setup; and a task's windows past the outermost dot the map was made on.
+EYES_NOT_CALIBRATED = "eyes not calibrated"
+EYE_MAP_POOR = "eye map poor"
+EYE_MAP_SETUP = "eye map setup"
+WINDOWS_PAST_DOTS = "windows past the dots"
+EYE_MAP_LEFT_OUT = "eye map left out"
+#: No eye the tasks may use (`of_no_eye`): every trial of a task that reads gaze is a lost tracker.
+NO_EYE_IN_USE = "no eye in use"
+
 #: Past this many days a calibration is listed; it never expires (spec §7.10; the PI, N§4
 #: batch 3: "never expires, but there is an age ... A warning pops after 30 days").
 CALIBRATION_WARN_AFTER_DAYS = 30
@@ -250,6 +263,75 @@ class Entry:
 def of_findings(findings: Iterable) -> list[Entry]:
     """A task's warnings: its load-time findings that are warnings, each under its code."""
     return [Entry(f.code, f.detail, f.accepted_in) for f in findings if f.is_warning]
+
+
+def of_eye_calibration(task: str, *, calibrated: bool, version: int, poor: tuple = (),
+                       unlike: str = "", left_out: "int | None" = None, origin=None,
+                       reach_deg: "float | None" = None,
+                       outermost_deg: "float | None" = None) -> list[Entry]:
+    """**The eye calibration's warnings for a run of `task`** (the eye-calibration block's design
+    §3, §8 and §11), each in every kind, since the PI's rule is to warn and let the run go on
+    (2026-10-11): no block has put a map in force this session (`calibrated`), so the task scores
+    gaze through map `version`, an earlier session's, or none at 0 -- `origin` (`eyemaps.Origin`)
+    the session it was judged in and what each eye's map was called then, so the sentence names the
+    day and any eye left out; the eyes named in `poor` were
+    called poor as their map was put in force; `unlike` says how the tracker now differs from the
+    one the last map was made on, or that no earlier map had an eye good or fair; `left_out` is the
+    version a run stopped before its result was settled left out, the map before it put back; and the task's windows reach
+    `reach_deg` from straight ahead,
+    past the outermost dot the map was made on, `outermost_deg`, where a map is extrapolated.
+    Between runs."""
+    warned = []
+    if not calibrated:
+        # A carried map is used unshifted until the block runs (the PI, 2026-12-13, "Use
+        # yesterday's map, warn"), without an eye refused when its map was judged.
+        day = "last session's" if origin is None else f"judged in session {origin.session}"
+        left = "" if origin is None else "".join(
+            f"; the {which} eye is left out, its map {word} when last judged"
+            for which, word in zip(("left", "right"), origin.quality)
+            if word not in ("good", "fair"))
+        warned.append(Entry(EYES_NOT_CALIBRATED, (
+            f"{task} starts with no eye calibration this session, so its gaze is read through "
+            + (f"map {version}, {day}, not yet shifted to today's center{left}" if version
+               else "no map at all")
+            + "; run the calibration block first to put today's in force"), SESSION_KINDS))
+    if left_out is not None:
+        warned.append(Entry(EYE_MAP_LEFT_OUT, (
+            f"{task} starts with eye map {left_out} left out: its run stopped before it "
+            f"had a result settled for the tasks, so "
+            + (f"map {version}, the one before it, is in force" if version
+               else "no map is in force")
+            + "; run the calibration block again to put a better one in force"), SESSION_KINDS))
+    if poor:
+        warned.append(Entry(EYE_MAP_POOR, (
+            f"{task} starts on an eye map called poor for the {' and '.join(poor)} eye, so its "
+            f"gaze may be wrong by more than a degree; calibrate again to put a better one in "
+            f"force"), SESSION_KINDS))
+    if unlike:
+        warned.append(Entry(EYE_MAP_SETUP, (
+            f"no earlier eye map can start this session: {unlike} The calibration block makes "
+            f"one from no map, every dot accepted by key until it has one"), SESSION_KINDS))
+    if (reach_deg is not None and outermost_deg is not None
+            and reach_deg > outermost_deg + 1e-9):
+        warned.append(Entry(WINDOWS_PAST_DOTS, (
+            f"{task}'s windows reach {reach_deg:.1f}° from straight ahead, past the outermost "
+            f"dot the eye map was made on, {outermost_deg:.1f}°, so gaze there is read from a map "
+            f"carried past its dots"), SESSION_KINDS))
+    return warned
+
+
+def of_no_eye(task: str, *, starting: bool, quality: "tuple[str, str]") -> Entry:
+    """**A task that reads gaze starts, or goes on, with no eye in use** (the eye-calibration
+    block's design §7), in every kind, warned and never refused: what will happen, why -- each eye's
+    map as it is called now, `quality` -- and what to do. Between trials."""
+    why = ("no eye has a map" if set(quality) == {"no map"} else " and ".join(
+        f"the {which} eye has no map" if word == "no map" else f"the {which} eye's map is {word}"
+        for which, word in zip(("left", "right"), quality)))
+    return Entry(NO_EYE_IN_USE, (
+        f"{task} {'starts' if starting else 'goes on'} with no eye in use: {why}. The rig cannot "
+        f"tell where the animal looks, so every trial will end as a lost tracker, unpaid. Run the "
+        f"calibration block; if its result is poor, repeat its dots, or choose 'Start anyway' to "
+        f"use the better eye"), SESSION_KINDS)
 
 
 def of_sizes(table, rewards, bounds) -> list[Entry]:
@@ -684,6 +766,25 @@ _HOST_CLOCK_SUPPRESSED = (f"{_UNCONFIRMED}: {_hostclock.ENV}=unread is set, so n
                           f"asked.")
 
 
+#: How the warning leads, by wl-clock's verdict (XC-930); an `unknown` leads as `of_host_clock` says.
+_JUDGED_SAID = {
+    "degraded": "this computer's clock is not fully confirmed",
+    "down": "this computer's clock is not good enough for lab time",
+}
+#: A figure standing alone in a reason, "12" or "-3.5" and never a part of a clock's name.
+_FIGURE = re.compile(r"(?<![\w.:-])[-+]?\d+(?:\.\d+)?(?![\w:]|\.\w)")
+
+
+def _judged_said(reading: Reading) -> str:
+    """wl-clock's judgment as the warning says it: its verdict, and its reason with every figure put
+    as "…" (`of_host_clock` says why)."""
+    judged = reading.judged
+    said = _JUDGED_SAID.get(judged.verdict) or (
+        _NOT_SYNCHRONIZED if reading.synchronized is False else _UNCONFIRMED)
+    why = _FIGURE.sub("…", judged.reason or "").rstrip(".")
+    return f"{said}: {why}." if why else f"{said} (as wl-clock reports it)."
+
+
 def of_host_clock(reading: Reading) -> list[Entry]:
     """**The host clock not confirmed synchronized** (the lab-time spec §4; the PI, 2026-11-20:
     "Warn for unknown too"): none for a reading whose `synchronized` is `True`, and otherwise one
@@ -698,7 +799,17 @@ def of_host_clock(reading: Reading) -> list[Entry]:
     **A reading of nothing where `WLX_HOST_CLOCK=unread` is set says so** (the whole-build
     review's M5, `hostclock.suppressed`), not that no daemon could be read; the row it came from
     is unchanged. The open lists, refuses with and records (`warnings.jsonl`) this sentence, so
-    each says so too."""
+    each says so too.
+
+    **Where wl-clock judged the clock, its verdict alone decides** (XC-930): none for `ok`, and one
+    for `degraded`, `down` and `unknown`, whatever `synchronized` says, with wl-clock's reason. **The
+    reason's figures are put as "…"**, since one that counts seconds or nanoseconds would make a new
+    key at each reading, and the open would refuse what the idle frame had just offered; the clock
+    row holds the reason whole. A `degraded` for chrony's first minute goes at the next reading."""
+    if reading.judged is not None:
+        if reading.judged.verdict == "ok":
+            return []
+        return [Entry(HOST_CLOCK, f"{_judged_said(reading)} {_SYNC_BOX}", SESSION_KINDS)]
     if reading.synchronized is True:
         return []
     said = _HOST_CLOCK_SAID.get((reading.source, reading.synchronized))

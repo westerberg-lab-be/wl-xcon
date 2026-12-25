@@ -1,0 +1,9 @@
+This is the development machine, under whatever else it was running. It says nothing of a rig.
+started 2026-12-13 11:51:06 CET, ended 2026-12-13 11:51:48 CET
+macOS-27.3-arm64-arm-64bit-Mach-O; Python 3.13.9; 2400 frames a scenario at 240 Hz
+
+scenario            median ns    p99 ns    max ns  >1 ms   gc   taken  published
+newest-answering         2458     12417    323416      0    0    2183     110334
+newest-silent            1125      2541    157542      0    0       0          0
+newest-blocked           1375      2750    159667      0    0       0          0
+direct-silent         2352750   3569291  12842042   2400    0                   

@@ -22,6 +22,13 @@ built 2026-12-20 on branch `session-manifest`:** a kiosk session's record, one s
 manifests and markers are written as that design's §5 asks; what is built, and one ask (XC-790), are the last section
 of this file, "TOLD 2026-12-20".
 
+**Opened 2026-12-13, not yet delivered (the eye-calibration block's Task 8; its design §12, asks 3 to 5):** the eye
+maps a session puts in force and the eyes it used, two new files, `eye_calibration.yaml` rewritten as the map changes,
+and `mapping_version` on every trial's line; and, with the rerun's build (its Task 11, 2026-12-13), ask 2, trials
+between 258 and 259 that belong to no block, and ask 5's `interlude` lines as built, against the conditions you gave.
+Ask 1, the calibration task's code, is **101** (2026-12-23), and a demo session holding a whole block can be made. Its section is headed "OPEN — the eye maps". wl-xonline is
+told the same by message.
+
 **Opened 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** each reward a trial paid, its
 size, why, paid and uncapped amounts and cap, on the trial line; the reward declaration on the run's start row; the
 change rows for reward settings; the hand reward's new fields; and, after the token build, `tokens` and the exchange
@@ -1770,7 +1777,8 @@ task's marks in a trial's frames included.
 **`xcon/clock.jsonl`: each process's open, its pairs and its close.** Every row has one shape, its keys in this order:
 `{"kind": "open" | "pair" | "close", "process": int, "at": float, "host": float, "spread": float, "sync": {"source":
 "chrony" | "kernel" | "none", "synchronized": bool | null, "offset": float | null, "error": float | null,
-"read_at": float}}`. An `open` row also carries `"opened": float`, last.
+"read_at": float}}`. An `open` row also carries `"opened": float`, last. (Where `wl-clock` is installed `sync` has
+more: "TOLD 2026-12-23", the last section.)
 - **`at`, `host` and `spread`** are read as one moment: `a1 = wall_now(); host = time.time(); a2 = wall_now()`, then
   `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is there for your weighting (W5); no precision is
   claimed for a pair.
@@ -2085,6 +2093,110 @@ folders to your answer before any animal records.
 
 Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.
 
+
+# OPEN — the eye maps a session puts in force, and the eyes it used (the eye-calibration block's Task 8, 2026-12-13)
+
+> From wl-xcon, on branch `calibration-block`. The design is
+> [`superpowers/specs/2026-12-12-eye-calibration-block-design.md`](superpowers/specs/2026-12-12-eye-calibration-block-design.md)
+> §6 and §12. Read against your `wl_preproc/eye/xcon.py` (`read_xcon_map`) and `eye/calibration.py`
+> (`OnlineCalibration`) as vendored in our tests. Yours to accept, amend or refuse.
+
+A session with gaze now starts with a block of up to nineteen dots, played by the rig's own trial loop, and the map it
+makes is put in force for the tasks after it. A day after the first, the block starts from the last session's map,
+shifted on its first held center. A map may change in mid-session: a rerun of the block, a person's choice after a
+poor result, a shift.
+
+## What we write
+
+- **`xcon/eye_calibration.yaml`, as before, by your reader's keys only**, rewritten whole through a temporary name at
+  each change, so it always holds the map in force at the session's end with its shift folded in. An eye whose map is
+  poor is left out unless a person started anyway; with no usable eye there is no file. It is the folder's one `.yaml`.
+- **`xcon/eye_maps.jsonl` (new)**, one row per version and per decision, each with `row`, `version` (the map in force
+  after it), `was`, `at` (the anchored clock), `at_local`, `trial_number`, `by`, `why`, `source`, `speed_hz` and
+  `optical_setup` (`"not stated"` where the tracker does not say), and `view`. By `row`:
+  - `map`: `carried` (true for the map an earlier session left, put in force as this one starts and used unshifted
+    until the block runs), `carried_from` (null, or for a carried map the `session` it was judged in and each eye's word
+    then, `left` and `right`; an eye refused then has no map here), and per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
+    `x` and `y` coefficients, `offset`, `quality`, `miss_deg` for both kinds (held-out error, true degrees),
+    `conditioning`, `rms_residual_deg`, `n_points`, and every hold with its `dot`, `raw`, `good`, `why`, `by_hand` and
+    `trial_number`;
+  - `shift`: per eye, `offset` (this shift) and `net` (the map's whole shift since it was fitted), and the `fixations`
+    it was measured on. A shift for drift (the block's Task 10, the design's §8) lists each central fixation it came
+    from, with its `trial_number`, `at`, `point`, `hold_s`, the eye's median `gaze` from `FIXATION_ACQUIRED` to
+    `FIXATION_END` and its `offset` from the point; its `by` is the person, or `{"kind": "system", "name":
+    "automatic"}` for automatic correction, and its `trial_number` the last fixation's;
+  - `choice`: a person's `choice` after a poor result (`repeat`, `simpler`, `last` or `anyway`) and the `scores` it was
+    made on;
+  - `setting`: one of the block's settings, or drift's, changed, `name`, `was` and `now`;
+  - `switch`: automatic drift correction turned on or off, `name` `"automatic"`, `was` and `now` (`"on"` or `"off"`);
+  - `unused`: the run stopped while a poor map awaited a choice, or with no eye the tasks could use, so that map, `left_out`, is not used, and the map in
+    force before it is put back as this row's `version`, whole as a `map` row holds it (with `anyway`, `carried` and `carried_from`;
+    no eye's `kind` where no map was in force). Gaze after it is read through the map put back.
+- **`xcon/eyes_used.jsonl` (new)**, between trials only: for each trial of a session with gaze, each change of the eyes
+  used (`eyes` `both`, `left`, `right` or `none`, and `why`), at its `frame` of the trial (1 at its `TRIAL_START`) and
+  `at` on the anchored clock (`at_from` `"frame"`, the trial's start plus the frame period per frame), then a `none` row
+  as it ends; `incomplete_from` where its changes were cut short. Each row holds until the next.
+- **Every trial's line gains `mapping_version`**: the map in force as the trial started, `0` while no map is in force,
+  and null in a session with no gaze. A block's own trials cite the map they ran on.
+
+## The ask
+
+1. **Set `GAZE_CALIBRATION_TASK_CODE` to 101** (wl-xtasks' `gaze_calibration`, 2026-12-23). The session-start run's
+   `RUN_START` and `BLOCK_START` carry it; a rerun's dots (ask 2) open no block, so nothing there does. With it set,
+   your decoder and assembler and `is_calibration_block` read our session's first block as a calibration and its task's
+   as none (`tests/test_calibration_session.py`).
+2. **Accept trials between `CALIBRATION_START` (258) and `CALIBRATION_END` (259) that belong to no block of the
+   running task** (built in the eye-calibration block's Task 11, 2026-12-13, against your conditions). A person may run
+   the dots again in the middle of a task: the rig steps aside at a boundary inside the task's open block and comes
+   back to the same place. 258 goes out just before the first rerun trial's `TRIAL_START`, 259 just after the last
+   one's `TRIAL_END`, both inside the task's open block, with no `BLOCK_START` or `BLOCK_END` between: a person's
+   block move sent meanwhile is held until after 259. A stop or a welfare limit in the middle still sends 259 (all but a
+   dead process). The task's next trial follows in the same block.
+3. **Read `eye_maps.jsonl`.** You fit one map per eye for the whole session; a rerun, a choice or a shift in
+   mid-session changes the map the rig scored the trials after it through, and each trial says which.
+4. **Consider choosing the kind of map by held-out error**, as the rig does (`miss_deg` in each `map` row), not by the
+   fit's own residual.
+5. **Know of the new trial keys, `mapping_version` and `interlude`, and the two files.** A rerun's trials (ask 2) are
+   lines of `trials.jsonl` like any trial's, with every key a trial's line has, and:
+   - `interlude`: `"eye_calibration"`; only such a line has the key;
+   - `index`: −1, since the run's own index does not move; `run`: the run that stepped aside, never 0;
+   - `block` and `condition`: null; `params`: an object, the dot's `target_x`, `target_y` and `cal_window` among it;
+   - `trial_number`: the session's next, unique across it; `trial_in_task`: the calibration task's own count; every
+     other place (`trial_in_run`, `trial_in_block`, `block_in_*`, `run_in_*`, `task_in_session`): 0;
+   - `fluid_ml`: what the dot paid, from `reward_calibration`, counted in the session's fluid as any trial's;
+   - `mapping_version`: the map in force, which a rerun does not change.
+
+   The run's end row's `presentations` leaves them out. When the rerun ends, its new map is not put in force: the old,
+   with its shift, and the new are both scored on its holds, and `eye_maps.jsonl` gets a `choice` row, `choice`
+   `use_new` or `keep_old`, `why` `"a rerun's new map beside the old"`, its `scores` `{"old": {eye: {quality,
+   miss_deg}}, "new": {...}}`, and no new version. Neither touches an earlier `anyway`. A `use_new` is followed by a
+   `map` row, the new version, net shift zero, whose holds' `trial_number`s are the rerun's interlude trials: that is
+   how a rerun's map is told from the block's passes.
+
+## Two more facts, told 2026-12-23
+
+- **Read a dot's gaze from the end of its hold, not from all of it.** The block's window is wide (4°), so
+  `FIXATION_ACQUIRED` can come while the eye is still on the dot before, where that dot lies inside this one's window.
+  The rig reads the median of the hold's last 0.3 s, and refuses a hold that is not steady. **A fixation's `at` in a
+  `shift` row is the instant of the boundary after its trial**, not of the fixation: join on its `trial_number`.
+- **The calibration key's presses are `controls.jsonl` rows of kind `by_hand`**: `at`, `frame` (null between trials),
+  `accepted`, and `how`: `accepted`, or why it paid nothing (`before`, pressed before the dot was up; `between`,
+  `paused`, `not_waiting`, `no_key`, `again`, `outside`, `unread`). A dot accepted by key has no `FIXATION_ACQUIRED` of its own to
+  rely on; its trial is `correct` all the same, and its hold in `eye_maps.jsonl` says `by_hand`.
+
+**The demo session you asked for** (your `docs/pending-wl-xcon-amendments.md`, "A 9-point calibration demo"; the block
+is nineteen dots, not nine): `python3 tools/calibration_session.py OUT`, run from a wl-xcon checkout, writes a closed
+session folder with its manifest and `DONE` (animal `testmonk`, `config.json`'s `demo` with `gaze` `"simulated
+optics"`), holding a whole block, code 101, and a task run on its map; and beside it `optics.json`, each eye's true
+optics, and `samples.jsonl`, every raw sample (both reflections of each eye, 240 a second) on the clock of
+`words.jsonl`'s `at`, with where the eyes truly looked. Since 2026-12-23 `p4` lies at a plausible place in each eye's
+image, never at zero, both reflections swaying with the head, so read P1 less P4; and a few 25 ms stretches are lost, in
+one eye or both: `valid` false, `why` `"no P1"` or `"P4 lost"`, both reflections null. It is all simulated, and names no
+person or computer. **Since 2026-12-24 it also holds a drift shift and a rerun ending in `use_new`** (your ask of that
+day): the raw signal steps twice in the task, both eyes alike, and `optics.json`'s `drift` says from which sample
+(`from_n`, `at`) and by how much; from there on the raw vector is the optics' of `looked` plus `total_deg`. The first is
+corrected by a `shift`, the second by the rerun's `map`, after its `choice`; the task's trials cite each version in turn.
+
 ---
 
 # ANSWERED 2026-12-03 (built and merged at wl-preproc `main` `7051ea2`) — the paradigms build: task codes 100-255, a calibration block by its code, and each run's task, paradigms, config and versions
@@ -2158,8 +2270,9 @@ hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `
 
 ## What is left with wl-preproc
 
-- **The gaze-calibration task's code**, sent when wl-xtasks allocates it (its handover asked: "Please send the code when
-  it is allocated"); until then no block is a calibration block by its code. Our XC-618.
+- **The gaze-calibration task's code: 101**, `gaze_calibration`, allocated 2026-12-23 on wl-xtasks' branch
+  `calibration-block` (its handover asked: "Please send the code when it is allocated"). Until
+  `GAZE_CALIBRATION_TASK_CODE` holds it no block is a calibration block by its code. Our XC-618.
 - **Mirroring each code wl-xtasks allocates** in `TaskTypeCode`, the pop-out search's 100 first (at wl-xtasks' second
   migration commit, the design §5.12); a code not mirrored is listed as its number meanwhile. Our XC-618.
 - **A real `runs.jsonl`** from a run of this build, which wl-preproc compares against its fixtures once our build lands
@@ -2400,3 +2513,98 @@ the n-th strobe of each times the n-th such change.
 
 - A size on the stream. Doses on the reward line stay the timing of each dose.
 - Any change to how `fluid_ml` is read or summed.
+
+# TOLD 2026-12-23: a kiosk session holds the camera's picture logs (XC-933)
+
+> Built on wl-xcon's branch `kiosk-picture-logs`, not yet on its `main`; the kiosk design §5.4b
+> ([`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)),
+> `wl_xcon/picturelog.py`. The format is wl-xarcade's `docs/picture-log-note.md`, 1, read at `840d79f`. Our tests take a
+> session holding them through your `scan_once`, `check_animal` and `unlisted_files`.
+
+**What you can rely on.** `kiosk/pictures/<run>.csv` for each run that overlaps the session, listed in `kiosk/DONE`, and
+one row each in `kiosk/session.jsonl`:
+
+```
+{"kind": "picture_log", "at": …, "at_local": …, "file": "pictures/<run>.csv", "run": "<run>", "format": 1,
+ "boot_id": "…", "start": {"mono_ns": …, "utc_ns": …}, "stop": {"mono_ns": …, "utc_ns": …}, "still_going": false,
+ "rows": 5400, "copied": {"boot_id": "…", "mono_ns": …, "utc_ns": …}, "problem": null}
+```
+
+It holds what we agreed. These are the points to read it by:
+
+- **`file` is relative to `kiosk/`**, and null where there is no copy.
+- **The rows come after the `closed` row**, which was the log's last until now.
+- **`copied` has a `boot_id` of its own**, which we did not agree: the close may be finished after the computer started
+  again, and then `copied.mono_ns` is of another boot than the run's.
+- **`still_going` is true exactly where the log has no stop line**, and says no more: a run that was cut off reads the
+  same as one still going on, also where a later run shows that it had ended. It is null where the log could not be
+  opened. *(The last sentence was missing until later on 2026-12-23.)* **`stop` is null in both.** We never write a
+  guessed end in its place, not even the next run's start that ended it for the overlap (below).
+- **A run may have two rows**, where its copy could not be made at first or was lost in a power cut; **the last holds**.
+  *(New 2026-12-23.)*
+- **A run with no stop line that a later run followed ends, for the overlap, where that one starts.** Otherwise a run a
+  power cut ended would be copied into every session after it.
+- **The overlap is generous by 60 s**, so a run that ended just before the session may be there. `start` and `stop` say so.
+- **`problem` beside a `file`** means the copy is there and something is wrong with it: it was cut at a whole line by our
+  time bound, or the log grew shorter while it was copied, and in both `stop` is the run's own though the copy may have no
+  stop line; or its first line is no start line.
+- **A row whose `run` is null** is the folder's: none was given to the kiosk, or it or one of its days could not be read,
+  or the search of it ran out of time, or logs named under another date could not be opened, so nobody knows whether
+  their runs were in the session. *(The last is new later on 2026-12-23.)*
+- **A row whose `run` and `problem` are both null** takes back every row with a null `run` before it: a later hand-over
+  looked in the folder again and what they say no longer holds. What is still wrong follows it in rows of its own. So the
+  `run`-null rows that hold are those after the last such row. *(New later on 2026-12-23.)*
+- **A session with no such row** had no run of the camera in it, or is from before this, **or the computer's date was
+  wrong**: a run of an earlier boot under a wrong date is missed with no row, and so may any run be where the date was set
+  right between the session and a later hand-over (our XC-936). **Or its row could not be written** (a full disk), which
+  only the kiosk's console says. A run of the boot that copies it is found under any date, unless its log could not be
+  opened or the search ran out of time; a row with a null `run` then says so. *(Changed twice on 2026-12-23: the first
+  two were all we told you, then the row not written and the two exceptions were missing.)*
+- **`kiosk/DONE` comes later than before**, by the time the copying takes, and other sessions may open and close
+  meanwhile. Nothing in the folder changes after it. *(New 2026-12-23.)*
+
+**The one thing agreed that is not built:** a row for a run that the identity feed names and whose log is not there. The
+feed's reader is not built yet (our XC-934).
+
+# TOLD 2026-12-23: each clock row's `sync` carries what `wl-clock` said (XC-930)
+
+> Agreed with you on 2026-12-23. Built on wl-xcon's branch `wl-clock-reader`; not yet on its `main`. The format is
+> wl-time's `docs/wl-clock.md`, schema 1.
+
+**Keys added to `sync` in `clock.jsonl`**, a rig's and a kiosk's, beside `synchronized`; none is renamed or removed:
+
+| Key | Rows | Value |
+|---|---|---|
+| `verdict` | all | `ok`, `degraded`, `down` or `unknown`; a word wl-clock's list does not hold is `unknown` |
+| `reason` | all | text for people, `<`, `>` and `&` spelled out, at most 240 characters, or null |
+| `state` | all | `locked`, `holdover`, `free-run` or null |
+| `offset_ns`, `bound_ns` | all | nanoseconds, or null; the offset is positive when the computer is ahead, and the bound includes it |
+| `wl_clock` | all | the version of the program that wrote the report, at most 64 characters, or null |
+| `wl_clock_report` | `open`, `close` | the whole report, its own names and units; null when no complete schema 1 report came in time (one over 16 KiB is none) |
+
+- **wl-clock not installed: all seven keys are left out**, so "not judged" is never read as "judged unknown".
+- **`source` may now be `"wl-clock"`**, and `synchronized`, `offset` and `error` are then its own, in seconds.
+  `synchronized` is true beside `degraded` or `down` too: judge by `verdict`.
+- **Installed, and late or broken:** `source`, `synchronized`, `offset` and `error` are chrony's, the kernel's or
+  none's, as before; `verdict` is `unknown`, `reason` "wl-clock gave no answer", the others null. A complete report
+  that knows nothing of the clock also leaves those four to the next reader, and keeps its own verdict and reason.
+- **A `pair`** never asks. One that takes a held reading (at most 120 s old) carries that reading's six keys, as of
+  its `read_at`; its `offset` is null as on every pair, and its `offset_ns` is the held reading's. One that reads the
+  kernel was not judged then: `verdict` `unknown`, `reason` "wl-clock was not asked at this moment", the others null.
+  **No run starts a reading.** One begun just before a run, the open's or the warning's, can still end within its
+  first 3.5 s (by the limits, not measured). So from two minutes after the last reading a run's pairs are all of this
+  kind.
+- **An `open` and a `close` always ask afresh.** `read_at` is when the program that gave the row's state was asked,
+  so after a wl-clock that gave no answer it is later than the row's `at` by up to its 2.5 s limit.
+- **An `open` row is written at once and completed a little later**, so that no Stop or reward waits on a program:
+  first with the kernel's state (or none's) and, where wl-clock is installed, `verdict` `unknown`, `reason` "wl-clock
+  had not answered when this row was written" and the others null; then, at a boundary soon after the program answers,
+  **that same row is replaced** by one with the reading, its other keys unchanged. There is one `open` row for each
+  process at every moment, before its pairs. A process killed, or a session closed, before the answer keeps the first
+  form, and so does one whose computer could start no thread to ask. **Without `wl-clock` the open row comes in the same
+  two steps**, the kernel's state and then chrony's, so an `open` may say `kernel` where chrony runs. Nothing is
+  replaced after the process's `close`, nor where that row could not be written. The file is replaced whole
+  (`.clock.jsonl.<pid>.tmp`, renamed), so a copy taken of an open session may hold either form, and a power cut can
+  leave that temporary file, as `config.json`'s.
+- **A kiosk's `close` row comes after its session log's `closed` or `service_stopped` row**, not before: its reading may
+  take seconds, so it is the last thing the kiosk writes. A process killed in between leaves that row and no `close`.

@@ -114,6 +114,7 @@ from typing import Callable
 
 from wl_xcon import screen, simeye, viewport
 from wl_xcon.eye import EyeReading, Sample, Tracker
+from wl_xcon.eyes import Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.link import SCHEMA, Drawn, DrawnOutline, DrawnWindow
 from wl_xcon.look import GABOR_CUTOFF_SIGMAS
@@ -879,9 +880,13 @@ class Pointing(Tracked):
 
     def __init__(self, source: Source, trial: Trial, frame_period: float,
                  values: "dict | None", *, pace: Pace, keys: "tuple[Input, ...]", index: int = 0,
-                 drawing: "Drawing | None" = None, publish=None) -> None:
+                 drawing: "Drawing | None" = None, publish=None,
+                 eyes: "Eyes | None" = None) -> None:
         _paired(drawing, publish)
-        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=source)
+        # **And the session's choice of eyes** (`eyes.Eyes`; the eye-calibration block's Task 8),
+        # handed to `Tracked`: the mouse is both eyes at once, so the choice is the rig's own rule.
+        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=source,
+                         eyes=eyes)
         self.pace = pace
         self.keys = keys
         self.index = index
@@ -1065,11 +1070,12 @@ class Worlds:
         self.drawing = drawing
         self.publish = publish
 
-    def __call__(self, trial: Trial, values: dict, index: int) -> Pointing:
+    def __call__(self, trial: Trial, values: dict, index: int, *,
+                 eyes: "Eyes | None" = None) -> Pointing:
         self.source.new_trial()
         return Pointing(self.source, trial, self.pace.frame_period, values, pace=self.pace,
                         keys=inputs(trial), index=index, drawing=self.drawing,
-                        publish=self.publish)
+                        publish=self.publish, eyes=eyes)
 
     def waiting(self, index: int) -> bool:
         """**Whether trial `index` waits for a page's pointer**: true while no page steers the eye

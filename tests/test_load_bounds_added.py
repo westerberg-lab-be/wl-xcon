@@ -127,6 +127,7 @@ def test_load_bounds_without_the_file_is_unchanged(tmp_path):
     path = _animal(tmp_path / "testmonk")
     _write(tmp_path, _added("jackpot", 0.35, 0.5))
     expected = {"reward_correct": Ceiling(value=0.05, maximum=10.0, unit="mL"),
+                "reward_calibration": Ceiling(value=0.025, maximum=10.0, unit="mL"),
                 "out_of_cage": Ceiling(value=28_800.0, maximum=28_800.0, unit="s")}
 
     assert _load_bounds(path).ceilings == expected

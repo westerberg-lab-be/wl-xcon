@@ -3173,6 +3173,65 @@ def test_a_mark_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_c
     assert before <= note.received_at <= after
 
 
+def test_the_calibration_key_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_cleanup):
+    """`POST /commands` `{"kind": "by_hand"}` (the eye-calibration block's Task 7): the calibration
+    key goes on the mark socket as `link.BY_HAND`, as a mark's signal does, ahead of a pause the rig
+    has not acknowledged; the page is told it was pressed, and that the rig says what it did."""
+    from wl_xcon.link import BY_HAND
+    from wl_xcon.serve import BY_HAND_SENT
+
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(Server(sub=rig.pub_endpoint, req=rig.rep_endpoint,
+                                   mark=rig.mark_endpoint, http=("127.0.0.1", 0), token=TOKEN,
+                                   reply_timeout_s=2.0))
+    server.start()
+    port = server.address[1]
+    waiting: list = []
+    pause = threading.Thread(
+        target=lambda: waiting.append(_post(port, {"kind": "pause", "by": "sam"})), daemon=True)
+    try:
+        pause.start()
+        time.sleep(0.2)
+        started = time.monotonic()
+        status, answer = _post(port, {"kind": "by_hand", "by": "jake"})
+        took = time.monotonic() - started
+        signalled = 0
+        for _ in range(400):
+            signalled = rig.mark_signal()
+            if signalled:
+                break
+            time.sleep(0.005)
+        pause.join(timeout=10)
+    finally:
+        server.close()
+
+    assert (status, answer) == (200, {"status": "pressed", "said": BY_HAND_SENT})
+    assert took < 1.5, "the key waited behind the pause"
+    assert signalled == BY_HAND
+    assert waiting and waiting[0][0] == 504, "the pause was never acknowledged"
+
+
+def test_the_calibration_key_takes_nothing_but_itself_and_needs_a_mark_endpoint(
+    zmq_cleanup, server_cleanup
+):
+    """Its body is its kind and who pressed it: anything else is refused before it is sent. With no
+    mark endpoint it is not delivered, as a mark is not."""
+    from wl_xcon.serve import ByHandSignal
+
+    assert parse_command({"kind": "by_hand", "by": "jake"}) == ByHandSignal(by=Box("jake"))
+    with pytest.raises(BadCommand, match="a by_hand command takes no mark"):
+        parse_command({"kind": "by_hand", "by": "jake", "mark": 3})
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(
+        Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0), token=TOKEN))
+    server.start()
+    try:
+        status, answer = _post(server.address[1], {"kind": "by_hand", "by": "jake"})
+    finally:
+        server.close()
+    assert (status, answer["said"]) == (504, f"not delivered: {NO_MARK_ENDPOINT}")
+
+
 def test_a_console_without_the_mark_endpoint_says_a_mark_is_not_delivered(
     zmq_cleanup, server_cleanup
 ):
@@ -7035,6 +7094,66 @@ def test_a_demos_screen_published_on_the_link_reaches_the_page_drawn(zmq_cleanup
 
     assert payload == {"svg": demoscreen.render(shown), "keys": web.demo_keys(shown.keys)}
     assert server.hub.demo_running()
+    assert not server._fatal.is_set()
+
+
+def test_the_hub_keeps_only_the_newest_gaze_and_a_frame_outranks_it():
+    """The eye-calibration block's Task 12: where the eyes are now is kept apart from the frames,
+    the newest alone and numbered, each offer waking every stream (`GAZED`) and evicting nothing; a
+    frame waiting outranks a gaze's wake-up, and a closed hub keeps no gaze."""
+    from wl_xcon.link import GazeNow
+
+    hub = _hub()
+    subscriber = hub.subscribe(on_box=True)
+    assert hub.gazed() == (0, None)
+    first, second = (GazeNow((float(n), 0.0), None, None, "left", 0.0, float(n)) for n in (1, 2))
+    hub.offer_gaze(first)
+    hub.offer_gaze(second)
+    assert hub.gazed() == (2, second)
+    assert hub.take(subscriber, timeout=1.0) is serve.GAZED
+    hub.offer_gaze(first)
+    hub.offer(frame(trial_index=9))
+    assert hub.take(subscriber, timeout=1.0).trial_index == 9
+    hub.close()
+    hub.offer_gaze(second)
+    assert hub.gazed() == (3, first), "a closed hub keeps no gaze"
+
+
+def test_where_the_eyes_are_published_on_the_link_reaches_the_page_as_gaze(zmq_cleanup):
+    """The path: a session's `GazePacket`, sent by a real `ZmqLink` between its frames, is read by
+    `wlx serve`, kept as the newest gaze, never as a frame, and sent to the page's stream as its own
+    event, `gaze`, in the page's words (`web.gaze_payload`); the telemetry thread reads on."""
+    from wl_xcon.link import GazeNow, GazePacket
+
+    rig = zmq_cleanup(ZmqLink(pub_endpoint="tcp://127.0.0.1:0", rep_endpoint="tcp://127.0.0.1:0"))
+    server = Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0),
+                    token=TOKEN)
+    server.start()
+    packet = GazePacket()
+    stop = threading.Event()
+
+    def publish() -> None:
+        while not stop.is_set():
+            rig.publish(frame())
+            rig.publish_gaze(packet.fill(1.5, -2.0, float("nan"), float("nan"), 1.5, -2.0, 1,
+                                         0.25, 1_800_000_000.0))
+            stop.wait(0.05)
+
+    publisher = threading.Thread(target=publish, daemon=True)
+    with _stream(server.address[1]) as response:
+        publisher.start()
+        try:
+            for name, payload in _named_events(response):
+                if name == "gaze":
+                    break
+        finally:
+            stop.set()
+            publisher.join(timeout=5)
+    assert payload == web.gaze_payload(GazeNow((1.5, -2.0), None, (1.5, -2.0), "left", 0.25,
+                                               1_800_000_000.0))
+    assert payload == {"l": [1.5, -2.0], "r": None, "u": [1.5, -2.0], "eyes": "left",
+                       "hold_s": 0.25, "at": 1_800_000_000.0}
+    assert server.hub.snapshot(on_box=True, stale_after_s=30.0)[0] == frame()
     assert not server._fatal.is_set()
 
 

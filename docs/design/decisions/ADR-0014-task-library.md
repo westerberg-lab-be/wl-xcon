@@ -72,8 +72,8 @@ by running the file.
 **4. Task codes (the design §3.2).** A task's own code is 0 (none) or 100-255, allocated in wl-xtasks, the first
 (100) to the pop-out search. It is strobed in the run's `RUN_START` and every block's `BLOCK_START`, where 0 was
 strobed before. wl-preproc retired its `TaskTypeCode` 1-7 in place on the PI's ruling (answer 5b; its `main`
-`7051ea2`), and a calibration block is one whose `BLOCK_START` carries the gaze-calibration task's code, once
-allocated.
+`7051ea2`), and a calibration block is one whose `BLOCK_START` carries the gaze-calibration task's code, 101
+(`gaze_calibration`, allocated 2026-12-23).
 
 **5. The index (`tasks/index.json`, `schema` 1; the design §5.5).** Written by `wlx describe LIBRARY
 --references BIB [--allocation PATH] [--against INDEX]` as JSON with sorted keys, a two-space indent, ASCII only

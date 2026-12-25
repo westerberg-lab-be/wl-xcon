@@ -91,6 +91,21 @@ With them the tree weighs 285.04 (3186 functions, none unweighed), and 45 shards
 the heaviest (shard 12, 24 `check` functions, 6.77 runs) on the slowest runner seen: under the 4 h
 bound by little. 42 shards predict 4.24 h, 46 4.10 h, 48 3.96 h and 50 3.77 h.
 
+**Added 2026-12-23 for the eye-calibration block, `paradigms` merged into it: 288 functions** its
+tree has and nothing above names (`taskd` 74, `calblock` 42, `eyemaps` 39, `web` 27, `drift` 22,
+`link` 14, `simeye` 13, `calibration` 12, `eye` 11, others). The same rule, each the larger of its
+module's mean weight here and 0.0894, which is what a function of a new module takes; 27.73
+together, 18 of them and 1.75 from the fix wave after its review. The next full sweep times them.
+
+With them the tree weighs 312.71 (3464 functions, none unweighed). 45 shards predict 4.34 h for the
+heaviest (shard 8, 9 `check` functions, 7.48 runs) on the slowest runner seen, over the 4 h bound, and
+49 predict 4.02 h. **The PI chose 50** (2026-12-23): 3.90 h (shard 7, 37 `check` functions, 6.63
+runs), the smallest count under the bound; 51 predict 3.99 h.
+
+**54 parts since 2026-12-24.** With the kiosk's picture logs and the clock reader joined, the tree weighs 313.65 (3517
+functions), and 50 parts predict 4.14 h for the heaviest (7.09 runs); 54 predict 3.77 h (6.37 runs). The full sweep is
+monthly from that day; a branch's sweep cuts its own changes into 16 by the same weights.
+
 ## The cut these give
 
 A job takes its fixed part plus (1 + its mutants' restored-suite runs) times its restored
@@ -109,8 +124,8 @@ suite seen, 1829.9 s (shard 7), rounded up to 1830 s. Everything below is a **pr
   6.48 (shard 13, 37 `check` functions), predicted 90 + (1 + 6.48) x 1830 = 13 778 s,
   **3.83 h**, on the slowest restored suite seen.
 - `tests/test_mutation_gate.py`'s
-  `test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner`
+  `test_the_full_sweeps_heaviest_part_is_predicted_under_four_hours_on_the_slowest_runner`
   holds the committed cut, at the workflow's own count, to 4 h, two under GitHub's six.
 - **The probe changes these times.** It shortens most catches, unevenly (the CI time
-  revision 2 design, §5.5), so the weights are taken again from the first weekly sweep
+  revision 2 design, §5.5), so the weights are taken again from the first full sweep
   under it (XC-844).
