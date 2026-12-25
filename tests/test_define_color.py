@@ -114,6 +114,9 @@ def test_define_color_writes_under_proposed_and_never_the_sets_own_file(tmp_path
     assert proposed.colors["violet"] == xy
     assert all(proposed.colors[name] == ISOHUE.colors[name] for name in ISOHUE.colors)
     assert proposed.design == ISOHUE.design
+    # What the set's file says of who, at a console a named person used: the kind alone (XC-955).
+    added = proposed.source.removeprefix(ISOHUE.source)
+    assert " by box on " in added and 'jake' not in added, added
     assert (stimuli / "isohue.json").read_bytes() == own
     assert [kind for kind, _ in _said(published)] == ["define_color"]
     assert _said(published)[0][1].endswith(

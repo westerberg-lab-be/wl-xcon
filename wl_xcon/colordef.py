@@ -36,7 +36,7 @@ import math
 from dataclasses import dataclass, field
 from importlib import metadata
 
-from wl_xcon import cam16, cones
+from wl_xcon import actor, cam16, cones
 from wl_xcon.photometry import (
     DESIGN_SPACE,
     MACAQUE_2DEG_LM1,
@@ -370,16 +370,18 @@ def proposal(colorset: "ColorSet | Frame", name: str, xy, *, method: str, number
     """**The set's whole file with the color added**, as JSON data for `stimuli/proposed/`: its
     fields as `ColorSet.load` reads them, its colors as they were and the new one after them at
     `written(xy)`, its `design` where it has one, and its `source` extended by one sentence:
-    `<name>: <method> (<numbers>), defined on <rig> by <who> on <date> (wl-xcon <version>), proposed
-    for review.` A name the set has, or one not printable or over `NAME_LIMIT` characters, is
-    refused (`color_name`)."""
+    `<name>: <method> (<numbers>), defined on <rig> by <kind> on <date> (wl-xcon <version>), proposed
+    for review.` **`<kind>` is what kind of person, `box` or `member` (`actor.to_map`), never who**
+    (XC-955): the file is committed to wl-xtasks, and every later run's record copies its `source`
+    (`color_sets`), which wl-xpreproc reads by this sentence's form. A name the set has, or one not
+    printable or over `NAME_LIMIT` characters, is refused (`color_name`)."""
     within = frame(colorset)
     name = color_name(name, within)
     if method not in METHODS:
         raise ValueError(f"a new color is defined by {', '.join(METHODS)}, not {method!r}")
     x, y = written(_chromaticity(tuple(xy), f"new color {name!r}"))
-    said = (f"{name}: {method} ({numbers_words(method, numbers)}), defined on {rig} by {by} on "
-            f"{on} (wl-xcon {version()}), proposed for review.")
+    said = (f"{name}: {method} ({numbers_words(method, numbers)}), defined on {rig} by "
+            f"{actor.to_map(by)['kind']} on {on} (wl-xcon {version()}), proposed for review.")
     data = {
         "name": within.name,
         "colors": {**{color: list(at) for color, at in within.colors.items()}, name: [x, y]},
