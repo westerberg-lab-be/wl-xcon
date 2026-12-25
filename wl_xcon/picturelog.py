@@ -1,13 +1,16 @@
 """**The kiosk camera's logs of its pictures, copied into a kiosk session's folder** (XC-933; the
 kiosk design §5.4b): wl-xarcade's `kiosk-camera` writes one a run, `<folder>/<UTC day>/<run>.csv`
-(its `docs/picture-log-note.md`, format 1, read at `840d79f`), and wl-xpreproc joins each picture in
-it to the edge its exposure made on the recorder. The pictures themselves stay out.
+(its `docs/picture-log-note.md`, format 2, read at `074bbca`; format 1 is copied the same), and
+wl-xpreproc joins each picture in it to the edge its exposure made on the recorder. The pictures themselves stay out.
 
 **After the close and before `kiosk/DONE`** (`file`, called by `handoff.write_kiosk`, which holds the
 session's lock), **in a process of its own** (`handoff.Apart`), started by the service or by a person's
 `wlx hand-over`, so no End, trial, open or start waits for any of it, a disk that never answers
 included. **Nothing here raises**: whatever is wrong with these files is said in a `picture_log` row
 of the session log (`ROW`), and the `DONE` goes on.
+
+**A row's `rows` counts every picture that has a line, broken ones included** (`complete` 0, which in
+format 2 have no `frame`), so it is not the number of whole pictures.
 
 **Which logs**: each whose run overlaps the session. The camera program takes one run at a time, so a
 run with no stop line goes on until the next run starts, or is going on still. A run of this boot of
@@ -300,7 +303,8 @@ def _copied(run: _Run, folder: Path, row: dict, work: _Work) -> None:
                 out.write(block)
                 out.flush()
                 os.fsync(out.fileno())
-                # A picture's line ends, and starts with neither # nor f, as the columns' names do.
+                # A picture's line ends, and starts with neither # nor f, as the columns' names do; a
+                # broken picture's too, which in format 2 starts with a comma.
                 rows += block.count(b"\n") - _beginning(before + block)
                 before = block[-1:]
                 if b"\n" in block:
