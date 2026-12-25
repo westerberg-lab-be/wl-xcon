@@ -2297,7 +2297,7 @@ class Session:
     #: runs unattended.
     link: object = field(default_factory=_link.Absent)
     #: **Where each trial's record line is published for the live-analysis PC**
-    #: (`trialstream`; wl-xonline's plan, Task 2): offered once a trial, right after
+    #: (`trialstream`; wl-xlivefeed's plan, Task 2): offered once a trial, right after
     #: `record.trial` writes and flushes it, never in a frame, and an offer never blocks or
     #: raises. `Off()`, the default, publishes nothing. Beside the link, never inside it: the
     #: link, its sockets and `link.SCHEMA` are untouched. **A kiosk lane's is always `Off()`**

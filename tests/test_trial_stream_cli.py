@@ -1,4 +1,4 @@
-"""`--trial-stream` on `wlx run` and `wlx taskd`, and `wlx trial-stream-key` (wl-xonline's plan,
+"""`--trial-stream` on `wlx run` and `wlx taskd`, and `wlx trial-stream-key` (wl-xlivefeed's plan,
 Task 3): the flags that switch the keyed trial stream on, off by default.
 
 What these tests pin, each from the plan's Global Constraints or a ruling:

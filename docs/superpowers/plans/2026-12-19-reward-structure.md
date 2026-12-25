@@ -431,7 +431,7 @@ carries reward settings), `docs/references/decisions.md` (REW-11 extended to rew
 **Files:** modify `wl_xcon/record.py` (`SessionRecord.trial`, the run's start row), `wl_xcon/taskd.py` (the line's new
 fields from `Rig.paid`), `wl_xcon/resume.py` (reads them, optional), `tools/fuzz_sessions.py` (writes them),
 `docs/pending-wl-preproc-amendments.md` (the ask below), a wl-xonline note in its pending section of the same style
-(`docs/pending-wl-xonline-amendments.md`, new); test `tests/test_reward_record.py`.
+(`docs/pending-wl-xonline-amendments.md`, new; since 2026-12-25 `docs/pending-wl-xlivefeed-amendments.md`); test `tests/test_reward_record.py`.
 
 **Interfaces:** Every trial line gains `reward_sizes` (`"animal"` | `"task"`), `rewards` (`Entry.as_record(at)` per
 paid reward, in order), `task_amounts_changed` (true from Task 8's trial on, absent before), `pour_wait_s` (Task 12

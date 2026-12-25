@@ -1,10 +1,11 @@
-# Amendments to wl-xonline
+# Amendments to wl-xlivefeed
 
-Notes for wl-xonline, the live-analysis PC, which reads every trial line wl-xcon writes from the trial stream
+Notes for wl-xlivefeed (wl-xonline until 2026-12-25, and in the dated notes below; wl-xeval there is now
+wl-xgameover), the live-analysis PC, which reads every trial line wl-xcon writes from the trial stream
 (`trialstream`; `SessionRecord.last_line` is the file's line by construction). Written here in wl-xcon, following the
-lab's `pending-wl-*-amendments.md` convention; wl-xonline's own asks of wl-xcon are in its
+lab's `pending-wl-*-amendments.md` convention; wl-xlivefeed's own asks of wl-xcon are in its
 `docs/pending-wl-xcon-amendments.md`. A change that renames or removes a key of the line is told here before it is made
-(wl-xonline's plan, Call 1).
+(wl-xlivefeed's plan, Call 1).
 
 **Told, not asked, 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** four new keys on every
 trial line, and later a fifth. Nothing renamed or removed. The first section below.

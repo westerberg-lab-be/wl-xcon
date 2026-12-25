@@ -49,10 +49,11 @@ checks and before the second recording rig. The training rig has no neural recor
 later. Otherwise it is the same: both NI cards, and an acquisition PC to save the signal card's data. The breakout
 spec budgets cabling for two rigs, and five boards are fabbed. One config file per rig.
 
-**The live-analysis PC** (`wl-xonline`, its design and plan of 2026-12-06, approved by the PI):
+**The live-analysis PC** (`wl-xlivefeed`, wl-xonline until 2026-12-25; its design and plan of
+2026-12-06, approved by the PI):
 one more lab host beside each rig, reading the task PC's **trial stream** over the lab network
 (Message contracts below), running each task's declared live analyses on the trials seen so far,
-and serving the results read-only, for the console's Live analysis pane (wl-xonline's plan, Task
+and serving the results read-only, for the console's Live analysis pane (wl-xlivefeed's plan, Task
 8, on wl-xcon's `live-pane` branch; not built) and for wl.works (asked, its W1). It reads only: it never reaches the console link, its command (REP) socket or its mark socket, and sends
 the rig nothing. Only a reader the rig's key file lists can read the stream, and the rig's host
 firewall lets only the live PC's address reach its port.
@@ -93,7 +94,7 @@ are detected at the display surface.
 | `bridge` | Task PC (the kiosk) | Python | **The kiosk's USB bridge, `dio`'s first hardware form and the kiosk's pump** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4a; its plan's Task 21, 2026-12-12): `wl-xarcade`'s carrier board on the sync module, which strobes the sixteen code bits, drives wl-juicer's dose line, streams the scale and lights the cage's status light. `wl_xcon/bridge.py`, standard library only (the port is opened with `os` and `termios`), speaks protocol version 1 from `wl-xarcade`'s interface note alone (revision 4, sha256 `51b70a00…735f`), imports nothing of it, and is tested against a stand-in held to the note's own vectors, vendored in `tests/fixtures/wl-touchtrain/`; **the board does not exist yet, so nothing here has run on hardware**. **`Port`** owns the port: its own thread reads the answers, matches each to its frame by sequence number, sends the heartbeat, and makes the link again after a fault; the trial loop's side is `fault()`, every frame, a reference already held, and one write for a word or a dose, waiting for no answer. **`Card`** is `dio.Card` (it has no reward line of its own: the dose line is the pump's), **`Pump`** is `welfare.Pump`, and **`ScaleLog`** writes the scale's raw samples, one file per lab day. Any frame refused, unanswered or not written, the port gone, or a heartbeat loss pauses the whole kiosk (`kiosk.BRIDGE`) until the link is made again. Nothing is ever sent twice. Opened by `wlx taskd --kiosk --bridge PATH`, refused when the port is missing or its protocol version unknown; `--kiosk` then still refuses for its camera (`identity.Hardware`). No latency is claimed: the answer threshold, 0.1 s, is an engineering default, unmeasured (XC-692) |
 | `dosing` | Task PC (the kiosk) | Python | **A kiosk's dose on the disk before its pump is told** (the kiosk design §5.5a; the PI, 2026-12-13): `Recorded` stands in front of the kiosk's pump, whichever it is, and is the only way to it. A trial's frame hands the dose over and waits for nothing; a thread writes it as one line of `<sid>/kiosk/dose_intents.jsonl`, syncs the file, and only then calls the pump, once. A write or sync the disk refuses, or one not done `RECORD_S` (2 s, an engineering default, unmeasured) into the trial's end, gives no water. `kiosk.Kiosk` alone builds one, so a rig has none. **Welfare-listed whole** (the PI, 2026-12-13; "Welfare-critical modules" below) |
 | `assignment` | Task PC (the kiosk) | Python | **Each animal's standing assignment** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.1, approved 2026-12-06; its plan's Task 3): its kiosk task file, plan, starting stage and settings, and the pre-flight items a person acknowledged for it. `wl_xcon/assignment.py` keeps it as `subjects/<animal>/kiosk.json`, beside `bounds.py` (`{"schema": 1, "animal", "current", "history"}`, written to a temporary file and renamed). **Only a person changes it** (a typed name or a wl.works member; the rig's `System` actor is refused), and **each change is one history row** (`Change`: when, who, the version, each changed field's `was` and `now`). `propose` makes a new version, unapproved and acknowledging nothing; `approve` keeps the version and records the acknowledged pre-flight items by name, with who and when; `proposed` judges a proposal and writes nothing. **`trials`** (since the plan's Task 9) is the run's length when the assignment names no plan, `PLAIN_TRIALS` (100,000, an engineering default) until a person sets it. The settings are stored as a run's values are; a kiosk reward is a whole number of doses, as the lane's bounds state it (the PI's item 12, 2026-12-06; `kiosk.DOSES`). **A file that cannot be read is refused naming its path** (`Torn`), never read as no assignment. **`carried(root, animal, assignment, task)`** finds where the lane goes on: the animal's last kiosk record (`<sid>/<animal>/xcon/` beside `<sid>/kiosk/`; a rig's `<sid>/xcon/` never counts) whose `config.json` holds the same version, task, plan, stage and settings under `assignment` (`CONFIG_KEY`, written by the kiosk's record), read with `taskd.went_on`; `None` once the assignment changed; `Torn` for a last record it cannot read. It only stores the acknowledgement: `preflight.gate` is asked of it at a lane's open (the plan's Task 8, after the PI's welfare review). Not welfare-listed. | n/a (files only) |
-| `trialstream` | Task PC | Python | **Each trial's record line, published for the live-analysis PC** (`wl_xcon/trialstream.py`; wl-xonline's plan, Tasks 2 and 3, 2026-12-06): one PUB socket of its own, on a relay thread, beside the console link and never inside it, offered each trial's `trials.jsonl` line at the trial boundary, right after `record.trial` writes and flushes it, and never in a frame; an offer never blocks or raises. Off by default: `wlx run` and `wlx taskd` open it with `--trial-stream ENDPOINT` and `--trial-stream-key PATH`, the rig's key read before anything binds; `wlx trial-stream-key` makes the rig's key and each reader's. `wlx taskd` holds one stream for its life, so every session it holds goes out on one publisher. Readable only by the readers the rig's key lists (CURVE and a ZAP gate of its own; Message contracts below). Not welfare-critical: it reads the record and sends nothing to the trial loop | None needed: the tests read it with a SUB of their own, on the simulated sessions |
+| `trialstream` | Task PC | Python | **Each trial's record line, published for the live-analysis PC** (`wl_xcon/trialstream.py`; wl-xlivefeed's plan, Tasks 2 and 3, 2026-12-06): one PUB socket of its own, on a relay thread, beside the console link and never inside it, offered each trial's `trials.jsonl` line at the trial boundary, right after `record.trial` writes and flushes it, and never in a frame; an offer never blocks or raises. Off by default: `wlx run` and `wlx taskd` open it with `--trial-stream ENDPOINT` and `--trial-stream-key PATH`, the rig's key read before anything binds; `wlx trial-stream-key` makes the rig's key and each reader's. `wlx taskd` holds one stream for its life, so every session it holds goes out on one publisher. Readable only by the readers the rig's key lists (CURVE and a ZAP gate of its own; Message contracts below). Not welfare-critical: it reads the record and sends nothing to the trial loop | None needed: the tests read it with a SUB of their own, on the simulated sessions |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
 
 **`wl_xcon/library.py` holds the layer above tasks** (the paradigms design,
@@ -1272,8 +1273,8 @@ task's own amount applied to, `task_amounts_changed: true`; `fluid_ml` keeps its
 the sum of `rewards[].ml` (held by a 500-trial test and by the fuzzer's I23); `params` never carries
 a size. Each run's start row records the declaration (`rewards`: its kind and default, each size's
 amount as the run starts, maximum, unit, base, multiple, form and delay, each rule's kind, pick and
-settings in force), from the run-start build. wl-xpreproc and wl-xonline are told
-(`docs/pending-wl-preproc-amendments.md`, `docs/pending-wl-xonline-amendments.md`).
+settings in force), from the run-start build. wl-xpreproc and wl-xlivefeed are told
+(`docs/pending-wl-preproc-amendments.md`, `docs/pending-wl-xlivefeed-amendments.md`).
 
 **Since its Task 12, no trial starts while the pump is still pouring** (the design's §12, the PI's
 item 11, approved 2026-12-19). `wl_xcon/pour.py` holds the wait and its bound, and the two call
@@ -2122,7 +2123,7 @@ change and says it on the feed, the change going through), never at load. XC-343
   (its `reward sizes` item, which asks a person for it), by `wlx run` before its session opens, and by
   `Session.run` for any other caller. Bearer token, rate limit, and a write-arbitration rule for concurrent
   writers.
-- **Trial stream** (taskd -> the live-analysis PC, `wl-xonline`; `trialstream.py`, wl-xonline's
+- **Trial stream** (taskd -> the live-analysis PC, `wl-xlivefeed`; `trialstream.py`, wl-xlivefeed's
   plan, Tasks 2 and 3, 2026-12-06): **ZMQ PUB on a socket of its own**, beside the console link,
   whose sockets and `link.SCHEMA` it leaves untouched. **Each trial's line is one two-part
   message**, sent atomically (zmq_send(3), read 2026-12-06): part 0, the envelope, compact JSON
@@ -2133,7 +2134,7 @@ change and says it on the feed, the change going through), never at load. XC-343
   `trials.jsonl` holds them, without the `\n`. **`SCHEMA` covers the framing and the envelope's
   keys only**, and rises when either changes. The line inside carries no version, as
   `trials.jsonl` carries none: its shape is the record's, versioned with it, and **a change
-  that renames or removes a key of the line is told to wl-xonline as it is told to wl-preproc**
+  that renames or removes a key of the line is told to wl-xlivefeed as it is told to wl-preproc**
   (the plan's Call 1). Offered at the trial boundary only, never in a frame: sent with
   `DONTWAIT`, never blocking and never raising, on an in-process PUSH: **the PUB lives on a relay
   thread of its own** (`zmq.proxy`, in libzmq with the GIL released), so the readers'
@@ -2174,7 +2175,7 @@ change and says it on the feed, the change going through), never at load. XC-343
   binds one PUB (and, in-process alone, its gate's REP on ZAP's address and its relay's PULL), and `--link` stays loopback
   unless `--link-allow-remote`, whatever the stream binds. **A kiosk's trials are never on it**
   (2026-12-12): the envelope names a session and never an animal, a kiosk session holds several,
-  each lane counting its runs from 0, and wl-xonline takes a session's animal from its first line
+  each lane counting its runs from 0, and wl-xlivefeed takes a session's animal from its first line
   (its `live.py`, `LiveRunner.add`, read at `96aab81`), so it would show every animal's trials as
   one animal's. Each lane is built on `trialstream.Off()` (`Service._lane_session`), and **a kiosk's
   service opens no stream at all**: given `--trial-stream` it binds no port, so the port stays free
@@ -2656,11 +2657,11 @@ reward, stimulation, session start, parameter change — is ever published throu
 protocol, since wl-works' permission model is flat by design. Drafted at
 `docs/pending-wl-works-amendments.md`.
 
-**The live-analysis PC's views are pulled too** (wl-xonline's design, 2026-12-06): wl.works pulls
+**The live-analysis PC's views are pulled too** (wl-xlivefeed's design, 2026-12-06): wl.works pulls
 `GET /views` from it with a bearer token, as it pulls `GET /health` from a rig, and shows them on
-an open session's page labeled live, never as the session's report. That is wl-xonline's ask of
+an open session's page labeled live, never as the session's report. That is wl-xlivefeed's ask of
 wl.works (its `docs/pending-wl-works-amendments.md`, W1 to W4), not yet built there; `wlx serve`
-is to fetch the same views for the console's Live analysis pane (wl-xonline's plan, Task 8, on
+is to fetch the same views for the console's Live analysis pane (wl-xlivefeed's plan, Task 8, on
 wl-xcon's `live-pane` branch; not built). Neither the live PC nor the rig pushes them anywhere.
 
 Behavioral visualization lives here; **neural visualization stays in `wl-expviz`**.

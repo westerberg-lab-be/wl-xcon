@@ -1879,6 +1879,8 @@ entry has its three lines, that every link names a file that exists, and that ev
 
 ## Base analyses (wl-xeval)
 
+Since 2026-12-25 wl-xeval is wl-xgameover (`wl_xgameover`) and wl-xonline is wl-xlivefeed (`wl_xlivefeed`); the entries keep the names they were written with.
+
 The expectations and defaults of the base analyses wl-xeval runs on each session, as the PI decided them answering wl-xeval's Task 13 (2026-12-06). A declaration lives beside its task in wl-xtasks (`tasks/<task>/analysis.toml`), and the analyses in wl-xeval (`wl_xeval/<block>.py`); both are other repositories, so their files are named here rather than linked.
 
 ### BAS-01 — The pop-out search's bar to move up is 75% correct of the last 50 answers, both as the stage expectation wl-xeval checks and as the task's `move_up_bar` start
@@ -1913,7 +1915,7 @@ The expectations and defaults of the base analyses wl-xeval runs on each session
 
 ### BAS-07 — Each trial's line carries the rig's own reaction time, `rig_rt_s`, so a live panel can show it
 - **Decided:** 2026-12-06, the PI, asked in the UI on wl-xeval's Task 13: live reaction times come from the rig's own scoring, and the rig writes its own on each trial's line. The name and what it runs from and to are the builder's (XC-953, 2026-12-24): the name is wl-xeval's for the same interval, and the interval is the one each task declares (`ReactionTime`), in the pop-out search from the go to the eye leaving the fixation window.
-- **Where:** [`wl_xcon/record.py`](../../wl_xcon/record.py) (`SessionRecord.trial`, what it is and is not); [`wl_xcon/run.py`](../../wl_xcon/run.py) (`Result.reaction`, `rig_rt_s`); [pending-wl-xonline-amendments.md](../pending-wl-xonline-amendments.md); [pending-wl-preproc-amendments.md](../pending-wl-preproc-amendments.md).
+- **Where:** [`wl_xcon/record.py`](../../wl_xcon/record.py) (`SessionRecord.trial`, what it is and is not); [`wl_xcon/run.py`](../../wl_xcon/run.py) (`Result.reaction`, `rig_rt_s`); [pending-wl-xlivefeed-amendments.md](../pending-wl-xlivefeed-amendments.md); [pending-wl-preproc-amendments.md](../pending-wl-preproc-amendments.md).
 - **Basis:** PI decision. It is an online estimate counted in frames, unmeasured; the reaction time an analysis reports stays the offline one (wl-xeval's `reaction_times`; BAS-03 compares the two). No published source was opened.
 
 ## Other
