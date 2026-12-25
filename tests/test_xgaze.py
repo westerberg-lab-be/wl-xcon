@@ -946,6 +946,16 @@ def test_a_tracker_that_lost_its_number_is_sent_free_once_before_anything_opens(
     assert rig.sim.eye_lamp and len(rig.sim.names("open")) == 1
 
 
+def test_with_no_number_on_either_side_free_is_sent_once_and_not_for_ever(tmp_path):
+    rig = Rig(tmp_path)
+    (tmp_path / "file").write_text("")
+    rig.tracker.orders.path = tmp_path / "file" / "order"
+    rig.sim.highest = None
+    rig.settle(10)
+    assert len(rig.sim.names("head")) == 1 and rig.sim.orders == [None]
+    assert rig.sim.highest is None and rig.tracker.eye_word() == "off"
+
+
 def test_a_session_nobody_wants_is_closed_as_we_start_with_none_open(rig):
     """This computer was off for long: its eye lamp is dark, and its behavior lamps come back by
     themselves for as long as it is open."""
