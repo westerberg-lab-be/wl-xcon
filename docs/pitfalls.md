@@ -667,3 +667,13 @@ run, and passed whenever it was run to look at it. Mitigation: a service a typed
 `tests/test_popout_search.py::test_the_page_starts_the_popout_however_long_ago_its_typed_times_were_anchored` runs the
 path with the module as if loaded 31 minutes earlier. A test that fails only late in a full suite: ask which of its
 times were taken when, and on which clock.
+
+**P54 — A state asked after a message left, and answered before it was taken.** A release sends "free" to the eye tracker
+from one thread while the session's own thread asks for its `state`. An answer from before the release was dropped by
+comparing the last message *sent* at its asking; but a `state` asked between the sending and the taking passed that check
+and still said "fixed", so the session was closed there as one that held another head than was said, once in ten runs of
+`test_released_in_a_run_goes_dark_and_no_eyes_trial_starts_after` under load (2026-12-25; the lamp was dark each time).
+The test was right and its flake was the finding. Mitigation: a message that is over counts as one more change
+(`xgaze.Tracker.darken` marks `last_sent` again with its answer), so whatever was asked while it was out is asked again;
+`tests/test_xgaze.py::test_a_state_asked_just_before_the_release_was_taken_closes_no_session`. With two threads asking one
+device, "asked after it was sent" is not "asked after it was done".

@@ -4727,6 +4727,7 @@ def _question_banner(question: Question, view: View) -> str:
 _LAMP_TONES = {"on": "warn", "off": "neutral", "not known": "crit"}
 #: The button that may light the eye lamp: what a person states, having looked.
 HEAD_IS_FIXED = "The head is fixed: I have looked"
+STILL_FIXED = "The head is still fixed: I have looked"
 #: What the head was said to be, as staff say it.
 _HEAD_SAID = {"fixed": "head-fixed", "free": "head free", "unknown": "not known: a person must say",
               "no animal": "no animal in the booth", "not known": "not known"}
@@ -4780,7 +4781,14 @@ def _tracker(t, view: View) -> str:
         out.append(_banner("crit" if t.phase else "warn", "Eye tracker", _e(
             f"the eye tracker does not answer: {t.silent_why}") + " "
             + _tracker_button("restart", "Start the tracker again", view)))
-    if t.question == "choose":
+    out += [_banner("crit", "Eye lamp", _e(said)) for said in t.faults]
+    if t.question == "still":
+        out.append(_banner("crit", "Head", _e(
+            f"{t.said} Is the head still fixed? No trial that reads the eyes starts until you say.")
+            + ' <span class="acts">'
+            + _tracker_button("fixed", STILL_FIXED, view, confirmed=t.changes)
+            + _tracker_button("free", "The head is free", view) + "</span>"))
+    elif t.question == "choose":
         acts = ""
         if t.must_check and t.check != "running":
             acts += _tracker_button("check", "Check the eye cameras", view)
@@ -4811,7 +4819,7 @@ def _tracker(t, view: View) -> str:
             + fixed
             + _tracker_button("free", "The head is free", view) + "</span>"))
     elif t.said:
-        out.append(_banner("warn" if t.phase in ("without", "open") else "info", "Eye tracker",
+        out.append(_banner("warn" if t.phase in ("", "without", "open") else "info", "Eye tracker",
                            _e(t.said)))
     if t.answers and t.phase == "open" and not t.not_looked_for:
         for eye in t.doubted:
@@ -4835,12 +4843,15 @@ def _tracker_wait(t) -> str:
     points 4 and 6)."""
     if t is None:
         return ""
+    left = "" if t.dark_in_s is None else _banner("warn", "Eye lamp", _e(
+        f"the eye tracker is told that the head is free in {_clock(t.dark_in_s)}, unless somebody says "
+        f"that it is still fixed"))
     if t.check == "running":
-        return _banner("info", "Check", _e(_check_waited(t)) + " " + _STOP_CHECK_NOTE)
+        return left + _banner("info", "Check", _e(_check_waited(t)) + " " + _STOP_CHECK_NOTE)
     if t.waited_s is not None:
-        return _banner("info", "Waiting", _e(
+        return left + _banner("info", "Waiting", _e(
             f"for the eye tracker, for {_clock(t.waited_s)}; no trial starts meanwhile"))
-    return ""
+    return left
 
 
 _STOP_CHECK_NOTE = "No run starts before its answer."
@@ -4866,7 +4877,7 @@ def _dn_tracker(t, view: View) -> str:
                     _tracker_button("check", "Check again", view)),
     }[t.check]
     maybe = ('<div class="banner crit"><span class="tag">Lamps</span><span>' + _e(MAYBE_ON) + "</span></div>" if t.may_be_on or "on" in (t.eye_lamp, t.behavior_lamps) else "")
-    return (f'<div class="dn-check" data-check="{t.check}"><span class="sub">eye cameras</span>'
+    return (f'<div class="dn-check" data-check="{t.check}" data-changes="{t.changes}"><span class="sub">eye cameras</span>'
             f"<span>{_e(said)} {acts}</span></div>{maybe}")
 
 
@@ -11003,6 +11014,10 @@ _PAGE_SCRIPT = """
       demo: demo,
       systems: demo ? null : systemsTicked()
     };
+    // What this page showed of the eye tracker as the button was pressed: a release since then is the
+    // later word, and the form's head is then not sent (XC-958).
+    var shown = document.querySelector("#dn-tracker [data-changes]");
+    if (shown && !demo) { request.confirmed = Number(shown.getAttribute("data-changes")); }
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
     if (!request.view) { el("dn-msg").textContent = "not sent: choose the setup"; return; }

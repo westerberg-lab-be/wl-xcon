@@ -108,6 +108,25 @@ def test_a_far_departures_question_says_the_head_is_asked_again():
         assert (web._e(web.HEAD_ASKED_AGAIN) in html) is (told is not None)
 
 
+def test_after_a_restart_the_page_asks_whether_the_head_is_still_fixed():
+    html = shown(question="still", said="It was started again.", changes=9, dark_in_s=125.0)
+    assert acts(html)[-2:] == [("fixed", ""), ("free", "")] and 'data-confirmed="9"' in html
+    assert "Is the head still fixed?" in html and web.STILL_FIXED in html
+    left = shown(pane="tracker-wait", dark_in_s=125.0)
+    assert "2:05" in left and "still fixed" in left
+    both = shown(pane="tracker-wait", dark_in_s=125.0, waited_s=3.0)
+    assert "2:05" in both and "0:03" in both
+
+
+def test_what_is_wrong_on_our_side_is_an_alert():
+    html = shown(faults=("The word was not kept.", "Nobody said."))
+    assert html.count('class="banner crit"') == 2 and "The word was not kept." in html
+
+
+def test_the_dialog_gives_back_what_it_showed():
+    assert 'data-changes="9"' in shown(base=idle, pane="dn-tracker", changes=9)
+
+
 # ---- the whole path ----
 
 
@@ -147,8 +166,10 @@ def test_the_dialogs_open_sends_the_head_it_says(tmp_path):
         body = {"kind": "open", "session_id": "", "animal": "testmonk", "deployment": deployment,
                 "view": "direct", "session_kind": "training", "departure": "now",
                 "delivered_today": 0.0, "answer": None, "amend_to": None, "amend_reason": "",
-                "accepted": [list(one) for one in _open().accepted], "demo": False, "systems": []}
+                "accepted": [list(one) for one in _open().accepted], "demo": False, "systems": [],
+                "confirmed": 12}
         made = serve.parse_command(body, BY)
-        assert made.deployment == deployment
+        assert (made.deployment, made.confirmed) == (deployment, 12)
+        assert link._decode_command(link._encode_command(made)) == made
         _, sim = opened(tmp_path / deployment, deployment=made.deployment)
         assert sim.names("open")[0]["head"] == head

@@ -185,6 +185,7 @@ def tracker(**overrides) -> TrackerFrame:
     return replace(TrackerFrame(
         name="simulated", answers=True, silent_why="", session="2027-01-14_01", phase="open",
         head="fixed", eye_lamp="on", level_w_m2=3.25, behavior_lamps="off", behavior_video="on",
-        may_be_on=False, pull_plug=False, release_port=0, changes=3, said="", question="", may_fix=True, may_free=True, may_go_without=False,
+        may_be_on=False, pull_plug=False, release_port=0, changes=3, said="", question="",
+        dark_in_s=None, faults=(), may_fix=True, may_free=True, may_go_without=False,
         may_release=True, eyes_back=False, must_check=False, check="", check_why="", check_s=None,
         waited_s=None, doubted=(), not_looked_for="", warnings=(), warning_codes=()), **overrides)

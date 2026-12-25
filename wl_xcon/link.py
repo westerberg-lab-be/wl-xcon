@@ -1261,9 +1261,14 @@ class TrackerFrame:
     release_port: int
     changes: int
     #: The refusal or the question, in words; and which: "" for none, `choose` the head's state again
-    #: after a refused opening, or `head`, how it is in the open session.
+    #: after a refused opening, `head`, how it is in the open session, or `still`, whether it is still
+    #: fixed, after a restart of `wlx taskd`; and in how many seconds the eye lamp is told to go dark
+    #: because nobody has said (`eyelamp.UNASKED_S`), `None` where that is not so.
     said: str
     question: str
+    dark_in_s: float | None
+    #: What is wrong on the console's own side of it, a sentence each: the page shows them as alerts.
+    faults: tuple[str, ...]
     may_fix: bool
     may_free: bool
     may_go_without: bool
@@ -4772,6 +4777,9 @@ class OpenSession:
     systems: tuple[str, ...] | None = None
     #: Where it came from (schema 34; `came_from`), which goes into the record with the head it says.
     where: str = ""
+    #: `TrackerFrame.changes` as the page had it at the person's click (schema 34): the form's
+    #: head-fixed goes to the eye tracker only if nothing has changed since (`xgaze.Tracker.open`).
+    confirmed: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -5602,7 +5610,7 @@ def _encode_command(command: Command) -> bytes:
             # XC-356: the systems ticked, or none said.
             "systems": None if command.systems is None else list(command.systems),
             # Schema 34: where the open, and the head it says, came from.
-            "where": command.where,
+            "confirmed": command.confirmed, "where": command.where,
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -6074,13 +6082,20 @@ def _tracker_command(data: dict) -> TrackerCommand:
         raise CommandRefused(kind, by, f"a 'tracker' command to {act} names "
                                        f"{'the left or the right eye' if act in TRACKER_EYES else 'no eye'}"
                                        f", and {_quoted(eye)} is not that, so it is refused")
-    confirmed = data.get("confirmed")
-    if confirmed is not None and (isinstance(confirmed, bool) or not isinstance(confirmed, int)
-                                  or act != "fixed"):
+    confirmed = _confirmed(data, kind, by)
+    if confirmed is not None and act != "fixed":
         raise CommandRefused(kind, by, f"only a 'tracker' command to say that the head is fixed is "
-                                       f"confirmed, by a count, and {_quoted(confirmed)} for {act} is "
-                                       f"not that, so it is refused")
+                                       f"confirmed, and {act} is not that, so it is refused")
     return TrackerCommand(by=by, act=act, eye=eye, confirmed=confirmed, where=_where(data, kind, by))
+
+
+def _confirmed(data: dict, kind: str, by: Actor) -> int | None:
+    """What the page showed as a person said that the head is fixed (`TrackerFrame.changes`)."""
+    confirmed = data.get("confirmed")
+    if confirmed is not None and (isinstance(confirmed, bool) or not isinstance(confirmed, int)):
+        raise CommandRefused(kind, by, f"a head said to be fixed is confirmed by a count, and "
+                                       f"{_quoted(confirmed)} is not that, so it is refused")
+    return confirmed
 
 
 def _where(data: dict, kind: str, by: Actor) -> str:
@@ -6447,6 +6462,7 @@ def _command_from(data: dict) -> Command:
             demo=demo,
             systems=None if systems is None else handoff.ordered(systems),
             where=_where(data, "open", by),
+            confirmed=_confirmed(data, "open", by),
         )
     if kind in ("check", "start"):
         by = _actor(data.get("by"), kind)

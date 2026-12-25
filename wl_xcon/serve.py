@@ -930,6 +930,8 @@ _SHAPES = {
         "kiosk",
         # XC-356: the systems recording the session, as ticked.
         "systems",
+        # What the page showed of the eye tracker at the click (`link.OpenSession.confirmed`).
+        "confirmed",
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),

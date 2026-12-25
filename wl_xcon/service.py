@@ -127,6 +127,7 @@ from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
 from wl_xcon import warnlist
+from wl_xcon import eyelamp as _eyelamp
 from wl_xcon import xgaze as _xgaze
 from wl_xcon import xgazelink as _xgazelink
 from wl_xcon.actor import Actor, Box
@@ -1108,11 +1109,6 @@ class Service:
             raise SystemExit("refused: a live eye tracker is a rig service's gaze, and a demo's "
                              "is the mouse and a kiosk's lanes read none, so it was given beside "
                              "one. Nothing was made")
-        #: **The eye tracker** (`xgaze.Tracker`; `--eye-tracker`), for this service's life, or `None`
-        #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for.
-        self.tracker = None if eye_tracker is None else _xgaze.Tracker(
-            eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
-            waits_here=lambda number: self._waiting.get(number), **(eye_tracker_bounds or {}))
         #: What the eye tracker's own thread reads: the rig's sessions here whose animal's return is not
         #: recorded, each its record's folder (`_tracker_waits`), and where they are.
         self._waiting: dict[str, Path] = {}
@@ -1160,6 +1156,18 @@ class Service:
         #: The stranded sessions under `--root`, each demo's among them offered only *end*, and
         #: after them each real one in the demo folder (`stranded_astray`).
         self.stranded: list = _demos_marked(_stranded.find(self.root), self.root)
+        #: **The eye tracker** (`xgaze.Tracker`; `--eye-tracker`), for this service's life, or `None`
+        #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for.
+        try:
+            self.tracker = None if eye_tracker is None else _xgaze.Tracker(
+                eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
+                waits_here=lambda number: self._waiting.get(number), **(eye_tracker_bounds or {}))
+        except _eyelamp.Taken as other:
+            raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
+                             f"and its session stays as it is: stop that one first") from None
+        except OSError as failed:
+            raise SystemExit(f"refused: what is said of the animal's head cannot be kept on this computer, "
+                             f"so no eye lamp may be lit ({failed.strerror})") from None
         #: **The stranded demos in this rig's demo folder** (`--demo-root`), each offered only
         #: *end*: kept apart from `stranded`, which `_open` refuses every open on, so a crashed
         #: demo never holds up a real animal's open (the PI, 2026-11-14). It holds up another demo
@@ -3967,7 +3975,7 @@ class Service:
         else:
             tracker.open(spec.session_id, session.directory, spec.subject,
                          _xgaze.FIXED if spec.deployment is Deployment.RIG_FIXED else _xgaze.FREE,
-                         command.by, command.where,
+                         command.by, command.where, confirmed=command.confirmed,
                          ask="" if command.answer is None else HEAD_ASKED_AGAIN)
         self._tracker_turn()
 
@@ -4899,6 +4907,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
         )
         service.stand_in_housings = stand_in
         if service.tracker is not None:
+            held.callback(service.tracker.gone)
             # *The head is released* and End, heard on a thread of their own, in a trial too.
             held.enter_context(contextlib.closing(
                 _xgazelink.Listener(service.tracker, link.rep_endpoint)))

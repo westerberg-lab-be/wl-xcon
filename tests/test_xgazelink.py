@@ -28,7 +28,7 @@ def rig(tmp_path):
     made.lighting = xgaze.Lighting()  # Nothing is on its way from before it.
     until(lambda: (made.turn(), made.may_open)[1])
     made.check = "passed"
-    made.open(ONE, folder, "testmonk", FIXED, KIT)
+    made.open(ONE, folder, "testmonk", FIXED, KIT, confirmed=made.changes)
     until(lambda: (made.turn(), made.visit.phase == "open")[1])
     assert sim.eye_lamp
     made.sim = sim

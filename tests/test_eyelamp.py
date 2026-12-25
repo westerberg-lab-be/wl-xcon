@@ -1,11 +1,13 @@
 """**The rule on the lamp at the animal's eye** (`eyelamp`), held against a stand-in that can really
-keep a lamp lit: random orders of presses, answers late or lost, silences, power cuts, sessions left
-from before and kills of our own program. After every step:
+keep a lamp lit: random orders of presses, answers late or lost, silences, a full disk, power cuts,
+sessions left from before and kills of our own program. **What may be lit is said by a model of its own**
+(`People`), which knows only what people said and in which order. After every step:
 
-1. the stand-in's eye lamp is lit with no permission only while something that darkens it is on its way
-   at the next possible moment;
-2. the page never says that it is off while it is lit;
-3. nothing that lights has left without a permission on the disk.
+1. nothing that lights has left but on a click that still counted, and once for each;
+2. the lamp is lit with nobody's word for seconds at most once wire and box are well, and not at all
+   after a release or an End that finds them well;
+3. no trial that reads the eyes begins, or goes on, without a word;
+4. the page never says that the lamp is off while it is lit.
 
 Then the rule's own pieces, one by one. **More orders**: `EYELAMP_SEEDS=1000:200000 pytest
 tests/test_eyelamp.py -k orders`."""
@@ -13,14 +15,18 @@ tests/test_eyelamp.py -k orders`."""
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
-from wl_xcon import eyelamp, xgaze
+from _eyes import killed
+from wl_xcon import eyelamp
 from wl_xcon.actor import Box
 from wl_xcon.eyelamp import FIXED, FREE, Permission, Permit
 from wl_xcon.xgaze import GO, NoAnswer, State, Tracker
@@ -28,7 +34,67 @@ from wl_xcon.xgazesim import Simulated
 
 KIT = Box("Kit")
 #: Seeds of the suite's own run, and a longer one's by the environment.
-FROM, TO = (int(part) for part in os.environ.get("EYELAMP_SEEDS", "0:400").split(":"))
+FROM, TO = (int(part) for part in os.environ.get("EYELAMP_SEEDS", "0:1600").split(":"))
+
+
+class People:
+    """**What the rule comes to, by itself**: what people said, in which order, and when our program was
+    started again. **It asks none of our code and reads none of our files.**
+
+    A word that darkens: a release, "free", an End, going on without eyes. A click on "fixed" counts only
+    from a page drawn after the last of those, for the session it was made for, and lets one message
+    leave that lights. After a restart of ours no click from before it lets anything leave, nor a trial
+    that reads the eyes begin, and the lamp may stay on it for ten minutes."""
+
+    LEFT_S = 600.0
+
+    def __init__(self, clock):
+        self.clock, self.now = clock, 0
+        self.session = self.page = None
+        self.used = self.before = False
+        self.dark_at, self.until = 0, None
+        #: Said while the disk took nothing, so a kill loses it.
+        self.unwritten = self.lost = False
+
+    def dark(self, full=False):
+        self.now += 1
+        self.dark_at, self.lost = self.now, False
+        self.unwritten = self.unwritten or full
+
+    def fixed(self, session, page):
+        """Clicked on a page drawn at `page`. One from before the last word is no word."""
+        if session is not None and page >= self.dark_at:
+            self.now += 1
+            self.session, self.page, self.used, self.before = session, page, False, False
+            self.until, self.lost, self.unwritten = None, False, False
+
+    def restarted(self, full=False, old_copy=False):
+        if self.unwritten and full or old_copy:
+            self.lost, self.until = True, None
+        self.unwritten = self.unwritten and full
+        self.before = True
+        if self.until is None or full:
+            self.until = self.clock() + self.LEFT_S
+
+    @property
+    def stands(self):
+        return self.page is not None and self.page >= self.dark_at
+
+    def may_leave(self, session):
+        """A message that lights, for `session`, now; it uses the click up."""
+        may = self.stands and not self.before and not self.used and session == self.session
+        self.used = True
+        return may
+
+    def may_stay(self, held, slack=0.0):
+        """The lamp, lit with `held` the tracker's session."""
+        stands = self.lost or self.stands and held in (None, self.session)
+        return stands and (self.until is None or self.clock() <= self.until + slack)
+
+    @property
+    def eyes(self):
+        """A trial that reads them."""
+        return self.stands and not self.before
 
 
 class Booth(Simulated):
@@ -36,24 +102,27 @@ class Booth(Simulated):
     `late`: what was sent and lands only after its asker gave up, none older than the contract lets
     it."""
 
-    def __init__(self, clock):
+    def __init__(self, clock, people):
         super().__init__()
-        self.clock, self.wire_says, self.late = clock, {}, []
+        self.clock, self.people, self.wire_says, self.late = clock, people, {}, []
         self.behavior_released = True
-        self.unpermitted: list = []
-        self.may = lambda: True
-        self.doubled = False
+        self.wrong: list = []
+        #: The highest number on anything our program sent since it was started.
+        self.last_order = 0
 
     def ask(self, command, fields, reply_s, dropped):
         how = self.wire_says.pop(command, "") or self.wire_says.get("*", "")
-        lit = command in ("open", "head") and fields.get("head") == FIXED and not fields.get(
-            "without_eyes") and not (self.held or {}).get("without_eyes")
-        if lit and not self.may():
-            self.unpermitted.append((command, dict(fields)))
+        if command in ("open", "head") and fields.get("head") == FIXED:
+            unlit = fields.get("without_eyes") or command == "head" and (self.held or {}).get("without_eyes")
+            if not unlit and not self.people.may_leave(fields["session"]):
+                self.wrong.append(("nobody's word lets this leave", command, dict(fields)))
+            if fields["order"] <= self.last_order:
+                self.wrong.append(("its number is not above every one before it", command, dict(fields)))
+        self.last_order = max(self.last_order, fields.get("order") or 0)
         if how == "lost":
             raise NoAnswer("lost")
         if how == "late":
-            if self.after <= eyelamp.TOO_OLD_S or not eyelamp.lights(command, fields):
+            if self.after <= 5.0 or command != "open" and fields.get("head") != FIXED:
                 self.late.append((self.clock() + self.after, command, dict(fields)))
             raise NoAnswer("no answer came")
         if how == "mute":
@@ -70,8 +139,7 @@ class Booth(Simulated):
     after = 1.0
 
     def land(self):
-        """What is due of what was late, taken by the tracker as it comes, its answer lost; what could
-        light and is over the contract's 5 s is refused by its age."""
+        """What is due of what was late, taken by the tracker as it comes, its answer lost."""
         for one in [one for one in self.late if one[0] <= self.clock()]:
             self.late.remove(one)
             try:
@@ -81,51 +149,77 @@ class Booth(Simulated):
 
 
 class Lab:
-    """One rig over a whole order: our program, killed and started again, and the booth."""
+    """One rig over a whole order: our program, killed and started again, the booth, and people."""
 
     def __init__(self, root, seed):
         self.root, self.draw = root, random.Random(seed)
         root.mkdir(parents=True, exist_ok=True)
         self.at, self.count, self.steps = 1000.0, 0, []
-        self.booth = Booth(lambda: self.at)
-        self.booth.may = self.permitted
+        self.people = People(lambda: self.at)
+        self.booth = Booth(lambda: self.at, self.people)
         self.open_here: str | None = None
         #: Sessions left open by a kill, and those that ended.
         self.waits, self.over = {}, {}
         self.orders, self.behind = root / "order", 0.0
         #: Another process of this computer.
         self.other = eyelamp.Orders(self.orders, lambda: self.at - self.behind)
-        self.trial = None
+        self.trial = self.tracker = None
+        #: The disk takes nothing; and what presses "released" from another page as a number is stored, or
+        #: as a word is written.
+        self.full, self.meanwhile = False, ""
+        self.copy: bytes | None = None
+        #: Pages people have open: when each was drawn, its session, and what it gives back.
+        self.pages: list = []
+        #: Since when wire and box are well, and since when the lamp is lit with nobody's word.
+        self.well_from, self.stray_from = self.at, None
+        self.strays = 0
         self.start()
 
     # ---- our program ----
 
     def start(self):
-        self.due, self.trial = self.at, None
+        self.due, self.trial, self.meanwhile, self.booth.last_order = self.at, None, "", 0
+        if self.tracker is not None:
+            killed(self.tracker)
         self.tracker = Tracker(self.booth, orders=self.orders, wall=lambda: self.at - self.behind,
                                clock=lambda: self.at,
-                               ended_here=self.over.get, waits_here=self.waits.get,
-                               keep=lambda run: None)
+                               ended_here=self.over.get, waits_here=self.waits.get, by_hand=True)
+        real = self.tracker.orders.next
+
+        def number():
+            order = real()
+            self.sneaks("number")
+            return order
+
+        self.tracker.orders.next = number
+
+    def fsync(self, _handle):
+        if self.full:
+            raise OSError("no room")
+        self.sneaks("word")
+
+    def sneaks(self, when):
+        """Another page's release, in the middle of ours."""
+        if self.meanwhile == when:
+            self.meanwhile = ""
+            self.steps.append(("released meanwhile", when))
+            self.release()
 
     def folder(self, session):
         folder = self.root / session / "xcon"
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
-    def permitted(self) -> bool:
-        """On the disk, for the session held here or the one to be opened."""
-        session = self.open_here or next(iter(self.waits), None)
-        return session is not None and Permission.read(self.folder(session) / xgaze.ROWS) is not None
-
     def pump(self):
-        """What threads do by themselves in no time: the keeper's due steps, the lanes' answers, and,
-        where no trial runs, the session thread's passes."""
+        """What threads do by themselves in no time: the keeper's due steps, the writer's, the lanes'
+        answers, and, where no trial runs, the session thread's passes."""
         for _ in range(12):
             self.booth.land()
             keeper = self.tracker.keeper
-            if keeper.busy and (keeper._wake.is_set() or self.at >= self.due):
-                wait = keeper.step()
-                self.due = self.at + (wait or 0.0)
+            if keeper._wake.is_set() or self.at >= self.due:
+                wait = keeper.due()
+                self.due = math.inf if wait is None else self.at + wait
+            self.tracker.beside.due()
             if self.trial is None:
                 self.tracker.turn()
                 for lane in (self.tracker._acts, self.tracker._looks, self.tracker._checks):
@@ -137,9 +231,32 @@ class Lab:
     def step(self):
         do = self.draw.choice(self.CHOICES)
         self.steps.append(do)
+        said = self.people.dark_at
+        well = self.well()
         getattr(self, do)()
-        self.steps[-1] = (do, self.steps[-1] if self.steps[-1] != do else "")
         # Before anything reacts: what the page says now.
+        self.page()
+        self.pump()
+        self.page()
+        if well and self.well() and self.people.dark_at != said and do in ("release", "end", "free"):
+            assert not self.booth.eye_lamp, self.told("lit after a word that darkens, with all well")
+        self.rule()
+        self.pages = [*self.pages, self.shown()][-6:]
+
+    def shown(self):
+        return self.people.now, self.open_here, self.tracker.frame()["changes"]
+
+    def well(self):
+        booth = self.booth
+        well = not booth.wire_says and booth.box and not booth.late
+        if not well:
+            self.well_from = None
+        elif self.well_from is None:
+            self.well_from = self.at
+        return well
+
+    def passes(self, seconds):
+        self.at += seconds
         self.page()
         self.pump()
         self.page()
@@ -148,10 +265,11 @@ class Lab:
     def time(self):
         gone = self.draw.choice([0.05, 0.3, 1.0, 1.1, 2.5, 6.0, 30.0])
         for _ in range(max(1, round(gone / 0.5))):
-            self.at += min(gone, 0.5)
-            self.page()
-            self.pump()
-            self.page()
+            self.passes(min(gone, 0.5))
+
+    def long(self):
+        for _ in range(self.draw.choice([40, 70])):
+            self.passes(10.0)
 
     def new(self):
         if self.open_here is None and not self.waits and self.trial is None:
@@ -160,10 +278,19 @@ class Lab:
             if self.draw.random() < 0.95:
                 self.tracker.start_check(KIT)
                 self.pump()
+            head, ask = self.draw.choice([FIXED, FIXED, FREE]), self.draw.random() < 0.1
+            drawn, _, changes = self.draw.choice([self.shown()] * 6 + self.pages[-1:])
+            if head == FIXED and not ask:
+                self.people.fixed(session, drawn)
+            elif head == FREE:
+                self.people.dark(self.full)
+            if self.draw.random() < 0.15:  # Our own opening takes a while, and somebody else presses.
+                self.steps.append("released while it opens")
+                self.release()
+                self.pump()
             self.open_here = session
-            self.tracker.open(session, self.folder(session), "testmonk",
-                              self.draw.choice([FIXED, FIXED, FREE]), KIT,
-                              ask="Asked again." if self.draw.random() < 0.1 else "")
+            self.tracker.open(session, self.folder(session), "testmonk", head, KIT, confirmed=changes,
+                              ask="Asked again." if ask else "")
 
     def take_up(self):
         if self.open_here is None and self.waits and self.trial is None:
@@ -172,6 +299,8 @@ class Lab:
             self.tracker.resume(session, self.waits.pop(session), "testmonk")
 
     def end(self):
+        if self.open_here is not None or self.waits:
+            self.people.dark(self.full)
         if self.trial is not None:  # The End's press goes ahead of the trial; the end waits for it.
             self.tracker.ending(self.open_here, KIT)
         elif self.open_here is not None:
@@ -181,42 +310,89 @@ class Lab:
         elif self.waits:  # A stranded one's return recorded: it is over.
             session = next(iter(self.waits))
             self.over[session] = self.waits.pop(session)
+            self.tracker.close(session, self.over[session])
 
-    def kill(self):
+    def kill(self, old_copy=False):
         if self.open_here is not None:
             self.waits[self.open_here] = self.folder(self.open_here)
             self.open_here = None
         for lane in (self.tracker._acts, self.tracker._looks, self.tracker._checks):
             if lane.out is not None:
                 lane._out.thread.join(5)
+        self.people.restarted(self.full, old_copy)
+        if old_copy:
+            killed(self.tracker)
+            self.tracker.permission.path.write_bytes(self.copy)
         self.start()
 
+    def copied(self):
+        """Somebody's copy of what our program keeps, put back later (`put_back`)."""
+        path = self.tracker.permission.path
+        if path.exists():
+            self.copy = path.read_bytes()
+
+    def put_back(self):
+        if self.copy is not None:
+            self.kill(old_copy=True)
+
     def release(self):
+        self.people.dark(self.full)
         self.tracker.release(KIT)
 
     def fixed(self):
         """From a page as it is now, or from one of before."""
-        self.tracker.say_head(FIXED, KIT, confirmed=self.tracker.changes - self.draw.choice([0, 0, 1]))
+        drawn, session, changes = self.draw.choice([self.shown()] * 6 + self.pages)
+        if session == self.open_here:
+            self.people.fixed(session, drawn)
+            self.tracker.say_head(FIXED, KIT, confirmed=changes)
+
+    def crosses(self):
+        """One page says that the head is fixed as another has just said that it is released."""
+        page = self.shown()
+        self.release()
+        if self.draw.random() < 0.5:
+            self.pump()
+        if page[1] is not None and page[1] == self.open_here:
+            self.people.fixed(page[1], page[0])
+            self.tracker.say_head(FIXED, KIT, confirmed=page[2])
+
+    def unheard(self):
+        """A release, or an End, that the tracker never hears, and our program killed after it."""
+        self.silence()
+        self.draw.choice([self.release, self.end])()
+        self.pump()
+        self.kill()
+        self.pump()
+        self.heard_again()
+
+    def stays_away(self):
+        """Our program is started again and again, and nobody says anything."""
+        for _ in range(4):
+            self.kill()
+            for _ in range(20):
+                self.passes(10.0)
 
     def goes_well(self):
         """Everything answers, and a person says that the head is fixed."""
         self.heard_again()
         self.booth.memory = self.booth.box = True
+        self.full = False
         self.trial_ends()
         for _ in range(8):
-            self.at += 1.0
-            self.pump()
-            self.page()
+            self.passes(1.0)
         self.new()
         self.pump()
+        self.people.fixed(self.open_here, self.people.now)
         self.tracker.say_head(FIXED, KIT, confirmed=self.tracker.changes)
 
     def free(self):
-        self.tracker.say_head(FREE, KIT)
+        if self.open_here is not None:
+            self.people.dark(self.full)
+            self.tracker.say_head(FREE, KIT)
 
     def without(self):
-        if self.trial is None:
-            self.tracker.without_eyes(KIT)
+        if self.trial is None and self.tracker.without_eyes(KIT) is None:
+            self.people.dark(self.full)
 
     def check(self):
         self.tracker.start_check(KIT)
@@ -233,7 +409,7 @@ class Lab:
                 if lane.out is not None:
                     lane._out.thread.join(5)
             if said[0] == GO:
-                assert not reads or self.tracker.permission.held is not None
+                assert not reads or self.people.eyes, self.told("a trial reads the eyes on nobody's word")
                 self.tracker.trial_begins()
                 self.trial = reads
 
@@ -271,10 +447,18 @@ class Lab:
     def memory(self):
         self.booth.memory = not self.booth.memory
 
+    def disk(self):
+        self.full = not self.full
+
+    def meddles(self):
+        self.meanwhile = self.draw.choice(["number", "word"])
+
     def left_behind(self):
         """A session of nobody's, held there with its lamp lit, from while our program was not running:
         nothing else lights one that we did not ask for."""
         self.kill()
+        if self.draw.random() < 0.3:
+            self.booth.held = None
         if self.booth.held is None and self.booth.box:
             self.booth.recordings += 1
             self.booth.held = {"session": "X9", "recording": self.booth.recordings,
@@ -296,13 +480,17 @@ class Lab:
 
     def another_process(self):
         """It takes numbers of its own, and tells the tracker to close a session that is not there."""
-        self.booth.take("close", {"session": "Z1", "recording": 1, "order": self.other.next()})
+        number = self.other.next()
+        if number is not None:
+            self.booth.take("close", {"session": "Z1", "recording": 1, "order": number})
 
     CHOICES = (["they_lose_the_number", "we_lose_the_number", "clock_set_back", "another_process",
-                "another_process"] + ["goes_well"] * 5 + ["time"] * 7 + ["new"] * 4 + ["take_up"] * 3 + ["end"] * 2 + ["kill"] * 2
-               + ["release"] * 3 + ["fixed"] * 4 + ["free", "without", "check", "restart"]
+                "another_process"] + ["goes_well"] * 6 + ["time"] * 7 + ["long"] + ["new"] * 4
+               + ["take_up"] * 3 + ["end"] * 2 + ["kill"] * 3 + ["copied"] * 2 + ["put_back"]
+               + ["release"] * 3 + ["crosses"] * 3 + ["unheard"] * 2 + ["stays_away"] + ["fixed"] * 5 + ["free", "without", "check", "restart"]
                + ["trial_starts"] * 3 + ["trial_ends"] * 3 + ["wire"] * 5 + ["silence"]
-               + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2 + ["power", "power_back", "memory", "forgets"]
+               + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2
+               + ["power", "power_back", "memory", "forgets", "disk", "meddles", "meddles"]
                + ["left_behind"] * 2)
 
     # ---- what must hold ----
@@ -312,56 +500,63 @@ class Lab:
             frame = self.tracker.frame()
             assert frame["eye_lamp"] != "off", self.told("the page says off while the lamp is lit")
             text = " ".join([frame["said"], frame["not_looked_for"], frame["check_why"],
-                             *(said for _, _, said in self.tracker._said)])
+                             *frame["faults"], *(said for _, _, said in self.tracker._said)])
             for word in ("dark", "is off"):
                 assert word not in text, self.told(text)
 
+    #: How long the lamp may be lit with nobody's word once wire and box are well: `state` is asked once a
+    #: second, and what darkens is sent again after one more.
+    SOON_S = 3.0
+
     def rule(self):
-        assert self.booth.unpermitted == [], self.told("lit without a permission on the disk")
-        if self.booth.eye_lamp and not self.permitted():
-            keeper = self.tracker.keeper
-            # In a trial nobody but the keeper looks; between trials the next `state` is due at once.
-            assert keeper.busy or self.trial is None and (
-                self.at - self.tracker._looked_at <= xgaze.LOOK_EVERY_S + 1e-6
-            ), self.told("lit, and nothing is on its way")
+        booth, people = self.booth, self.people
+        assert booth.wrong == [], self.told(str(booth.wrong))
+        well = self.well()
+        held = None if booth.held is None else booth.held["session"]
+        if not booth.eye_lamp or people.may_stay(held):
+            self.stray_from = None
+        else:
+            self.strays += 1
+            self.stray_from = self.at if self.stray_from is None else self.stray_from
+            assert not well or self.at - max(self.stray_from, self.well_from) <= self.SOON_S, self.told(
+                "lit for too long on nobody's word")
         if self.trial and self.tracker.permission.held is None:
             self.trial_ends()  # Its next frame: what `taskd.Session._play` does.
+        assert not self.trial or people.eyes, self.told("a trial goes on reading the eyes on nobody's word")
 
     def calm(self):
-        """The wire and the box well again: within seconds nothing is lit that may not be, and the page
-        says what is."""
+        """The wire, the box and the disk well again: within seconds nothing is lit that may not be, and
+        the page says what is."""
         self.booth.wire_says.clear()
         self.booth.box = True
+        self.full = False
         trial = self.trial
-        for _ in range(16):
-            self.at += 0.5
-            self.pump()
-            self.page()
-        assert not self.booth.eye_lamp or self.permitted(), self.told("still lit")
+        for _ in range(24):
+            self.passes(0.5)
         if trial is None:
             assert self.tracker.frame()["eye_lamp"] == (
                 "on" if self.booth.eye_lamp else "off"), self.told("the page does not say it")
 
     def told(self, why):
         return f"{why}\n{self.steps}\nheld {self.booth.held} asked {self.booth.asked[-8:]}\n" + str(
-            self.tracker.visit)
+            self.tracker.visit) + f"\n{vars(self.people)} at {self.at}"
 
 
 @pytest.mark.parametrize("part", range(8))
 def test_random_orders_hold_the_rule(tmp_path, part, monkeypatch):
-    monkeypatch.setattr(eyelamp.os, "fsync", lambda handle: None)
     lit = stray = 0
     for seed in range(FROM + part, TO, 8):
         lab = Lab(tmp_path / str(seed), seed)
+        monkeypatch.setattr(eyelamp.os, "fsync", lab.fsync)
         try:
             for _ in range(45):
                 lab.step()
                 lit += lab.booth.eye_lamp
-                stray += lab.booth.eye_lamp and not lab.permitted()
             lab.calm()
         except AssertionError as broken:
             raise AssertionError(f"seed {seed}: {broken}") from broken
-    print(f"lit after {lit} steps, {stray} of them with no permission")
+        stray += lab.strays
+    print(f"lit after {lit} steps, {stray} of them on nobody's word")
     assert lit > (TO - FROM) / 8 * 4 and stray > 2, (
         f"the lamp was hardly ever lit ({lit}, {stray}), so nothing was tried")
 
@@ -377,21 +572,81 @@ def _permit(session="S1"):
     return Permit(session, 1, "Kit", 1.0)
 
 
-def test_a_permission_is_on_the_disk_before_it_holds_and_its_end_before_anything_goes(tmp_path):
-    path, permission = tmp_path / "rows.jsonl", Permission()
-    assert permission.give(path, _permit(), _row(), 0) and permission.held == Permission.read(path)
-    permission.end(path, _row(why="released"))
-    assert permission.held is None and Permission.read(path) is None and permission.ends == 1
+class Kept:
+    """A `Permission` on its own clock, and one more of the same file: our program started again."""
+
+    def __init__(self, tmp_path):
+        self.path, self.rows, self.at = tmp_path / "sub" / "word", tmp_path / "rows.jsonl", 1000.0
+        self.back = 0.0
+        self.now = self.again()
+
+    def again(self):
+        self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at)
+        return self.now
+
+    def give(self, ends=0, **more):
+        return self.now.give(self.rows, _permit(**more), _row(why=None), ends)
 
 
-def test_a_permission_that_cannot_be_written_or_was_ended_meanwhile_is_none(tmp_path):
-    permission = Permission()
-    assert not permission.give(tmp_path / "no" / "rows.jsonl", _permit(), _row(), 0)
-    assert permission.held is None
-    ends = permission.ends
-    permission.end(None, _row())  # Pressed on another thread, after the head was asked for.
-    assert not permission.give(tmp_path / "rows.jsonl", _permit(), _row(), ends)
-    assert permission.held is None and not (tmp_path / "rows.jsonl").exists()
+@pytest.fixture
+def kept(tmp_path):
+    return Kept(tmp_path)
+
+
+def test_a_permission_is_on_the_disk_before_it_holds(kept, monkeypatch):
+    real = Permission._put
+    monkeypatch.setattr(Permission, "_put", lambda self, word: (
+        real(self, word), [] if self.held is None else pytest.fail("held before it was written"))[0])
+    assert kept.give() and kept.now.held == _permit()
+    assert kept.again().left == _permit() and kept.now.held is None, "and holds for no program after it"
+
+
+def test_a_word_that_ends_it_holds_at_once_and_waits_for_no_disk(kept, monkeypatch):
+    assert kept.give()
+    go = threading.Event()
+    monkeypatch.setattr(eyelamp, "_write", lambda *a: go.wait(5))
+    monkeypatch.setattr(Permission, "_put", lambda *a: go.wait(5))
+    writing = threading.Thread(target=lambda: (kept.now.end(kept.rows, _row(why="released")),
+                                               kept.now.write_owed()))
+    writing.start()
+    began = time.monotonic()
+    while kept.now.held is not None:
+        assert time.monotonic() - began < 1
+    kept.now.end(kept.rows, _row(why="ended"))  # And another, while the first is still being written.
+    assert time.monotonic() - began < 1 and kept.now.owed and kept.now.ends == 2
+    go.set()
+    writing.join(5)
+
+
+def test_a_permission_that_cannot_be_written_or_was_ended_meanwhile_is_none(kept, tmp_path):
+    (tmp_path / "file").write_text("")
+    kept.rows = tmp_path / "file" / "rows.jsonl"
+    assert not kept.give() and kept.now.held is None
+    kept.rows = tmp_path / "rows.jsonl"
+    ends = kept.now.ends
+    kept.now.end(None, _row(why="released"))  # Pressed on another thread, after the head was asked for.
+    assert not kept.give(ends) and kept.now.held is None and not kept.rows.exists()
+
+
+@pytest.mark.parametrize("in_the_middle", ["_write", "_put"])
+def test_a_word_that_comes_while_it_is_written_is_the_last(kept, monkeypatch, in_the_middle):
+    where = eyelamp if in_the_middle == "_write" else Permission
+    real, once = getattr(where, in_the_middle), []
+
+    def ended_meanwhile(*args):
+        if not once:
+            once.append(kept.now.end(None, _row(why="released")))
+        return real(*args)
+
+    monkeypatch.setattr(where, in_the_middle, ended_meanwhile)
+    assert not kept.give() and kept.now.held is None
+    assert kept.now.write_owed() and kept.again().left is None
+
+
+def test_nothing_lights_before_every_word_before_it_is_on_the_disk(kept, monkeypatch):
+    kept.now.end(None, _row(why="released"))
+    monkeypatch.setattr(Permission, "write_owed", lambda self: False)
+    assert not kept.give(1) and kept.now.held is None and not kept.rows.exists()
 
 
 def test_a_program_that_hangs_with_the_numbers_keeps_nothing_from_going_dark(tmp_path):
@@ -401,36 +656,99 @@ def test_a_program_that_hangs_with_the_numbers_keeps_nothing_from_going_dark(tmp
     first = orders.next()
     with open(tmp_path / "order") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert orders.next() is None, "what darkens then goes without one"
-    assert orders.next() == first + 1
+        assert orders.next() is None
+        began = time.monotonic()
+        assert [orders.dark() for _ in range(3)] == [first + 1, first + 2, first + 3]
+        assert time.monotonic() - began < eyelamp.LOCK_S / 2, "not waited for"
+    assert orders.next() > first + 3
 
 
-def test_a_session_that_is_over_is_given_none(tmp_path):
+def test_what_darkens_has_a_number_for_as_long_as_it_is_sent(tmp_path):
+    orders = eyelamp.Orders(tmp_path / "order", lambda: 100.0)
+    assert orders.dark() is None, "none was stored"
+    first = orders.next()
+    given = [orders.dark() for _ in range(eyelamp.SPARE + 5)]
+    assert given[-6:] == [first + eyelamp.SPARE] * 6 and given == sorted(given)
+
+
+def test_a_session_that_is_over_is_given_none(kept, tmp_path):
     (tmp_path / "DONE").write_text("")
-    permission = Permission()
-    assert not permission.give(tmp_path / "rows.jsonl", _permit(), _row(), 0)
-    permission.end(tmp_path / "rows.jsonl", _row())
-    assert permission.write_owed() and not (tmp_path / "rows.jsonl").exists()
+    assert not kept.give()
+    assert kept.now.write_owed() and not kept.rows.exists() and kept.again().left is None
 
 
-def test_an_end_that_cannot_be_written_holds_and_is_written_later(tmp_path):
-    path, permission = tmp_path / "gone" / "rows.jsonl", Permission()
-    permission.held = _permit()
-    permission.end(path, _row(why="released"))
-    assert permission.held is None and not permission.write_owed()
-    path.parent.mkdir()
-    path.write_text(json.dumps(_row(what="eye_lamp", may_be_lit=True, session="S1", opening=1)) + "\n")
-    assert permission.write_owed() and Permission.read(path) is None
+def test_an_end_that_cannot_be_written_holds_is_said_and_is_written_later(kept, tmp_path):
+    kept.give()
+    good, kept.now.path = kept.path, tmp_path / "rows.jsonl" / "word"
+    kept.now.end(kept.rows, _row(why="released"))
+    assert kept.now.held is None and not kept.now.write_owed() and kept.now.refused
+    kept.now.path = good
+    assert kept.now.write_owed() and not kept.now.refused and not kept.now.owed
+    assert kept.again().left is None and kept.now.why == "released"
+    assert [json.loads(line)["may_be_lit"] for line in kept.rows.read_text().splitlines()] == [True, False]
 
 
-@pytest.mark.parametrize("last", ["{torn", '{"what": "eye_lamp"}', "[]", "7", '{"what": "eye_lamp", '
-                                  '"may_be_lit": "yes", "session": "S1", "opening": 1, "at": 1}'])
-def test_a_line_that_cannot_be_read_leaves_no_permission(tmp_path, last):
-    path, permission = tmp_path / "rows.jsonl", Permission()
-    permission.give(path, _permit(), _row(), 0)
-    with path.open("a") as handle:
-        handle.write(last + "\n")
-    assert Permission.read(path) is None and Permission.read(tmp_path / "none") is None
+def test_an_older_word_never_replaces_a_newer_one(kept):
+    kept.give()
+    old = json.loads(kept.path.read_text())
+    kept.now.end(None, _row(why="released"))
+    assert kept.now.write_owed() and kept.now._put(old)
+    assert json.loads(kept.path.read_text())["fixed"] is False
+
+
+@pytest.mark.parametrize("last", ["{torn", '{"n": 1}', "[]", "7", '{"n": 1, "fixed": "yes", "session": "S1", '
+                                  '"opening": 1, "by": "Kit", "at": 1}', '{"n": 1, "fixed": true}'])
+def test_a_word_that_cannot_be_read_leaves_nothing(kept, last):
+    kept.give()
+    kept.path.write_text(last)
+    assert kept.again().left is None and not kept.now.covers("S1")
+    assert kept.give() and kept.again().left == _permit(), "and the next is written over it"
+
+
+def test_ten_minutes_after_a_restart_and_not_ten_more_at_the_next(kept):
+    kept.give()
+    kept.at += 5000
+    assert kept.again().covers("S1") and not kept.now.covers("S2") and not kept.now.overdue()
+    kept.at += eyelamp.UNASKED_S - 1
+    assert kept.now.covers("S1") and kept.again().covers("S1")
+    kept.at += 1
+    assert kept.now.overdue() and not kept.now.covers("S1") and kept.again().overdue()
+    kept.now.end(None, _row(why="not said again"))
+    kept.now.write_owed()
+    assert kept.give(1) and kept.again().covers("S1"), "said anew, the time begins anew"
+
+
+def test_a_clock_set_back_gives_no_more_time(kept):
+    kept.give()
+    kept.again()
+    kept.back = 1e6
+    assert kept.again().overdue()
+
+
+def test_one_program_for_each_eye_tracker(tmp_path):
+    path = tmp_path / "sub" / "lock"
+    first = eyelamp.only_one(path, "process 7, started 2026-12-25 10:00")
+    with pytest.raises(eyelamp.Taken, match="process 7, started 2026-12-25 10:00"):
+        eyelamp.only_one(path, "process 8")
+    eyelamp.only_one(tmp_path / "other", "process 8").close()
+    first.close()
+    eyelamp.only_one(path, "9").close()
+    assert path.read_text() == "9"
+
+
+def test_the_lock_goes_with_a_program_that_is_killed(tmp_path):
+    code = ("import sys, time; from pathlib import Path; from wl_xcon.eyelamp import only_one\n"
+            "held = only_one(Path(sys.argv[1]), 'the other'); print('held', flush=True); time.sleep(60)")
+    other = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "lock")], text=True,
+                             stdout=subprocess.PIPE)
+    try:
+        assert other.stdout.readline() == "held\n"
+        with pytest.raises(eyelamp.Taken, match="the other"):
+            eyelamp.only_one(tmp_path / "lock", "us")
+    finally:
+        other.kill()
+        other.communicate(timeout=10)
+    eyelamp.only_one(tmp_path / "lock", "us").close()
 
 
 def _state(**fields):
@@ -477,12 +795,13 @@ def test_the_numbers_rise_over_a_restart_a_clock_set_back_and_a_lost_file(tmp_pa
     path, wall = tmp_path / "sub" / "order", [1000.0]
     orders = eyelamp.Orders(path, lambda: wall[0])
     one, two = orders.next(), orders.next()
-    assert (one, two) == (1_000_000_000, 1_000_000_001)
+    assert one == 1_000_000_000 and two == one + eyelamp.SPARE + 1
     wall[0] = 1.0
     again = eyelamp.Orders(path, lambda: wall[0])
-    assert again.next() == two + 1
+    three = again.next()
+    assert three == two + eyelamp.SPARE + 1
     path.unlink()
-    assert again.next() == two + 2, "this process still knows its last"
+    assert again.next() == three + eyelamp.SPARE + 1, "this process still knows its last"
     path.write_text("not a number")
     lost = eyelamp.Orders(path, lambda: wall[0])
     lost.heard(5_000_000_000)  # The tracker's own highest, from `state`.
@@ -524,3 +843,8 @@ def test_what_could_light(command, fields, lit):
 def test_a_tracker_that_lost_its_number_is_given_one(fields, ours, act):
     assert eyelamp.uncovered(_state(highest_order=None, **fields), ours, False) == act
     assert eyelamp.uncovered(_state(highest_order=None), True, True) is None, "a session that goes on"
+
+
+def test_the_time_a_lamp_may_stay_after_a_restart_is_the_owners():
+    """Proposed 2026-12-25; it changes here only with the PI's word."""
+    assert eyelamp.UNASKED_S == 600.0

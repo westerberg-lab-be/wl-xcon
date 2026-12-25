@@ -13080,7 +13080,8 @@ def test_the_starting_values_show_labels_not_names(rig):
 
 from _frames import tracker  # noqa: E402
 from wl_xcon.link import TrackerCommand  # noqa: E402
-from wl_xcon.xgaze import PULL_PLUG  # noqa: E402
+from wl_xcon.xgaze import (  # noqa: E402
+    NO_KEEPER, NOT_KEPT, PULL_PLUG, STILL_ASKED, UNASKED_SAID)
 
 #: Whether any two of these cross, or one is cut: each lamp, button and banner line of the panel.
 _TRACKER_CROSSED = """() => {
@@ -13201,6 +13202,7 @@ def test_the_dialog_checks_the_eye_cameras_and_waits_for_the_answer(rig):
     page.wait_for_selector('#dn-tracker [data-check="stopped"]')
     page.click("#dn-ok")
     rig.wait_for(lambda: len(_opens(rig)) == 1)
+    assert _opens(rig)[0].confirmed == 3, "what the page showed as it was clicked"
 
 
 def test_the_eye_trackers_choices_are_sent_as_pressed(rig):
@@ -13257,8 +13259,9 @@ def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
     check="failed", check_why="The left eye's counts do not match the box's.",
     not_looked_for="the head is free", pull_plug=True,
     warnings=("The box restarts in 40 s: " + "say how the head is afterwards " * 4,) * 2,
-    warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0)],
-    ids=["ordinary", "everything", "doubt"])
+    warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0),
+    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, UNASKED_SAID))],
+    ids=["ordinary", "everything", "doubt", "restarted"])
 def test_the_eye_trackers_panel_overlaps_and_cuts_nothing(rig, said):
     page = rig.browser_page()
     _sign_in(page)

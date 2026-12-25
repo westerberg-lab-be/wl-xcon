@@ -69,8 +69,8 @@ class Listener:
         if isinstance(command, TrackerCommand) and command.act in ("released", "free"):
             where = _link.came_from(command.where, came)
             if command.act == "free":
-                # Said to be free: a release where the lamp may be lit; else it opens the session.
-                taken = tracker.permission.held is not None
+                # Said to be free: a release, but where it answers the question that opens the session.
+                taken = not tracker.asks_to_open
                 if taken:
                     tracker.release(command.by, where, "said to be free")
                 return {"taken": taken, "off": False, "said": ""}

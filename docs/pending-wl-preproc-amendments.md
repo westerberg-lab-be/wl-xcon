@@ -2711,8 +2711,8 @@ between its first and last frame; **false: before that trial**. After a run's la
 
 - **Between trials**, the session's own thread writes each row as it happens.
 - **A release or an End pressed during a trial** goes at once, by threads the trial does not wait for. Its `eye_lamp` row
-  (`may_be_lit` false) is written **during the trial**, by the thread the press came on, before anything is sent. If the disk
-  does not take it, it is tried again between trials.
+  (`may_be_lit` false) is written **during the trial**, beside the sending, which does not wait for it. If the disk does not
+  take it, it is tried again every second; a crash meanwhile loses it.
 - **The rest of it is written once the trial is over**, by the session's own thread, in this order: `head` (a release; an End
   has none), then `asked` and `answered`. `head` has the `at`, `run`, `trial` and `during` of the press, as `eye_lamp` has;
   `asked` those of the sending, and `answered` those of the answer.
@@ -2730,8 +2730,8 @@ not read for names: never publish them.
 
 | `what` | Its own fields | It says |
 |---|---|---|
-| `head` | `head` "fixed" or "free"; `how` "form", "form, not sent: asked again", "chosen again", "the head was asked for", "released" or "said to be free"; `where`, the page or the other computer it came from, "" where that is not said | What a person said of the head, and when. Never written by a program |
-| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or that darkens it. It is no word that the lamp was lit: `lamps` says that |
+| `head` | `head` "fixed" or "free"; `how` "form", "form, not sent: asked again", "chosen again", "the head was asked for", "still fixed, after a restart" (of wl-xcon), "released" or "said to be free"; `where`, the page or the other computer it came from, "" where that is not said | What a person said of the head, and when. Never written by a program |
+| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or as the one that darkens it goes. After a restart of wl-xcon (`joining`) none holds until a new row says true, though the lamp may be on. `why` "not said again": nobody said within 10 minutes of such a restart that the head was still fixed. It is no word that the lamp was lit: `lamps` says that |
 | `asked` | `command` ("open", "head", "close", "start_eye", "go_on_unmatched", "restart"); `head`, `confirmed`, `without_eyes`, `eye`, `over` | A command that left for the eye tracker; `by` is the person whose press it carries, null where wl-xcon sent it by itself |
 | `answered` | `command`; `answer` "yes", "refused" or "none"; `refused` (the fixed word); `why`, a sentence; `recording`; `session_is`; `starting` | What came of it. "none": no answer, so whether it was done is not known. `apply`, sent after every trial, has a row only where it was refused, unanswered, or named an eye |
 | `eyes` | `looked_for` true or false; `why`, **one of four words**: "looked_for", "head_free" (the head is not fixed), "without_eyes" (a person went on without eye tracking), "box_memory" (the eye box could not store the confirmation); `said`, a sentence beside it; `chosen`, true on the row of a person's choice to go on without eyes; `where` | **From this row on, whether the eyes were looked for.** False: read no eye position, and expect none |

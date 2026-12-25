@@ -9,9 +9,11 @@ import time
 
 import pytest
 
+import test_service
+from _eyes import killed
 from _sync import number
 from test_service import (
-    BY, UNKNOWN, VALUES, TASK, _folders, _made, _open, _refused, _Script, _start, _step, _end, typed,
+    BY, UNKNOWN, VALUES, TASK, _folders, _open, _refused, _Script, _start, _step, _end, typed,
 )
 from wl_xcon import eyelamp, taskd, xgaze, xgazelink
 from wl_xcon.cli import main
@@ -19,6 +21,23 @@ from wl_xcon.link import Idle, Resume, ResumeSession, Stop, Telemetry, TrackerCo
 from wl_xcon.xgazesim import Simulated
 
 ONE = number(1)
+#: The service of the test that goes on, if any.
+RUNNING: list = []
+
+
+def _made(*args, **named):
+    """`wlx taskd` started, or started again: the one of this test that ran before is gone at once."""
+    while RUNNING:
+        killed(RUNNING.pop().tracker)
+    service = test_service._made(*args, **named)
+    if service.tracker is not None:
+        RUNNING.append(service)
+    return service
+
+
+def _open_now(service, **over):
+    """The page's *open session*, clicked on things as they are now."""
+    return _open(**{"confirmed": service.tracker.changes, **over})
 
 
 def act(name, eye=None):
@@ -82,14 +101,15 @@ def opened(tmp_path, sim=None, *, link=None, folders=None, **over):
     service = _made(folders or _folders(tmp_path), link=link, eye_tracker=sim)
     ready(service)
     until(service, lambda f: isinstance(f, Telemetry) and f.tracker.phase not in (
-        "opening", "looking"), commands=[_open(**over)])
+        "opening", "looking"), commands=[_open_now(service, **over)])
     return service, sim
 
 
 @pytest.fixture(autouse=True)
-def quick(monkeypatch):
+def quick(monkeypatch, tmp_path_factory):
     """`state` asked every 20 ms, so no test waits a second for it."""
     monkeypatch.setattr(xgaze, "LOOK_EVERY_S", 0.02)
+    monkeypatch.setattr(xgaze, "ORDER_FILE", tmp_path_factory.mktemp("tracker") / "order")
     monkeypatch.setattr(eyelamp, "REPEAT_S", 0.02)
     monkeypatch.setattr(eyelamp, "WATCH_S", 0.005)
     monkeypatch.setattr(eyelamp, "TOO_OLD_S", 0.05)
@@ -119,7 +139,7 @@ def test_nothing_is_sent_before_our_own_open_went_through(tmp_path):
     sim = Simulated()
     service = _made(_folders(tmp_path), eye_tracker=sim)
     ready(service)
-    frame = _step(service, _open(accepted=()))
+    frame = _step(service, _open_now(service, accepted=()))
     assert isinstance(frame, Idle) and _refused(frame) and sim.names("open") == []
 
 
@@ -744,7 +764,7 @@ def test_a_release_as_it_opened_holds_after_a_restart_of_ours(tmp_path):
 
     sim._open = slow
     sim.deaf.add("head")
-    _step(service, _open())
+    _step(service, _open_now(service))
     assert took.wait(5) and sim.eye_lamp
     _step(service, act("released"))
     sim.deaf.clear()
@@ -808,3 +828,83 @@ def test_no_file_of_the_session_has_a_persons_name_outside_by_for_the_eye_tracke
         assert set(xgaze.FIELDS[row["what"]]) == set(row) - {"at", "run", "trial", "during", "by", "what"}
     commands = {(r["what"], r.get("command")) for r in rows(service) if r["by"] and r["by"]["name"] == name}
     assert commands >= {("head", None), ("eye_lamp", None), ("asked", "head"), ("asked", "close")}
+
+
+# ---- the second review of 2026-12-25 ----
+
+
+def test_a_release_while_our_own_session_opens_is_the_last_word(tmp_path, monkeypatch, listening):
+    """The sync box takes a moment to open its session, and the head is released meanwhile."""
+    from wl_xcon import syncbox
+
+    service = _made(_folders(tmp_path), eye_tracker=Simulated())
+    sim = service.tracker.wire
+    ready(service)
+    tell, real, told = line(service, listening), syncbox.Simulated.open, []
+
+    def slow(self, *args, **named):
+        told.append(tell(act("released")))
+        return real(self, *args, **named)
+
+    monkeypatch.setattr(syncbox.Simulated, "open", slow)
+    frame = until(service, lambda f: isinstance(f, Telemetry) and f.tracker.question == "choose",
+                  commands=[_open_now(service)])
+    assert told[0]["taken"] and sim.names("open") == [] and not sim.eye_lamp
+    assert "after the form was sent" in frame.tracker.said
+    until(service, lambda f: f.tracker.eye_lamp == "on", commands=[fixed(service)])
+
+
+def test_a_release_before_the_resume_outlives_two_kills(tmp_path, listening):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    again = _made(folders, eye_tracker=sim)
+    until(again, lambda f: f.tracker.eye_lamp == "on")
+    assert _step(again).tracker.dark_in_s > 500 and "resume the session" in _step(again).tracker.said
+    sim.deaf |= {"head", "state", "close"}
+    assert line(again, listening)(act("released"))["taken"]
+    until(again, lambda f: not again.tracker.permission.owed)
+    third = _made(folders, eye_tracker=sim)
+    assert sim.eye_lamp
+    sim.deaf.clear()
+    until(third, lambda f: not sim.eye_lamp)
+    frame = until(third, lambda f: isinstance(f, Telemetry) and f.tracker.phase == "open",
+                  commands=[ResumeSession(by=BY, session_id=ONE)])
+    assert not sim.eye_lamp and frame.tracker.question == ""
+
+
+def test_after_a_restart_a_person_says_that_the_head_is_still_fixed_and_the_run_plays(tmp_path):
+    folders = _folders(tmp_path)
+    _, sim = opened(tmp_path, folders=folders)
+    again = _made(folders, eye_tracker=sim)
+    until(again, lambda f: isinstance(f, Telemetry) and f.tracker.question == "still",
+          commands=[ResumeSession(by=BY, session_id=ONE)])
+    refused = _step(again, _start(trials=1))
+    assert any("still fixed" in row.said for row in refused.controls) or _refused(refused)
+    assert trials(again) == [] and sim.eye_lamp
+    until(again, lambda f: f.tracker.question == "", commands=[fixed(again)])
+    until(again, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    assert len(trials(again)) == 1 and len(sim.names("open")) == 1 and sim.names("head") == []
+    (said,) = [r for r in rows(again) if r["what"] == "head" and "restart" in r["how"]]
+    assert said["by"]["name"] == "jake"
+
+
+def test_nobody_says_so_and_the_lamp_goes_after_the_time_that_is_left(tmp_path, monkeypatch):
+    folders = _folders(tmp_path)
+    _, sim = opened(tmp_path, folders=folders)
+    monkeypatch.setattr(eyelamp, "UNASKED_S", 0.3)
+    again = _made(folders, eye_tracker=sim)
+    limit = time.monotonic() + 10
+    while sim.eye_lamp:  # No pass is taken: a long trial, or a service that waits for something.
+        assert time.monotonic() < limit
+        time.sleep(0.01)
+    frame = until(again, lambda f: f.tracker.faults)
+    assert frame.tracker.faults == (xgaze.UNASKED_SAID,)
+
+
+def test_a_second_wlx_taskd_for_the_same_tracker_is_refused_and_says_who_has_it(tmp_path):
+    service, sim = opened(tmp_path / "a")
+    asked = len([1 for name, _ in sim.asked if name != "state"])
+    with pytest.raises(SystemExit, match="another wlx taskd on this computer uses this eye tracker .process"):
+        test_service._made(_folders(tmp_path / "b"), eye_tracker=sim)
+    assert sim.eye_lamp and len([1 for name, _ in sim.asked if name != "state"]) == asked
+    assert _step(service).tracker.eye_lamp == "on"
