@@ -1,0 +1,151 @@
+"""**The eye tracker on the console** (XC-958; `web._tracker`): its lamps, its questions with nothing
+chosen, and one whole path -- the page's own command bodies, read by `wlx serve`, sent as the link
+sends them, acted on by `wlx taskd` against the stand-in, and shown again. In a browser:
+`test_page_browser`'s tests of the same name."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+
+import pytest
+
+from _frames import frame, idle, tracker, view
+from test_service import BY, _end, _open, _step
+from test_xgaze_service import opened, quick, until  # noqa: F401 -- `quick` is a fixture
+from wl_xcon import link, serve, web
+from wl_xcon.link import Question
+from wl_xcon.xgazesim import Simulated
+
+
+def shown(over=None, *, base=frame, pane="tracker", **fields):
+    return web.fragments(replace(base(), tracker=over or tracker(**fields)), view(can_write=True))[pane]
+
+
+def acts(html: str) -> list:
+    return re.findall(r'data-act="(\w+)"(?: data-eye="(\w+)")?', html)
+
+
+def words(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def test_each_lamp_by_itself_and_never_off_when_it_is_not_known():
+    said = words(shown())
+    assert "Eye lamp on level 3.25 W/m²" in said and "Head head-fixed" in said
+    assert "Behavior lamps off" in said and "Behavior video on" in said
+    gone = shown(answers=False, silent_why="no answer came", head="not known", eye_lamp="not known",
+                 level_w_m2=None, behavior_lamps="not known", behavior_video="not known",
+                 may_be_on=True)
+    assert "Eye lamp not known" in words(gone) and "Behavior lamps not known" in words(gone)
+    assert '<span class="pill neutral">' not in gone, "nothing here reads as off"
+    assert "The lamps may still be on." in gone and "no answer came" in gone
+
+
+def test_a_rig_with_no_tracker_shows_nothing_of_it():
+    for made in (frame(), idle(), None):
+        panes = web.fragments(made, view(can_write=True))
+        assert [panes[k] for k in ("tracker", "tracker-wait", "dn-tracker", "dn-tracker-wait")] == [
+            ""] * 4
+
+
+def test_the_lamps_as_the_page_says_them_once_it_has_lost_the_rig():
+    lit = lambda **f: re.search(r'data-lit="(\w*)"', shown(**f)).group(1)  # noqa: E731
+    assert lit() == "on" and lit(eye_lamp="off", behavior_lamps="on") == "on"
+    assert lit(eye_lamp="not known") == "maybe" and lit(eye_lamp="off") == ""
+    assert lit(session="", phase="") == ""
+
+
+def test_going_on_without_eyes_only_where_it_is_allowed():
+    assert acts(shown()) == [("released", "")]
+    refused = dict(question="choose", phase="choose", said="The drive is full.", may_release=False)
+    assert acts(shown(**refused)) == [("fixed", ""), ("free", ""), ("restart", "")]
+    assert ("without_eyes", "") in acts(shown(**refused, may_go_without=True))
+    assert "The drive is full." in shown(**refused) and "No run starts until you choose" in shown(**refused)
+    checked = acts(shown(**refused | dict(must_check=True, may_fix=False, may_free=False)))
+    assert checked == [("check", ""), ("restart", "")]
+
+
+def test_box_memory_has_no_try_again():
+    html = shown(question="head", may_fix=False, may_free=False, may_go_without=True)
+    assert acts(html) == [("released", ""), ("without_eyes", "")] and "try again" not in html
+
+
+def test_an_eye_in_doubt_is_a_persons_choice_for_that_eye():
+    html = shown(doubted=("left",))
+    assert acts(html)[1:] == [("start_eye", "left"), ("go_on_unmatched", "left")]
+    assert acts(shown(doubted=("left",), not_looked_for="the head is free")) == [("released", "")]
+
+
+def test_warnings_and_the_wait_are_shown_and_escaped():
+    html = shown(warnings=("<b>low</b>", "the box restarts"), warning_codes=("", "box_restarts"))
+    assert "&lt;b&gt;low" in html and "the box restarts" in html
+    assert "for 1:05" in shown(waited_s=65.0, pane="tracker-wait")
+    checking = shown(check="running", check_s=7.0, pane="tracker-wait")
+    assert "0:07" in checking
+
+
+def test_no_button_is_redrawn_by_the_wait():
+    one, two = (tracker(check="running", check_s=s, waited_s=s) for s in (1.0, 2.0))
+    assert shown(one) == shown(two)
+    assert shown(one, base=idle, pane="dn-tracker") == shown(two, base=idle, pane="dn-tracker")
+
+
+@pytest.mark.parametrize(("check", "act"), [
+    ("", "check"), ("running", "stop_check"), ("failed", "check"), ("stopped", "check")])
+def test_the_dialogs_check(check, act):
+    html = shown(base=idle, pane="dn-tracker", session="", phase="", eye_lamp="off", check=check,
+                 check_why="The left eye's counts do not match.")
+    assert acts(html) == [(act, "")] and f'data-check="{check}"' in html and "Lamps" not in html
+    assert "The lamps may still be on." in shown(base=idle, pane="dn-tracker", may_be_on=True)
+
+
+def test_a_far_departures_question_says_the_head_goes_with_its_answer():
+    asked = Question(mark="departure", said="far", at=0.0, answers=("confirm", "amend"), session_id="")
+    for told in (tracker(), None):
+        html = web.fragments(replace(idle(), question=asked, tracker=told),
+                             view(can_write=True))["banners"]
+        assert (web._e(web.HEAD_GOES_WITH_IT) in html) is (told is not None)
+
+
+# ---- the whole path ----
+
+
+def pressed(html: str, act: str) -> link.TrackerCommand:
+    """The button's press as the page posts it, read by `wlx serve` and carried by the link."""
+    assert act in [name for name, _ in acts(html)], acts(html)
+    eye = dict(acts(html)).get(act)
+    body = {"kind": "tracker", "act": act} | ({"eye": eye} if eye else {})
+    made = serve.parse_command(body, BY)
+    return link._decode_command(link._encode_command(made))
+
+
+def test_from_the_page_to_the_lamp_and_back(tmp_path):
+    sim = Simulated()
+    sim.refuse["open"] = ["drive_silent"]
+    service, sim = opened(tmp_path, sim)
+    page = lambda f: web.fragments(f, view(can_write=True))["tracker"]  # noqa: E731
+    first = page(_step(service))
+    assert "Eye lamp off" in words(first) and "The drive for the video does not answer" in first
+    lit = until(service, lambda f: f.tracker.eye_lamp == "on", commands=[pressed(first, "fixed")])
+    assert "Eye lamp on" in words(page(lit)) and "Head head-fixed" in words(page(lit))
+    dark = until(service, lambda f: f.tracker.eye_lamp == "off",
+                 commands=[pressed(page(lit), "released")])
+    assert "Head head free" in words(page(dark)) and "not looked for" in page(dark)
+    assert "released" not in [name for name, _ in acts(page(dark))]
+    _step(service, _end())
+    until(service, lambda f: sim.names("close"))
+    assert [name for name, _ in sim.asked if name in ("open", "head", "close")] == [
+        "open", "open", "head", "close"]
+
+
+def test_the_dialogs_open_sends_the_head_it_says(tmp_path):
+    for deployment, head in (("rig_fixed", "fixed"), ("rig_chaired", "free")):
+        body = {"kind": "open", "session_id": "", "animal": "testmonk", "deployment": deployment,
+                "view": "direct", "session_kind": "training", "departure": "now",
+                "delivered_today": 0.0, "answer": None, "amend_to": None, "amend_reason": "",
+                "accepted": [list(one) for one in _open().accepted], "demo": False, "systems": []}
+        made = serve.parse_command(body, BY)
+        assert made.deployment == deployment
+        _, sim = opened(tmp_path / deployment, deployment=made.deployment)
+        assert sim.names("open")[0]["head"] == head

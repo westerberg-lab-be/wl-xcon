@@ -35,7 +35,9 @@ from dataclasses import replace
 
 from wl_xcon.actor import Box
 from wl_xcon.findings import SESSION_KINDS
-from wl_xcon.link import SCHEMA, Counts, Idle, ParamRow, Performance, Stranded, Telemetry, WarningRow
+from wl_xcon.link import (
+    SCHEMA, Counts, Idle, ParamRow, Performance, Stranded, Telemetry, TrackerFrame, WarningRow,
+)
 from wl_xcon.web import View
 
 
@@ -175,3 +177,14 @@ def idle(**overrides) -> Idle:
         warnings=(WarningRow("default calibration", "the sRGB standard's", SESSION_KINDS, None, None),),
     )
     return replace(base, **overrides) if overrides else base
+
+
+def tracker(**overrides) -> TrackerFrame:
+    """The eye tracker in an open, head-fixed session with its eye lamp on (`TrackerFrame`): both
+    eyes' pulses known, nothing asked and nothing in doubt."""
+    return replace(TrackerFrame(
+        name="simulated", answers=True, silent_why="", session="2027-01-14_01", phase="open",
+        head="fixed", eye_lamp="on", level_w_m2=3.25, behavior_lamps="off", behavior_video="on",
+        may_be_on=False, said="", question="", may_fix=True, may_free=True, may_go_without=False,
+        may_release=True, eyes_back=False, must_check=False, check="", check_why="", check_s=None,
+        waited_s=None, doubted=(), not_looked_for="", warnings=(), warning_codes=()), **overrides)

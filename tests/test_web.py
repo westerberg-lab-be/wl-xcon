@@ -1361,7 +1361,7 @@ def test_a_lost_stream_greys_the_page_as_a_stale_one_does():
     body = handler.group(1)
     assert 'body.classList.add("stale");' in body
     assert body.index("lost = true;") < body.index('body.classList.add("stale");')
-    assert 'say("stream lost", "crit");' in body
+    assert 'say("stream lost" + litSaid(), "crit");' in body
 
 
 def test_the_stream_banner_and_the_disconnect_dialog_start_hidden():
@@ -3127,7 +3127,7 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
         '"not sent: a deployment must be chosen"; return; }'
     ) in send, "WEL-06: no open goes out without a deployment (XC-355)"
     assert send.index("must be chosen") < send.index("post(")
-    assert 'el("dn-deployment").value = "";' in settle, "the next session's starts with none chosen"
+    assert "emptyHead();" in settle, "the next session's starts with none chosen"
     assert "if (pendingOpen === null) { return; }" in settle
     assert (
         "var shown = el(\"end-actions\").querySelector('[data-cmd=\"end\"][data-session]');"
@@ -3209,7 +3209,7 @@ def test_the_session_forms_are_opened_from_the_buttons_the_panes_render():
     command = re.search(r"function command\(cmd\) \{(.*?)\n  \}", _SCRIPT, re.S).group(1)
 
     for line in (
-        'else if (cmd === "new") { openNew(); }',
+        'else if (cmd === "new") { openNew(); checkEyes(); }',
         'else if (cmd === "check") { takePreflight(true); }',
         'else if (cmd === "start") { startRun(); }',
         'else if (cmd === "end") { askEnd(); }',
