@@ -1,4 +1,4 @@
-"""**wl-xpreproc's own watcher over a folder of sessions** (XC-356): its `scan_once`, its completeness
+"""**wl-xsavefile's own watcher over a folder of sessions** (XC-356): its `scan_once`, its completeness
 rule and its verifier, a kiosk's animals and their day copies among them (XC-678), as they are,
 with its database alone stood in for -- dicts, since no test here has a MySQL server. What lands,
 what is quarantined and why are what its tables would hold.
@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib
-import importlib.util
 import os
 import sys
 import types
@@ -20,18 +19,17 @@ import pytest
 
 #: As `tests/test_service.py`'s guard: a missing checkout skips locally and fails in CI.
 try:
-    from wl_preproc.contracts import done as their_done
-    from wl_preproc.contracts import manifest as their_manifest
-    from wl_preproc.contracts import paths as their_paths
+    from wl_xsavefile.contracts import done as their_done
+    from wl_xsavefile.contracts import manifest as their_manifest
+    from wl_xsavefile.contracts import paths as their_paths
 except ImportError as missing:  # pragma: no cover - exercised by the CI job
     if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
-        raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-xpreproc is not importable ({missing}); "
+        raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-xsavefile is not importable ({missing}): "
                              f"its watcher taking our sessions is the only check that it can")
-    pytest.skip("no wl-xpreproc checkout", allow_module_level=True)
+    pytest.skip("no wl-xsavefile checkout", allow_module_level=True)
 
-#: The package's real name in this checkout: wl-xpreproc becomes wl-xsavefile, and leaves the old name
-#: an alias, under which a stand-in would never be found. The old one goes once its rename is on its main.
-_THEIRS = next(name for name in ("wl_xsavefile", "wl_xpreproc") if importlib.util.find_spec(name))
+#: The package's name (wl-xpreproc until 2026-12-24).
+_THEIRS = "wl_xsavefile"
 
 _TABLES = ("core", "ingest", "pipeline", "paramset")
 _LOADED = ("landing", "params", "watcher", "without")

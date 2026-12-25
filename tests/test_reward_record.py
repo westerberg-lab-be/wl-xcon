@@ -388,7 +388,7 @@ def test_the_fuzzer_writes_lines_wl_xpreproc_reads(tmp_path):
     wl-xpreproc reads equal to the line's rewards summed; and the fuzzer finds nothing, its own
     check of the same included."""
     try:
-        from wl_preproc.events.rigtrials import read_rig_trials
+        from wl_xsavefile.events.rigtrials import read_rig_trials
     except ImportError as exc:  # pragma: no cover - exercised where no checkout is found
         if _REQUIRED:
             raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})")

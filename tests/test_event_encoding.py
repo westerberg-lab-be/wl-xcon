@@ -18,7 +18,7 @@ import pytest
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 
 try:
-    from wl_preproc.contracts import events as wl_preproc_events
+    from wl_xsavefile.contracts import events as wl_preproc_events
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

@@ -17,13 +17,14 @@ from pathlib import Path
 import pytest
 
 from wl_xcon import colordef, cones, photometry
+from wl_xcon.actor import Box, Member
 from wl_xcon.photometry import SRGB, ColorSet, _apply3, _held_light, _inverse3
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ISOHUE = ColorSet.load(FIXTURES / "isohue_design.json")
 PLAIN = ColorSet.load(FIXTURES / "isohue.json")
 TO_LMS2 = _inverse3(cones.LMS_TO_XYZ_F2)
-WHO = dict(by="jake (box, unverified)", rig="rig-a", on="2026-11-18")
+WHO = dict(by=Box("jake"), rig="rig-a", on="2026-11-18")
 
 
 def _cones(xy, luminance: float = 15.0) -> tuple[float, float, float]:
@@ -123,8 +124,8 @@ def test_xy_is_taken_as_given_and_one_no_light_has_is_refused():
 
 def test_a_proposal_is_the_sets_file_plus_the_color_and_its_source(tmp_path):
     """The set's whole file with the color added: it loads with `ColorSet.load`, its old colors
-    identical, its design kept, the new one at five places, and its source extended by who
-    defined it, where, when and how."""
+    identical, its design kept, the new one at five places, and its source extended by what kind
+    of person defined it, where, when and how."""
     xy = colordef.chromaticity(ISOHUE, "hue_angle", {"hue_deg": 200.0})
     data = colordef.proposal(ISOHUE, "cyan", xy, method="hue_angle", numbers={"hue_deg": 200.0},
                              **WHO)
@@ -138,8 +139,32 @@ def test_a_proposal_is_the_sets_file_plus_the_color_and_its_source(tmp_path):
         ISOHUE.apex, ISOHUE.luminance_cd_m2, ISOHUE.held, ISOHUE.design)
     assert loaded.source.startswith(ISOHUE.source)
     assert loaded.source.endswith(
-        f"cyan: hue_angle (hue_deg 200), defined on rig-a by jake (box, unverified) on "
+        f"cyan: hue_angle (hue_deg 200), defined on rig-a by box on "
         f"2026-11-18 (wl-xcon {metadata.version('wl-xcon')}), proposed for review.")
+
+
+@pytest.mark.parametrize(("by", "kind"), [
+    (Box("Ada Example"), "box"),
+    (Member("Ada Example", "u-ada", "wl.works", "t-1"), "member"),
+], ids=["box", "member"])
+def test_a_proposals_source_says_the_kind_of_person_and_never_who(by, kind):
+    """XC-955: a set's file is committed to wl-xtasks and its `source` copied into every later run's
+    record, so it names nobody: `<who>` is the actor's kind, the record's own word for it
+    (`actor.to_map`), a wl.works member's account and token no more than the name."""
+    data = colordef.proposal(ISOHUE, "cyan", (0.25, 0.35), method="xy",
+                             numbers={"x": 0.25, "y": 0.35}, by=by, rig="rig-a", on="2026-11-18")
+    assert (f"cyan: xy (x 0.25, y 0.35), defined on rig-a by {kind} on 2026-11-18 (wl-xcon "
+            in data["source"])
+    written = json.dumps(data)
+    for said in ("Ada", "Example", "u-ada", "t-1", "unverified"):
+        assert said not in written
+
+
+def test_a_proposal_refuses_a_person_given_as_text():
+    """A name in text would be written as it is; `by` is an actor or the proposal is refused."""
+    with pytest.raises(TypeError, match="actor"):
+        colordef.proposal(ISOHUE, "cyan", (0.25, 0.35), method="xy",
+                          numbers={"x": 0.25, "y": 0.35}, by="jake", rig="rig-a", on="2026-11-18")
 
 
 def test_a_proposal_refuses_a_name_in_the_set_or_one_no_card_can_show():

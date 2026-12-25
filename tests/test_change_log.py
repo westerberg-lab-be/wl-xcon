@@ -205,11 +205,11 @@ def test_a_clear_a_drum_switch_and_a_training_switch_are_written_to_both_files(t
 
 
 def _their_reader():
-    """wl-preproc's reader of these rows (`wl_preproc/events/rigrecords.py`), or a skip where its
+    """wl-preproc's reader of these rows (`wl_xsavefile/events/rigrecords.py`), or a skip where its
     checkout is absent -- a failure under `WLX_REQUIRE_PREPROC=1`, which CI sets, as
     `tests/test_taskd.py` guards its assembler."""
     try:
-        from wl_preproc.events.rigrecords import read_rig_records
+        from wl_xsavefile.events.rigrecords import read_rig_records
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

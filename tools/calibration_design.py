@@ -59,7 +59,7 @@ for _candidate in (_ROOT.parent / "wl-preproc", _ROOT / "wl-preproc"):
         break
 
 try:
-    from wl_preproc.eye.calibration import (
+    from wl_xsavefile.eye.calibration import (
         MIN_CONDITIONING,
         CalibrationModel,
         _conditioning,

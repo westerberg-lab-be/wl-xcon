@@ -34,6 +34,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$PWD python docs/research/2026-11-06-saccad
 to run if `wl_xcon` is not this repository's. The scripts put the repository's `tests/` on the path
 themselves where they use its helpers.
 
+**They ran against that package under its old name, `wl_preproc`** (`wl_xsavefile` since 2026-12-24), at the
+commits named below (`p2_offline.py` names none: its `main` of 2026-11-06), and are kept as they ran.
+
 **Two read wl-preproc, which is outside the repository:**
 - `p2_offline.py` (and `p3_fixation.py` through it) reads wl-preproc's per-axis detector (its v1)
   through the repository's git-ignored `wl-preproc` link, as the suite does under

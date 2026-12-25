@@ -61,7 +61,11 @@ WALL = datetime.fromisoformat("2027-01-14T12:00:00-05:00").timestamp()
 #: every row is named here too, and the digests stand**: they are the loop's record before the lift,
 #: which had none of it.
 LEFT_OUT: dict[str, frozenset | None] = {
-    "runs.jsonl": frozenset({"preflight"}),
+    # Which wl-xcon it was (XC-340): on each run's start row, in `config.json`, and on a kiosk's
+    # `opened` and `restarted` rows.
+    "runs.jsonl": frozenset({"preflight", "software"}),
+    "config.json": frozenset({"software"}),
+    "session.jsonl": frozenset({"software"}),
     "warnings.jsonl": None,
     # Every line's eye map since the eye-calibration block's Task 8, null in these sessions, which
     # have no gaze to map.

@@ -175,6 +175,7 @@ RETURNS: dict[str, str] = {
     "cones": "None",
     "cam16": "None",
     "colordef": "None",
+    "software": "None",
     "declarations": "None",
     "variation": "None",
     "drawings": "None",

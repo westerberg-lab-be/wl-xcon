@@ -536,7 +536,7 @@ def test_a_popout_session_writes_every_discs_light_in_cd_m2(task, tmp_path):
     assert discs > 0 and fixes == len(lines), (discs, fixes, len(lines))
 
     try:
-        from wl_preproc.events.rigtrials import read_rig_trials
+        from wl_xsavefile.events.rigtrials import read_rig_trials
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(
@@ -715,10 +715,10 @@ def test_a_simulated_session_with_specials_runs_end_to_end_through_the_simulated
     record back whole**, its strobed stream assembled into one trial per line, each ending on its
     outcome's marker."""
     try:
-        from wl_preproc.contracts import events as their_events
-        from wl_preproc.events.assemble import assemble
-        from wl_preproc.events.rigruns import read_rig_runs
-        from wl_preproc.events.rigtrials import read_rig_trials
+        from wl_xsavefile.contracts import events as their_events
+        from wl_xsavefile.events.assemble import assemble
+        from wl_xsavefile.events.rigruns import read_rig_runs
+        from wl_xsavefile.events.rigtrials import read_rig_trials
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

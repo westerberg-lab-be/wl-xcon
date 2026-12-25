@@ -37,7 +37,7 @@ gaze is no number to use.
 **Without a mark, as from OpenIris, validity is inferred here, in `parse`, and nowhere later**: an
 eye is lost when a part of it is missing, when a number the rule reads is not finite, when its
 pupil's width or height is 0, or when a P1 or P4 coordinate is exactly 0. It is wl-preproc's rule
-for OpenIris's recordings (`wl_preproc.eye.ohdpi`), less its quality figure, which the message
+for OpenIris's recordings (`wl_xsavefile.eye.ohdpi`), less its quality figure, which the message
 does not carry. The simulated eye and the demo's mouse send P4 and the pupil's center at exact
 zeros without a datagram, so a zero rule any further in would lose them always. **Never
 "blink"**: OpenIris does not tell a blink from a lost P4. **UNVERIFIED on the live message**: what

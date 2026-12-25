@@ -63,7 +63,7 @@ def _their_runs(xcon: Path):
     b7c0238; the whole-build review's Minor 2: test the path, not the piece), for the reference
     animal every service here records."""
     try:
-        from wl_preproc.events.rigruns import read_rig_runs
+        from wl_xsavefile.events.rigruns import read_rig_runs
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

@@ -2455,7 +2455,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "taskd":
         # Imported here, as `serve` is: no other subcommand loads the service.
         from wl_xcon import service as _service
+        from wl_xcon import software as _software
 
+        # Which wl-xcon this is, before anything can change under it (XC-340).
+        _software.take()
         # A missing rig or allocation is a sentence here, as in `check` and `run` (XC-145).
         # `--subjects` and `--tasks` are held to being folders in `service.run`; `--bounds` is
         # not a flag of this command (its animals' own are loaded by `Service._open`).
@@ -2464,6 +2467,7 @@ def main(argv: list[str] | None = None) -> int:
         return _service.run(args)
 
     if args.command == "run":
+        from wl_xcon import software as _software
         from wl_xcon.dio import Simulated as SimulatedCard
         from wl_xcon.taskd import Session, SessionSpec
         from wl_xcon.welfare import (
@@ -2471,6 +2475,8 @@ def main(argv: list[str] | None = None) -> int:
             Simulated as SimulatedPump,
         )
 
+        # Which wl-xcon this is, before anything can change under it (XC-340).
+        _software.take()
         # **The animal is one folder name, as `wlx taskd` holds it to** (XC-161): a session left
         # stranded under a name `service._folder_name` refuses blocks every `wlx taskd` open
         # until its record is edited by hand. The rule is that function, called, never a copy

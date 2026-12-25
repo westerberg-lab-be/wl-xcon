@@ -654,7 +654,7 @@ def _design_tool():
     """`tools/calibration_design.py`, which measures with wl-preproc's own metric and so cannot be
     read without it (`tests/test_calibration_design.py`)."""
     try:
-        import wl_preproc.eye.calibration  # noqa: F401
+        import wl_xsavefile.eye.calibration  # noqa: F401
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable "

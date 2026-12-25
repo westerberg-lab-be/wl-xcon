@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-24**, for the merge of `popout-analysis` into `main`, at the
+**Last updated 2026-12-25**, for the merge of `after-calibration` into `main`, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -24,7 +24,15 @@ bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and onlin
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## The pop-out search's analysis and scoring (on `main` with this commit)
+## Which program made a record, and small follow-ups (on `main` with this commit)
+**`after-calibration`**: `software` (name, version, commit, clean) in `config.json`, on every run's start row and on a
+kiosk's `opened` and `restarted` rows (XC-340, `wl_xcon/software.py`); a color proposed at the rig names its proposer by
+kind, `box` or `member`, never by name (XC-955); `tools/token_session.py`, a sample session with tokens and its account
+worked out apart; the pipeline is imported as `wl_xsavefile`, in CI too.
+**Next: the kiosk's pump, protocol 4** (branch `kiosk-pump-v4`, its design in
+`docs/superpowers/specs/2026-12-24-kiosk-pump-protocol-4-design.md` there).
+
+## The pop-out search's analysis and scoring (on `main` since 2026-12-25)
 **`popout-analysis`**, with wl-xtasks' branch of that name: the task states how it is analyzed
 (`tasks/popout_search/analysis.toml`, read by wl-xeval's first build), and the rig scores it as the analysis does.
 - **A break on a catch trial is wrong in every count on the rig** (XC-952; the PI, 2026-12-07 and 2026-12-24): the
@@ -84,7 +92,7 @@ margin, `pour.MARGIN_S`, is 18.78 s, unmeasured (XC-806); tokens move fluid only
 reward; a kiosk lane whose largest reward and exchange pass the pump's queue is warned as it opens (XC-871, closed).
 The four token codes are numbered (XC-873, closed): wl-xtasks records
 4146-4149, written in `tasks/allocation.py`. **Tasks 21-22, Stage E, wait on `rust-engine-build`'s merge** (XC-872). That branch's `link.SCHEMA` is 31 (the
-session manifest took 30 on `main`). Open: XC-802 (wl-xpreproc reads the rewards), XC-804, XC-805, XC-807, XC-822,
+session manifest took 30 on `main`). wl-xsavefile reads the rewards and tokens since 2026-12-24 (XC-802, closed). Open: XC-804, XC-805, XC-807, XC-822,
 XC-824, XC-870.
 
 **The session manifest is on `main`** (XC-356, XC-678; `wl_xcon/handoff.py`): `session_manifest.yaml` as a session

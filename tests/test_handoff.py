@@ -683,7 +683,7 @@ def _every_file(folder: Path) -> set[str]:
 
 
 def test_the_kiosk_names_copied_are_the_pipelines():
-    from wl_xpreproc.contracts import kiosk as theirs
+    from wl_xsavefile.contracts import kiosk as theirs
 
     assert handoff.KIOSK == theirs.KIOSK_DIRNAME == assignment.KIOSK_DIRNAME
     assert handoff.SESSION_LOG == kiosk.SESSION_LOG
@@ -696,7 +696,7 @@ def test_a_kiosk_session_is_taken_in_one_animal_day_at_a_time(tmp_path):
     none for the drinker; each animal's own `xcon/DONE`, the drinker's too; one `kiosk/DONE` for
     the shared files. wl-xpreproc's own watcher takes each animal's day in, verified, and nothing
     of the drinker, and every file in the folder is under a marker, so the folder can be freed."""
-    from wl_xpreproc.archive.kiosk import drinker_folders
+    from wl_xsavefile.archive.kiosk import drinker_folders
 
     service, page, folder = _demo_kiosk(tmp_path)
     pipeline = _pipeline.Pipeline(folder.parent)

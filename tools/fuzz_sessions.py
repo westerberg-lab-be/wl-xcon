@@ -130,12 +130,12 @@ for _preproc in (TREE.parent / "wl-preproc", TREE / "wl-preproc"):
 
 import _sessions  # noqa: E402
 from _rig import DIRECT  # noqa: E402
-from wl_preproc.contracts.events import decode_stream  # noqa: E402
-from wl_preproc.events.assemble import assemble  # noqa: E402
-from wl_preproc.events.rigrecords import CHANGES_NAME, read_rig_records  # noqa: E402
-from wl_preproc.events.rigruns import read_rig_runs  # noqa: E402
-from wl_preproc.events.rigtrials import read_rig_trials  # noqa: E402
-from wl_preproc.events.rigtiming import (  # noqa: E402
+from wl_xsavefile.contracts.events import decode_stream  # noqa: E402
+from wl_xsavefile.events.assemble import assemble  # noqa: E402
+from wl_xsavefile.events.rigrecords import CHANGES_NAME, read_rig_records  # noqa: E402
+from wl_xsavefile.events.rigruns import read_rig_runs  # noqa: E402
+from wl_xsavefile.events.rigtrials import read_rig_trials  # noqa: E402
+from wl_xsavefile.events.rigtiming import (  # noqa: E402
     RIG_CLOCK_LIMIT_S, code_times, run_instants, time_records,
 )
 from wl_xcon import record as Rec  # noqa: E402

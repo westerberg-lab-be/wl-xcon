@@ -45,7 +45,7 @@ from wl_xcon.encode import BLOCK_START, RUN_ESCAPE, TRIAL_NUMBER
 #: A missing checkout skips locally and fails under `WLX_REQUIRE_PREPROC=1`, as `test_taskd.py`'s.
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.contracts import events as their_events
+    from wl_xsavefile.contracts import events as their_events
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") \

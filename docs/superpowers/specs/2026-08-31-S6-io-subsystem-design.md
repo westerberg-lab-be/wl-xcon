@@ -102,7 +102,8 @@ output drives `wl-juicer` and is separately recorded as *delivered*.
 
 **Scan rate is set by the microphone and nothing else** — an X-series card multiplexes one ADC
 across the scan list, so the fastest channel sets the rate for all of them. On the recording
-card that is 40 kHz for vocalisations (`wl-sync` breakout spec §9.3). The task PC's own 9
+card that is 40 kHz for vocalisations (`wl-sync` breakout spec §9.3); **50 kS/s per input since
+2026-12-19** (XC-758; decisions.md REC-15). The task PC's own 9
 channels have no such requirement; its scan rate is set by the fastest thing *it* needs, which
 is the joystick.
 

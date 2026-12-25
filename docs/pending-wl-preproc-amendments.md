@@ -2476,6 +2476,25 @@ on no line. **Since the token build's Task 17** (a person's tokens and pay-out; 
 - **`payout_refused`** (a pay-out the limits or the table refused: `by`, `reason`, `balance`) and **`tokens_lost`**
   (tokens a run held, lost unpaid as the next run started or the session ended: `count`, negative, `reason`), neither
   moving fluid.
+- **`exchange_owed` and `exchange_refused`** (written since the token build, told 2026-12-24; XC-955): an exchange a
+  boundary was due that did not happen. **Neither moves a token or any fluid**: nothing is spent, charged or given, so
+  an animal's account is the same with the row or without it, and the triggering trial's line holds no `exchange`
+  change and no `exchange` reward. Both have the same ten fields and no other: `kind`, `by` (always null), `at` and
+  `at_local`, `trial_index` (the triggering trial's index in its run, from 0), `event_code` (always null: nothing is
+  strobed), `run`, `reason` (the trigger, as an exchange's: `every 3 trials`, `end of block`, or both joined by `and`),
+  `why` (a sentence) and `balance` (the tokens held then, and still held after). **There is no `trial_number`**: join on
+  `run` and `trial_index`, the line's `run` and `index`.
+  - **`exchange_owed`**, a kiosk's lane only: the exchange was due and could not be poured. `why` is that its trial
+    ended `animal_changed` or `left`, so the animal is not at the spout (`balance` may then be 0 or less), or that the
+    pump's queue lacks room for the exchange's doses. The exchange waits, and the row is written once, as the wait
+    begins, not at each boundary it goes on for. It is paid at the lane's next boundary that can pour, as an ordinary
+    `exchange` row with this row's `reason` and the whole balance **of that later moment**, on that later trial's line;
+    if the balance is 0 or less then, nothing is exchanged and no row says so. A run that ends first loses the tokens
+    with the rest of its balance (`lost_at_end`). So an `exchange_owed` row is never a debt to add to an account.
+  - **`exchange_refused`**, a rig or a lane: the exchange was due and the trial's size table pays nothing for the
+    balance, or holds no entry for it. In practice a person has set the exchange's size to 0 mL, or to an amount per
+    token that rounds down to no whole dose. The tokens stay the animal's. It is not owed and not tried again at the
+    next boundary; the next trigger tries afresh. One row each time.
 - **The end row** of a token run in a `wlx taskd` session gains **`tokens_held`**: the tokens kept for a pay-out as the
   run ended; its `lost_at_end` is then 0, the loss being the later `tokens_lost` row's.
 
@@ -2504,10 +2523,24 @@ the n-th strobe of each times the n-th such change.
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
    (`departs_from_task`), the `controls.jsonl` hand-reward fields `size_kind`, `uncapped_ml` and `capped`, and the
-   hand-token and exchange rows.
+   hand-token and exchange rows (`exchange_owed` and `exchange_refused` among them, which change no balance).
 4. **Name the four token codes**, 4146 to 4149 above, in whatever table names the 4096-32767 codes you read.
 
 `fluid_ml` is unchanged in meaning; nothing you read today moves.
+
+**A sample session with tokens** (2026-12-24; XC-955): `python3 tools/token_session.py OUT`, run from a wl-xcon checkout,
+writes a closed session folder with its manifest and `DONE` (animal `testmonk`, `config.json`'s `demo` with `gaze`
+`"scripted"`), three runs of a task of ours that is in no library, and beside it `expected.json`: every trial's balance at
+its start and end, its changes and its `fluid_ml`, and each hand token, exchange, refusal, pay-out and loss, worked out
+from the script apart from the record. The tool's head says what happens in it, and what cannot: no `exchange_owed`,
+which only a kiosk's lane writes. It is all simulated. Four things in it a reader can trip on:
+
+- **A row given or paid between runs keeps the last run's `trial_index`**: a hand token given there has `run` the run
+  that takes it and `trial_index` where the run before stopped. Join it on `trial_number`.
+- **A `tokens_lost` row's `run` is the run that held them**, though it is written as the next run starts.
+- **An exchange due at a balance of 0 or less writes nothing**, no row and no change (trial 4).
+- **A `refused` change has its sign**: above 0 a gain past the maximum, below 0 a loss past zero. It is not in the
+  balance.
 
 ## What is deliberately not asked for
 
@@ -2611,7 +2644,7 @@ feed's reader is not built yet (our XC-934).
 
 # TOLD 2026-12-24: the rig's own reaction time on a trial's line, `rig_rt_s` (XC-953)
 
-> From wl-xcon's branch `popout-scoring`, not yet on its `main`. The PI's of 2026-12-06, for a live panel. Your
+> On wl-xcon's `main` since 2026-12-25 (`1d79a558`). The PI's of 2026-12-06, for a live panel. Your
 > `rigtrials.py` passes over a key it does not name, so nothing breaks (`tests/test_rig_rt.py` holds it); read it
 > or not as you choose. Nothing is renamed or removed.
 
@@ -2629,3 +2662,35 @@ feed's reader is not built yet (our XC-934).
 **The rig's scoring moved in one place** (XC-952): a break on a catch trial (`catch_break`) now counts as a failure on a
 staircase, so `stepped` may be true on such a trial, as it never was, and (the PI, 2026-12-24) as wrong in a block's own rule and in
 each condition's `wrong` on a run's end row.
+
+# TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
+
+> Agreed with you on 2026-12-24. On wl-xcon's `main` with the merge of `after-calibration`.
+
+**One new key, `software`, an object of exactly four fields:**
+
+| Field | Value |
+|---|---|
+| `name` | `"wl-xcon"` |
+| `version` | the package's version, or null where it cannot be read |
+| `commit` | the full git commit the program ran from, or null where it cannot be known |
+| `clean` | true: the files the program runs were exactly that commit's; false: they were not; null: not known |
+
+**A null `commit`, or a `clean` that is not true, is "exact program not known".** The commit beside a `clean` of false is
+the one the changed files started from, not the program. No field holds a path, a branch, a computer or a person, so
+the object can be published as written.
+
+- **Where:** in `xcon/config.json`, written at the opening; and on every run's `start` row in `xcon/runs.jsonl`, beside
+  `versions`. A kiosk's lanes have both, and the kiosk's own `kiosk/session.jsonl` has it on its `opened` row and on each
+  `restarted` row.
+- **A session resumed by another version is told by its runs.** A resume leaves `config.json` as the opening wrote it,
+  and never goes on with a run: the trials after it belong to a new run, with its own `start` row. So for a trial, read
+  the `start` row of its `run`; `config.json`'s says which program opened the session.
+- **It is of the process's start**, when its code was loaded: a checkout updated under a running program changes nothing
+  in the record until the program is started again.
+- **`clean` is about** the package `wl_xcon/`, `pyproject.toml` and the display's source, `display/`: a changed, staged or
+  missing file of these is false, and so is a new module in the package. Documents, tools, tests, tasks (each run's
+  `versions.task` names its task) and untracked data are not counted. It does not say that the display's built program
+  is of that commit.
+- **A record from before this build has no `software`**: not known. Every such record is a simulated one, and those from before
+  XC-952 (above) count a break on a catch trial the old way; every record with `software` counts it the new way.

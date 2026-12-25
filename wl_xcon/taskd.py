@@ -66,6 +66,7 @@ from wl_xcon import pour as _pour
 from wl_xcon import resume as _resume
 from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
+from wl_xcon import software as _software
 from wl_xcon import sizes as _sizes
 from wl_xcon import tokens as _tokens
 from wl_xcon import trialstream
@@ -3109,6 +3110,7 @@ class Session:
         # fixed for the session, written as it opens.
         self._record = self._open_record()
         self._record.configure(self._fixed_config())
+        self._software_warned(self.opened_wall_at)
         # **Process 0 of the word log** (lab-time spec §3.2): a session opened afresh has a new
         # folder. Any word strobed before this is written under it, at the next boundary. **A
         # lane has none** (the kiosk plan's Call 1): its words and clock rows are the kiosk's to
@@ -3242,6 +3244,7 @@ class Session:
         for why in skipped:
             self._feed("warning", None, now, f"lab time: {why}")
         self._record = self._open_record()
+        self._software_warned(now)
         # **A kiosk lane strobes no `SESSION_RESUMED` of its own** (the kiosk plan's Task 12): the
         # kiosk strobes one on the shared card as it resumes (`kiosk.Kiosk.resume`), and a lane is
         # rebuilt later, as its animal next arrives, when a word naming no animal would say nothing.
@@ -3254,6 +3257,13 @@ class Session:
             if self.spec.deployment is Deployment.RIG_FIXED:
                 self.head_fixed(now)
             self.phase = "between_runs"
+
+    def _software_warned(self, at: float) -> None:
+        """One warning on the feed where which wl-xcon this is cannot be known (`software`; XC-340); a
+        kiosk's is its own, said once for all its lanes."""
+        why = _software.warning()
+        if why is not None and self.spec.lane is None:
+            self._feed("warning", None, at, why)
 
     def _fixed_config(self) -> dict:
         """What `config.json` holds (P4d-2b spec §6.3): what is fixed for the whole
@@ -3276,6 +3286,8 @@ class Session:
             },
             "bounds": bounds_record(self.spec.bounds),
             "already_delivered_today": self.spec.already_delivered_today,
+            # Which wl-xcon opened it (XC-340); each run's start row says which ran it.
+            "software": _software.taken().as_record(),
             "versions": {
                 "bounds": self.spec.bounds_config,
                 "rig": self.spec.rig_config,
@@ -11255,6 +11267,9 @@ class Session:
             versions={"task": content_hash(task), "allocation": self.spec.allocation,
                       "config": None if run.config is None else run.config.version,
                       "paradigms": paradigms, "parts": dict(loaded.parts)},
+            # **Which wl-xcon runs it** (XC-340), as this process found itself at its start: a
+            # session resumed by another says so here, on every run it starts.
+            software=_software.taken().as_record(),
             # **The plan it plays, by its name in the task** (engine build C2b), whose content hash
             # is above; a planned run's lengths are its plan's, so it records no trial count.
             plan=run.plan,

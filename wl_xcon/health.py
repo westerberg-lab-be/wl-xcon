@@ -1,13 +1,13 @@
 """What `GET /health` tells wl-works about this box (P4d-2b spec §3).
 
-The body is `wl_preproc.contracts.protocol.HealthResponse`, schema version 1 --
+The body is `wl_xsavefile.contracts.protocol.HealthResponse`, schema version 1 --
 `verdict`, `readings`, `actions` -- built here as plain data and contract-tested
 against their model with `WLX_REQUIRE_PREPROC=1` (`tests/test_health.py`). **Pure**: a
 frame, two numbers, a refusal and an endpoint in, a dict out. `wlx serve` supplies how
 old the frame is, why the last one was refused if it was, and where it reads them.
 
 **The rules are wl-preproc's, read from their source on 2026-09-26**
-(`wl_preproc/contracts/protocol.py`, `docs/ops/lab-host-protocol.md`):
+(`wl_xsavefile/contracts/protocol.py`, `docs/ops/lab-host-protocol.md`):
 
 - A reading is plain text. `<`, `>` and `&` in a value are spelled `(lt)`, `(gt)` and
   `(amp)`, as their `plain_text` does; every label here is a constant with none.
@@ -74,7 +74,7 @@ from wl_xcon.levels import task_name
 from wl_xcon.link import CONSOLE_NOTES, Idle, Stranded, Telemetry
 from wl_xcon.task import Family, Outcome
 
-#: `wl_preproc.contracts.protocol.SCHEMA_VERSION`, read from their source 2026-09-26.
+#: `wl_xsavefile.contracts.protocol.SCHEMA_VERSION`, read from their source 2026-09-26.
 #: `tests/test_health.py` compares the two, so a bump on their side fails here first.
 HEALTH_SCHEMA = 1
 
