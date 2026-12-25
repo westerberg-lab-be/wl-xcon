@@ -660,3 +660,57 @@ def test_who_stops_the_service_reads_that_the_lamp_stays_on(tmp_path, capsys):
     until(service, lambda f: f.tracker.eye_lamp == "off", commands=[act("released")])
     service.tracker_left()
     assert capsys.readouterr().err == ""
+
+
+# ---- a new process of ours after one that was killed ----
+
+
+def test_a_lamp_left_on_by_an_ended_session_is_dark_before_the_next_animals_opens(tmp_path):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    sim.deaf |= {"close", "state", "check"}
+    until(service, lambda f: (folders[2] / ONE / "xcon" / "DONE").exists(), commands=[_end()])
+    again = _made(folders, eye_tracker=sim)
+    frame = _step(again)
+    assert sim.eye_lamp and frame.tracker.eye_lamp == "not known" and frame.tracker.may_be_on
+    sim.deaf.clear()
+    until(again, lambda f: f.tracker.eye_lamp == "off")
+    assert sim.held is None and not sim.eye_lamp and sim.names("open")[1:] == []
+
+
+def test_a_session_that_waits_for_its_return_is_taken_up_again_dark(tmp_path):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    sim.deaf.add("close")
+    _step(service, _end(returned=None))
+    again = _made(folders, eye_tracker=sim)
+    sim.deaf.clear()
+    until(again, lambda f: not sim.eye_lamp and f.tracker.eye_lamp == "off",
+          commands=[ResumeSession(by=BY, session_id=ONE)])
+    assert again.tracker.permission.held is None
+
+
+def test_a_release_as_it_opened_holds_after_a_restart_of_ours(tmp_path):
+    folders, sim = _folders(tmp_path), Simulated()
+    service = _made(folders, eye_tracker=sim)
+    ready(service)
+    real, took, go = sim._open, threading.Event(), threading.Event()
+
+    def slow(fields):
+        answer = real(fields)
+        took.set()
+        go.wait(5)
+        return answer
+
+    sim._open = slow
+    sim.deaf.add("head")
+    _step(service, _open())
+    assert took.wait(5) and sim.eye_lamp
+    _step(service, act("released"))
+    sim.deaf.clear()
+    again = _made(folders, eye_tracker=sim)
+    go.set()
+    until(again, lambda f: isinstance(f, Telemetry) and not sim.eye_lamp,
+          commands=[ResumeSession(by=BY, session_id=ONE)])
+    assert again.tracker.permission.held is None
+    assert _refused(_step(again, _start()))
