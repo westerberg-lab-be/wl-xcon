@@ -2528,6 +2528,20 @@ the n-th strobe of each times the n-th such change.
 
 `fluid_ml` is unchanged in meaning; nothing you read today moves.
 
+**A sample session with tokens** (2026-12-24; XC-955): `python3 tools/token_session.py OUT`, run from a wl-xcon checkout,
+writes a closed session folder with its manifest and `DONE` (animal `testmonk`, `config.json`'s `demo` with `gaze`
+`"scripted"`), three runs of a task of ours that is in no library, and beside it `expected.json`: every trial's balance at
+its start and end, its changes and its `fluid_ml`, and each hand token, exchange, refusal, pay-out and loss, worked out
+from the script apart from the record. The tool's head says what happens in it, and what cannot: no `exchange_owed`,
+which only a kiosk's lane writes. It is all simulated. Four things in it a reader can trip on:
+
+- **A row given or paid between runs keeps the last run's `trial_index`**: a hand token given there has `run` the run
+  that takes it and `trial_index` where the run before stopped. Join it on `trial_number`.
+- **A `tokens_lost` row's `run` is the run that held them**, though it is written as the next run starts.
+- **An exchange due at a balance of 0 or less writes nothing**, no row and no change (trial 4).
+- **A `refused` change has its sign**: above 0 a gain past the maximum, below 0 a loss past zero. It is not in the
+  balance.
+
 ## What is deliberately not asked for
 
 - A size on the stream. Doses on the reward line stay the timing of each dose.
