@@ -2868,8 +2868,9 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
     `FIXATION_ACQUIRED` takes no edge, and builds only what the simulator's port logs it with
     (`Recorded.mark`'s tuple; a rig's port is the card's). **With one position taken from both
     eyes** (`one_position`, `eyes.Eyes`), the right lost and back throughout, both lost once, and
-    the record of it overfull: not one object more."""
-    from tasks.visual_search import search
+    the record of it overfull: not one object more. **Its reaction time is taken too**, as `taskd`
+    asks of every trial (`timed`; XC-953): two numbers kept, nothing built."""
+    from tasks.visual_search import TASK, search
     from wl_xcon import run
 
     to = _search_drawn()["search.1"]
@@ -2902,9 +2903,9 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
 
     monkeypatch.setattr(run._Loop, "frame", measured_frame)
     result = run_trial(search, world, _SEARCH_FRAME, values=_SEARCH, effects=effects,
-                       fixation_codes=fixation_codes)
+                       fixation_codes=fixation_codes, timed=TASK.reaction_time)
 
-    assert result.outcome is Outcome.CORRECT
+    assert result.outcome is Outcome.CORRECT and result.reaction is not None
     assert result.visited == ("await_fix", "hold_fix", "array_on", "verify")
     assert measured == list(range(1, result.frames + 1))
     assert world.detector.ready and not world.detector.in_flight

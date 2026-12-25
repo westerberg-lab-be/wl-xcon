@@ -2272,7 +2272,9 @@ def _plan_faults(task: Task) -> list[Finding]:
         it, however the animal does: where every answer pays its condition -- each table it counts
         by classing every answer counted or spent, so a wrong one is never shown again -- it ends
         once its targets are used up, or its number of trials run if that is more. `None` where a
-        criterion, or an answer that does not pay, can keep it going."""
+        criterion, or an answer that does not pay, can keep it going. **A break on a catch trial is
+        judged as an answer is** (`Scheduler._scored`; the PI, 2026-12-24), so where a structure
+        can end in one it must pay too."""
         if block.criterion is not None or not isinstance(block.conditions, list) or not all(
                 isinstance(c, Condition) for c in block.conditions) or not isinstance(
                 block.counting, (Counting, type(None))):
@@ -2288,6 +2290,9 @@ def _plan_faults(task: Task) -> list[Finding]:
             answers = set(ANSWERS)
             if block.counting is None and structure.counting.withholding:
                 answers.add(Outcome.NO_RESPONSE)
+            if structure is not None and any(edge.to is Outcome.CATCH_BREAK
+                                             for state in structure.states for edge in state.go):
+                answers.add(Outcome.CATCH_BREAK)
             if any(table.of(answer, True) not in (COUNTED, SPENT) for answer in answers):
                 return None
         targets = sum(c.target for c in block.conditions if isinstance(c.target, int))

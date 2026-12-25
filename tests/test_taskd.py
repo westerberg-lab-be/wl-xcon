@@ -5555,7 +5555,7 @@ def test_a_mark_in_a_trial_that_faults_is_still_recorded(tmp_path, monkeypatch):
     from wl_xcon import taskd
 
     def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False, tokens=None):
+               fixation_codes=False, tokens=None, timed=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -5585,7 +5585,7 @@ def test_a_mark_in_a_later_trial_that_faults_is_recorded_with_that_trial_index(
     calls = []
 
     def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False, tokens=None):
+               fixation_codes=False, tokens=None, timed=None):
         calls.append(1)
         if len(calls) == 1:
             return real(trial, world, frame_period, values=values, effects=effects,
@@ -5617,7 +5617,7 @@ def test_a_stamp_that_cannot_be_written_as_the_session_closes_still_closes_the_r
     from wl_xcon import record, taskd
 
     def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
-               fixation_codes=False, tokens=None):
+               fixation_codes=False, tokens=None, timed=None):
         each_frame(1)
         raise RuntimeError("the display went away")
 

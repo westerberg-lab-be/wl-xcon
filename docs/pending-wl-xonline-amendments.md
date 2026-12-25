@@ -10,7 +10,10 @@ lab's `pending-wl-*-amendments.md` convention; wl-xonline's own asks of wl-xcon 
 trial line, and later a fifth. Nothing renamed or removed. The first section below.
 
 **Told, not asked, 2026-12-23, not yet delivered (the eye-calibration block's design, §12):** `mapping_version` on every
-trial's line, the lines of dots run again in the middle of a task, and two new files. The last section of this file.
+trial's line, the lines of dots run again in the middle of a task, and two new files. The second section.
+
+**Told, not asked, 2026-12-24, not yet delivered (XC-953):** `rig_rt_s`, the rig's own reaction time, on each trial's
+line that has one. The last section of this file.
 
 ---
 
@@ -60,3 +63,36 @@ is asked for.
 - **`eye_maps.jsonl` and `eyes_used.jsonl`** are new files in `xcon/`: each map put in force, a shift for drift among
   them, and which eyes each trial used. The map row an earlier session left has `carried` true; an `unused` row puts an
   earlier map back in force. Neither file goes out on the trial stream.
+
+---
+
+# TOLD, NOT ASKED — the rig's own reaction time on a trial's line, `rig_rt_s` (XC-953, 2026-12-24)
+
+> From wl-xcon's branch `popout-scoring`, not yet on its `main`. The PI asked for it on 2026-12-06, so that a live
+> panel can show reaction times from the rig's own scoring.
+
+**A line gains `rig_rt_s`, a number of seconds, only where the trial had a reaction time.** No key at all where there
+was no go, no response, or a break before the answer: read it as optional, never as 0. Nothing is renamed or removed,
+and the envelope's schema stays 1.
+
+- **From and to** what the trial's task declares (`ReactionTime`): from the frame the trial entered the state named to
+  the frame it left it for an ending named, the first time it did, **however the trial ended after**, so a wrong answer
+  and an abort have one too. In the pop-out search: from the frame of `GO_CUE` (4139) to the frame of `SACCADE_ONSET`
+  (4098), the eye found outside the fixation window. The go's change on the screen is drawn on the frame after its code.
+- **A catch trial has none**, held or not: the pop-out's definition ends on the search's saccade alone.
+- **Not one thing across tasks.** The reference search ends it at a look landing on an object, and a calibration dot's
+  runs from the dot to the eye reaching it. Compare within one task.
+- **Its clock is the trial's frame count** at the session's frame period: a whole number of frames, no eye tracker's
+  timestamp and no photodiode's; a refresh the display missed is not in it.
+- **It is the rig's online estimate, and nobody has measured how good it is.** Label it so. The reaction time an
+  analysis reports stays wl-xeval's, from the offline saccades.
+- A line of dots run again in the middle of a task (`interlude`) carries its own; pass it over as you do that line.
+
+```
+{"block": "Crowd", "condition": "crowd", "index": 41, "outcome": "correct", "rig_rt_s": 0.2, "trial_number": 42, …}
+```
+
+**And one scoring change to know of** (XC-952, the same branch): the rig now counts a break on a catch trial
+(`catch_break`) as a failure in a staircase and in the bars its suggestions stand on, as wl-xeval's `ANSWERED` does. No
+line changes shape; `stepped` may be true on such a trial. Since the PI's answer of 2026-12-24 ("Yes, wrong
+everywhere") it is also wrong in a block's own percent correct and in the console's right and wrong counts.

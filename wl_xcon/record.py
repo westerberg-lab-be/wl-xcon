@@ -997,6 +997,7 @@ class SessionRecord:
         pour_wait_s: "float | None" = None,
         run_s: "float | None" = None,
         tokens: "dict | None" = None,
+        rig_rt_s: "float | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1120,6 +1121,21 @@ class SessionRecord:
         changes in order, each its kind, count, reason and frame (`tokens.Bank.as_line`); null for a
         task declaring none.
 
+        **And the rig's own reaction time, `rig_rt_s`** (the PI, 2026-12-06, so a live panel can
+        show it; XC-953), in seconds, **the key absent where the trial had none**: no go, no
+        response, or its state left another way, a break say. **From and to** what the trial's task
+        declares (`task.ReactionTime`): from the frame the trial entered the state named to the
+        frame it left it for one of the endings named, the first time it did, however the trial
+        ended after. In the pop-out search: from the frame the go is commanded, whose `GO_CUE`
+        (4139) is strobed on it and whose changed fixation point is drawn on the frame after, to
+        the frame the loop first finds the eye outside the fixation window, whose `SACCADE_ONSET`
+        (4098) is strobed on it. A task may time something else, a look's landing or a dot's
+        acquisition, so it is compared within one task only. **Its clock is the trial's frame
+        count** at the session's frame period (`run.rig_rt_s`): a whole number of frames, no
+        timestamp of the eye tracker's and no photodiode's, and a refresh the display missed is not
+        in it. **It is the rig's online estimate, unmeasured, and not the reaction time an analysis
+        reports**, which wl-xeval takes from wl-xpreproc's offline saccades.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
@@ -1183,6 +1199,7 @@ class SessionRecord:
                 **({"task_amounts_changed": True} if task_amounts_changed else {}),
                 **(lane if given else {}),
                 **({} if interlude is None else {"interlude": interlude}),
+                **({} if rig_rt_s is None else {"rig_rt_s": rig_rt_s}),
             },
             sort_keys=True,
             default=_written,

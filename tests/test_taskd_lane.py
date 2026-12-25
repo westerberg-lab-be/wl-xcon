@@ -252,9 +252,11 @@ def test_run_behaves_as_before():
     for name in before:
         assert not set(_unchanged.ADDED_FIELDS) & {k for line in before[name]["trials"] for k in line}
         # **And each is on every line now** (the final review's M-5), but the mark of a task amount
-        # changed, which only a marked line carries.
+        # changed, which only a marked line carries, and the rig's reaction time, which only a line
+        # that has one does (XC-953).
         for line in now[name]["trials"]:
-            assert set(_unchanged.ADDED_FIELDS) - {"task_amounts_changed"} <= set(line), name
+            assert set(_unchanged.ADDED_FIELDS) - {
+                "task_amounts_changed", "rig_rt_s"} <= set(line), name
         assert aside(now[name]["trials"]) == aside(before[name]["trials"]), name
         assert now[name]["codes"] == before[name]["codes"], name
     assert len(before["staircase"]["trials"]) == 24

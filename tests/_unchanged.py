@@ -35,10 +35,12 @@ WALL_FIELDS = ("last_reward_at",)
 #: plan's Task 9 (its design's §13) added the label, each reward paid, the pour's wait and the mark
 #: of a task's own amount changed; its Task 13 the run clock a timed reward schedule reads
 #: (`run_s`, held by `tests/test_reward_soak.py`); its Task 15 the run's token balance and changes
-#: (`tokens`, null for a task declaring none; held by `tests/test_token_bank.py`). The rest are held
-#: by `tests/test_reward_record.py`; what the fixture holds, every other key and every strobed word,
-#: is still compared whole.
-ADDED_FIELDS = ("reward_sizes", "rewards", "pour_wait_s", "task_amounts_changed", "run_s", "tokens")
+#: (`tokens`, null for a task declaring none; held by `tests/test_token_bank.py`); and the rig's
+#: own reaction time, on the lines that have one (`rig_rt_s`, held by `tests/test_rig_rt.py`). The
+#: rest are held by `tests/test_reward_record.py`; what the fixture holds, every other key and
+#: every strobed word, is still compared whole.
+ADDED_FIELDS = ("reward_sizes", "rewards", "pour_wait_s", "task_amounts_changed", "run_s", "tokens",
+                "rig_rt_s")
 
 
 def _played(task: str, trials: int, seed: int, values: dict, blocks) -> dict:

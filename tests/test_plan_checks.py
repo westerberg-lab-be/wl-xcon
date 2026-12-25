@@ -20,6 +20,7 @@ from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.scheduler import CORRECT_ONLY, EVERY_TRIAL
 from wl_xcon.task import (
     OWED,
+    SPENT,
     Balanced,
     Block,
     ByCriterion,
@@ -28,6 +29,7 @@ from wl_xcon.task import (
     Counting,
     Cyclic,
     Order,
+    Outcome,
     Plan,
     Random,
     WithReplacement,
@@ -366,3 +368,19 @@ def test_a_middle_stage_that_cannot_end_before_the_fall_back_window_is_not_warne
     assert codes(Block("mid", [small]), task) == []
     assert codes(Block("mid", [small], trials=10)) == []
     assert codes(Block("mid", [dataclasses.replace(NEAR, target=10)])) == []
+
+    # A break on a catch trial is judged wrong (the PI, 2026-12-24; XC-952), so a structure that
+    # ends one and shows it again can run on too; one that uses it up ends as before.
+    def catching(after_stimulus: str):
+        trial = BASE.structures["detection"]
+        states = [dataclasses.replace(state, go=[
+            dataclasses.replace(edge, to=Outcome.CATCH_BREAK)
+            if edge.to is Outcome.TARGET_BREAK else edge for edge in state.go])
+            for state in trial.states]
+        assert states != trial.states
+        return dataclasses.replace(BASE, structures={"detection": dataclasses.replace(
+            trial, states=states, counting=dataclasses.replace(
+                trial.counting, after_stimulus=after_stimulus))})
+
+    assert codes(Block("mid", [small]), catching(OWED)) == []
+    assert codes(Block("mid", [small]), catching(SPENT)) == ["fall-back-unjudged"]

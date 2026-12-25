@@ -52,14 +52,29 @@ POPOUT_HASH_0 = "sha256:938c7ecd3c2edca68a736c75836fbc28c6d66bbe24e8a26e8eb1e403
 #: **Computed again 2026-12-13**, at the merge of `kiosk-design`: wl-xcon's review itself gained the
 #: every-task setting `fixation_settle` (the eye codes) and, in each "After each outcome" table, the
 #: outcomes `left` and `animal_changed` (the kiosk), and no other line. It was `ce580cc4...`, one
-#: value over steps 0 to 3 before the merge, as this is after it.
-POPOUT_REVIEW_0 = "sha256:538fc49fe4c19f0ff2c2b60798926ac6d695cf2bf9fc0bcde2d1f7cab5354af5"
+#: value over steps 0 to 3 before the merge, as this is after it. And 2026-12-24, for the one sentence
+#: `POPOUT_REVIEW_APPROVED`'s note names (XC-952); it was `538fc49f...`.
+POPOUT_REVIEW_0 = "sha256:a0423117e84b07cab4cd46d629105dc5db08acf56d88a718ddc3efc7922d4aaa"
 #: **The pop-out's content hash at its home** (step 3; §5.12): `content_hash(cli._load_task(path))`
 #: once it declares `home="search_and_attention"`, computed 2026-12-05 in the plan's Task 13. The
 #: only move of the migration: its home is part of what it declares (the PI's answer 13), so this is
 #: `POPOUT_HASH_0`'s task with that one field set, and its review is `POPOUT_REVIEW_0`'s but for
 #: the hash it shows (Ruling 7).
 POPOUT_HASH_3 = "sha256:1ac7ab3c54db1bb70af7286eaf690f41b7f1219b4a9ee493f34d0901818c0ac1"
+#: **The pop-out as the PI approved it on 2026-12-06** (BAS-01, BAS-06; wl-xtasks `popout-analysis`
+#: a53bd3b): the bar to move up starts at 0.75, Crowd shows one number of discs (6 to start) with no
+#: staircase, and `crowd_step` and `crowd_floor` are gone. A checkout at step 3 holds it, so its
+#: hash, the same task with no home and its review replace `POPOUT_HASH_3`, `POPOUT_HASH_0` and
+#: `POPOUT_REVIEW_0` there; the migration's pins stand for the steps before. `POPOUT_HASH_APPROVED`
+#: is the version wl-xtasks' `tasks/index.json` gives it. **Its review's pin was computed again
+#: 2026-12-24**, at the merge of main's kiosk and eye codes, for wl-xcon's own lines alone, the ones
+#: `POPOUT_REVIEW_0`'s note names; it was `fd08f07f...`, and both hashes stayed. And
+#: again the same day, for one sentence of wl-xcon's: a break on a catch trial steps a staircase
+#: easier (XC-952); it was `00c0e225...`, and both hashes stayed.
+POPOUT_HASH_APPROVED = "sha256:cf56a51c55954ae8f8334b10deea2ce713cd5ab585e5320f63bfc935f577a960"
+POPOUT_HASH_APPROVED_UNHOMED = (
+    "sha256:fcedbe37129d2e6b704b8a96cad95b210830bf43d3925595318fad2fbb1fc266")
+POPOUT_REVIEW_APPROVED = "sha256:e07c24f94dce83f6e6bd25b59d93874eb3a43a1131d8ded9fbb44ece290c0a0a"
 #: The pop-out's home paradigm from step 3 (§5.12), `paradigms/search_and_attention.py`.
 HOME = "search_and_attention"
 #: **The parts the pop-out imports from step 1** (§5.12): its fixation point's two looks and their
@@ -105,7 +120,8 @@ def test_the_popouts_hash_and_review_are_pinned():
     step = _step(root)
     task = _load_task(root / "tasks" / "popout_search.py")
     assert (step, content_hash(task), _review_pin(task)) == (
-        step, POPOUT_HASH_3 if step == 3 else POPOUT_HASH_0, POPOUT_REVIEW_0)
+        (step, POPOUT_HASH_APPROVED, POPOUT_REVIEW_APPROVED) if step == 3
+        else (step, POPOUT_HASH_0, POPOUT_REVIEW_0))
 
 
 def test_the_popout_loads_its_three_parts_with_versions():
@@ -169,7 +185,7 @@ def test_the_popout_declares_its_identity():
          "wl-xcon:docs/superpowers/specs/2026-11-16-popout-revision-design.md"), 100)
     assert (said.name, said.title, said.code, said.literal) == (
         "popout_search", "Pop-out search", 100, True)
-    assert content_hash(task) == (POPOUT_HASH_3 if step == 3 else POPOUT_HASH_0)
+    assert content_hash(task) == (POPOUT_HASH_APPROVED if step == 3 else POPOUT_HASH_0)
 
 
 def test_the_popouts_hash_moves_once_at_its_home():
@@ -184,8 +200,13 @@ def test_the_popouts_hash_moves_once_at_its_home():
     homed, unhomed = (dataclasses.replace(task, home=HOME), dataclasses.replace(task, home=""))
     assert POPOUT_HASH_3 != POPOUT_HASH_0
     assert (task.home, task.also_in) == ((HOME, ()) if step == 3 else ("", ()))
-    assert (content_hash(task), _review_pin(task)) == (
-        POPOUT_HASH_3 if step == 3 else POPOUT_HASH_0, POPOUT_REVIEW_0)
+    if step == 3:  # the approved task (`POPOUT_HASH_APPROVED`): its home is still all that moves it
+        assert (content_hash(task), _review_pin(task)) == (
+            POPOUT_HASH_APPROVED, POPOUT_REVIEW_APPROVED)
+        assert (content_hash(unhomed), content_hash(homed)) == (
+            POPOUT_HASH_APPROVED_UNHOMED, POPOUT_HASH_APPROVED)
+        return
+    assert (content_hash(task), _review_pin(task)) == (POPOUT_HASH_0, POPOUT_REVIEW_0)
     assert (content_hash(unhomed), content_hash(homed)) == (POPOUT_HASH_0, POPOUT_HASH_3)
 
 
@@ -211,7 +232,9 @@ def test_the_standard_config_sets_nothing_and_is_offered():
         assert not folder.exists()
         assert offered_configs(root, task) == ((), ())
         return
-    assert sorted(path.name for path in folder.glob("*")) == ["standard.py"]
+    # wl-xeval's declaration of its base analyses lives beside the config (wl-xtasks' CLAUDE.md,
+    # "Where things go"; approved by the PI on 2026-12-06), and no config is read from it.
+    assert sorted(path.name for path in folder.glob("*")) == ["analysis.toml", "standard.py"]
     config = load_config(root, "popout_search", "standard")
     assert config == STANDARD and config.settings == {}
     assert offered_configs(root, task) == ((STANDARD,), ())
@@ -350,7 +373,7 @@ def test_wl_xtasks_index_is_current(capsys):
     assert len(set(codes)) == len(codes)
     (task,) = [entry for entry in index["tasks"] if entry["name"] == "popout_search"]
     assert (task["name"], task["taskCode"], task["paradigm"], task["version"]) == (
-        "popout_search", 100, {"home": HOME, "alsoIn": []}, POPOUT_HASH_3)
+        "popout_search", 100, {"home": HOME, "alsoIn": []}, POPOUT_HASH_APPROVED)
     assert [part["name"] for part in task["parts"]] == sorted(PARTS)
     assert [(c["name"], c["settings"]) for c in task["configs"]] == [("standard", {})]
     assert (HOME, "Search and attention") in [(p["name"], p["title"]) for p in index["paradigms"]]

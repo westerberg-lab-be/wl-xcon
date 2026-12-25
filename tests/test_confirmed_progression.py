@@ -51,9 +51,10 @@ from wl_xcon.photometry import SRGB
 from wl_xcon.record import KINDS, STROBED
 from wl_xcon.review import render_task
 from wl_xcon.run import Scripted
+from wl_xcon.scheduler import Scheduler
 from wl_xcon.serve import BadCommand, parse_command
 from wl_xcon.task import SaccadeTo
-from wl_xcon.taskd import RunSpec, Session, SessionSpec
+from wl_xcon.taskd import RunSpec, Session, SessionSpec, _carried, went_on
 from wl_xcon.welfare import Deployment, Simulated as Pump
 
 WALL_NOW = 1_700_000_000.0
@@ -462,6 +463,47 @@ def test_the_bar_counts_answers_only(tmp_path):
     (row,) = _changes(session)
     assert (row["trial_number"], row["bar"]) == (8, {"correct": 4, "of": 5})
     assert _offered(session)[6] is None and _offered(session)[7].of == 5
+
+
+def test_a_break_on_a_catch_trial_is_wrong_in_both_bars(tmp_path):
+    """The PI, 2026-12-07 (XC-952): a break on a catch trial is a failure on the rig as it is
+    offline. In the bar to move up it takes one of the last answers' places, wrong; in the bar to
+    move back it is a wrong first answer. The reference search with its break after the array named
+    a catch's; engine test material."""
+    def caught(folder, script, commands=None, *, up):
+        folder.mkdir()
+        session = _two_stages(folder, script, commands, up=up)
+        path = folder / "search.py"
+        text = path.read_text()
+        assert "Outcome.TARGET_BREAK" in text
+        path.write_text(text.replace("Outcome.TARGET_BREAK", "Outcome.CATCH_BREAK"))
+        session.run()
+        assert session.refusals == []
+        return session
+
+    up = caught(tmp_path / "up", ["right", "right", "break", "right", "right", "right"],
+                up=(0.8, 5))
+    assert [line["outcome"] for line in _rows(up, "trials.jsonl")] == [
+        "correct", "correct", "catch_break", "correct", "correct", "correct"]
+    (row,) = _changes(up)
+    assert (row["trial_number"], row["bar"]) == (6, {"correct": 4, "of": 5})
+    assert _offered(up)[4] is None
+
+    back = caught(tmp_path / "back", ["right"] * 3 + ["break"] * 4 + ["right"],
+                  {4: [NextBlock(by=JAKE, suggestion=1)]}, up=(0.8, 3))
+    assert [(row["move"], row["now"], row["bar"]) for row in _changes(back)] == [
+        ("up", "Crowd", {"correct": 3, "of": 3}), ("back", "Alone", {"correct": 0, "of": 4})]
+
+    # **A resumed session counts it as the first did** (`taskd.went_on`, `_carried`).
+    task = _load_task(Path(up.spec.task))
+    went = went_on(task, resume.read(up.directory, departure=WALL_NOW).last_run)
+    plan = task.plans["train"]
+    again = Scheduler(blocks=list(plan.blocks), seed=0, counting=task.trial.counting,
+                      order=plan.order, start=went.position, values=lambda: went.values)
+    _carried(task, went, again)
+    assert (again.answers.correct, again.answers.of) == (3, 4), "the last four"
+    assert again.answers.wrong == {"catch_break": 1}
+    assert again.bar("up") == (4, 5, True)
 
 
 def test_under_drumming_the_bar_to_move_back_judges_each_trials_first_answer(tmp_path):
