@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-24**, for the merge of `calibration-block` into `main`, at the
+**Last updated 2026-12-24**, for the merge of `popout-analysis` into `main`, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -23,6 +23,14 @@ NI quotes 8 to 9 weeks for the task card, the PCIe-6353, so no rig can run a tas
 bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and online saccades, no hardware. Frame on
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
+
+## The pop-out search's analysis and scoring (on `main` with this commit)
+**`popout-analysis`**, with wl-xtasks' branch of that name: the task states how it is analyzed
+(`tasks/popout_search/analysis.toml`, read by wl-xeval's first build), and the rig scores it as the analysis does.
+- **A break on a catch trial is wrong in every count on the rig** (XC-952; the PI, 2026-12-07 and 2026-12-24): the
+  staircase, the bars, a block's percent correct and the console's right and wrong. Every other break stays out unless
+  the block scores it. What a trial pays, and whether it is shown again, still follow the task's own table.
+- **Each trial's line has the rig's own reaction time**, `rig_rt_s` (XC-953): the rig's estimate, not the analysis's.
 
 ## The eye calibration (on `main` since 2026-12-24)
 **`calibration-block`: the eye calibration at session start, drift, and reruns** (XC-001's build; the design above).
@@ -59,7 +67,7 @@ only): what it found unheld has tests, each proved to fail.
   it; its index is current by this branch's `wlx describe`. Then its index check is made required on its `main` (the PI,
   2026-12-06), and XC-880, XC-618 and XC-619 follow.
 - **Codes**: a task's is the literal `code=` in its file in wl-xtasks, the next free of 100-255, held by `wlx describe
-  --check`; the pop-out has 100; the gaze calibration 101, on `calibration-block`.
+  --check`; the pop-out has 100; the gaze calibration 101.
 - **On `main` since 2026-12-24**, swept clean at `16c87940` (run 51481926874), with wl-xtasks' `paradigms`.
 - **The clock rows and the open's warning read wl-time's `wl-clock` where it is installed** (XC-930, `hostclock.wl_clock`);
   the first rig's check is XC-940.
@@ -121,11 +129,8 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 ## What is next
 1. **The kiosk's pump, protocol 4** (XC-749, XC-746, XC-894): the branch `kiosk-pump-v4`, its design approved by the PI on
    2026-12-24, 13 tasks, each welfare-listed function's new code shown to the PI before its hash changes.
-2. **`popout-analysis`** with wl-xtasks' branch of that name; then wl-xeval's and wl-xonline's first builds, which are then
-   renamed wl-xgameover and wl-xlivefeed (the PI, 2026-12-24); then the settings of one animal (`animal-settings-design`).
-   **`popout-scoring`**, made from it: a break on a catch trial is wrong in every count on the rig (XC-952), and each trial's line
-   has the rig's own reaction time, `rig_rt_s` (XC-953). It merges with wl-xtasks' `tasks/index.json` written again
-   (`wlx describe`: one sentence of the pop-out's review); until then `test_wl_xtasks_index_is_current` fails.
+2. **wl-xeval's and wl-xonline's first builds**, which are then renamed wl-xgameover and wl-xlivefeed (the PI,
+   2026-12-24); then the settings of one animal (`animal-settings-design`).
 3. **Stage E** of the rewards (XC-872), and the Rust trial engine's Tasks 6 to 16, on `rust-engine-build`. Merging finished
    work needs no question to the PI since 2026-12-24; anything on welfare still does.
 4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
