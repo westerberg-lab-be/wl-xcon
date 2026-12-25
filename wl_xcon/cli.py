@@ -2123,6 +2123,23 @@ def main(argv: list[str] | None = None) -> int:
         "A demo's is the mouse, so it refuses this",
     )
     service_parser.add_argument(
+        "--eye-tracker", default=None, metavar="simulated|HOST:PORT",
+        help="the eye tracker whose session opens and closes with ours, and which lights the lamp at "
+        "the animal's eye for a head said to be fixed. simulated is a stand-in with no lamp behind "
+        "it; an address is refused until the tracker's commands are built (XC-971). Omitted, this "
+        "console lights and watches no lamp. Refused beside a demo and a kiosk",
+    )
+    service_parser.add_argument(
+        "--eye-tracker-state-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the eye tracker's word on how it stands (default 2, the "
+        "contract's)",
+    )
+    service_parser.add_argument(
+        "--eye-tracker-reply-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the eye tracker's answer to any other command (default 10, "
+        "an engineering default, unmeasured)",
+    )
+    service_parser.add_argument(
         "--allocation", type=Path, default=None,
         help="the event-code allocation. It must carry HEAD_FIXED, HEAD_RELEASED, "
         "PARAM_CHANGED, RUN_START and RUN_END, which every session here strobes, so the "

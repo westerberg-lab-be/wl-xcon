@@ -71,6 +71,7 @@ from wl_xcon import sizes as _sizes
 from wl_xcon import tokens as _tokens
 from wl_xcon import trialstream
 from wl_xcon import variation
+from wl_xcon import xgaze as _xgaze
 from wl_xcon.actor import Actor, System, to_map_or_none
 from wl_xcon.animals import animal_id, is_id
 from wl_xcon.assignment import CONFIG_KEY as ASSIGNMENT_KEY
@@ -250,6 +251,13 @@ SYSTEM_AUTOMATIC = System("automatic")
 #: pauses a session whose pump has not finished the last reward within the wait's bound
 #: (`Session._await_pour`, `pour.hold`). Never resumed by the rig: a person resumes it.
 SYSTEM_PUMP = System("pump")
+
+#: **The rig itself, for its eye tracker** (`_tracker_ready`; XC-958): who pauses a session whose
+#: eyes cannot be trusted. Never resumed by the rig: a person resumes it, and it is asked again.
+SYSTEM_EYES = System("eye tracker")
+#: How long a boundary waits for the eye tracker's answer before it takes another pass, so that an
+#: answer that comes at once costs no pass. An engineering default, unmeasured.
+TRACKER_SETTLE_S = 0.05
 
 #: **What a person's resume is told while the display is down and the pause is the rig's** (build E's
 #: Call 7; Review Focus 2): refused, since the next trial would only fault, and the session goes on
@@ -2759,6 +2767,11 @@ class Session:
     _set_aside: dict = field(init=False, default_factory=dict, repr=False)
     #: Why no earlier map could start this session, where one was passed over (`eyemaps.past`).
     _eye_unlike: str = field(init=False, default="", repr=False)
+    #: **The eye tracker this session is told to** (`xgaze.Tracker`; the service's, set as the session
+    #: opens), `None` where none is named, in a demo, at a cage and in a kiosk's lane; and whether
+    #: the run in progress reads the eyes.
+    tracker: "_xgaze.Tracker | None" = field(init=False, default=None, repr=False)
+    _tracker_reads: bool = field(init=False, default=False, repr=False)
     #: Whether the run in progress reads gaze and was last warned that no eye is in use
     #: (`_no_eye_warned`), so it is said once each time it comes about.
     _no_eye: bool = field(init=False, default=False, repr=False)
@@ -5279,6 +5292,43 @@ class Session:
                        f"trial {index}: the display process is a new one since the last "
                        f"boundary (it restarted); the rig attached its region and gave it the "
                        f"screen again, and the reports the old one held unread are counted lost")
+
+    @property
+    def tracker_frame(self) -> "_link.TrackerFrame | None":
+        """The eye tracker, for the console (`link.TrackerFrame`; schema 34). Read at a boundary."""
+        return None if self.tracker is None else _link.TrackerFrame(**self.tracker.frame())
+
+    def tracker_said(self) -> None:
+        """What the eye tracker's client has to say, onto the changes feed."""
+        for kind, by, said in self.tracker.heard():
+            self._feed(kind, by, self.wall_now(), said)
+
+    def _tracker_ready(self, index: int) -> bool:
+        """**Whether the trial about to start may, for the eye tracker** (its part 7.4), asked last at
+        a boundary, once the last trial is wholly over -- scored, written, its reward ordered and
+        poured -- and only where nothing holds the session already. `False` takes another pass of the
+        boundary, so a stop, a pause, the limits and every command are asked meanwhile. **An eye that
+        cannot be trusted pauses the session here**, as the rig, with a warning; a person resumes it,
+        and it is asked again. No time-out of ours lets a trial go."""
+        maps = self.eyemaps
+        eyes = _xgaze.EYES
+        if self._block is None and maps is not None:
+            rule = self._eye_rule()
+            eyes = tuple(eye for eye, used in zip(eyes, (rule.left, rule.right)) if used)
+        until = time.monotonic() + TRACKER_SETTLE_S
+        while True:
+            said, why = self.tracker.before_trial(self._tracker_reads, eyes,
+                                                  (self.run_index, index))
+            left = until - time.monotonic()
+            if said != _xgaze.WAIT or left <= 0:
+                break
+            self.tracker.wait(left)
+        self.tracker_said()
+        if said == _xgaze.PAUSE:
+            why = f"waiting for the eye tracker: {why}"
+            self._pause(SYSTEM_EYES, index, why=why)
+            self._feed("warning", SYSTEM_EYES, self.wall_now(), why)
+        return said != _xgaze.WAIT
 
     def _display_resume(self, index: int) -> None:
         """**The rig's own resume** (build E's Call 6), asked once a pass of the paused loop from its
@@ -11185,6 +11235,7 @@ class Session:
         # its own pass (`_calibrate`; the plan's Call 6), never in a kiosk lane (Call 11); and any
         # other run's gaze worlds given the map in force and the eyes the tasks use, its starting
         # without a calibration this session, or on a poor map, warned of and accepted by name.
+        self._tracker_reads = calblock.is_block(task) or _reads_gaze(task)
         facts = self._gaze_facts(make_world)
         calibrating = False
         self._gazing = facts is not None
@@ -11502,6 +11553,9 @@ class Session:
                 and returns, the pause over, to the top of the loop.
                 """
                 self._display_resume(index)
+                if self.tracker is not None:
+                    self.tracker.turn(self.run_index, index, between_runs=False)
+                    self.tracker_said()
                 self._index = index
                 self._publish()
 
@@ -12412,6 +12466,9 @@ class Session:
         None for a block."""
         maps = self.eyemaps
         if maps is None or calblock.is_block(task):
+            return []
+        if self.tracker is not None and self.tracker.not_looked_for():
+            # Nobody looks for the eyes in this session, so nothing is missing (7.5).
             return []
         self._no_eye = False
         current = maps.current
@@ -13554,6 +13611,10 @@ class Session:
         failed, self._display_failed = self._display_failed, False
         if self.paused_at is None and (failed or not self.display.alive()):
             self._pause(SYSTEM_DISPLAY, index)
+        # **The eye tracker, last** (`_tracker_ready`): its `apply` goes only from here.
+        if (self.tracker is not None and self.paused_at is None
+                and not self._tracker_ready(index)):
+            return "again"
         if self.paused_at is not None:
             # Held here, at the boundary, until a resume or an ending
             # (P4d-2b spec §5.1). A resume goes back to the top, where
@@ -13595,6 +13656,9 @@ class Session:
         Focus 1); then its frames take a press (`_by_hand`), and as they end a press not read pays
         nothing (`_press_ended`). A trial of any other task is played as it always was."""
         by_hand = self.spec.lane is None and _waits_by_hand(trial)
+        if self.tracker is not None:
+            # Nothing is sent to the eye tracker, waited for or heard until the trial is over.
+            self.tracker.trial_begins()
         made = make_world(trial, shown_values, index)
         # **Its gaze world, for the console's live view** (`_gaze_now`), between trials: sent from
         # its first frame, and let go as its frames end.
@@ -13725,6 +13789,8 @@ class Session:
             self._press_ended()
             # Between trials the rig reads no gaze, so none is sent (`_gaze_now`).
             self._gaze_world = None
+            if self.tracker is not None:
+                self.tracker.trial_over()
         # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
         # screen to a page blanks it now, as the animal's screen is until the next trial's
         # first frame. Asked of the world, once a trial, never in a frame.

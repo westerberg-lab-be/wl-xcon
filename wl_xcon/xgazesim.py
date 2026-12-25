@@ -1,0 +1,204 @@
+"""**A stand-in for the eye tracker** (XC-958; `xgaze`), until wl-xgaze's commands are built: the
+rules of its part 7 as agreed on 2026-12-25, in this process, with nothing behind them -- no camera,
+no lamp, no box. For tests and for trying the console (`wlx taskd --eye-tracker simulated`).
+
+It keeps what the tracker says it keeps, so a test can ask whether a lamp *would* be lit
+(`eye_lamp`), and it can be made to fail in each way the contract names. Every ask is on `asked`.
+"""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from .xgaze import EYES, MAYBE_ON, REFUSALS, NoAnswer
+
+#: The level a simulated session opens at: the contract's first start level.
+FIRST_W_M2 = 2.0
+
+
+class Simulated:
+    """The eye tracker's side of the contract. Its switches, each read as an ask comes:
+
+    - `refuse[command]`: a list of words, one taken for each ask, each a refusal;
+    - `mute`: the commands that act but whose answer never comes; `deaf`: those that never arrive;
+    - `hold[command]`: an `Event` the answer waits for, or the ask's own time, or its being dropped;
+    - `box`: whether the eye box answers; `memory`: whether it can store a confirmation;
+    - `counts`: whether the count check passes; `doubt`: the eyes the next `apply` starts again;
+      `starts`: how many times `state` says "starting" of one, and then `ends` ("known" or "off")."""
+
+    address = "simulated"
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, dict]] = []
+        self.refuse: dict[str, list] = {}
+        self.mute: set[str] = set()
+        self.deaf: set[str] = set()
+        self.hold: dict[str, threading.Event] = {}
+        self.box, self.memory, self.counts = True, True, True
+        self.doubt: tuple[str, ...] = ()
+        self.starts, self.ends = 1, "known"
+        #: Whether the PI has released the behavior lamps: not yet, so they stay dark (7.1 point 1).
+        self.behavior_released = False
+        self.behavior_video = False
+        self.warnings: list[tuple[str, str]] = []
+        self.pulses = dict.fromkeys(EYES, "known")
+        self.recordings = 0
+        self.held: dict | None = None
+        self.eye_lamp = self.behavior_lamps = False
+        self._starting: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    # ---- what a test, or a fault, does to it ----
+
+    def power_cut(self) -> None:
+        """The box lost its power: every lamp dark, and the head not known until a person says."""
+        with self._lock:
+            self.eye_lamp = self.behavior_lamps = False
+            if self.held is not None:
+                self.held["head"] = "unknown"
+            self.warnings = [("The eye box lost its power. Say how the head is.", "box_power_lost")]
+
+    def names(self, command: str) -> list[dict]:
+        """The fields of each ask of `command`, in order."""
+        return [fields for name, fields in self.asked if name == command]
+
+    # ---- the wire ----
+
+    def ask(self, command: str, fields: dict, reply_s: float | None,
+            dropped: threading.Event) -> dict:
+        self.asked.append((command, dict(fields)))
+        if command in self.deaf:
+            raise NoAnswer("no answer came")
+        waits = self.hold.get(command)
+        if waits is not None:
+            left = reply_s
+            while not waits.wait(0.01):
+                if dropped.is_set():
+                    raise NoAnswer("let go")
+                if left is not None and (left := left - 0.01) <= 0:
+                    raise NoAnswer("no answer came")
+        with self._lock:
+            queued = self.refuse.get(command)
+            answer = (self._refused(queued.pop(0)) if queued
+                      else getattr(self, f"_{command}")(fields))
+        if command in self.mute:
+            raise NoAnswer("no answer came")
+        return answer
+
+    @staticmethod
+    def _refused(word: str) -> dict:
+        return {"refused": word, "why": REFUSALS.get(word, "")}
+
+    def _light(self) -> None:
+        held = self.held
+        self.eye_lamp = (held is not None and self.box and held["head"] == "fixed"
+                         and not held["without_eyes"])
+        self.behavior_lamps = (held is not None and self.box and self.behavior_released
+                               and held["head"] in ("fixed", "free"))
+
+    def _is(self, fields: dict) -> str:
+        if self.held is None or (fields.get("session"), fields.get("recording")) != (
+                self.held["session"], self.held["recording"]):
+            return "not known"
+        return "open"
+
+    def _open(self, fields: dict) -> dict:
+        if self.held is not None:
+            return self._refused("session_open")
+        folder = Path(fields["folder"]).parent
+        if not folder.is_dir():
+            return self._refused("folder_missing")
+        if (folder / "DONE").exists():
+            return self._refused("already_done")
+        without = fields.get("without_eyes") is True
+        head = "fixed" if fields.get("head") == "fixed" else "free"
+        if not without:
+            for ok, word in ((self.box, "box_silent"), (self.counts, "count_check"),
+                             (self.memory or head == "free", "box_memory")):
+                if not ok:
+                    return self._refused(word)
+        self.recordings += 1
+        self.held = {"session": fields["session"], "recording": self.recordings, "head": head,
+                     "without_eyes": without}
+        self._light()
+        return {"recording": self.recordings, "head": head}
+
+    def _state(self, fields: dict) -> dict:
+        for eye, left in list(self._starting.items()):
+            if left > 0:
+                self._starting[eye] = left - 1
+            else:
+                del self._starting[eye]
+                self.pulses[eye] = self.ends
+        held = self.held
+        return {
+            "session": None if held is None else {"session": held["session"],
+                                                  "recording": held["recording"]},
+            "head": None if held is None else held["head"],
+            "without_eyes": held is not None and held["without_eyes"],
+            "eye_lamp_on": self.eye_lamp if self.box else None,
+            "lamp_w_m2": FIRST_W_M2 if self.box and self.eye_lamp else None,
+            "behavior_lamps_lit": self.behavior_lamps if self.box else None,
+            "behavior_video_recording": self.behavior_video and held is not None,
+            "pulses": dict(self.pulses),
+            "warnings": [text for text, _ in self.warnings],
+            "warning_codes": [code for _, code in self.warnings],
+            "reason": "",
+        }
+
+    def _head(self, fields: dict) -> dict:
+        if (known := self._is(fields)) != "open":
+            return {"session_is": known}
+        if fields["head"] == "fixed":
+            if fields.get("confirmed") is not True:
+                return self._refused("bad_request")
+            if not self.memory:
+                return self._refused("box_memory")
+        self.held["head"] = "fixed" if fields["head"] == "fixed" else "free"
+        self.warnings = []
+        self._light()
+        return {"session_is": known}
+
+    def _close(self, fields: dict) -> dict:
+        if (known := self._is(fields)) != "open":
+            return {"session_is": known}
+        self.held = None
+        self._light()
+        return {"session_is": known} | ({} if self.box else {"why": MAYBE_ON})
+
+    def _apply(self, fields: dict) -> dict:
+        if (known := self._is(fields)) != "open":
+            return {"session_is": known}
+        for eye in self.doubt:
+            self._start(eye)
+        self.doubt = ()
+        return {"session_is": known,
+                "starting": [eye for eye in EYES if self.pulses[eye] not in ("known", "unmatched")]}
+
+    def _start(self, eye: str) -> None:
+        self.pulses[eye], self._starting[eye] = "starting", self.starts
+
+    def _start_eye(self, fields: dict) -> dict:
+        self._start(fields["eye"])
+        return {}
+
+    def _go_on_unmatched(self, fields: dict) -> dict:
+        self._starting.pop(fields["eye"], None)
+        self.pulses[fields["eye"]], self.counts = "unmatched", True
+        return {}
+
+    def _restart(self, fields: dict) -> dict:
+        for eye in EYES:
+            self._start(eye)
+        return {}
+
+    def _check(self, fields: dict) -> dict:
+        return {"passed": True} if self.counts else (
+            self._refused("count_check") | {"passed": False})
+
+    def _lamp(self, fields: dict) -> dict:
+        return {}
+
+    def _behavior_lamps(self, fields: dict) -> dict:
+        return {}

@@ -127,6 +127,7 @@ from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
 from wl_xcon import warnlist
+from wl_xcon import xgaze as _xgaze
 from wl_xcon.actor import Actor, Box
 from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.cli import (
@@ -831,7 +832,8 @@ NO_KIOSK = ("no kiosk session is open, and a lane command is for one animal's la
 #: **The service's commands taken in any phase** (the console settings build's Task 8): never a
 #: run's, and never refused for a run in progress -- a new color is saved as its set's proposed
 #: file between runs and at a run's boundary alike (`Service._define_color`).
-_ANY_PHASE = (_link.DefineColor,)
+#: **And a person's act on the eye tracker** (`Service._tracker_command`), between trials.
+_ANY_PHASE = (_link.DefineColor, _link.TrackerCommand)
 
 
 class _Routed:
@@ -900,6 +902,9 @@ class _Routed:
                     continue
                 service._ending = command
                 kept.append(_link.Stop(by=command.by))
+            elif isinstance(command, _link.TrackerCommand):
+                # The eye tracker is the service's in any phase, and this is between trials.
+                service._tracker_command(command)
             elif isinstance(command, _ANY_PHASE):
                 # A new color is the service's in any phase, a run's never (the console settings
                 # build's Task 8): saved as its set's proposed file at this boundary, between trials.
@@ -964,6 +969,8 @@ class Service:
         bridge: "_bridge.Port | None" = None,
         eye_source: "_eye.Newest | None" = None,
         eye_source_name: str = "",
+        eye_tracker: object = None,
+        eye_tracker_bounds: dict | None = None,
         kiosk_pictures: Path | None = None,
     ) -> None:
         missing = [
@@ -1095,6 +1102,15 @@ class Service:
             raise SystemExit("refused: a live eye tracker is a rig service's gaze, and a demo's "
                              "is the mouse and a kiosk's lanes read none, so it was given beside "
                              "one. Nothing was made")
+        #: **The eye tracker** (`xgaze.Tracker`; `--eye-tracker`), for this service's life, or `None`
+        #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for.
+        self.tracker = None if eye_tracker is None else _xgaze.Tracker(
+            eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
+            **(eye_tracker_bounds or {}))
+        self._tracker_broken = ""
+        if eye_tracker is not None and (demo_service or bridge is not None or identity is not None):
+            raise SystemExit("refused: --eye-tracker is a rig service's; a demo lights no lamp and a "
+                             "kiosk has no eye tracker. Nothing was made")
         #: Whether this service's rig carries the stand-in housings in the place of unmeasured ones
         #: (demo mode §3.6), as a demo kiosk's does (`_serve`): its drawing says so.
         self.stand_in_housings = False
@@ -1345,12 +1361,15 @@ class Service:
         except Exception as broken:  # noqa: BLE001 -- contained (XC-688), said by `_kiosk_fault`
             serving = False
             self._kiosk_fault(broken)
+        if self.tracker is not None:
+            wait = self.tracker.within(wait)
         mark = self.link.idle(0.0 if self._handing() else wait)
         if mark:
             self._mark(mark)
         commands = self.link.drain()
         for command in commands:
             self._routed(command)
+        self._tracker_turn()
         self.publish()
         if self.kiosk is not None:
             # A kiosk session's boundary (the kiosk plan's Task 7): no run of `_start`'s is ever
@@ -1438,6 +1457,9 @@ class Service:
                 # Schema 30 (XC-356): the systems the New session dialog offers as ticks.
                 systems=() if self.demo_service else handoff.ordered(self.rig.systems),
                 systems_ticked=() if self.demo_service else self._systems_ticked(),
+                # Schema 34: the eye tracker, with no session of ours open there.
+                tracker=None if self.tracker is None
+                else _link.TrackerFrame(**self.tracker.frame()),
             )
         )
 
@@ -3583,11 +3605,12 @@ class Service:
                 ),
                 *_contained(
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
-                    lambda: _preflight.unmeasured(
+                    lambda: _preflight.with_eye_tracker(session.tracker, loaded,
+                        _preflight.unmeasured(
                         _dosing.behind(session.pump), demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
                         else self.kiosk.calibration, today=self._today(), resumed=resumed,
-                        eye_source=self.eye_source_name if self.eye_source is not None else ""),
+                        eye_source=self.eye_source_name if self.eye_source is not None else "")),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())
@@ -3839,11 +3862,22 @@ class Service:
             self._refuse("end", command.by, "; ".join(said))
             return
         del kiosk
+        if self.session is not None and self.session.phase == "awaiting_return":
+            # The animal is on its way out, so no lamp stays lit until its return is recorded.
+            self._tracker_close(self.session.spec.session_id, self.session.directory)
         closed = []
         if held is not None and self.session is None and self.kiosk is None:
             closed.append(held)
         left = {found.session_id for found in self.stranded}
-        closed.extend(entry for entry in stranded if entry[0] not in left)
+        for number, directory in closed:
+            self._tracker_close(number, directory)
+        ended = [entry for entry in stranded if entry[0] not in left]
+        closed.extend(ended)
+        if self.tracker is not None:
+            for number, directory in ended:
+                if (directory / _xgaze.ROWS).exists():
+                    # One left open there by a crash of ours, and never taken up again.
+                    self.tracker.close(number, directory)
         closed = [entry for entry in closed if syncbox.usable(entry[0]) is None]
         if closed:
             # The end is recorded, so the console is shown it now, never held until the box
@@ -3887,13 +3921,100 @@ class Service:
         **A start naming a config** goes by `_start_from_config`, which hands it to `_route` itself:
         here for the same reason, so every start, with a config or without, meets `_route`'s guards
         and then `_start`, both welfare-listed and neither knowing of configs."""
+        if isinstance(command, _link.TrackerCommand):
+            self._tracker_command(command)
+            return
         idle = self.session is None
         if isinstance(command, _link.StartRun) and command.config is not None:
             self._start_from_config(command)
         else:
             self._route(command)
         if idle and self.session is not None:
+            self._tracker_opened(command)
             self._announce()
+
+    # --- the eye tracker (XC-958; `xgaze`) -------------------------------------------
+
+    def _tracker_opened(self, command) -> None:
+        """**The eye tracker told of the session just opened, or taken up again** (its part 7.1), at
+        once and once, by the form's own choice: a deployment that says head-fixed is the
+        confirmation, and only exactly that one is sent as fixed. **Nothing is sent for a demo, nor
+        for a session at a cage**, where no eye tracker is."""
+        session, tracker = self.session, self.tracker
+        spec = session.spec
+        if (tracker is None or spec.demo is not None
+                or spec.deployment not in (Deployment.RIG_FIXED, Deployment.RIG_CHAIRED)):
+            return
+        session.tracker = tracker
+        if isinstance(command, _link.ResumeSession):
+            tracker.resume(spec.session_id, session.directory, spec.subject)
+        else:
+            tracker.open(spec.session_id, session.directory, spec.subject,
+                         _xgaze.FIXED if spec.deployment is Deployment.RIG_FIXED else _xgaze.FREE,
+                         command.by)
+        self._tracker_turn()
+
+    def _tracker_command(self, command: _link.TrackerCommand) -> None:
+        """**A person's act on the eye tracker**, in any phase, between trials; one that cannot be
+        done is refused, saying why, and nothing is sent."""
+        tracker, by, act = self.tracker, command.by, command.act
+        if tracker is None:
+            why = _xgaze.NOT_NAMED
+        elif self.session is not None and self.session.tracker is None:
+            why = ("this session has no eye tracker: a demo and a session at the cage light no "
+                   "lamp, so nothing was sent")
+        elif act in (_xgaze.FIXED, _xgaze.FREE):
+            why = tracker.say_head(act, by)
+        elif act in _link.TRACKER_EYES:
+            why = tracker.for_an_eye(act, command.eye, by)
+        else:
+            why = {"check": tracker.start_check, "stop_check": tracker.stop_check,
+                   "released": tracker.released, "without_eyes": tracker.without_eyes,
+                   "restart": tracker.restart}[act](by)
+        if why is not None:
+            self._refuse(command.KIND, by, why)
+
+    def _tracker_turn(self) -> None:
+        """**The eye tracker's pass between runs** (`xgaze.Tracker.turn`), and what it has to say, on
+        the open session's feed or the idle one. A fault in it is said, never the service's end; its
+        lamps are then not known."""
+        tracker = self.tracker
+        if tracker is None:
+            return
+        try:
+            tracker.turn()
+        except Exception as broken:  # noqa: BLE001 -- said; the session's own record goes on
+            tracker.state = None
+            tracker.silent_why = f"this console's side of it failed ({_fault(broken)})"
+            if self._tracker_broken != tracker.silent_why:
+                self._tracker_broken = tracker.silent_why
+                self._tracker_say("warning", None, f"the eye tracker: {tracker.silent_why}. "
+                                                   f"{_xgaze.MAYBE_ON}")
+        for kind, by, said in tracker.heard():
+            self._tracker_say(kind, by, said)
+
+    def _tracker_say(self, kind: str, by: "Actor | None", said: str) -> None:
+        if self.session is not None:
+            self.session.say(kind, by, said)
+        else:
+            self._kiosk_warning(said, kind)
+
+    def _tracker_close(self, number: str, directory: Path) -> None:
+        """**The eye tracker's session closed with ours** (7.3 point 2), before anything else is told
+        and before the next pass: only one it was told of."""
+        if self.tracker is not None and self.tracker.visit is not None \
+                and self.tracker.visit.session == number:
+            self.tracker.close(number, directory)
+            self._tracker_turn()
+
+    def _ended_here(self, number: str) -> Path | None:
+        """The record's folder of session `number` where it is one this rig told the eye tracker of and
+        has ended, else `None`: neither the open one nor one stranded."""
+        if not _folder_name(number) or number in {found.session_id for found in self.stranded} or (
+                self.session is not None and self.session.spec.session_id == number):
+            return None
+        directory = self.root / number / XCON_DIRNAME
+        return directory if (directory / _xgaze.ROWS).is_file() else None
 
     def _announce(self) -> None:
         """**`session_manifest.yaml`, as soon as a session is open here**, so the data pipeline takes
@@ -3910,6 +4031,8 @@ class Service:
     def _handing(self) -> bool:
         """Whether a session's files are owed and may be written now: only with nothing open, and one
         session at a time, a process of its own past its time (`handoff.APART_S`) not waited for."""
+        if self.tracker is not None and self.tracker.holds_files():
+            return False  # Its first `close` is out, and its answer belongs in the session's files.
         return (self.session is None and self.kiosk is None and not self.open_kiosks
                 and (self._handed is not None or bool(self._owed))
                 and all(apart.late for apart in self._apart))
@@ -4350,6 +4473,8 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
             _eye.source_address(eye_name)
         except _eye.BadSource as bad:
             raise SystemExit(f"{bad}. Nothing was made") from None
+    _tracker_refused(args, beside=args.demo is not None or bool(kiosk_parts)
+                     or demo_kiosk is not None)
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -4413,6 +4538,30 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
         os.close(held)
 
 
+def _tracker_refused(args, beside: bool) -> None:
+    """**`--eye-tracker`'s refusals, before anything is made**: beside a demo or a kiosk, an address,
+    which cannot be reached yet (`xgaze.named`), and a wait that is no time."""
+    named = getattr(args, "eye_tracker", None)
+    waits = [(flag, getattr(args, name, None)) for flag, name in (
+        ("--eye-tracker-state-timeout", "eye_tracker_state_timeout"),
+        ("--eye-tracker-reply-timeout", "eye_tracker_reply_timeout"))]
+    if named is None:
+        for flag, value in waits:
+            if value is not None:
+                raise SystemExit(f"refused: {flag} is given with no --eye-tracker. Nothing was made")
+        return
+    if beside:
+        raise SystemExit("refused: --eye-tracker is a rig service's; a demo lights no lamp and a "
+                         "kiosk has no eye tracker. Nothing was made")
+    try:
+        _xgaze.named(named)
+    except _xgaze.Unwired as unwired:
+        raise SystemExit(f"refused: {unwired}. Nothing was made") from None
+    for flag, value in waits:
+        if value is not None and not (math.isfinite(value) and value > 0):
+            raise SystemExit(f"refused: {flag} is a time in seconds, above 0. Nothing was made")
+
+
 def _say_started(service: Service, link, demo, defaulted: tuple = (),
                  stream_file=None, unstreamed: bool = False) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
@@ -4449,6 +4598,10 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
     elif unstreamed:
         print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
     _say_sync_box(service, defaulted)
+    if service.tracker is not None:
+        print(f"  eye tracker: {service.tracker.wire.address}"
+              + (", which lights no lamp and watches none"
+                 if service.tracker.wire.address == "simulated" else ""), flush=True)
     for found in service.stranded:
         print(
             f"  stranded: session {found.session_id} "
@@ -4675,6 +4828,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
         kiosk_parts = kiosk_parts or {}
+        tracker = getattr(args, "eye_tracker", None)
+        tracker = None if tracker is None else _xgaze.named(tracker)
         stand_in = False
         if getattr(args, "demo_kiosk", None) is not None:
             # **A demo kiosk's service** (the kiosk plan's Task 13): its animals demo subjects in
@@ -4699,6 +4854,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             trial_stream=stream,
             eye_source=eye_source,
             eye_source_name=eye_name or "",
+            eye_tracker=tracker,
+            eye_tracker_bounds={keyword: value for keyword, value in (
+                ("state_s", getattr(args, "eye_tracker_state_timeout", None)),
+                ("reply_s", getattr(args, "eye_tracker_reply_timeout", None))) if value is not None},
         )
         service.stand_in_housings = stand_in
         if args.demo_root is not None:
