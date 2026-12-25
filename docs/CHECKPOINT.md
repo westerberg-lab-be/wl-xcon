@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-25**, for the merge of `after-calibration` into `main`, at the
+**Last updated 2026-12-25**, after the merge of `after-calibration` (`c637719f`), by `notes-cleanup`, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -24,7 +24,7 @@ bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and onlin
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## Which program made a record, and small follow-ups (on `main` with this commit)
+## Which program made a record, and small follow-ups (on `main` since 2026-12-25)
 **`after-calibration`**: `software` (name, version, commit, clean) in `config.json`, on every run's start row and on a
 kiosk's `opened` and `restarted` rows (XC-340, `wl_xcon/software.py`); a color proposed at the rig names its proposer by
 kind, `box` or `member`, never by name (XC-955); `tools/token_session.py`, a sample session with tokens and its account
@@ -32,9 +32,15 @@ worked out apart; the pipeline is imported as `wl_xsavefile`, in CI too.
 **Next: the kiosk's pump, protocol 4** (branch `kiosk-pump-v4`, its design in
 `docs/superpowers/specs/2026-12-24-kiosk-pump-protocol-4-design.md` there).
 
+## The neighbors on 2026-12-25
+- **Both analysis packages have their first build on `main` and their new names**: wl-xgameover (was wl-xeval; `bdf35eb`,
+  its command `wlxgo`) and wl-xlivefeed (was wl-xonline; `5509078`, `wlxlf`). Dated records here keep the old names.
+- **wl-xmultitap's hub reads the booth's temperature, humidity, door and a spare switch**, on link format v1.3 (its `main`,
+  `b5bdb7a`; in simulation only, nothing ordered). Nothing here saves them yet (XC-967).
+
 ## The pop-out search's analysis and scoring (on `main` since 2026-12-25)
 **`popout-analysis`**, with wl-xtasks' branch of that name: the task states how it is analyzed
-(`tasks/popout_search/analysis.toml`, read by wl-xeval's first build), and the rig scores it as the analysis does.
+(`tasks/popout_search/analysis.toml`, read by wl-xgameover's first build), and the rig scores it as the analysis does.
 - **A break on a catch trial is wrong in every count on the rig** (XC-952; the PI, 2026-12-07 and 2026-12-24): the
   staircase, the bars, a block's percent correct and the console's right and wrong. Every other break stays out unless
   the block scores it. What a trial pays, and whether it is shown again, still follow the task's own table.
@@ -137,8 +143,7 @@ Appendix C), XC-680 (wl-sync), XC-681 (wl-xarcade).
 ## What is next
 1. **The kiosk's pump, protocol 4** (XC-749, XC-746, XC-894): the branch `kiosk-pump-v4`, its design approved by the PI on
    2026-12-24, 13 tasks, each welfare-listed function's new code shown to the PI before its hash changes.
-2. **wl-xeval's and wl-xonline's first builds**, which are then renamed wl-xgameover and wl-xlivefeed (the PI,
-   2026-12-24); then the settings of one animal (`animal-settings-design`).
+2. **The settings of one animal** (`animal-settings-design`).
 3. **Stage E** of the rewards (XC-872), and the Rust trial engine's Tasks 6 to 16, on `rust-engine-build`. Merging finished
    work needs no question to the PI since 2026-12-24; anything on welfare still does.
 4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
