@@ -2694,3 +2694,43 @@ the object can be published as written.
   is of that commit.
 - **A record from before this build has no `software`**: not known. Every such record is a simulated one, and those from before
   XC-952 (above) count a break on a catch trial the old way; every record with `software` counts it the new way.
+
+# PROPOSED 2026-12-25: the eye tracker's session in the record, `xcon/eye_tracker.jsonl` (XC-958)
+
+> **Proposed, and not on `main`**: wl-xsavefile sees this before the merge of `gaze-session`, and may ask for other
+> names. Nothing existing is renamed or removed. Written only in a session with an eye tracker; every such record is a
+> simulated one until wl-xgaze's commands are built.
+
+**One new file, `xcon/eye_tracker.jsonl`**, one JSON object a line, appended as things happen between trials and never in
+one. It is listed in `xcon/DONE`, and nothing is added to it after. **Every row has** `at` (the wall clock, seconds, as a
+control row's), `what`, `run` and `trial` (the run and the index of the trial it came before, or null between runs) and `by`
+(who did it, as in `controls.jsonl`, or null for what no person did).
+
+| `what` | Its own fields | It says |
+|---|---|---|
+| `head` | `head` "fixed" or "free"; `how` "form", "chosen again", "the head was asked for" or "released" | What a person said of the head, and when. Never written by a program |
+| `asked` | `command` ("open", "head", "close", "start_eye", "go_on_unmatched", "restart", ...), and `head`, `without_eyes`, `eye` or `over` where it has one | A command that left for the eye tracker |
+| `answered` | `command`; `answer` "yes", "refused" or "none"; `refused` (the fixed word), `why`, `recording`, `session_is`, `starting`, each null or absent where there is none | What came of it. "none": no answer, so whether it was done is not known. `apply`, sent after every trial, has a row only where it was refused, unanswered, or named an eye |
+| `eyes` | `looked_for` true or false; `why`; `chosen`, true on the row of a person's choice to go on without eyes | **From this row on, whether the eyes were looked for.** False: read no eye position, and expect none |
+| `lamps` | `eye_lamp_on`, `behavior_lamps_lit`, `behavior_video_recording`: true, false or **null**; `lamp_w_m2`; `head` as the tracker says it; `answered` | The lamps, a row at each change. **Null is "not known", never "off"**. After a restart of the eye box the behavior lamps come back by themselves, `head` still "unknown": that is no word on the head |
+| `pulses` | `left`, `right`: "known", "unmatched", "starting", "off", another word, or null | Whether each eye's pictures can be matched to their pulses, a row at each change. "unmatched": a person went on with that eye's time uncertain by one or more pulses |
+| `warnings` | `warnings`, `warning_codes`: two lists of one length, "" where a warning has no code | What the tracker warned of, a row at each change |
+| `check` | `result` "passed", "failed" or "stopped" (a person stopped waiting: counts as failed); `why`; `waited_s` | The count check of the eye cameras before the session |
+| `paused` | `why` | The rig paused for the eye tracker. The pause itself is in `controls.jsonl` |
+| `joining`, `mismatch` | `why` | A session taken up again after a restart; the tracker's head or session was not ours |
+
+- **In `controls.jsonl`**, a pause made for the eyes has `by` `{"kind": "system", "name": "eye tracker"}`, a system name you
+  have not seen before.
+- **The release our own record marks at a run's or a session's end is not in this file**, and is never told to the eye
+  tracker: only a person's *The head is released* is.
+- **The scoring of a sample whose pulse is in doubt (`pulse_mark`) is not in this build** (XC-971): no trial's line is
+  marked. Until it is, join the `pulses` rows to the trials.
+
+**The session's folders and markers** (agreed between wl-xgaze, you and us on 2026-12-25; its part 7.7):
+
+- The eye tracker writes in the session folder's own `xeyes/`, which `open` names; wl-xcon writes nothing there.
+- **`open` is refused for a session that has its `DONE`** (`already_done`): its files are complete and may have been taken
+  over, so nothing is added.
+- `close` always ends with the tracker's `VIDEO_DONE`, which also says when there is no video.
+- **The rig's folder is cleared by a person**, by the list you give, and only after `VIDEO_DONE`. No program of ours clears
+  it.

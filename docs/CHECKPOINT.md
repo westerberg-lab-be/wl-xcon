@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-25**, for the merge of `after-calibration` into `main`, at the
+**Last updated 2026-12-25**, for the branch `gaze-session`, not merged, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -24,7 +24,16 @@ bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and onlin
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
-## Which program made a record, and small follow-ups (on `main` with this commit)
+## The session with the eye tracker (branch `gaze-session`, not on `main`)
+**wl-xcon's half of the contract with wl-xgaze, part 7** (XC-958, XC-185): `wl_xcon/xgaze.py`, its stand-in `xgazesim.py`,
+the calls in `service.py` and `taskd.py`, the console's lamps and questions, `link.SCHEMA` 34, and the record
+`xcon/eye_tracker.jsonl`. architecture.md's `xgaze` row says how it works. `wlx taskd --eye-tracker simulated` runs it; an
+address is refused, for wl-xgaze's commands are not built (XC-971). No welfare-listed function changed.
+**Before it merges:** the PI's welfare review of it as built (it decides whether the lamp at an animal's eye may be
+lit, and whether its functions join the welfare list), and wl-xsavefile's answer on the record's rows
+(`docs/pending-wl-preproc-amendments.md`, its last section). Left: XC-971 to XC-976.
+
+## Which program made a record, and small follow-ups (on `main`)
 **`after-calibration`**: `software` (name, version, commit, clean) in `config.json`, on every run's start row and on a
 kiosk's `opened` and `restarted` rows (XC-340, `wl_xcon/software.py`); a color proposed at the rig names its proposer by
 kind, `box` or `member`, never by name (XC-955); `tools/token_session.py`, a sample session with tokens and its account

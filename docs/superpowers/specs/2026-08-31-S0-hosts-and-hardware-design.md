@@ -1469,6 +1469,28 @@ bot check was served. Each row carries its finding; this is the summary.
   before. Buying those accessories from Teledyne direct instead is a per-row choice.
 - **The camera-box budget (§7.6) is unchanged**: nothing it counts moved.
 
+### 7.12 What the eye box needs of the rig (2026-12-25)
+
+Agreed with wl-xgaze on 2026-12-25 (its contract with wl-xcon, part 7.6). A box in the booth starts the eye cameras and
+lights the lamps. **These are requirements, not an approval to buy: nothing here is ordered, and the eye cameras are
+tentative.** Where an older line of this document says otherwise (the eight fibers of 2026-12-19), this list holds.
+
+1. **Two coax connectors in the booth's wall panel**, one for each eye camera, that join their shell to the cage and
+   still pass the link's speed. Connectors rated 12G were found, but insulated ones; one that does both is
+   **UNVERIFIED**.
+2. **Four ST fibers through the wall**: exposure out, barcode in, and the control link's two.
+3. **Room for the box** on the booth's frame, low, away from the head and near the camera plate.
+4. **A booth outlet and wall space** for its supply, a bought and certified brick of about 100 W in a small metal shield,
+   and for its DC cable.
+5. **A bond** from the box to the booth's one earth point.
+6. **Insulating mounts** for the camera plate in both positions, and a contact in each position's pin block that codes
+   its number.
+7. **At the tracker's PC:** a slot for the capture card, and a USB port for the control link's adapter.
+8. **The noise test, one device at a time, includes the box and the tracker's PC**, whose supply feeds the eye cameras
+   over the coax.
+9. **The speakers in perforated metal from the start, and the monitor's mount ready for a shield** (the PI, 2026-12-19):
+   a decision for the whole booth.
+
 ---
 
 ## 8. Open items
