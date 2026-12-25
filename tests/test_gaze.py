@@ -68,7 +68,7 @@ def _targets() -> tuple[tuple[float, float], ...]:
 #: `WLX_REQUIRE_PREPROC=1`, which is what CI sets. Same guard as `test_calibration.py`.
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.eye.xcon import read_xcon_map as _read_their_map
+    from wl_xsavefile.eye.xcon import read_xcon_map as _read_their_map
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

@@ -1,7 +1,7 @@
 """The eye-calibration codes (the eye-calibration codes design, 2026-12-08): what the trial loop
 strobes so wl-xpreproc can fit each session's gaze map from the stream, read as wl-xpreproc reads it.
 
-wl-xpreproc's consumer is `wl_xpreproc/schema/eye.py`, `EyeCalibration.make` (its main `f2cec1a`):
+wl-xpreproc's consumer is `wl_xsavefile/schema/eye.py`, `EyeCalibration.make` (its main `f2cec1a`):
 one pass over the decoded stream, a window opened at `FIXATION_ACQUIRED` with the last role-0
 `TARGET_POSITION` before it, closed at `FIXATION_END`. That pass runs inside a DataJoint `make`, so
 `_their_windows` transcribes it; the decode is theirs (`decode_stream`, through the `wl-preproc`
@@ -57,7 +57,7 @@ import _sessions  # noqa: E402
 
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.contracts import events as their_events
+    from wl_xsavefile.contracts import events as their_events
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

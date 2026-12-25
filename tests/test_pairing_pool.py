@@ -920,7 +920,7 @@ def test_wl_preprocs_reader_takes_the_widening_and_its_hold(tmp_path):
     and its hold with no problem, `sequence` on neither, and its field reader reads the move it
     was told of, `"widen"`."""
     try:
-        from wl_preproc.events.rigrecords import change_fields, read_rig_records
+        from wl_xsavefile.events.rigrecords import change_fields, read_rig_records
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(
@@ -1122,7 +1122,7 @@ def _their_reader():
     """wl-preproc's reader of the change log, or the test skipped -- failed where
     `WLX_REQUIRE_PREPROC=1`, as CI runs it."""
     try:
-        from wl_preproc.events.rigrecords import change_fields, read_rig_records
+        from wl_xsavefile.events.rigrecords import change_fields, read_rig_records
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

@@ -56,7 +56,7 @@ from wl_xcon import picturelog as _picturelog
 from wl_xcon import record as _record
 from wl_xcon.record import CONFIG, WELFARE_NOTES, WHOLE, XCON_DIRNAME
 
-#: `wl_xpreproc.contracts.paths.SYSTEMS`, in its order: the systems its watcher can wait for. **Not
+#: `wl_xsavefile.contracts.paths.SYSTEMS`, in its order: the systems its watcher can wait for. **Not
 #: the lab's own eye tracker**, listed as `xgaze` once its reader of version 2 is merged there (XC-742).
 SYSTEMS = ("syncbox", "spikeglx", "rhs", "ohdpi", "bcam")
 
@@ -69,11 +69,11 @@ SYSTEM_NAMES = {
     "bcam": "behavior cameras",
 }
 
-#: `wl_xpreproc.contracts.paths.MANIFEST_FILENAME` and `DONE_MARKER_FILENAME`.
+#: `wl_xsavefile.contracts.paths.MANIFEST_FILENAME` and `DONE_MARKER_FILENAME`.
 MANIFEST = "session_manifest.yaml"
 DONE = "DONE"
 
-#: `wl_xpreproc.contracts.kiosk.KIOSK_DIRNAME`: a kiosk session's shared folder, the name its marker
+#: `wl_xsavefile.contracts.kiosk.KIOSK_DIRNAME`: a kiosk session's shared folder, the name its marker
 #: gives as its `system` (`assignment.KIOSK_DIRNAME`, `kiosk.Kiosk.directory`).
 KIOSK = "kiosk"
 #: The kiosk's session log in it (`kiosk.SESSION_LOG`), which says whether it has closed and what of
@@ -153,7 +153,7 @@ def stamp(at: float) -> str:
 def manifest(*, session_id: str, subject: str, rig: str, started_at: float,
              expected_systems, stimulus_calibration_id: str | None,
              animal_folder: str | None = None) -> dict:
-    """What `session_manifest.yaml` says, key for key (`wl_xpreproc.contracts.manifest`). **A kiosk
+    """What `session_manifest.yaml` says, key for key (`wl_xsavefile.contracts.manifest`). **A kiosk
     lane's names its folder** (`animal_folder`, their kiosk intake's §5.1); no other session's has
     the key, so a rig's manifest is as it was."""
     return {

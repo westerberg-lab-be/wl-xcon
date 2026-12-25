@@ -64,10 +64,10 @@ from wl_xcon.welfare import Simulated as Pump
 #: fails this module under `WLX_REQUIRE_PREPROC=1`, which CI sets.
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.contracts import events as their_events
-    from wl_preproc.events.assemble import assemble as their_assemble
-    from wl_preproc.events.rigrecords import CHANGES_NAME, read_rig_records
-    from wl_preproc.events.rigtiming import code_times, time_records
+    from wl_xsavefile.contracts import events as their_events
+    from wl_xsavefile.events.assemble import assemble as their_assemble
+    from wl_xsavefile.events.rigrecords import CHANGES_NAME, read_rig_records
+    from wl_xsavefile.events.rigtiming import code_times, time_records
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

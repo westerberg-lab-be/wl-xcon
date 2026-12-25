@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     # record has no use for at run time, and `trial` needs only `as_record`.
     from wl_xcon.levels import Position
 
-#: The session's folder: `wl_preproc.contracts.paths.XCON_DIRNAME`, copied rather than
+#: The session's folder: `wl_xsavefile.contracts.paths.XCON_DIRNAME`, copied rather than
 #: imported, because nothing on a task PC imports `wl-preproc`. It was `expcontroller`
 #: until 2026-09-28, when the package became wl-xcon (PI) and wl-preproc renamed its
 #: constant first. `tests/test_record.py` reads theirs and fails if the two drift.

@@ -59,10 +59,10 @@ CPU_S = 120
 
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.contracts.events import decode_stream
-    from wl_preproc.events.assemble import assemble
-    from wl_preproc.events.rigrecords import read_rig_records
-    from wl_preproc.events.rigtiming import time_records
+    from wl_xsavefile.contracts.events import decode_stream
+    from wl_xsavefile.events.assemble import assemble
+    from wl_xsavefile.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigtiming import time_records
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

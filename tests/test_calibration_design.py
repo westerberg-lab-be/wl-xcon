@@ -31,7 +31,7 @@ RECORDS = ROOT / "docs" / "measurements" / "dev-machine"
 
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    import wl_preproc.eye.calibration  # noqa: F401 -- the tool measures with theirs
+    import wl_xsavefile.eye.calibration  # noqa: F401 -- the tool measures with theirs
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

@@ -1446,9 +1446,9 @@ def test_the_full_sweeps_heaviest_part_is_predicted_under_four_hours_on_the_slow
 # would be silent: a skip on a dispatch, a pass saved before every shard ran.
 # ---------------------------------------------------------------------------
 
-#: wl-preproc by its new name (wl-xpreproc since 2026-12-06): GitHub redirects the old URL, but
+#: wl-preproc by its new name (wl-xsavefile since 2026-12-24): GitHub redirects the old URL, but
 #: the workflow names the repository it means.
-_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xpreproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
+_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xsavefile", "xtasks": "westerberg-lab-be/wl-xtasks"}
 _KEY = ".mutation-full-passed"
 
 
@@ -1498,11 +1498,11 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     pins = _step(plan, id="pins")
-    # wl-xpreproc's main is read by `pins`; wl-xtasks by the `xtasks` step every job
+    # wl-xsavefile's main is read by `pins`; wl-xtasks by the `xtasks` step every job
     # that checks it out runs (its branch named like ours, else its main;
     # `tests/test_ci.py`), whose one SHA `pins` takes and every shard checks out.
     assert (
-        "git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main"
+        "git ls-remote https://github.com/westerberg-lab-be/wl-xsavefile.git refs/heads/main"
         in pins["run"]
     )
     assert "wl-xtasks.git" not in pins["run"]
@@ -1527,7 +1527,7 @@ def _run_pins(tmp_path, heads: dict[str, str], kind: str = "full") -> tuple[subp
     """The `pins` step's script, run by bash as a runner would (`bash -e`), with
     `${{ steps.tree.outputs.tree }}` filled in, `heads["xtasks"]` (if any) as the
     SHA the `xtasks` step resolved, in its `XTASKS` env, and a stand-in `git`
-    that answers `ls-remote` for wl-xpreproc's main with `heads["preproc"]` (if
+    that answers `ls-remote` for wl-xsavefile's main with `heads["preproc"]` (if
     any), and nothing for any other URL."""
     step = _step(_jobs()["nightly-plan"], id="pins")
     assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}",

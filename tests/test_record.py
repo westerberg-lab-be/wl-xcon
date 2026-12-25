@@ -41,7 +41,7 @@ _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 
 
 def _their_folder_name() -> str | None:
-    """`wl_preproc.contracts.paths.XCON_DIRNAME`, read by the parser.
+    """`wl_xsavefile.contracts.paths.XCON_DIRNAME`, read by the parser.
 
     **Not imported**: that module imports `wl_sync` for `SessionId`, and CI checks out
     wl-preproc but not wl-sync. The constant is a string literal, so the assignment in
@@ -49,14 +49,8 @@ def _their_folder_name() -> str | None:
     plain literal assignment raises: the constant moving is exactly what this test is
     here to notice, and it must not pass because it could not find it.
     """
-    # The newest name first (wl-xpreproc since 2026-12-06, its `6f39f2e`; wl-xsavefile next): what
-    # is left under an old name is an alias with no source files, so its folder holds no `contracts/`.
-    # An old name is for a checkout from before its rename, and goes with the alias.
-    for name in ("wl_xsavefile", "wl_xpreproc", "wl_preproc"):
-        spec = importlib.util.find_spec(name)
-        if spec is not None and spec.submodule_search_locations:
-            break
-    else:
+    spec = importlib.util.find_spec("wl_xsavefile")
+    if spec is None or not spec.submodule_search_locations:
         return None
     source = Path(next(iter(spec.submodule_search_locations))) / "contracts" / "paths.py"
     for node in ast.parse(source.read_text(encoding="utf-8")).body:
@@ -1354,14 +1348,14 @@ def test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them(tmp
     """**The path, not the piece** (build E's Task 9; wl-preproc's answer of 2026-11-24): a session
     the rig paused when its display died and resumed when it was back, then paused again by the rig,
     taken over by a person and resumed by them, on an allocation with `PAUSE` and `RESUME`; and one
-    without either. wl-preproc's reader of `controls.jsonl` (`wl_preproc/events/rigrecords.py`,
+    without either. wl-preproc's reader of `controls.jsonl` (`wl_xsavefile/events/rigrecords.py`,
     `WLX_REQUIRE_PREPROC` as the other contract tests) takes every row with no problem, the rig's as
     `by_kind` `system`, `by_name` `display`, nothing else of an actor; the rig's pause with its
     `PAUSE` code and its resume with `RESUME`; a person's pause over the rig's coded as having
     strobed nothing (`event_code` null, "right as ruled", their point 4); and on the allocation
     without the codes the rig's rows coded the same way, so it times them through the clock fit."""
     try:
-        from wl_preproc.events.rigrecords import read_rig_records
+        from wl_xsavefile.events.rigrecords import read_rig_records
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if _REQUIRED:
             raise AssertionError(

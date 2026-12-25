@@ -46,8 +46,8 @@ from wl_xcon.health import (
 
 _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
-    from wl_preproc.contracts.protocol import SCHEMA_VERSION, HealthResponse
-    from wl_preproc.contracts.protocol import plain_text as their_plain_text
+    from wl_xsavefile.contracts.protocol import SCHEMA_VERSION, HealthResponse
+    from wl_xsavefile.contracts.protocol import plain_text as their_plain_text
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

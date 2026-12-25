@@ -660,7 +660,7 @@ def test_wl_preprocs_reader_takes_the_suggested_and_declined_rows(tmp_path):
     and hold rows with no problem, `sequence` on neither, and its field reader reads their kinds,
     the stage each names and the detail it was told of."""
     try:
-        from wl_preproc.events.rigrecords import change_fields, read_rig_records
+        from wl_xsavefile.events.rigrecords import change_fields, read_rig_records
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

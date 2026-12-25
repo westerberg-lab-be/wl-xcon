@@ -418,12 +418,12 @@ def test_a_demo_record_reads_back_through_wl_preproc(answered):
     simulated card's strobed stream decoded and assembled into
     one trial per trial line, each ending on its outcome's marker."""
     try:
-        from wl_preproc.contracts import events as their_events
-        from wl_preproc.events.assemble import assemble
-        from wl_preproc.events.rigrecords import change_fields, read_rig_records
-        from wl_preproc.events.rigruns import read_rig_runs
-        from wl_preproc.events.rigsession import read_rig_session
-        from wl_preproc.events.rigtrials import read_rig_trials
+        from wl_xsavefile.contracts import events as their_events
+        from wl_xsavefile.events.assemble import assemble
+        from wl_xsavefile.events.rigrecords import change_fields, read_rig_records
+        from wl_xsavefile.events.rigruns import read_rig_runs
+        from wl_xsavefile.events.rigsession import read_rig_session
+        from wl_xsavefile.events.rigtrials import read_rig_trials
     except ImportError as exc:  # pragma: no cover - exercised by the CI job
         if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
             raise AssertionError(

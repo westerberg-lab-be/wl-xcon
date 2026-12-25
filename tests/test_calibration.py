@@ -825,8 +825,8 @@ _REQUIRED = os.environ.get("WLX_REQUIRE_PREPROC") == "1"
 try:
     import numpy as np
 
-    from wl_preproc.eye import calibration as their_calibration
-    from wl_preproc.eye.xcon import read_xcon_map
+    from wl_xsavefile.eye import calibration as their_calibration
+    from wl_xsavefile.eye.xcon import read_xcon_map
 except ImportError as exc:  # pragma: no cover - exercised by the CI job
     if _REQUIRED:
         raise AssertionError(

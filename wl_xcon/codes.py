@@ -35,7 +35,7 @@ TASK_SPECIFIC = range(4096, 32768)
 #: 4137 provisionally, and the four token events 4146 to 4149, numbered by wl-xtasks (XC-873);
 #: wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number anywhere yet**
 #: (`UNNUMBERED`, below). wl-preproc's frozen codec
-#: (`wl_preproc/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
+#: (`wl_xsavefile/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
 #: It declares three values beside them: `Escape.RUN_START` (0x8006) and `Marker.RUN_END` (4),
 #: which the framework strobes beside the allocation's `RUN_START` and `RUN_END`
 #: (`encode.RUN_ESCAPE`, `RUN_END_MARKER` below), and `Escape.PARAM_CHANGE` (0x8005), which it
@@ -108,7 +108,7 @@ class Allocation:
         )
 
 
-#: `Marker` values transcribed from `wl-preproc/wl_preproc/contracts/events.py`,
+#: `Marker` values transcribed from `wl-preproc/wl_xsavefile/contracts/events.py`,
 #: which is frozen and carries an explicit warning that renumbering silently
 #: relabels every prior recording. Mirrored rather than imported so the rig carries
 #: no pipeline dependency; the round-trip tests keep the mirror honest
@@ -147,7 +147,7 @@ RUN_END_MARKER = 4
 #: **wl-preproc's `TaskEvent.FIXATION_ACQUIRED` and `FIXATION_END`** (256 and 257), which bound
 #: a completed hold on the fixation point: the window their eye calibration averages raw gaze
 #: over, paired with the last `TARGET_POSITION` of role `FIXATION_POINT` before it
-#: (`wl_xpreproc/schema/eye.py`, `EyeCalibration.make`, read at their main `f2cec1a`). **Emitted,
+#: (`wl_xsavefile/schema/eye.py`, `EyeCalibration.make`, read at their main `f2cec1a`). **Emitted,
 #: not allocated**: they predate ADR-0007's split and were carried over as already allocated,
 #: never renumbered; `TaskEvent` 256-4095 is wl-xtasks' to allocate, and these two are not a new
 #: allocation. The framework strobes them itself, never a task (`run._Loop`, `eyecodes`; the
@@ -156,7 +156,7 @@ RUN_END_MARKER = 4
 FIXATION_ACQUIRED = 256
 FIXATION_END = 257
 #: **wl-preproc's `TaskEvent.CALIBRATION_START` and `CALIBRATION_END`** (258 and 259), which bound
-#: a calibration epoch inside any task (`wl_xpreproc/contracts/events.py`, read at their main
+#: a calibration epoch inside any task (`wl_xsavefile/contracts/events.py`, read at their main
 #: `cc7eb6ec`, 2026-12-13): the framework strobes them around a rerun of the calibration dots in the
 #: middle of a task's run (`taskd.Session._step_aside`; the eye-calibration block's design §9 and
 #: §12), the first just before its first trial's `TRIAL_START` and the second after its last

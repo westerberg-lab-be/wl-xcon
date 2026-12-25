@@ -30,7 +30,7 @@ from wl_xcon.record import EYE_CALIBRATION, EYE_MAPS, EYES_USED, SessionRecord
 from wl_xcon.taskd import RunSpec
 
 try:
-    from wl_preproc.eye.xcon import read_xcon_map as _read_their_map
+    from wl_xsavefile.eye.xcon import read_xcon_map as _read_their_map
 except ImportError:  # pragma: no cover -- `WLX_REQUIRE_PREPROC` fails the suite without it
     _read_their_map = None
 
@@ -1285,8 +1285,8 @@ def test_wl_preproc_reads_the_session_start_block_as_a_calibration(_coded, monke
     block, bounded by 258 and 259."""
     import ast
     import inspect
-    from wl_xpreproc.contracts import events
-    from wl_xpreproc.events.assemble import assemble
+    from wl_xsavefile.contracts import events
+    from wl_xsavefile.events.assemble import assemble
 
     stream = [(at * 0.001, word) for at, word in enumerate(_coded.card.inner.codes)]
     decoded = events.decode_stream(stream)
@@ -1350,7 +1350,7 @@ def test_the_demo_calibration_session_is_whole_and_its_samples_lie_on_its_words(
     `TARGET_POSITION` names and give the raw vector the true optics give there, moved by the true
     drift that `optics.json` says was in force at that sample."""
     from wl_xcon import codes
-    from wl_xpreproc.contracts import events
+    from wl_xsavefile.contracts import events
 
     root = Path(__file__).resolve().parents[1]
     out, folder = _demo
@@ -1474,7 +1474,7 @@ def test_the_demo_sessions_maps_read_true_after_each_change(_demo):
 
     from wl_xcon import codes
     from wl_xcon.calibration import EyeMap
-    from wl_xpreproc.contracts import events
+    from wl_xsavefile.contracts import events
 
     out, folder = _demo
     xcon = folder / "xcon"
@@ -1536,8 +1536,8 @@ def test_wl_preproc_reads_the_demo_session_with_its_rerun(_demo):
     blocks, the rerun's dots inside the task's, bounded by one 258 and one 259; and its map reader
     takes `eye_calibration.yaml`, the rerun's map, for both eyes."""
     from wl_xcon.codes import CALIBRATION_END, CALIBRATION_START
-    from wl_xpreproc.contracts import events
-    from wl_xpreproc.events.assemble import assemble
+    from wl_xsavefile.contracts import events
+    from wl_xsavefile.events.assemble import assemble
 
     _, folder = _demo
     xcon = folder / "xcon"

@@ -4,7 +4,7 @@
 already `wl-preproc`'s offline baseline, so online-versus-offline disagreement measures
 *staleness and latency* rather than two different algorithms. Anything else would have
 made the disagreement uninterpretable, which is the whole point of running the same
-method twice. Read `wl_preproc/eye/detect/engbert_kliegl.py`, `.../velocity.py` and
+method twice. Read `wl_xsavefile/eye/detect/engbert_kliegl.py`, `.../velocity.py` and
 `.../geometry.py` before changing anything here; the constants below are theirs.
 
 **Two functions and one class, in that order of trust.** `velocity` and `median_scale`

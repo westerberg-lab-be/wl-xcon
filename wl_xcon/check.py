@@ -362,7 +362,7 @@ TRIAL_CAP = f"the longest trial ({LONGEST_TRIAL_S / 60:g} minutes)"
 #: `long-condition-name`.
 CONDITION_NAME_LIMIT = TEXT_LIMIT
 #: The longest condition name wl-preproc's main-sequence table groups trials under: a longer one's
-#: trials are dropped from its group there (`wl_preproc/schema/main_sequence.py`'s
+#: trials are dropped from its group there (`wl_xsavefile/schema/main_sequence.py`'s
 #: `_VARCHAR_LEN`, read 2026-10-30). Named in the same warning.
 _GROUP_NAME_LIMIT = 255
 
