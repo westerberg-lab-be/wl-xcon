@@ -67,6 +67,10 @@ TOKENS = ("Tokens(gain={{'correct': 1}}, loss={{}}, max_balance=10, debt=False, 
           "look=TokenLook('disc', Gray(40.0), Polar(10.0, 270.0), 0.8, 1.2), debt_warn_trials=20)")
 #: Every third completed trial, a per-token exchange of `reward_token`.
 EVERY_3 = dict(triggers="(EveryN(3),)", size="reward_token", per_token=True)
+#: **Every field of an `exchange_owed` and an `exchange_refused` row** (XC-955), as
+#: `docs/pending-wl-preproc-amendments.md` tells wl-xpreproc.
+NO_FLUID_ROW = {"kind", "by", "at", "at_local", "trial_index", "event_code", "run", "reason", "why",
+                "balance"}
 #: The amount `reward_correct` pays, and a per-token exchange at most.
 CORRECT_ML, EXCHANGE_ML = 0.35, 0.40
 SESSION = "2027-01-14_01"
@@ -669,6 +673,8 @@ def test_a_kiosk_exchange_with_no_room_in_the_queue_waits_and_is_paid_when_it_fi
                if row["kind"] == "exchange_owed"]
     assert (owed["reason"], owed["balance"]) == ("every 1 trials", 2)
     assert "room for 5 doses" in owed["why"] and "is 10" in owed["why"]
+    assert set(owed) == NO_FLUID_ROW, "the row as docs/pending-wl-preproc-amendments.md gives it"
+    assert (owed["by"], owed["event_code"]) == (None, None)
     assert service.kiosk._faulting.pump_raised is None
 
     cage.pump.room = lambda: 15
@@ -800,6 +806,103 @@ def test_an_exchange_that_pays_nothing_is_refused_with_nothing_spent():
             exchange.exchange(bank, rig, table, None)
         assert bank.balance == 1 and bank.rows[-1].kind == "hand_give"
         assert rig.welfare.commanded == 0.0 and rig.welfare.pump.delivered == []
+
+
+def test_an_exchange_the_table_pays_nothing_for_writes_an_exchange_refused_row(tmp_path):
+    """XC-955. A person sets the per-token size to 0 mL between trials, so the exchange due after the
+    third trial pays nothing: one `exchange_refused` row -- by nobody, no code strobed, why, the
+    trigger's reason and the balance, still held -- and that trial's line holds no exchange, its tokens
+    kept and its fluid its own reward's. Not tried again at the next boundary; the size set back,
+    the next boundary due pays."""
+    folders = _token_task(tmp_path, [_stage("Long", 20)])
+    service = _opened(folders)
+    session = service.session
+
+    def sets(value):
+        return lambda _session: service.link.queue(
+            SetParameter(name="reward_token", value=value, by=JAKE))
+
+    _run(service, ["right"] * 6, {0: sets(0.0), 3: sets(0.10)})
+    lines = _lines(folders)
+    (refused,) = _controls(folders, "exchange_refused")
+    assert set(refused) == NO_FLUID_ROW
+    assert (refused["by"], refused["event_code"], refused["run"], refused["trial_index"]) == (
+        None, None, 0, 2)
+    assert (refused["reason"], refused["balance"]) == ("every 3 trials", 6)
+    assert "pays nothing" in refused["why"] and "nothing was spent" in refused["why"]
+    assert _exchanged(lines[2]) == [] and _exchanges(lines[2]) == []
+    assert lines[2]["tokens"]["end"] == 6
+    assert lines[2]["fluid_ml"] == pytest.approx(CORRECT_ML)
+    assert _controls(folders, "exchange_owed") == []
+    (paid,) = _controls(folders, "exchange")
+    assert paid["trial_number"] == 6 and [bool(_exchanged(line)) for line in lines] == [
+        False, False, False, False, False, True]
+    assert session.welfare.commanded == pytest.approx(6 * CORRECT_ML + EXCHANGE_ML)
+
+
+def test_no_exchange_is_refused_once_its_tokens_are_spent():
+    """XC-955: what an `exchange_refused` row says, "nothing was spent", is true of every refusal. The
+    bank's row is written before `Welfare.deliver` (`deliver_doses` in a lane) checks the amount
+    again, so a refusal there would come after the tokens were gone; believed unreachable, since the
+    table's entry was capped by the same limits. Over drawn limits, in mL and in doses, with and
+    without a calibration, fixed and per token, at every balance: a refused exchange has written no
+    bank row, charged nothing and given nothing, and every other one paid what its row spent for."""
+    from wl_xcon import exchange, welfare
+    from wl_xcon.sizes import DOSES, MOST_DOSES
+
+    class Lane:
+        """A kiosk lane's rig as an exchange meets it: `Welfare.deliver_doses` and its ledger."""
+
+        def __init__(self, bounds, table, per_dose):
+            self.welfare = welfare.Welfare(bounds=bounds, pump=welfare.Simulated(),
+                                           already_today=None,
+                                           deployment=welfare.Deployment.CAGE_SIDE)
+            self.table, self.per_dose, self.ledger, self.dose = table, per_dose, welfare.Ledger(), 0
+
+        def exchange(self, balance):
+            entry = self.table.exchange[balance]
+            self.dose += 1
+            self.welfare.deliver_doses(entry, self.per_dose, 1_700_000_000.0, dose=self.dose,
+                                       ledger=self.ledger)
+            return entry
+
+    draw = random.Random(955)
+    seen = {"refused": 0, "paid": 0, "lane": 0}
+    for _ in range(300):
+        per_dose = draw.choice((None, 0.05, 0.03, 0.025, 0.07))
+        in_doses = per_dose is not None and draw.random() < 0.5
+        if in_doses:
+            maximum = draw.randint(1, MOST_DOSES)
+            size = Ceiling(value=draw.randint(0, maximum), maximum=maximum, unit=DOSES)
+            # A lane's limits, its animal at home: no out-of-cage ceiling (`welfare.Welfare`).
+            bounds = Bounds(subject="ab01", ceilings={
+                "reward_token": size, "reward_correct": Ceiling(value=1, maximum=2, unit=DOSES),
+                "jackpot": Ceiling(value=1, maximum=2, unit=DOSES)},
+                minima={"daily_fluid": Floor(value=20.0, unit="mL")})
+        else:
+            maximum = round(draw.randint(1, MOST_DOSES) * (per_dose or 0.05), 4)
+            size = Ceiling(value=min(draw.choice((0.0, 0.01, round(draw.uniform(0, maximum), 3))),
+                                     maximum), maximum=maximum, unit="mL")
+            bounds = _limits(reward_token=size)
+        per_token = draw.random() < 0.7
+        table = _built(bounds, "reward_token", per_token, range(1, 21), ml_per_dose=per_dose)
+        for balance in range(1, 22):
+            bank = _bank(balance, most=30, per_token=per_token)
+            rig = Lane(bounds, table, per_dose) if in_doses else _rig(bounds, table)
+            rows = len(bank.rows)
+            said = (per_dose, size, per_token, balance)
+            try:
+                paid = exchange.exchange(bank, rig, table, None)
+            except Exceeded as refused:
+                seen["refused"] += 1
+                assert len(bank.rows) == rows and bank.balance == balance, (said, refused)
+                assert rig.welfare.commanded == 0.0, said
+                assert rig.welfare.pump.delivered == [], said
+                continue
+            seen["lane" if in_doses else "paid"] += 1
+            assert bank.balance == balance - paid.spent, said
+            assert rig.welfare.commanded == pytest.approx(paid.ml) and paid.ml > 0.0, said
+    assert min(seen.values()) > 100, seen
 
 
 # --- a crash (T6; Review Focus 3 and 4) -------------------------------------------------------------

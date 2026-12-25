@@ -2476,6 +2476,25 @@ on no line. **Since the token build's Task 17** (a person's tokens and pay-out; 
 - **`payout_refused`** (a pay-out the limits or the table refused: `by`, `reason`, `balance`) and **`tokens_lost`**
   (tokens a run held, lost unpaid as the next run started or the session ended: `count`, negative, `reason`), neither
   moving fluid.
+- **`exchange_owed` and `exchange_refused`** (written since the token build, told 2026-12-24; XC-955): an exchange a
+  boundary was due that did not happen. **Neither moves a token or any fluid**: nothing is spent, charged or given, so
+  an animal's account is the same with the row or without it, and the triggering trial's line holds no `exchange`
+  change and no `exchange` reward. Both have the same ten fields and no other: `kind`, `by` (always null), `at` and
+  `at_local`, `trial_index` (the triggering trial's index in its run, from 0), `event_code` (always null: nothing is
+  strobed), `run`, `reason` (the trigger, as an exchange's: `every 3 trials`, `end of block`, or both joined by `and`),
+  `why` (a sentence) and `balance` (the tokens held then, and still held after). **There is no `trial_number`**: join on
+  `run` and `trial_index`, the line's `run` and `index`.
+  - **`exchange_owed`**, a kiosk's lane only: the exchange was due and could not be poured. `why` is that its trial
+    ended `animal_changed` or `left`, so the animal is not at the spout (`balance` may then be 0 or less), or that the
+    pump's queue lacks room for the exchange's doses. The exchange waits, and the row is written once, as the wait
+    begins, not at each boundary it goes on for. It is paid at the lane's next boundary that can pour, as an ordinary
+    `exchange` row with this row's `reason` and the whole balance **of that later moment**, on that later trial's line;
+    if the balance is 0 or less then, nothing is exchanged and no row says so. A run that ends first loses the tokens
+    with the rest of its balance (`lost_at_end`). So an `exchange_owed` row is never a debt to add to an account.
+  - **`exchange_refused`**, a rig or a lane: the exchange was due and the trial's size table pays nothing for the
+    balance, or holds no entry for it. In practice a person has set the exchange's size to 0 mL, or to an amount per
+    token that rounds down to no whole dose. The tokens stay the animal's. It is not owed and not tried again at the
+    next boundary; the next trigger tries afresh. One row each time.
 - **The end row** of a token run in a `wlx taskd` session gains **`tokens_held`**: the tokens kept for a pay-out as the
   run ended; its `lost_at_end` is then 0, the loss being the later `tokens_lost` row's.
 
@@ -2504,7 +2523,7 @@ the n-th strobe of each times the n-th such change.
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
    (`departs_from_task`), the `controls.jsonl` hand-reward fields `size_kind`, `uncapped_ml` and `capped`, and the
-   hand-token and exchange rows.
+   hand-token and exchange rows (`exchange_owed` and `exchange_refused` among them, which change no balance).
 4. **Name the four token codes**, 4146 to 4149 above, in whatever table names the 4096-32767 codes you read.
 
 `fluid_ml` is unchanged in meaning; nothing you read today moves.
