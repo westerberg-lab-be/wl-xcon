@@ -2660,8 +2660,17 @@ feed's reader is not built yet (our XC-934).
   analysis reads.
 
 **The rig's scoring moved in one place** (XC-952): a break on a catch trial (`catch_break`) now counts as a failure on a
-staircase, so `stepped` may be true on such a trial, as it never was, and (the PI, 2026-12-24) as wrong in a block's own rule and in
-each condition's `wrong` on a run's end row.
+staircase, and (the PI, 2026-12-24) as wrong in a block's own rule and in each condition's `wrong` on a run's end row.
+
+> **Corrected 2026-12-25** (wl-xsavefile read the code and found both; the code is as the PI decided):
+>
+> - **`stepped` stays false on a special trial, a catch break among them**: only normal trials step a staircase (the PI,
+>   2026-11-16, "Only normal trials move it"; TSK-80). A catch break steps one only in a task that declares no special
+>   trials. This note said `stepped` may be true on any such trial.
+> - **`wrong` on a run's end row** counts wrong answers and catch breaks; **no response too, where the condition's
+>   structure makes withholding an answer** (`Counting.withholding`: `fixation_detection`, `adaptive_detection`), and not
+>   in the pop-out search; and broken holds or no fixation where the open block's own table scores them
+>   (`Scheduler._answer`, `_scored`). Percent correct is counted from each trial's `outcome`.
 
 # TOLD 2026-12-24: a session says which wl-xcon made it, `software` (XC-340)
 
