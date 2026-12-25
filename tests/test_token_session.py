@@ -136,6 +136,24 @@ def test_a_record_that_is_wrong_disagrees_with_the_account(_made, tmp_path, name
     assert found and any(said in one for one in found), found
 
 
+def test_an_account_whose_total_alone_is_wrong_is_found(_made):
+    """Every row agreeing and the session's fluid not: the total is held to the record too."""
+    tool, out, folder = _made
+    expected = json.loads((out / "expected.json").read_text())
+    (found,) = tool.disagreements(folder, {**expected, "fluid_ml": expected["fluid_ml"] + 0.05})
+    assert found.startswith("fluid: "), found
+
+
+def test_a_session_that_is_not_its_accounts_is_refused_and_its_account_never_written(
+        tmp_path, monkeypatch):
+    tool = _tool()
+    meant = tool.account()
+    monkeypatch.setattr(tool, "account", lambda: {**meant, "fluid_ml": 0.0})
+    with pytest.raises(SystemExit, match="not what the script's account says"):
+        tool.session(tmp_path / "sample", start=WALL)
+    assert not (tmp_path / "sample" / "expected.json").exists()
+
+
 def test_the_account_is_worked_out_without_the_record_or_the_bank():
     """The account is a check only while it is its own: worked out from the script alone, before any
     session, by code that names neither the bank, the size table nor the exchange."""
