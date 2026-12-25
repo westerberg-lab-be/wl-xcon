@@ -102,6 +102,8 @@ class Permission:
         #: The words that ended one and are not on the disk yet: `[n, rows, row]`; whether the first of
         #: them was tried in vain.
         self._owed: deque = deque()
+        #: The word found, with when this program started, while the disk has not taken that.
+        self._started: dict | None = None
         self.refused = False
         #: Why the last word ended one, where that is what it says.
         self.why = ""
@@ -126,7 +128,8 @@ class Permission:
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             return
         if word.get("since") is None:
-            self._put({**word, "since": now})
+            started = {**word, "since": now}
+            self._started = None if self._put(started) else started
         self.left, self.until = left, self.clock() + stays
 
     def _next(self) -> int:
@@ -178,12 +181,16 @@ class Permission:
 
     @property
     def owed(self) -> bool:
-        return bool(self._owed)
+        return bool(self._owed or self._started)
 
     def write_owed(self) -> bool:
         """What is not on the disk yet, tried in its order; whether none is left. A session's own row
         that cannot be written keeps no word from its file."""
         with self._disk:
+            if self._started is not None and not self._put(self._started):
+                self.refused = True
+                return False
+            self._started = None
             for one in list(self._owed):
                 n, rows, row = one
                 put = self._put({"n": n, "fixed": False, "session": None, "opening": None,
@@ -470,6 +477,8 @@ class Beside(Worker):
         self.permission = permission
         super().__init__(by_hand)
         permission._beside = self._wake.set
+        if permission.owed:
+            self._wake.set()
 
     def due(self) -> float | None:
         self._wake.clear()

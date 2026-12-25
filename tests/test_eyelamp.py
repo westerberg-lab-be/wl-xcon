@@ -848,3 +848,16 @@ def test_a_tracker_that_lost_its_number_is_given_one(fields, ours, act):
 def test_the_time_a_lamp_may_stay_after_a_restart_is_the_owners():
     """Proposed 2026-12-25; it changes here only with the PI's word."""
     assert eyelamp.UNASKED_S == 600.0
+
+
+def test_with_no_room_at_the_restart_the_time_is_kept_once_there_is(kept, monkeypatch):
+    """Else the next restart began it anew (the random test's seed 10902)."""
+    assert kept.give()
+    monkeypatch.setattr(eyelamp.os, "fsync", lambda _: (_ for _ in ()).throw(OSError("no room")))
+    now = kept.again()
+    assert now.left is not None and now.owed and not now.write_owed() and now.refused
+    monkeypatch.undo()
+    kept.at += 100
+    assert now.write_owed() and not now.owed and not now.refused
+    kept.at += 100
+    assert kept.again().until - kept.at == pytest.approx(eyelamp.UNASKED_S - 200)

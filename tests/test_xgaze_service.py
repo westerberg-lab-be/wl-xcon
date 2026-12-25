@@ -908,3 +908,34 @@ def test_a_second_wlx_taskd_for_the_same_tracker_is_refused_and_says_who_has_it(
         test_service._made(_folders(tmp_path / "b"), eye_tracker=sim)
     assert sim.eye_lamp and len([1 for name, _ in sim.asked if name != "state"]) == asked
     assert _step(service).tracker.eye_lamp == "on"
+
+
+def test_a_disk_that_hangs_at_a_release_holds_up_no_frame_and_the_lamp_goes(tmp_path, monkeypatch, listening):
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+    go, hung = threading.Event(), []
+    real = eyelamp.Permission._put
+
+    def hangs(self, word):
+        hung.append(1)
+        go.wait(20)
+        return real(self, word)
+
+    def press():
+        monkeypatch.setattr(eyelamp.Permission, "_put", hangs)
+        try:
+            answer = tell(act("released"))
+            lit, count = sim.eye_lamp, len(frames)
+            time.sleep(0.1)
+            return answer, lit, len(frames) - count, len(hung)
+        finally:
+            over.set()
+            go.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    answer, lit, more, waiting = gave[0]
+    assert answer and answer["off"] is True and not lit and more > 5 and waiting == 1
+    until(service, lambda f: not service.tracker.permission.owed)
