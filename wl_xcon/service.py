@@ -4434,14 +4434,14 @@ def run(args) -> int:
     the service's first pass, but a person's Ctrl-C, the eye tracker is told that the head is free
     (`_go_dark`), since nobody can be asked on a page that is not there; and so it is where the start
     waits, for a demo to end or for longer than the lamp may stay lit with nobody asked."""
-    start = _Start()
+    args.start = start = _Start()
     limit = getattr(args, "eye_lamp_limit", None) or _eyelamp.UNASKED_S
     late = threading.Timer(limit, lambda: start.tracker is None and _go_dark(args))
     late.daemon = True
     if getattr(args, "eye_tracker", None) is not None and 0 < limit < math.inf:
         late.start()
     try:
-        return _begin(args, start)
+        return _begin(args)
     except KeyboardInterrupt:
         raise
     except BaseException:
@@ -4454,7 +4454,7 @@ def run(args) -> int:
 
 @dataclasses.dataclass
 class _Start:
-    """How far a start has come: the service's `xgaze.Tracker`, once it is made."""
+    """How far a start has come: the service's `xgaze.Tracker`, once it is made (`args.start`)."""
 
     tracker: "_xgaze.Tracker | None" = None
 
@@ -4479,7 +4479,7 @@ def _go_dark(args) -> None:
         tracker.gone()
 
 
-def _begin(args, start: _Start) -> int:
+def _begin(args) -> int:
     """`run`'s own, once it is seen to that no start leaves a lamp lit."""
     # A missing rig or allocation is a sentence here, as in `check` and `run` (XC-145).
     # `--subjects` and `--tasks` are held to being folders in `_run`; `--bounds` is
@@ -4497,8 +4497,8 @@ def _begin(args, start: _Start) -> int:
                 raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
                                  "it strobes its events and gives water. Nothing was loaded or made")
             return _run(args, {**devices, "bridge": port,
-                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)}, start)
-    return _run(args, None, start)
+                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)})
+    return _run(args)
 
 
 def _kiosk_devices(args) -> dict:
@@ -4550,7 +4550,7 @@ def _bridge_opened(args) -> _bridge.Port:
     return port
 
 
-def _run(args, kiosk_parts: dict | None, start: _Start) -> int:
+def _run(args, kiosk_parts: dict | None = None) -> int:
     """`run`'s own, a kiosk's devices and its open bridge in `kiosk_parts`."""
     demo_kiosk = getattr(args, "demo_kiosk", None)
     kiosk_task = getattr(args, "demo_kiosk_task", None)
@@ -4618,7 +4618,7 @@ def _run(args, kiosk_parts: dict | None, start: _Start) -> int:
     # (wl-xlivefeed's plan, Task 3): a key that will not read is a sentence naming its file now.
     stream_key = _cli._trial_stream_key(args, parts)
     if demo is not None:
-        return _serve(args, rig, allocation, parts, start, stream_key)
+        return _serve(args, rig, allocation, parts, stream_key)
     # **A rig service holds the rig lock for its life** (`RIG_LOCK`; demo mode §5 item 3), shared,
     # so `wlx demo` is refused beside it; while a demo holds it, this one says so and waits for the
     # demo to end rather than serving beside it, since its frames would share the processor.
@@ -4636,7 +4636,7 @@ def _run(args, kiosk_parts: dict | None, start: _Start) -> int:
             print("taskd: interrupted", file=sys.stderr)
             return 130
     try:
-        return _serve(args, rig, allocation, parts, start, stream_key, kiosk_parts)
+        return _serve(args, rig, allocation, parts, stream_key, kiosk_parts)
     finally:
         os.close(held)
 
@@ -4903,7 +4903,7 @@ def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
     return syncbox.Http(host, port, args.sync_token_file, **bounds)
 
 
-def _serve(args, rig: Rig, allocation: Allocation, parts: list, start: _Start, stream_key=None,
+def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
            kiosk_parts: dict | None = None) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
@@ -4971,7 +4971,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, start: _Start, s
                 ("unasked_s", getattr(args, "eye_lamp_limit", None))) if value is not None},
         )
         service.stand_in_housings = stand_in
-        start.tracker = service.tracker
+        args.start.tracker = service.tracker
         if service.tracker is not None:
             held.callback(service.tracker.gone)
             # *The head is released* and End, heard on a thread of their own, in a trial too.

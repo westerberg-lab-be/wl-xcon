@@ -193,6 +193,7 @@ RETURNS: dict[str, str] = {
     "eyelamp": "None",
     "xgaze": "None",
     "xgazelink": "None",
+    "xgazelive": "None",
     "xgazesim": "None",
     # The kiosk plan's Task 1: who is at the kiosk's screen (`Simulated`, `Keys`, `Absent`,
     # `Asserted`, `Group`, `confirmed`). Its tests need nothing outside the process.
