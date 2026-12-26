@@ -22,12 +22,15 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
 3. **After a restart of ours no permission counts by itself.** The lamp may stay as it was for
    `UNASKED_S` at most (a setting, "no limit" too), for a person to say that the head is still fixed; no
    trial reads the eyes until then, and nothing that lights is sent (`Permission.left`). Two clocks count
-   it, across restarts too, and the shorter time holds (`Permission._found`, `time_left`). **A last word
+   it, across restarts too, and the shorter time holds (`Permission._found`, `time_left`). **The count
+   begins with the first start after the word**: a computer that starts again before that leaves the time
+   whole, and one that starts again after it leaves none. **A last word
    that cannot be read, or cannot be written now, leaves no time at all**, whatever the setting. A start
    that fails, waits or hangs asks nobody, so it darkens what this computer's own last word left lit
    (`service.run`, `Gate.no_start`).
    **A word that darkens counts as "asked" until the tracker is seen to have done it** (`Permission.unproved`,
-   on the disk too): the next start sends "free" again, and goes on until it is confirmed.
+   on the disk too): the next start sends "free" again, and goes on until it is confirmed. **A start that
+   names no eye tracker sends nothing, and warns** until a person says that they looked (`may_be_lit`).
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
@@ -105,6 +108,12 @@ class Permit:
     opening: int
     by: str
     at: float
+
+
+class PageShown(int):
+    """**What a person's page showed of the head as they clicked "fixed"** (`Gate.changes`, then), made
+    where their request is read and nowhere else (`link._confirmed`). A plain number is none (`_clicked`),
+    so no caller can answer for a person with what holds now."""
 
 
 class Click:
@@ -189,7 +198,8 @@ class Permission:
 
         **How long it has been, by the clock that says longest**: the wall's, or `clock`, which nobody sets
         and which goes on from one program to the next until the computer starts again. Where either has
-        gone back there is no telling, so no time is left."""
+        gone back there is no telling, so no time is left. A word that no program has found yet has no
+        count to go on, so the first start gives the time whole, whatever happened to the computer."""
         now, steady = self.wall(), self.clock()
         try:
             word = json.loads(self.path.read_text(encoding="utf-8"))
@@ -210,6 +220,7 @@ class Permission:
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             self.lost = UNREAD
         else:
+            word.pop("looked", None)  # That was of the time before this program.
             if self.alone and self._put({**word, "since": since, "steady": began}):
                 self._left, self._day, self.until = left, now + stays, steady + stays
                 return
@@ -338,16 +349,48 @@ class Permission:
                     return True
             except (OSError, ValueError, KeyError, TypeError):
                 pass
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            beside = self.path.with_name(self.path.name + ".new")
-            with beside.open("w", encoding="utf-8") as file:
-                file.write(json.dumps(word, sort_keys=True))
-                file.flush()
-                os.fsync(file.fileno())
-            os.replace(beside, self.path)
+            _whole(self.path, word)
             return True
         except OSError:
             return False
+
+
+def _whole(path: Path, word: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    beside = path.with_name(path.name + ".new")
+    with beside.open("w", encoding="utf-8") as file:
+        file.write(json.dumps(word, sort_keys=True))
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(beside, path)
+
+
+def may_be_lit(path: Path) -> bool:
+    """**Whether the last word at `path` leaves a lamp that may still be on**, for a program that does not
+    use that eye tracker: "fixed", one that darkens and was never confirmed, or one that cannot be read;
+    and nobody has said since that they looked (`looked`)."""
+    try:
+        word = json.loads(path.read_text(encoding="utf-8"))
+        return not word.get("looked") and not (word["fixed"] is False and word.get("dark") is True)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
+
+
+def looked(path: Path, by: str, at: float) -> bool:
+    """**A person looked at that lamp**: written into the last word, which stays what it was, so that a
+    start with the eye tracker still darkens it. Whether the disk took it."""
+    try:
+        word = json.loads(path.read_text(encoding="utf-8"))
+        int(word["n"]), word["fixed"]
+    except (OSError, ValueError, KeyError, TypeError):
+        word = {"n": int(at * 1e6), "fixed": False, "dark": False, "why": UNREAD}
+    try:
+        _whole(path, {**word, "looked": {"by": by, "at": at}})
+    except OSError:
+        return False
+    return True
 
 
 _APPENDING = threading.Lock()
@@ -932,11 +975,12 @@ class Gate:
         is refused (`_clicked`)."""
         return self.permission.ends + self._turned
 
-    def _clicked(self, confirmed: int | None) -> Click | None:
+    def _clicked(self, confirmed: PageShown | None) -> Click | None:
         """**A person's "fixed", if their page showed things as they are now** (`changes`); `None` for one
         from before a release or another change, or where something pressed waits: they look again."""
         ends = self.permission.ends
-        return Click(ends) if confirmed == ends + self._turned and not self.presses else None
+        same = isinstance(confirmed, PageShown) and confirmed == ends + self._turned
+        return Click(ends) if same and not self.presses else None
 
     def no_start(self) -> bool | None:
         """**The program that made this could not start, so nobody can be asked how the head is**: no

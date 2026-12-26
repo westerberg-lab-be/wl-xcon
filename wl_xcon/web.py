@@ -4753,10 +4753,16 @@ NOT_HEARD = ("This page has not heard from the rig yet, or cannot read what it s
              "whether a session is still open. If one is, the lamps in the booth can be on.")
 
 
-def _standing(t, tone: str) -> str:
+def _standing(frame, tone: str, view: View) -> str:
     """**The sign that a session is open**, with its animal and since when, in the bar that stays at the
-    top (`link.TrackerFrame.standing`; the PI, 2026-12-25). Empty on a rig that names no tracker."""
-    return "" if t is None else "".join(_banner(tone, "Open", _e(said)) for said in t.standing)
+    top (`link.TrackerFrame.standing`; the PI, 2026-12-25). **And a lamp that this
+    computer may have left on, with an eye tracker it does not use now** (`Idle.lamp_left`), until a person
+    says that they looked."""
+    left = "" if not frame.lamp_left else _banner("crit", "Eye lamp", (
+        f'{_e(frame.lamp_left)} <span class="acts">'
+        f'{_tracker_button("looked", "I have looked at the eye lamp", view)}</span>'))
+    t = frame.tracker
+    return left + ("" if t is None else "".join(_banner(tone, "Open", _e(said)) for said in t.standing))
 
 
 def _held_there(t) -> bool:
@@ -5244,7 +5250,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-tag"] = _demo_tag(frame)
     panes["state"] = '<span class="pill neutral" data-state="idle">no session open</span>'
     panes["head-id"] = '<span class="nm">no session open</span>'
-    panes["standing"] = _standing(frame.tracker, "warn")
+    panes["standing"] = _standing(frame, "warn", view)
     panes["banners"] = _idle_banners(frame, view)
     panes["tracker"] = _tracker(frame.tracker, view)
     panes["dn-tracker"] = _dn_tracker(frame.tracker, view)
@@ -5595,7 +5601,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "presence": _presence(view),
         "strip": _strip(frame, view),
         "standing": _banner("info", "Rig", _e(NOT_HEARD)) if frame is None
-        else _standing(frame.tracker, "info"),
+        else _standing(frame, "info", view),
         "banners": _banners(frame, view),
         "tracker": "" if frame is None else _tracker(frame.tracker, view),
         "tracker-wait": "" if frame is None else _tracker_wait(frame.tracker),

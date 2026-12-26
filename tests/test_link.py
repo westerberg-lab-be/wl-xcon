@@ -266,6 +266,7 @@ def _session_with(
         eye_frame=None,
         # `Session.tracker_frame` (schema 34): no eye tracker named.
         tracker_frame=None,
+        lamp_left="",
     )
 
 
@@ -5569,7 +5570,8 @@ def test_schema_34_carries_the_eye_tracker_and_refuses_33_by_name(monkeypatch):
 
     assert SCHEMA == 34
     for sent in (_telemetry(tracker=_tracker_frame()), _telemetry(),
-                 replace(_idle_24(), tracker=_tracker_frame(level_w_m2=None, check_s=3.5))):
+                 replace(_idle_24(), tracker=_tracker_frame(level_w_m2=None, check_s=3.5)),
+                 _telemetry(lamp_left="It may be on."), replace(_idle_24(), lamp_left="It may be on.")):
         assert decode(encode(sent)) == sent
         with pytest.raises(SchemaMismatch, match="carried schema 33 and this console reads"):
             decode(encode(replace(sent, schema=33)))

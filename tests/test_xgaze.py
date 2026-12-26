@@ -104,12 +104,12 @@ class Rig:
         if check:
             self.checked()
         self.tracker.open(session, self.folder(session), "testmonk", head, KIT,
-                          confirmed=self.tracker.changes)
+                          confirmed=eyelamp.PageShown(self.tracker.changes))
         self.settle(1.5)
 
     def fixed(self, by=None):
         """"The head is fixed", confirmed by a person who sees things as they are now."""
-        return self.tracker.say_head(FIXED, by or KIT, confirmed=self.tracker.changes)
+        return self.tracker.say_head(FIXED, by or KIT, confirmed=eyelamp.PageShown(self.tracker.changes))
 
     def before(self, reads=True, eyes=("left", "right"), passes=50):
         """`before_trial` asked until it does not say wait."""
@@ -276,7 +276,7 @@ def test_a_session_held_there_is_closed_before_anything_is_opened(rig):
     rig.tracker._looks._out.thread.join(5)
     rig.tracker.turn()
     rig.tracker.check = "passed"
-    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(rig.tracker.changes))
     assert rig.sim.names("open") == [] and rig.tracker.visit.phase == "choose"
     rig.settle(8)
     assert [f["session"] for f in rig.sim.names("close")] == ["2027-01-13_09"] * 2
@@ -378,7 +378,7 @@ def test_the_behavior_lamps_coming_back_are_no_word_on_the_head(rig, head):
         assert "box_power_lost" in frame["warning_codes"]
         assert rig.tracker.run_refused(False) and rig.before(reads=False)[0] == PAUSE
     assert rig.sim.names("head") == [] and rig.sim.names("behavior_lamps") == []
-    assert rig.tracker.say_head(head, LEE, confirmed=rig.tracker.changes) is None
+    assert rig.tracker.say_head(head, LEE, confirmed=eyelamp.PageShown(rig.tracker.changes)) is None
     rig.settle(1.5)
     assert rig.tracker.frame()["question"] == "" and rig.sim.eye_lamp is (head == FIXED)
     assert rig.tracker.run_refused(False) is None
@@ -444,7 +444,7 @@ def test_a_release_while_the_open_is_out_goes_before_its_answer(rig):
 def test_an_open_not_sent_yet_as_the_head_is_released_is_not_sent(rig):
     rig.checked()
     rig.tracker.permission.give = lambda *a: True  # Ended before the open's own thread looks.
-    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(rig.tracker.changes))
     rig.settle(1)
     assert rig.sim.names("open") == [] and rig.tracker.visit.word == "released"
 
@@ -945,7 +945,7 @@ def test_a_pass_is_for_one_request_once_and_soon(rig, other):
     rig.checked()
     tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Asked.")
     fields = {**LIT, "folder": str(rig.folder())}
-    assert tracker._given(tracker._clicked(tracker.changes), KIT, "", ("open", fields))
+    assert tracker._given(tracker._clicked(eyelamp.PageShown(tracker.changes)), KIT, "", ("open", fields))
     command, sent = "open", {**fields, "order": 2**62}
     if other == "late":
         rig.clock.at += eyelamp.PASS_S + 0.1
@@ -973,10 +973,10 @@ def test_a_click_from_before_makes_no_permission(rig, how):
     tracker = rig.tracker
     rig.checked()
     tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Asked.")
-    drawn, click = tracker.changes, tracker._clicked(tracker.changes)
+    drawn, click = tracker.changes, tracker._clicked(eyelamp.PageShown(tracker.changes))
     if how == "a release":
         tracker.released(LEE)
-        assert tracker._clicked(drawn) is None
+        assert tracker._clicked(eyelamp.PageShown(drawn)) is None
     elif how == "another click":
         assert tracker._given(click, KIT, "")
     else:
@@ -1274,7 +1274,7 @@ def test_a_release_outlives_a_restart_of_ours(rig, answer):
     if answer == "late open":
         rig.checked()
         gate = rig.sim.hold["open"] = threading.Event()
-        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(rig.tracker.changes))
         until = time.monotonic() + 5
         while not rig.sim.names("open") and time.monotonic() < until:
             time.sleep(0.005)
@@ -1340,7 +1340,7 @@ def test_the_page_says_nothing_of_a_lamp_whose_answer_is_still_out(rig, command)
 
     setattr(rig.sim, f"_{command}", slow)
     if command == "open":
-        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+        rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(rig.tracker.changes))
     else:
         assert rig.fixed(LEE) is None
     assert acted.wait(5) and rig.sim.eye_lamp
@@ -1370,7 +1370,7 @@ def test_an_open_beside_a_restart_that_is_out_is_a_persons_to_choose_again(rig):
     gate = rig.sim.hold["restart"] = threading.Event()
     assert rig.tracker.restart(KIT) is None
     rig.tracker.check = "passed"
-    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(rig.tracker.changes))
     assert rig.tracker.visit.phase == "choose" and rig.sim.names("open") == []
     gate.set()
     rig.sim.hold.clear()
@@ -1462,7 +1462,7 @@ def test_a_far_departures_form_never_says_the_head(rig):
     rig.settle(1)
     assert rig.sim.names("open") == [] and rig.tracker.frame()["said"] == "Look at the head now."
     assert rig.tracker.say_head(FIXED, LEE, "the rig PC's page",
-                                confirmed=rig.tracker.changes) is None
+                                confirmed=eyelamp.PageShown(rig.tracker.changes)) is None
     rig.settle(1)
     assert rig.sim.eye_lamp
     (row,) = [r for r in rig.rows("eye_lamp") if r["may_be_lit"]]
@@ -1486,7 +1486,7 @@ def test_fixed_from_a_page_of_before_is_refused(rig, since):
         rig.settle(2)
         rig.sim.deaf.clear()
     rig.settle(2)
-    assert rig.tracker.say_head(FIXED, KIT, confirmed=shown) == xgaze.LOOK_AGAIN
+    assert rig.tracker.say_head(FIXED, KIT, confirmed=eyelamp.PageShown(shown)) == xgaze.LOOK_AGAIN
     assert rig.tracker.say_head(FIXED, KIT) and not rig.sim.eye_lamp
 
 
@@ -1502,7 +1502,9 @@ def test_no_text_of_ours_says_dark_or_off():
         # `released_said`, on `lamp_word`'s own word; and the tracker's sentence for a refusal that comes
         # only once the box has put every lamp out, which stands on the page only while `lamp_word` says
         # so of both (`test_a_confirmation_while_the_box_restarts`).
-        if text != "The eye lamp is off." and not text.startswith(("Not confirmed: ", "too. Confirm")):
+        # And `LEFT_LIT`, which says that nobody confirmed it.
+        if text != "The eye lamp is off." and "never confirmed that it is off" not in text \
+                and not text.startswith(("Not confirmed: ", "too. Confirm")):
             assert not re.search(r"\b(dark|is off|are off|goes out)\b", text), text
 
 
@@ -1546,7 +1548,7 @@ def test_a_word_after_the_click_on_the_form_is_the_last(rig, answered, word):
     rig.tracker.release(LEE) if word == "release" else rig.tracker.ending(None, LEE)
     if answered:
         rig.settle(1)
-    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=shown)
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(shown))
     rig.settle(2)
     assert rig.sim.names("open") == [] and not rig.sim.eye_lamp
     frame = rig.tracker.frame()
@@ -1655,7 +1657,7 @@ def test_said_to_be_still_fixed_the_time_ends_and_nothing_is_sent(rig):
     restarted(rig)
     rig.settle(8)
     stale = rig.tracker.changes - 1
-    assert rig.tracker.say_head(FIXED, LEE, confirmed=stale) == xgaze.LOOK_AGAIN
+    assert rig.tracker.say_head(FIXED, LEE, confirmed=eyelamp.PageShown(stale)) == xgaze.LOOK_AGAIN
     assert rig.fixed(LEE) is None and on_disk(rig)
     assert rig.tracker.frame()["question"] == "" and rig.tracker.frame()["dark_in_s"] is None
     rig.settle(eyelamp.UNASKED_S + 10)
@@ -1730,7 +1732,7 @@ def test_a_disk_that_hangs_holds_up_nothing_that_darkens(tmp_path, monkeypatch):
 
     until(lambda: tracker.may_open)
     tracker.check = "passed"
-    tracker.open(ONE, folder, "testmonk", FIXED, KIT, confirmed=tracker.changes)
+    tracker.open(ONE, folder, "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(tracker.changes))
     until(lambda: tracker.visit.phase == "open")
     hangs = lambda *a, **k: go.wait(20)  # noqa: E731
     for owner, name in ((eyelamp, "_write"), (eyelamp, "append"), (eyelamp.Permission, "_put"),
@@ -1900,7 +1902,7 @@ def test_the_lamps_come_back_after_two_short_restarts_and_wait_for_a_person_at_t
     frame = rig.tracker.frame()
     assert not rig.sim.eye_lamp and rig.sim.behavior_lamps and frame["question"] == "head"
     assert "box_restarts" in frame["warning_codes"] and _acts(rig) == ["open"] and not on_disk(rig)
-    assert rig.tracker.say_head(FIXED, KIT, confirmed=shown) == xgaze.LOOK_AGAIN
+    assert rig.tracker.say_head(FIXED, KIT, confirmed=eyelamp.PageShown(shown)) == xgaze.LOOK_AGAIN
 
 
 def test_a_lamp_that_comes_back_after_a_release_is_told_free_again(rig):
@@ -2083,7 +2085,7 @@ def never_lit(rig):
     rig.tracker.start_check(KIT)
     rig.settle(2)
     rig.tracker.open("2027-01-14_02", rig.folder("2027-01-14_02"), "testmonk", FIXED, KIT,
-                     confirmed=rig.tracker.changes)
+                     confirmed=eyelamp.PageShown(rig.tracker.changes))
     rig.settle(2)
     rig.fixed()
     rig.settle(2)
@@ -2283,6 +2285,29 @@ def test_a_release_in_a_session_the_box_never_took_is_sent_and_said_once_a_start
     rig.settle(4)
     assert len(rig.sim.names("head")) == 2
     assert word(rig)["dark"] is True and xgaze.UNCONFIRMED not in rig.tracker.frame()["faults"]
+
+
+def test_a_number_that_no_request_carried_is_no_click(rig):
+    """A caller that hands in what holds now, instead of what its person's page showed."""
+    rig.checked()
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, confirmed=rig.tracker.changes)
+    rig.settle(2)
+    assert rig.tracker.visit.word == "ask" and not rig.sim.eye_lamp and not rig.sim.names("open")
+    assert rig.tracker.say_head(FIXED, KIT, confirmed=rig.tracker.changes) == xgaze.LOOK_AGAIN
+    assert rig.tracker._clicked(eyelamp.PageShown(rig.tracker.changes) + 0) is None, "nor one made of it"
+    rig.settle(2)
+    assert not rig.sim.eye_lamp
+
+
+def test_what_a_page_showed_is_made_where_its_request_is_read_and_nowhere_else():
+    import ast
+
+    made = [(path.name, inner.name) for path in sorted((Path(xgaze.__file__).parent).glob("*.py"))
+            for inner in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(inner, ast.FunctionDef)
+            for call in ast.walk(inner)
+            if isinstance(call, ast.Call) and "PageShown" in ast.unparse(call.func).split(".")]
+    assert made == [("link.py", "_confirmed")]
 
 
 def test_a_state_from_before_the_release_confirms_nothing(rig):

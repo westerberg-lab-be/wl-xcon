@@ -10,7 +10,7 @@ import pytest
 
 from _frames import frame, idle, tracker
 from test_xgaze import KIT, LEE, ONE
-from wl_xcon import link, serve, xgaze, xgazelink
+from wl_xcon import eyelamp, link, serve, xgaze, xgazelink
 from wl_xcon.eyelamp import FIXED
 from wl_xcon.link import EndSession, TrackerCommand, ZmqLink
 from wl_xcon.serve import Server
@@ -28,7 +28,7 @@ def rig(tmp_path):
     made.lighting = xgaze.Lighting()  # Nothing is on its way from before it.
     until(lambda: (made.turn(), made.may_open)[1])
     made.check = "passed"
-    made.open(ONE, folder, "testmonk", FIXED, KIT, confirmed=made.changes)
+    made.open(ONE, folder, "testmonk", FIXED, KIT, confirmed=eyelamp.PageShown(made.changes))
     until(lambda: (made.turn(), made.visit.phase == "open")[1])
     assert sim.eye_lamp
     made.sim = sim

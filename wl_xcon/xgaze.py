@@ -151,6 +151,9 @@ UNSETTLED = ("not_known", "session_open")
 MAYBE_ON = "The lamps may still be on."
 #: What stands on the page until the tracker has confirmed what darkens (`eyelamp.Permission.unproved`).
 UNCONFIRMED = "The eye lamp may still be on: the eye tracker has not confirmed the release."
+#: What a start that does not name the eye tracker says of what it finds (`left_lit`).
+LEFT_LIT = ("The eye lamp may still be on: this computer lit it and never confirmed that it is off. Start with "
+            "the eye tracker, or pull the eye box's plug.")
 PULL_PLUG = f"{MAYBE_ON} Keep trying, or pull the box's plug."
 CHANGED_SINCE = ("Something changed after the form was sent (the head, the eye box or its session), so "
                  "the form's word on the head was not sent. Look at the head, and say how it is.")
@@ -429,6 +432,44 @@ FIELDS = {
 }
 
 
+def _only_one(named: str, locks: Path | None = None):
+    """`eyelamp.only_one` for the eye tracker whose address's hash is `named`."""
+    return eyelamp.only_one((locks or LOCKS) / f"wlx-eye-tracker.{named}.lock",
+                            f"process {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M')}")
+
+
+def left_lit(but: Path | None = None) -> tuple[Path, ...]:
+    """**The last words of this computer that leave an eye lamp which may still be on** (`LEFT_LIT`,
+    `eyelamp.may_be_lit`), but for `but`, our own eye tracker's, and for any that another program uses now,
+    which sees to it."""
+    found = []
+    for path in sorted(ORDER_FILE.parent.glob(f"{ORDER_FILE.name}.*.word")):
+        if path != but and eyelamp.may_be_lit(path):
+            try:
+                _only_one(path.name.split(".")[-2]).close()
+            except eyelamp.TrackerTaken:
+                continue
+            except OSError:
+                pass  # No telling whether anybody uses it, so it is said.
+            found.append(path)
+    return tuple(found)
+
+
+def looked(path: Path, by: str, at: float) -> bool:
+    """`eyelamp.looked`, never beside a program that uses that eye tracker now: its own word holds."""
+    try:
+        alone = _only_one(path.name.split(".")[-2])
+    except eyelamp.TrackerTaken:
+        return True
+    except OSError:
+        alone = None
+    try:
+        return eyelamp.looked(path, by, at)
+    finally:
+        if alone is not None:
+            alone.close()
+
+
 class Tracker(Gate):
     """**The eye tracker, for the life of `wlx taskd`**, and the session of ours it is told of
     (`visit`). Every method is the session thread's own but `release`, `ending`, `released_said` and
@@ -465,8 +506,7 @@ class Tracker(Gate):
         address = str(wire.address)
         named = hashlib.sha256(address.encode()).hexdigest()[:12]
         try:
-            self._alone = eyelamp.only_one((locks or LOCKS) / f"wlx-eye-tracker.{named}.lock", (
-                f"process {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M')}"))
+            self._alone = _only_one(named, locks)
         except OSError:
             self._alone = None
         self.orders.next()  # So that what darkens has a number from the start.
@@ -662,7 +702,7 @@ class Tracker(Gate):
     # ---- what a person does ----
 
     def open(self, session: str, directory: Path, animal: str, head: str, by: Actor,
-             where: str = "", *, confirmed: int | None = None, ask: str = "") -> None:
+             where: str = "", *, confirmed: eyelamp.PageShown | None = None, ask: str = "") -> None:
         """**Our own session has opened, on this head** (7.1): the form's choice is the
         confirmation, and it goes at once. It does not go while the count check has not passed (7.4
         point 6), nor while anything is held or lit there that should not be (`may_open`): a person then
@@ -723,7 +763,7 @@ class Tracker(Gate):
         return self._row("head", at=at, by=by, head=head, how=how, where=where)
 
     def say_head(self, head: str, by: Actor, where: str = "",
-                 confirmed: int | None = None) -> str | None:
+                 confirmed: eyelamp.PageShown | None = None) -> str | None:
         """**A person says how the head is**: chosen again after a refusal, from empty (7.2), or in
         an open session whose head `state` calls unknown (7.2a, 7.3 point 4). Why it is not sent, or
         `None`. **"fixed" goes only `confirmed` by a person who was shown things as they are now**

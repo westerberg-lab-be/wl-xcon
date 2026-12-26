@@ -1233,6 +1233,9 @@ class Service:
         except _eyelamp.TrackerTaken as other:
             raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
                              f"and its session stays as it is: stop that one first") from None
+        #: **The eye trackers this computer left with a lamp that may still be on**, and that this service
+        #: does not use (`xgaze.left_lit`): said on every page until a person says that they looked.
+        self._lamps_left = _xgaze.left_lit(None if self.tracker is None else self.tracker.permission.path)
 
     def wall_now(self) -> float:
         """The service's wall: a test's, or its own `SessionClock`, anchored once."""
@@ -1478,6 +1481,7 @@ class Service:
                 # Schema 34: the eye tracker, with no session of ours open there.
                 tracker=None if self.tracker is None
                 else _link.TrackerFrame(**self.tracker.frame()),
+                lamp_left=self.lamp_left,
             )
         )
 
@@ -3964,9 +3968,11 @@ class Service:
 
         **An open that answers a far departure's question never sends the form's head**: that choice
         was made before the question was read, and may be hours old. The person is asked for the head as
-        it is now, whatever did or did not happen in between."""
+        it is now, whatever did or did not happen in between; and the click is not handed on, so that
+        nothing could take it for one of now."""
         session, tracker = self.session, self.tracker
         spec = session.spec
+        session.lamp_left = self.lamp_left
         if (tracker is None or spec.demo is not None
                 or spec.deployment not in (Deployment.RIG_FIXED, Deployment.RIG_CHAIRED)):
             return
@@ -3975,10 +3981,11 @@ class Service:
         if isinstance(command, _link.ResumeSession):
             tracker.resume(spec.session_id, session.directory, spec.subject)
         else:
+            asked = command.answer is not None
             tracker.open(spec.session_id, session.directory, spec.subject,
                          _xgaze.FIXED if spec.deployment is Deployment.RIG_FIXED else _xgaze.FREE,
-                         command.by, command.where, confirmed=command.confirmed,
-                         ask="" if command.answer is None else HEAD_ASKED_AGAIN)
+                         command.by, command.where, confirmed=None if asked else command.confirmed,
+                         ask=HEAD_ASKED_AGAIN if asked else "")
         self._tracker_turn()
 
     def _tracker_command(self, command: _link.TrackerCommand) -> None:
@@ -3987,7 +3994,9 @@ class Service:
         tracker, by, act = self.tracker, command.by, command.act
         if tracker is not None and (self.session is None or self.session.phase != "running"):
             tracker.between_runs()
-        if tracker is None:
+        if act == "looked":
+            why = self._lamp_looked(by)
+        elif tracker is None:
             why = _xgaze.NOT_NAMED
         elif act == "released":  # Never refused, whatever is open.
             why = tracker.released(by, command.where)
@@ -4005,6 +4014,24 @@ class Service:
                    "restart": tracker.restart}[act](by)
         if why is not None:
             self._refuse(command.KIND, by, why)
+
+    @property
+    def lamp_left(self) -> str:
+        return _xgaze.LEFT_LIT if self._lamps_left else ""
+
+    def _lamp_looked(self, by: "Actor") -> str | None:
+        """**A person looked at the lamp that an eye tracker not used here may have left on**: that ends
+        its warning, once it is written down."""
+        if not self._lamps_left:
+            return "no eye lamp left on from before is asked about here"
+        self._lamps_left = tuple(path for path in self._lamps_left
+                                 if not _xgaze.looked(path, by.name, self.wall_now()))
+        if self.session is not None:
+            self.session.lamp_left = self.lamp_left
+        if self._lamps_left:
+            return "that you looked could not be written down, so the warning stays"
+        self._tracker_say("note", by, "looked at the eye lamp that may have been left on; its warning is over")
+        return None
 
     def _tracker_turn(self) -> None:
         """**The eye tracker's pass between runs** (`xgaze.Tracker.turn`), and what it has to say, on
@@ -4718,6 +4745,8 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
     elif unstreamed:
         print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
     _say_sync_box(service, defaulted)
+    if service.lamp_left:
+        print(f"taskd: {service.lamp_left}", file=sys.stderr, flush=True)
     if service.tracker is not None:
         print(f"  eye tracker: {service.tracker.wire.address}"
               + (", which lights no lamp and watches none"

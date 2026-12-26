@@ -46,7 +46,7 @@ def _made(*args, **named):
 
 def _open_now(service, **over):
     """The page's *open session*, clicked on things as they are now."""
-    return _open(**{"confirmed": service.tracker.changes, **over})
+    return _open(**{"confirmed": eyelamp.PageShown(service.tracker.changes), **over})
 
 
 def act(name, eye=None):
@@ -55,7 +55,7 @@ def act(name, eye=None):
 
 def fixed(service):
     """"The head is fixed", confirmed on a page that shows things as they are as this is made."""
-    return TrackerCommand(by=BY, act="fixed", confirmed=service.tracker.changes)
+    return TrackerCommand(by=BY, act="fixed", confirmed=eyelamp.PageShown(service.tracker.changes))
 
 
 def asked_and_paused(frame):
@@ -741,6 +741,94 @@ def test_a_far_departures_answer_never_sends_the_forms_head(tmp_path, answer):
     assert len(sim.names("open")) == 1
 
 
+def test_a_far_departures_click_reaches_nothing_that_could_light(tmp_path, monkeypatch):
+    """`Tracker.open` that did not heed why it is to ask would have lit on it."""
+    service = _made(_folders(tmp_path), eye_tracker=Simulated())
+    ready(service)
+    far, given = typed(3 * 3600), []
+    monkeypatch.setattr(xgaze.Tracker, "open", lambda self, *args, **named: given.append(named))
+    _step(service, _open_now(service, departure=far))
+    _step(service, _open_now(service, departure=far, answer="confirm"))
+    assert [(one["confirmed"], bool(one["ask"])) for one in given] == [(None, True)]
+
+
+# ---- a lamp left on, and a start that does not name the eye tracker ----
+
+
+def without(tmp_path, folders):
+    """`wlx taskd` started again, with no `--eye-tracker`."""
+    while RUNNING:
+        killed(RUNNING.pop().tracker)
+    return _made(folders)
+
+
+@pytest.mark.parametrize("last", ["fixed", "asked", "torn", "confirmed", "none"])
+def test_a_start_without_the_eye_tracker_warns_of_a_lamp_left_on(tmp_path, last):
+    from _frames import view
+
+    from wl_xcon.web import fragments
+
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    (word,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    if last in ("asked", "confirmed"):
+        if last == "asked":
+            sim.deaf |= {"head", "close", "state"}
+        until(service, lambda f: not service.tracker.permission.owed
+              and service.tracker.permission.unproved == (last == "asked")
+              and json.loads(word.read_text())["fixed"] is False, commands=[act("released")])
+        until(service, lambda f: json.loads(word.read_text())["dark"] == (last == "confirmed"))
+    elif last == "torn":
+        word.write_text("{")
+    elif last == "none":
+        word.unlink()
+    asked = len(sim.asked)
+    again = without(tmp_path, folders)
+    frame = _step(again)
+    warned = last in ("fixed", "asked", "torn")
+    assert (frame.lamp_left == xgaze.LEFT_LIT) is warned
+    assert ("Start with the eye tracker, or pull" in fragments(frame, view())["standing"]) is warned
+    if not warned:
+        assert frame.lamp_left == "" and "asked about here" in _refused(_step(again, act("looked")))[-1]
+        return
+    frame = until(again, lambda f: isinstance(f, Telemetry), commands=[ResumeSession(by=BY, session_id=ONE)])
+    assert frame.lamp_left == xgaze.LEFT_LIT, "in a session too"
+    assert "I have looked at the eye lamp" in fragments(frame, view())["standing"]
+    assert without(tmp_path, folders).lamp_left, "each start says it, until somebody looked"
+    frame = _step(again, act("looked"))
+    assert frame.lamp_left == "" and fragments(frame, view())["standing"] == ""
+    assert any(row.by == BY and "looked at the eye lamp" in row.said for row in frame.controls)
+    kept = json.loads(word.read_text())
+    assert kept["looked"]["by"] == "jake" and (kept["fixed"] or kept["dark"] is False), "the word stays"
+    assert without(tmp_path, folders).lamp_left == ""
+    assert len([name for name, _ in sim.asked[asked:] if name != "state"]) <= (last == "asked") * 99
+
+
+def test_a_later_start_with_the_eye_tracker_ends_the_warning(tmp_path):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    assert test_service._made(folders).lamp_left == "", "another program uses it now, and sees to it"
+    warned = without(tmp_path, folders)
+    assert warned.lamp_left
+    _step(warned, act("looked"))
+    again = _made(folders, eye_tracker=sim)
+    assert again.lamp_left == "" and again.tracker.permission.left is not None
+    assert without(tmp_path, folders).lamp_left, "it was in use again since that person looked"
+    again = _made(folders, eye_tracker=sim)
+    until(again, lambda f: f.tracker.eye_lamp == "off" and not again.tracker.permission.unproved
+          and not again.tracker.permission.owed, commands=[act("released")])
+    assert without(tmp_path, folders).lamp_left == ""
+
+
+def test_a_look_the_disk_did_not_take_leaves_the_warning(tmp_path, monkeypatch):
+    folders = _folders(tmp_path)
+    opened(tmp_path, folders=folders)
+    again = without(tmp_path, folders)
+    monkeypatch.setattr(eyelamp, "_whole", raises(OSError))
+    frame = _step(again, act("looked"))
+    assert "the warning stays" in _refused(frame)[-1] and frame.lamp_left == xgaze.LEFT_LIT
+
+
 def test_a_fixed_from_another_computer_is_recorded_as_that(tmp_path):
     """And one without a person's confirmation, or a name, never goes."""
     from wl_xcon import link
@@ -869,7 +957,7 @@ def test_no_file_of_the_session_has_a_persons_name_outside_by_for_the_eye_tracke
     sim.power_cut()
     until(service, lambda f: f.tracker.question == "head")
     until(service, lambda f: f.tracker.eye_lamp == "on",
-          commands=[press("fixed", confirmed=service.tracker.changes)])
+          commands=[press("fixed", confirmed=eyelamp.PageShown(service.tracker.changes))])
     over, frames = endless(monkeypatch)
 
     def both():
@@ -1203,6 +1291,18 @@ def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, m
     assert sim.eye_lamp and sim.held["session"] == ONE
     assert not [name for name, _ in sim.asked[asked:] if name != "state"]
     assert "was told" not in capsys.readouterr().err
+
+
+def test_the_terminal_warns_of_a_lamp_left_on_by_an_eye_tracker_it_does_not_name(
+        left_lit, monkeypatch, capsys):
+    folders, sim = left_lit
+    monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: None)
+    args = test_service._taskd_args(folders, "--allocation", test_service.ALLOCATION)
+    assert main(args) == 0 and xgaze.LEFT_LIT in capsys.readouterr().err
+    assert start(folders) == 0 and xgaze.LEFT_LIT not in capsys.readouterr().err
+    (word,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    word.unlink()
+    assert main(args) == 0 and xgaze.LEFT_LIT not in capsys.readouterr().err
 
 
 def test_a_start_refused_beside_another_wlx_taskd_sends_nothing(tmp_path, monkeypatch, capsys):

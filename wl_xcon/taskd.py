@@ -5318,6 +5318,9 @@ class Session:
                        f"boundary (it restarted); the rig attached its region and gave it the "
                        f"screen again, and the reports the old one held unread are counted lost")
 
+    #: `Service.lamp_left`, for the page while this session is open.
+    lamp_left = ""
+
     @property
     def tracker_frame(self) -> "_link.TrackerFrame | None":
         """The eye tracker, for the console (`link.TrackerFrame`; schema 34). Read at a boundary."""

@@ -13268,6 +13268,32 @@ def test_the_sign_that_a_session_is_open_stands_at_the_top_whatever_the_page_sho
             assert page.is_visible("#standing .banner")
 
 
+@pytest.mark.parametrize("told", [frame, idle], ids=["session", "no session"])
+def test_a_lamp_left_on_warns_on_every_page_until_somebody_says_they_looked(rig, told):
+    from wl_xcon.xgaze import LEFT_LIT
+
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(told(lamp_left=LEFT_LIT))
+    page.locator("#standing", has_text=LEFT_LIT).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_NAME_OVERRUNS, [["#standing"], ["Session"]]) == [], width
+        inside = page.evaluate("""() => {
+          const box = document.querySelector('#standing .banner').getBoundingClientRect();
+          const key = document.querySelector('#standing button').getBoundingClientRect();
+          return key.left >= box.left && key.right <= box.right && key.top >= box.top
+                 && key.bottom <= box.bottom; }""")
+        assert inside, width
+    for tab in page.query_selector_all('[role="tab"]'):
+        if tab.is_visible():
+            tab.click()
+            assert page.is_visible("#standing .banner")
+    page.click('#standing [data-act="looked"]')
+    rig.wait_for(lambda: rig.dispatch.seen)
+    assert (rig.dispatch.seen[-1].act, rig.dispatch.seen[-1].by.name) == ("looked", "Jake Westerberg")
+
+
 def test_each_control_that_turns_the_lamps_off_says_so_where_both_kinds_are_on(rig):
     from wl_xcon.web import ALL_LAMPS_OFF
 

@@ -57,6 +57,7 @@ from wl_xcon import handoff
 from wl_xcon import screen as screens
 from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
+from wl_xcon.eyelamp import PageShown
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
@@ -414,7 +415,8 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: 34 (the eye tracker's session, 2026-12-25; XC-958): `Telemetry.tracker` and `Idle.tracker`, **the
 #: eye tracker as its `state` last said it, and what it asks of a person** (`TrackerFrame`), or `None`
 #: where the service names none or the session is not told to it; and a `tracker` command
-#: (`TrackerCommand`), a person's act on it. Nothing else changed meaning. A reader of 33 refuses 34
+#: (`TrackerCommand`), a person's act on it; and `lamp_left`, the warning of an eye lamp left on by an
+#: eye tracker that this service does not use. Nothing else changed meaning. A reader of 33 refuses 34
 #: and 34 refuses 33, by name, for all shapes.
 SCHEMA = 34
 
@@ -2113,6 +2115,9 @@ class Idle:
     offered_titles: tuple = ()
     #: The eye tracker with no session open (schema 34; `TrackerFrame`), `None` where none is named.
     tracker: "TrackerFrame | None" = None
+    #: **An eye lamp that this computer may have left on, with an eye tracker this service does not use**
+    #: (schema 34; `xgaze.LEFT_LIT`): the warning, "" for none.
+    lamp_left: str = ""
 
     @classmethod
     def of(
@@ -2140,6 +2145,7 @@ class Idle:
         systems_ticked=(),
         offered_titles=(),
         tracker: "TrackerFrame | None" = None,
+        lamp_left: str = "",
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -2172,6 +2178,7 @@ class Idle:
             systems_ticked=tuple(systems_ticked),
             offered_titles=tuple(tuple(row) for row in offered_titles),
             tracker=tracker,
+            lamp_left=lamp_left,
         )
 
 
@@ -2582,6 +2589,8 @@ class Telemetry:
     eye: "EyeFrame | None" = None
     #: `session.tracker_frame` (schema 34): the eye tracker of this session, or `None`.
     tracker: "TrackerFrame | None" = None
+    #: As `Idle.lamp_left`.
+    lamp_left: str = ""
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
@@ -2862,6 +2871,7 @@ class Telemetry:
             # The eye-calibration block's Task 8 (schema 33): the session's own, read here.
             eye=session.eye_frame,
             tracker=session.tracker_frame,
+            lamp_left=session.lamp_left,
         )
 
 
@@ -3279,6 +3289,7 @@ def encode(telemetry: "Telemetry | Idle | Drawn | GazeNow") -> bytes:
                 # The offered task files' names and titles (schema 32).
                 "offered_titles": [list(row) for row in telemetry.offered_titles],
                 "tracker": _tracker_out(telemetry.tracker),
+                "lamp_left": telemetry.lamp_left,
             },
             use_bin_type=True,
         )
@@ -3536,6 +3547,7 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # The eye maps and the calibration block (schema 33; the eye-calibration block's Task 8).
         "eye": _eye_out(telemetry.eye),
         "tracker": _tracker_out(telemetry.tracker),
+        "lamp_left": telemetry.lamp_left,
     }
 
 
@@ -3822,6 +3834,7 @@ def _idle_from(data: dict) -> Idle:
         systems_ticked=_words_of(data["systems_ticked"]),
         offered_titles=_titles_in(data["offered_titles"]),
         tracker=_tracker_in(data["tracker"]),
+        lamp_left=_word_of(data["lamp_left"]),
     )
 
 
@@ -4412,6 +4425,7 @@ def _telemetry_from(data: dict) -> Telemetry:
         tokens=_tokens_in(data["tokens"]),
         eye=_eye_in(data["eye"]),
         tracker=_tracker_in(data["tracker"]),
+        lamp_left=_word_of(data["lamp_left"]),
     )
 
 
@@ -4782,7 +4796,7 @@ class OpenSession:
     where: str = ""
     #: `TrackerFrame.changes` as the page had it at the person's click (schema 34): the form's
     #: head-fixed goes to the eye tracker only if nothing has changed since (`xgaze.Tracker.open`).
-    confirmed: int | None = None
+    confirmed: PageShown | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -5006,7 +5020,7 @@ class EyeCommand:
 #: released*; go on without eye tracking; an eye started again, or gone on with though its pictures
 #: cannot be matched; the tracker started again.
 TRACKER_ACTS = ("check", "stop_check", "fixed", "free", "released", "without_eyes", "start_eye",
-                "go_on_unmatched", "restart")
+                "go_on_unmatched", "restart", "looked")
 #: Those that name an eye.
 TRACKER_EYES = ("start_eye", "go_on_unmatched")
 
@@ -5025,7 +5039,7 @@ class TrackerCommand:
     by: Actor
     act: str
     eye: str | None = None
-    confirmed: int | None = None
+    confirmed: PageShown | None = None
     where: str = ""
 
 
@@ -6092,13 +6106,14 @@ def _tracker_command(data: dict) -> TrackerCommand:
     return TrackerCommand(by=by, act=act, eye=eye, confirmed=confirmed, where=_where(data, kind, by))
 
 
-def _confirmed(data: dict, kind: str, by: Actor) -> int | None:
-    """What the page showed as a person said that the head is fixed (`TrackerFrame.changes`)."""
+def _confirmed(data: dict, kind: str, by: Actor) -> PageShown | None:
+    """What the page showed as a person said that the head is fixed (`TrackerFrame.changes`): **the one
+    place where a `PageShown` is made**."""
     confirmed = data.get("confirmed")
     if confirmed is not None and (isinstance(confirmed, bool) or not isinstance(confirmed, int)):
         raise CommandRefused(kind, by, f"a head said to be fixed is confirmed by a count, and "
                                        f"{_quoted(confirmed)} is not that, so it is refused")
-    return confirmed
+    return None if confirmed is None else PageShown(confirmed)
 
 
 def _where(data: dict, kind: str, by: Actor) -> str:

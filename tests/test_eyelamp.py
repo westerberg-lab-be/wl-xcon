@@ -295,7 +295,7 @@ class Lab:
                 self.release()
                 self.pump()
             self.open_here = session
-            self.tracker.open(session, self.folder(session), "testmonk", head, KIT, confirmed=changes,
+            self.tracker.open(session, self.folder(session), "testmonk", head, KIT, confirmed=eyelamp.PageShown(changes),
                               ask="Asked again." if ask else "")
 
     def take_up(self):
@@ -351,7 +351,7 @@ class Lab:
         drawn, session, changes = self.draw.choice([self.shown()] * 6 + self.pages)
         if session == self.open_here:
             self.people.fixed(session, drawn)
-            self.tracker.say_head(FIXED, KIT, confirmed=changes)
+            self.tracker.say_head(FIXED, KIT, confirmed=eyelamp.PageShown(changes))
 
     def crosses(self):
         """One page says that the head is fixed as another has just said that it is released."""
@@ -361,7 +361,7 @@ class Lab:
             self.pump()
         if page[1] is not None and page[1] == self.open_here:
             self.people.fixed(page[1], page[0])
-            self.tracker.say_head(FIXED, KIT, confirmed=page[2])
+            self.tracker.say_head(FIXED, KIT, confirmed=eyelamp.PageShown(page[2]))
 
     def unheard(self):
         """A release, or an End, that the tracker never hears, and our program killed after it."""
@@ -390,7 +390,7 @@ class Lab:
         self.new()
         self.pump()
         self.people.fixed(self.open_here, self.people.now)
-        self.tracker.say_head(FIXED, KIT, confirmed=self.tracker.changes)
+        self.tracker.say_head(FIXED, KIT, confirmed=eyelamp.PageShown(self.tracker.changes))
 
     def free(self):
         if self.open_here is not None:
