@@ -13079,14 +13079,14 @@ def test_the_starting_values_show_labels_not_names(rig):
 # --- the eye tracker's lamps, its questions and the form's choices (XC-958, XC-185) ---------------
 
 from _frames import tracker  # noqa: E402
-from wl_xcon.link import TrackerCommand  # noqa: E402
+from wl_xcon.link import Stranded, TrackerCommand  # noqa: E402
 from wl_xcon.xgaze import (  # noqa: E402
-    NO_KEEPER, NOT_KEPT, PULL_PLUG, STILL_ASKED, UNASKED_SAID)
+    NO_KEEPER, NOT_KEPT, PULL_PLUG, STILL_ASKED, unasked_said)
 
 #: Whether any two of these cross, or one is cut: each lamp, button and banner line of the panel.
 _TRACKER_CROSSED = """() => {
   const parts = Array.from(document.querySelectorAll(
-    '#tracker .one, #tracker button, #tracker .banner > .tag, #tracker .pill, #tracker b'));
+    '#tracker .one, #tracker .alloff, #tracker button, #tracker .banner > .tag, #tracker .pill, #tracker b'));
   const found = [];
   const box = (n) => n.getBoundingClientRect();
   parts.forEach((a, i) => {
@@ -13239,6 +13239,55 @@ def test_a_release_not_proved_is_shown_as_a_warning(rig):
     page.locator("#sent.crit", has_text="pull the box's plug").wait_for()
 
 
+_SIGN = ("Session 2027-01-14_01 with testmonk, opened on 2027-01-14 at 09:12, is open: nobody has ended it. Its "
+         "behavior lamps can come on by themselves, after a power cut too, until somebody does.")
+
+
+@pytest.mark.parametrize("told", [
+    lambda: frame(tracker=tracker(standing=(_SIGN,), behavior_lamps="on")),
+    lambda: idle(stranded=(Stranded("2027-01-14_01", "testmonk", 1768378320.0, resumable=True),),
+                 tracker=tracker(standing=(_SIGN,), phase="", behavior_lamps="on"))],
+    ids=["session", "after a restart"])
+def test_the_sign_that_a_session_is_open_stands_at_the_top_whatever_the_page_shows(rig, told):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(told())
+    page.locator("#standing", has_text=_SIGN).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        top, bottom, across = page.evaluate("""() => {
+          const box = document.querySelector('#standing .banner').getBoundingClientRect();
+          const middle = document.elementFromPoint(box.left + 30, (box.top + box.bottom) / 2);
+          return [box.top, box.bottom, !!middle && !!middle.closest('#standing')]; }""")
+        assert 0 <= top < bottom <= LAPTOP_H and across, (width, "in view, and nothing over it")
+        assert page.evaluate(_NAME_OVERRUNS, [["#standing"], ["Session"]]) == [], width
+    for tab in page.query_selector_all('[role="tab"]'):
+        if tab.is_visible():
+            tab.click()
+            assert page.is_visible("#standing .banner")
+
+
+def test_each_control_that_turns_the_lamps_off_says_so_where_both_kinds_are_on(rig):
+    from wl_xcon.web import ALL_LAMPS_OFF
+
+    page = rig.browser_page()
+    _sign_in(page)
+    both = dict(eye_lamp="on", behavior_lamps="on")
+    rig.hub.offer(frame(tracker=tracker(**both), service=True, phase="between_runs"))
+    page.locator("#tracker .turnoff", has_text=ALL_LAMPS_OFF).wait_for()
+    assert ALL_LAMPS_OFF in page.text_content("#end-actions")
+    for question in ("still", "head", "choose"):
+        rig.hub.offer(frame(tracker=tracker(**both, question=question, said=question, may_go_without=True)))
+        page.locator("#tracker .acts", has_text=ALL_LAMPS_OFF).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_TRACKER_CROSSED) == [], width
+    rig.hub.offer(frame(tracker=tracker(eye_lamp="on", behavior_lamps="off")))
+    page.wait_for_function("() => !document.querySelector('.alloff')")
+    assert ALL_LAMPS_OFF not in page.text_content("body")
+
+
 def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
     page = rig.browser_page()
     rig.hub.offer(frame(tracker=tracker()))
@@ -13260,7 +13309,7 @@ def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
     not_looked_for="the head is free", pull_plug=True,
     warnings=("The box restarts in 40 s: " + "say how the head is afterwards " * 4,) * 2,
     warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0),
-    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, UNASKED_SAID))],
+    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, unasked_said(600)))],
     ids=["ordinary", "everything", "doubt", "restarted"])
 def test_the_eye_trackers_panel_overlaps_and_cuts_nothing(rig, said):
     page = rig.browser_page()

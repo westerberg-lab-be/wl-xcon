@@ -108,13 +108,16 @@ REFUSALS = {
                    "that eye again, or go on without the proof, which marks its samples.",
     "no_animal": "The booth was confirmed empty, and an animal may come now. That confirmation has "
                  "ended. Look at the head, choose, and try again.",
-    "too_old": "The request waited too long to be safe. Look at the head again, and choose again.",
+    "too_old": "The request waited too long to be safe, or one that you sent later was here first. "
+               "Look at the head again, and choose again.",
     "no_lamp_level": "There is no measured voltage for this lamp level. Choose another level in "
                      "setup, or call whoever keeps the light meter.",
     "not_watched": "The tracker was started without the program that watches it, so no lamp may be "
                    "lit. Start it with xgaze-run.",
-    "box_silent": "The eye box does not answer. The lamps may still be on: keep the animal out, and "
-                  "check the box's fiber and power.",
+    "box_silent": "The eye box does not answer. The lamps may still be on: take the animal out as "
+                  "usual, or do not bring it in, and check the box's fiber and power.",
+    "box_restarting": "Not confirmed: the eye box was restarting. All lamps are dark, the behavior lamps "
+                      "too. Confirm again.",
     "box_refused": "The eye box refused to open the session. Try once more, then call for help.",
     "box_memory": "The eye box cannot store the confirmation, so it does not light the lamps. Go on "
                   "without eye tracking, or end the session and restart the box.",
@@ -135,13 +138,22 @@ CHANGED_SINCE = ("Something changed after the form was sent (the head, the eye b
 LOOK_AGAIN = ("something changed since that was shown (the head, the eye box or its session), so "
               "nothing was sent; look at the head, and press again")
 STILL_ANSWERING = "the eye tracker is still answering; choose again in a moment"
+#: What stands on the page after a `box_restarting`, but while both lamps are known to be off: the behavior
+#: lamps come back by themselves.
+NOT_CONFIRMED = "Not confirmed: the eye box was restarting. Look at the head, and confirm again."
+#: The box's warnings after which it does not know the head any more (7.3 point 4).
+HEAD_LOST = ("box_power_lost", "box_restarts")
 #: Why a permission ended, where a person's own word ended it; and where nobody said, for
 #: `eyelamp.UNASKED_S` after a restart of ours, that the head is still fixed.
 RELEASES = ("released", "said to be free", "ended")
 UNASKED = "not said again"
-UNASKED_SAID = (f"Nobody said within {eyelamp.UNASKED_S / 60:g} minutes after wlx taskd was started again "
-                f"that the head is still fixed, so the eye tracker was told that it is free.")
 STILL_ASKED = "wlx taskd was started again, so what was said of the head before no longer counts."
+#: What a "free" that was taken says where the tracker cannot say what the lamps do: the eye box never took
+#: that session (7.3 point 3). Said once for each answer, and the lamps stay "not known" on the page.
+UNPROVED = (f"The eye tracker took the head as released, but the eye box never took this session, so what "
+            f"its lamps do is not known. {MAYBE_ON} Check the box's fiber and power.")
+#: Why a "free" does not count as taken: its answer has no word on the lamps at all.
+NO_WORD = "its answer does not say what the lamps do"
 #: What stands on the page while the rule on the eye lamp is not whole on our side.
 NOT_KEPT = ("The last word on the head could not be written to the disk. It holds now, but a restart of "
             "wlx taskd would not know of it. It is tried again: make room on the disk.")
@@ -190,6 +202,25 @@ def refusal(answer: dict) -> tuple[str, str] | None:
     if word == "box_memory" or not isinstance(why, str) or not why.strip():
         why = REFUSALS.get(word, f"The eye tracker refused ({word}), and did not say why.")
     return word, why
+
+
+def taken(command: str, answer: dict | None) -> bool | None:
+    """**What the answer to `close`, or to a "free", says** (7.3 points 2 and 3): done, `True`; not done, so
+    it is sent again, `False`; or `None`, a "free" that was taken while the tracker cannot know whether the
+    lamps are dark, which is not sent again and is never read as dark. **Only `lamps_dark` true is a word
+    that they are.**"""
+    if answer is None or refusal(answer) is not None:
+        return False
+    if command != "head" or answer.get("session_is", "open") != "open":
+        return True
+    dark = answer.get("lamps_dark", False)
+    return True if dark is True else None if dark is None else False
+
+
+def unasked_said(seconds: float) -> str:
+    """What is said once nobody has said for that long that the head is still fixed."""
+    return (f"Nobody said within {seconds / 60:g} minutes after wlx taskd was started again that the head "
+            f"is still fixed, so the eye tracker was told that it is free.")
 
 
 # ---- what the tracker says of itself ---------------------------------------------------------
@@ -487,19 +518,21 @@ class Tracker:
     the last three, returns at once.
 
     `wall` stamps the record, `clock` paces the asks. `ended_here(session)` is the `xcon` folder of a
-    session that has ended on this rig, or `None`; `waits_here(session)`, of one that is open here or
-    waits to be taken up again. `by_hand`: a test takes its threads' steps itself. **Raises
+    session that has ended on this rig, or `None`; `waiting()`, of each one that is open here or waits to
+    be taken up again, by its number. `unasked_s`: `eyelamp.UNASKED_S`, as this rig sets it. `by_hand`: a test takes its threads' steps itself. **Raises
     `eyelamp.TrackerTaken` where another program has this eye tracker**, and `OSError` where nothing can be kept
     on the disk for it."""
 
     def __init__(self, wire, *, wall: Callable[[], float],
                  clock: Callable[[], float] = time.monotonic,
                  ended_here: Callable[[str], Path | None] = lambda session: None,
-                 waits_here: Callable[[str], Path | None] = lambda session: None,
+                 waiting: Callable[[], dict[str, Path]] = dict,
                  state_s: float = STATE_S, reply_s: float = REPLY_S, by_hand: bool = False,
-                 orders: Path | None = None):
+                 orders: Path | None = None, unasked_s: float | None = None):
         self.wire, self.wall, self.clock = wire, wall, clock
-        self.ended_here, self.waits_here = ended_here, waits_here
+        self.ended_here, self.waiting = ended_here, waiting
+        #: What each session is called on the standing sign, once it could be read (`_called`).
+        self._names_said: dict[str, str] = {}
         self.state_s, self.reply_s = state_s, reply_s
         self._heard = threading.Event()
         self._acts, self._looks, self._checks = (Lane(self._ask, self._heard) for _ in range(3))
@@ -517,7 +550,8 @@ class Tracker:
         #: The sessions of ours that ended here and may still be held there.
         self.ended: dict[str, _Ended] = {}
         #: **Whether the eye lamp may be lit** (`eyelamp`), and what sees to it that it is not.
-        self.permission = Permission(orders.with_name(mine + ".word"), wall, clock)
+        self.permission = Permission(orders.with_name(mine + ".word"), wall, clock,
+                                     unasked_s=unasked_s)
         self.keeper = Keeper(self, by_hand)
         self.beside = Beside(self.permission, by_hand)
         #: The last message of ours that could have changed a lamp, whatever it was; the last that could
@@ -634,6 +668,9 @@ class Tracker:
 
     # ---- the eye lamp: what `eyelamp` asks of this side ----
 
+    def waits_here(self, session: str) -> Path | None:
+        return self.waiting().get(session)
+
     def uncovered_by(self, state: State) -> str | None:
         """`eyelamp.uncovered` for the session `state` names. **Ours** is the open one, unless it is
         being closed, was refused there, or a person goes on without it; or one that waits here."""
@@ -657,7 +694,7 @@ class Tracker:
                 and permission.left is None)
 
     def expire(self) -> None:
-        """**Nobody has said for `eyelamp.UNASKED_S` after a restart of ours that the head is still
+        """**Nobody has said for `Permission.unasked_s` after a restart of ours that the head is still
         fixed**: "free" goes. Asked by the keeper's thread, whatever is open here."""
         if self.permission.overdue():
             self._unasked = True
@@ -716,9 +753,9 @@ class Tracker:
                     self._numbered = False
 
     def darken(self, command: str, session: str | None, recording: int | None, who: Actor | None,
-               cut: threading.Event) -> tuple[bool, dict | None, str]:
-        """**"free", or `close`, sent once**, by the keeper's thread: whether it was answered as done,
-        the answer, and why there is none."""
+               cut: threading.Event) -> tuple[bool | None, dict | None, str]:
+        """**"free", or `close`, sent once**, by the keeper's thread: what came of it (`taken`), the answer,
+        and why there is none. **One that no person pressed names this program, never a person.**"""
         fields = {} if session is None else {"session": session, "recording": recording}
         if command == "head":
             fields.update(head=FREE, who="wl-xcon" if who is None else who.name)
@@ -738,8 +775,8 @@ class Tracker:
         self.last_sent = object()  # A `state` asked while it was out may be from before it was taken.
         self._heard.set()
         answer = answer if isinstance(answer, dict) else None
-        done = answer is not None and refusal(answer) is None
-        self._numbered = self._numbered or done
+        done = taken(command, answer)
+        self._numbered = self._numbered or done is not False
         return done, answer, why
 
     def _no_more(self, why: str, by: Actor | None = None, where: str = "",
@@ -1045,11 +1082,12 @@ class Tracker:
             press = self.presses[0]
             visit = self.visit
             if press.how == UNASKED:
-                self._say("warning", UNASKED_SAID)
+                self._say("warning", unasked_said(self.permission.unasked_s))
             if visit is not None and press.visit is visit:
                 visit.still = False
                 if press.how == UNASKED:  # Nobody released it: it may be said again, and opened anew.
-                    self._close_there(UNASKED, f"{UNASKED_SAID} Look at the head, and choose again.")
+                    self._close_there(UNASKED, f"{unasked_said(self.permission.unasked_s)} Look at the head, "
+                                               f"and choose again.")
                 elif press.ending:
                     self._close_there("ending", "The session's end was asked for, so it is being closed "
                                                 "at the eye tracker. If it goes on after all, look at "
@@ -1404,7 +1442,12 @@ class Tracker:
         visit, one = self.visit, self.ended.get(session)
         ours = visit is not None and visit.session == session
         refused = None if answer is None else refusal(answer)
-        done = answer is not None and refused is None
+        came = taken(command, answer)
+        done, unread = came is not False, came is False and answer is not None and refused is None
+        if unread:
+            answer, why = None, NO_WORD
+        elif came is None:
+            why = answer.get("why") or UNPROVED
         named = command, session, recording
         again = named in self._told
         self._told.discard(named) if done else self._told.add(named)
@@ -1416,7 +1459,8 @@ class Tracker:
             self._row("answered", directory=directory, at=heard, command=command,
                       answer="yes" if done else "none" if answer is None else "refused",
                       refused=refused[0] if refused else None,
-                      why=refused[1] if refused else why if answer is None else answer.get("why"),
+                      why=refused[1] if refused else why if answer is None or came is None
+                      else answer.get("why"),
                       session_is=None if answer is None else answer.get("session_is"))
         if one is not None and command == "close":
             one.tried = True
@@ -1429,9 +1473,11 @@ class Tracker:
             return
         if ours and command == "head":
             visit.free_due, visit.look_again = False, True
-        text = answer.get("why")
+        text = why if came is None else answer.get("why")
         if isinstance(text, str) and text.strip():
             self._say("warning", text)
+        if came is None:
+            return  # Said once: the lamps stay "not known" on the page.
         if answer.get("session_is") == "not known":
             return  # Not under that number: `state` says what is held, and the keeper goes by it.
         if command == "head":
@@ -1556,9 +1602,8 @@ class Tracker:
                 self._checked("failed", "The eye tracker stopped answering during the eye cameras' "
                                         "count check, so it counts as failed.")
         else:
-            lost = "box_power_lost"
-            self._turned += lost in read.codes and (
-                self.state is None or lost not in self.state.codes)
+            before = () if self.state is None else self.state.codes
+            self._turned += any(code in read.codes and code not in before for code in HEAD_LOST)
             self.state, self.silent_why = read, ""
         self._see(Seen(read, self._look_from, self._look_after))
         if self.visit is not None:
@@ -1808,6 +1853,50 @@ class Tracker:
 
     # ---- the console ----
 
+    def _called(self, session: str, directory: Path, animal: str = "") -> str:
+        """The session by its number, its animal and when the eye tracker was told of it, by its own
+        record, read once."""
+        if session not in self._names_said:
+            since = None
+            try:
+                with (directory / ROWS).open(encoding="utf-8") as rows:
+                    since = float(json.loads(rows.readline())["at"])
+                animal = animal or str(json.loads(
+                    (directory / "config.json").read_text(encoding="utf-8"))["subject"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            when = "at a time not known" if since is None else time.strftime(
+                "on %Y-%m-%d at %H:%M", time.localtime(since))
+            called = f"Session {session} with {animal or 'an animal not known'}, opened {when},"
+            if since is None or not animal:
+                return called  # Asked again: the file may be there by then.
+            self._names_said[session] = called
+        return self._names_said[session]
+
+    def standing(self) -> tuple[str, ...]:
+        """**Each session that nobody has closed, with its animal and since when**, a sentence each, for a
+        sign that stands on the page for as long as it is so, after a restart of ours or a night without
+        power too: its behavior lamps come back by themselves whenever the eye box does, without a time
+        limit (the PI, 2026-12-25)."""
+        visit, here = self.visit, dict(self.waiting())
+        if visit is not None:
+            here[visit.session] = visit.directory
+        said = []
+        for session, directory in sorted(here.items()):
+            ours = visit is not None and visit.session == session
+            if not ours and not (directory / ROWS).exists():
+                continue  # Never told to the eye tracker, so none of its lamps is lit for it.
+            called = self._called(session, directory, visit.animal if ours else "")
+            said.append(f"{called} is open: nobody has ended it. Its behavior lamps can come on by "
+                        f"themselves, after a power cut too, until somebody does.")
+        for session, one in sorted(self.ended.items()):
+            said.append(f"{self._called(session, one.directory)} has "
+                        f"ended here, and the eye tracker has not closed it yet. {MAYBE_ON}")
+        held = self.seen.state and self.seen.state.session
+        if held and held not in here and held not in self.ended:
+            said.append(f"The eye tracker holds session {held}, which is not open here. {MAYBE_ON}")
+        return tuple(said)
+
     def frame(self) -> dict:
         """**What the console shows** (`link.EyeTrackerFrame`'s fields). A lamp is "on", "off" or
         "not known", and is not known whenever `state` does not answer."""
@@ -1831,6 +1920,8 @@ class Tracker:
         said = ""
         if visit is not None and visit.phase == "without" or ours and visit.gone_on:
             said = "Going on without eye tracking."
+        elif visit is not None and visit.word == "box_restarting" and (eye, behavior) != ("off", "off"):
+            said = NOT_CONFIRMED  # The refusal's own sentence says that all lamps are dark.
         elif visit is not None:
             said = STILL_ASKED if question == "still" else visit.why or (
                 "The eye tracker does not know how the head is. Look at the head, and say."
@@ -1863,8 +1954,9 @@ class Tracker:
                         else question == "still" or self.may_fix and not stuck),
             "may_free": self.may_choose if question == "choose" else not stuck,
             "may_go_without": self.may_go_without,
-            "faults": self._faults + (UNASKED_SAID,) * self._unasked,
-            "dark_in_s": (None if self.permission.left is None
+            "faults": self._faults + (unasked_said(self.permission.unasked_s),) * self._unasked,
+            "standing": self.standing(),
+            "dark_in_s": (None if self.permission.left is None or math.isinf(self.permission.until)
                           else max(0.0, self.permission.until - self.clock())),
             "may_release": (eye != "off" or self.permission.held is not None
                             or self.permission.left is not None

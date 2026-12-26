@@ -1260,10 +1260,13 @@ class TrackerFrame:
     #: (`TrackerCommand.confirmed`).
     release_port: int
     changes: int
+    #: **Each session that nobody has closed**, with its animal and since when, a sentence each: a sign that
+    #: stands for as long as it is so (`xgaze.Tracker.standing`; the PI, 2026-12-25).
+    standing: tuple[str, ...]
     #: The refusal or the question, in words; and which: "" for none, `choose` the head's state again
     #: after a refused opening, `head`, how it is in the open session, or `still`, whether it is still
     #: fixed, after a restart of `wlx taskd`; and in how many seconds the eye lamp is told to go dark
-    #: because nobody has said (`eyelamp.UNASKED_S`), `None` where that is not so.
+    #: because nobody has said (`eyelamp.Permission.unasked_s`), `None` where that is not so.
     said: str
     question: str
     dark_in_s: float | None

@@ -500,6 +500,10 @@ def source_address(text: str) -> tuple[str, int]:
     is the sentence to stop the start with: the kind (`openiris` is the only one), a host with no
     space or slash in it, a port from 1 to 65535."""
     kind, colon, rest = text.partition(":")
+    if kind == "xgaze":
+        raise BadSource(
+            f"refused: --eye-source {text!r}: wl-xgaze's samples are not read in a session yet. They are "
+            f"once its commands for the eye lamp are built and reached (XC-971)")
     if not colon or kind != "openiris":
         raise BadSource(
             f"refused: --eye-source {text!r} is not a gaze source; the form is {SOURCE_FORM}, "

@@ -1161,7 +1161,7 @@ class Service:
         try:
             self.tracker = None if eye_tracker is None else _xgaze.Tracker(
                 eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
-                waits_here=lambda number: self._waiting.get(number), **(eye_tracker_bounds or {}))
+                waiting=lambda: self._waiting, **(eye_tracker_bounds or {}))
         except _eyelamp.TrackerTaken as other:
             raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
                              f"and its session stays as it is: stop that one first") from None
@@ -2333,6 +2333,8 @@ class Service:
         )
         if record is None and self.eye_source is not None:
             session.run_world = self._live_worlds(session, self.eye_source)
+            if hasattr(self.eye_source.source, "doubted"):
+                session.eye_doubts = lambda source=self.eye_source.source: source.doubted
         return session, bounds
 
     @staticmethod
@@ -4590,7 +4592,8 @@ def _tracker_refused(args, beside: bool) -> None:
     named = getattr(args, "eye_tracker", None)
     waits = [(flag, getattr(args, name, None)) for flag, name in (
         ("--eye-tracker-state-timeout", "eye_tracker_state_timeout"),
-        ("--eye-tracker-reply-timeout", "eye_tracker_reply_timeout"))]
+        ("--eye-tracker-reply-timeout", "eye_tracker_reply_timeout"),
+        ("--eye-lamp-limit", "eye_lamp_limit"))]
     if named is None:
         for flag, value in waits:
             if value is not None:
@@ -4604,8 +4607,10 @@ def _tracker_refused(args, beside: bool) -> None:
     except _xgaze.Unwired as unwired:
         raise SystemExit(f"refused: {unwired}. Nothing was made") from None
     for flag, value in waits:
-        if value is not None and not (math.isfinite(value) and value > 0):
-            raise SystemExit(f"refused: {flag} is a time in seconds, above 0. Nothing was made")
+        unlimited = flag == "--eye-lamp-limit" and value == math.inf
+        if value is not None and not (math.isfinite(value) and value > 0 or unlimited):
+            raise SystemExit(f"refused: {flag} is a time in seconds, above 0"
+                             + (", or none" if flag == "--eye-lamp-limit" else "") + ". Nothing was made")
 
 
 def _say_started(service: Service, link, demo, defaulted: tuple = (),
@@ -4648,6 +4653,10 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
         print(f"  eye tracker: {service.tracker.wire.address}"
               + (", which lights no lamp and watches none"
                  if service.tracker.wire.address == "simulated" else ""), flush=True)
+        limit = service.tracker.permission.unasked_s
+        print("  eye lamp: after a restart of wlx taskd it may stay on "
+              + ("until somebody says how the head is, with no limit" if math.isinf(limit) else
+                 f"for {limit:g} s with nobody saying that the head is still fixed"), flush=True)
     for found in service.stranded:
         print(
             f"  stranded: session {found.session_id} "
@@ -4903,7 +4912,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             eye_tracker=tracker,
             eye_tracker_bounds={keyword: value for keyword, value in (
                 ("state_s", getattr(args, "eye_tracker_state_timeout", None)),
-                ("reply_s", getattr(args, "eye_tracker_reply_timeout", None))) if value is not None},
+                ("reply_s", getattr(args, "eye_tracker_reply_timeout", None)),
+                ("unasked_s", getattr(args, "eye_lamp_limit", None))) if value is not None},
         )
         service.stand_in_housings = stand_in
         if service.tracker is not None:

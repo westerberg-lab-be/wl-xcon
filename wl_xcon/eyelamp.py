@@ -14,8 +14,8 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
    word that ends it holds in memory at once, is sent at once, and is written beside that (`Beside`),
    until the disk takes it.
 3. **After a restart of ours no permission counts by itself.** The lamp may stay as it was for
-   `UNASKED_S` at most, for a person to say that the head is still fixed; no trial reads the eyes
-   until then, and nothing that lights is sent (`Permission.left`).
+   `UNASKED_S` at most (a setting, "no limit" too), for a person to say that the head is still fixed; no
+   trial reads the eyes until then, and nothing that lights is sent (`Permission.left`).
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
@@ -47,7 +47,9 @@ FIXED, FREE = "fixed", "free"
 
 #: **How long the eye lamp may stay lit after a restart of ours with nobody saying that the head is
 #: still fixed**, whether the session was taken up again or not. **The PI's to decide**: a proposal of
-#: 2026-12-25. **While no program of ours runs nothing here counts**: by the contract the lamps then stay
+#: 2026-12-25, and `wlx taskd --eye-lamp-limit` sets another, or none (`math.inf`): then the lamp stays
+#: until a person says, which is what the PI chose for wl-xgaze that day for a wl-xcon that is gone. With
+#: any of them a person is asked, and no trial reads the eyes before the answer. **While no program of ours runs nothing here counts**: by the contract the lamps then stay
 #: on until a person closes the session (7.3 point 8), and only wl-xgaze's own limit holds, every lamp
 #: dark after 60 s of silence of its own programs towards the box (7.3 point 4).
 UNASKED_S = 600.0
@@ -91,8 +93,10 @@ class Permission:
     record gets an `eye_lamp` row of each too, which nothing here reads."""
 
     def __init__(self, path: Path, wall: Callable[[], float], clock: Callable[[], float],
-                 beside: Callable[[], None] = lambda: None):
+                 beside: Callable[[], None] = lambda: None, unasked_s: float | None = None):
         self.path, self.wall, self.clock, self._beside = path, wall, clock, beside
+        #: `UNASKED_S`, or what this rig sets; `math.inf` for no limit.
+        self.unasked_s = UNASKED_S if unasked_s is None else unasked_s
         self.held: Permit | None = None
         self.left: Permit | None = None
         self.until = -math.inf
@@ -124,7 +128,8 @@ class Permission:
             now = self.wall()
             since = float(now if word.get("since") is None else word["since"])
             # A clock set back since says nothing of how long it was: no time is left then.
-            stays = since + UNASKED_S - now if since <= now else 0.0
+            stays = (self.unasked_s if math.isinf(self.unasked_s)
+                     else since + self.unasked_s - now if since <= now else 0.0)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             return
         if word.get("since") is None:
@@ -176,7 +181,7 @@ class Permission:
         self._beside()
 
     def overdue(self) -> bool:
-        """Whether nobody has said for `UNASKED_S` that the head is still fixed."""
+        """Whether nobody has said for `unasked_s` that the head is still fixed."""
         return self.left is not None and self.clock() >= self.until
 
     @property
@@ -535,9 +540,9 @@ class Keeper(Worker):
                     self._wake.clear()
             if self.busy:
                 return self.step()
-            left = self.tracker.permission.left
-            return None if left is None else max(
-                0.0, self.tracker.permission.until - self.tracker.clock())
+            permission = self.tracker.permission
+            return None if permission.left is None or math.isinf(permission.until) else max(
+                0.0, permission.until - self.tracker.clock())
         except Exception as broken:  # noqa: BLE001 -- what darkens never ends with a fault
             self.told.append(("broken", None, None, None, 0.0, None,
                               f"{type(broken).__name__}: {broken}"[:200], 0.0))
@@ -570,6 +575,7 @@ class Keeper(Worker):
                 act = "close" if state.session is not None else act  # "free" was not enough.
             again = (act, state.session, state.recording) == self._last
             taken = self._send(act, state.session, state.recording, None)
+            # Taken with no word on the lamps (`None`): not sent again but for a `state` that shows one lit.
             return 0.0 if taken and not again else REPEAT_S
         if self._pressed:
             return REPEAT_S
@@ -593,13 +599,14 @@ class Keeper(Worker):
                 self._cut.set()  # Pressed since this step began: nothing is waited for.
             return self._cut
 
-    def _send(self, command: str, session: str | None, recording: int | None, who) -> bool:
-        """Sent once; whether it was answered as done."""
+    def _send(self, command: str, session: str | None, recording: int | None, who) -> bool | None:
+        """Sent once; what came of it (`xgaze.Tracker.darken`)."""
         cut, at = self._going(), self.tracker.moment()
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
         self.told.append((command, session, recording, who, at, answer, why, self.tracker.moment()))
         if done:
             self._last = command, session, recording
+        if done is not False:
             with self._lock:
                 self._pressed = [one for one in self._pressed
                                  if one[:3] != (command, session, recording)]

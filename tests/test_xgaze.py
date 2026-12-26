@@ -39,9 +39,11 @@ class Rig:
 
     def __init__(self, tmp_path: Path):
         self.sim, self.clock = Simulated(), Clock()
+        self.sim.highest = 0  # One that ran before: at its very first start "free" goes first.
         self.root = tmp_path
         #: The sessions that ended here, and the ones that wait to be taken up again.
         self.ended, self.waits = {}, {}
+        self.unasked_s = None
         self.tracker = None
         self.tracker = self.again()
 
@@ -51,8 +53,8 @@ class Rig:
         if self.tracker is not None:
             killed(self.tracker)
         return Tracker(self.sim, wall=lambda: 1.0 + self.clock.at, clock=self.clock,
-                       ended_here=self.ended.get, waits_here=self.waits.get, by_hand=True,
-                       orders=self.root / "order")
+                       ended_here=self.ended.get, waiting=lambda: self.waits, by_hand=True,
+                       orders=self.root / "order", unasked_s=self.unasked_s)
 
     def keep(self) -> None:
         """The keeper's steps that are due, as its thread takes them."""
@@ -1384,7 +1386,10 @@ def test_no_text_of_ours_says_dark_or_off():
     texts += re.findall(r'"([^"\n]*)"', re.sub(r'""".*?"""', "", Path(xgaze.__file__).read_text(),
                                               flags=re.S))
     for text in texts:
-        if text != "The eye lamp is off.":  # `released_said`, on `lamp_word`'s own word.
+        # `released_said`, on `lamp_word`'s own word; and the tracker's sentence for a refusal that comes
+        # only once the box has put every lamp out, which stands on the page only while `lamp_word` says
+        # so of both (`test_a_confirmation_while_the_box_restarts`).
+        if text != "The eye lamp is off." and not text.startswith(("Not confirmed: ", "too. Confirm")):
             assert not re.search(r"\b(dark|is off|are off|goes out)\b", text), text
 
 
@@ -1482,8 +1487,8 @@ def test_after_a_restart_nobody_asked_for_ten_minutes_free_goes_and_it_is_said(r
     rig.settle(6)
     frame = rig.tracker.frame()
     assert not rig.sim.eye_lamp and rig.sim.held["head"] == "free"
-    assert xgaze.UNASKED_SAID in frame["faults"] and frame["dark_in_s"] is None
-    assert ("warning", None, xgaze.UNASKED_SAID) in rig.tracker.heard()
+    assert xgaze.unasked_said(600) in frame["faults"] and frame["dark_in_s"] is None
+    assert ("warning", None, xgaze.unasked_said(600)) in rig.tracker.heard()
     assert rig.rows("eye_lamp")[-1]["why"] == xgaze.UNASKED
     taken_up(rig)
     assert rig.tracker.visit.phase == "choose" and rig.tracker.may_fix, "opened anew, by a person"
@@ -1678,3 +1683,254 @@ def test_a_state_asked_just_before_the_release_was_taken_closes_no_session(rig):
     rig.settle(2)
     assert dark(rig) and tracker.visit.phase == "open" and rig.sim.names("close") == []
     assert rig.rows("mismatch") == []
+
+
+# ---- the contract as built at wl-xgaze's f3cba6b (2026-12-25) ----
+
+
+def said_of(rig, kind="warning"):
+    return [text for one, _, text in rig.tracker.heard() if one == kind]
+
+
+def test_a_tracker_that_never_ran_is_told_free_first_and_then_opens(rig):
+    """Its `highest_order` is null, so it lights nothing until something that darkens gave it one."""
+    rig.sim.highest = None
+    rig.open(FIXED)
+    assert _acts(rig) == ["head", "open"] and rig.sim.names("head") == [{"head": FREE, "who": "wl-xcon"}]
+    assert rig.sim.eye_lamp and rig.sim.highest
+
+
+def test_an_open_beside_an_open_session_changes_nothing_whatever_its_number(rig):
+    rig.open(FIXED)
+    before = rig.sim.highest
+    fields = {"session": "X", "folder": str(rig.root), "who": "Kit", "head": FIXED}
+    for order in (1, before + 5):
+        assert rig.sim.take("open", {**fields, "order": order})["refused"] == "session_open"
+    assert rig.sim.highest == before and rig.sim.held["session"] == ONE
+
+
+def test_a_confirmation_while_the_box_restarts(rig):
+    """At the opening and in the session: said, and confirmed again by a person, never by itself."""
+    rig.sim.behavior_released = True
+    rig.checked()
+    rig.sim.box_restarts()
+    rig.open(FIXED, check=False)
+    frame = rig.tracker.frame()
+    assert frame["question"] == "choose" and rig.tracker.visit.word == "box_restarting"
+    assert frame["said"] == xgaze.NOT_CONFIRMED, "no lamp is said to be dark on no word of the box"
+    assert any(xgaze.REFUSALS["box_restarting"] in text for text in said_of(rig))
+    rig.sim.box_started()
+    rig.settle(20)
+    assert len(rig.sim.names("open")) == 1 and rig.tracker.frame()["said"] == (
+        xgaze.REFUSALS["box_restarting"]), "both lamps are off by a `state` of after it"
+    assert rig.fixed() is None
+    rig.settle(2)
+    assert rig.sim.eye_lamp
+    rig.sim.power_cut()
+    rig.settle(1.5)
+    rig.sim.box_restarts()
+    assert rig.fixed() is None
+    rig.settle(2)
+    assert rig.tracker.visit.word == "box_restarting" and not on_disk(rig)
+    rig.sim.box_started()
+    rig.settle(20)
+    frame = rig.tracker.frame()
+    assert not rig.sim.eye_lamp and rig.sim.behavior_lamps and frame["question"] == "head"
+    assert frame["said"] == xgaze.NOT_CONFIRMED, "the behavior lamps are on again"
+    assert rig.fixed() is None
+    rig.settle(2)
+    assert rig.sim.eye_lamp and rig.tracker.frame()["said"] == ""
+
+
+def test_the_lamps_come_back_after_two_short_restarts_and_wait_for_a_person_at_the_third(rig):
+    rig.sim.behavior_released = True
+    rig.open(FIXED)
+    for _ in range(2):
+        rig.sim.box_restarts()
+        rig.settle(3)
+        assert rig.tracker.frame()["eye_lamp"] == "not known"
+        rig.sim.box_started()
+        rig.settle(3)
+        assert rig.sim.eye_lamp and rig.tracker.frame()["eye_lamp"] == "on"
+        assert rig.tracker.permission.held and rig.tracker.run_refused(True) is None
+    assert _acts(rig) == ["open"], "nothing is sent for either"
+    shown = rig.tracker.changes
+    rig.sim.box_restarts()
+    rig.settle(1)
+    rig.sim.box_started()
+    rig.settle(3)
+    frame = rig.tracker.frame()
+    assert not rig.sim.eye_lamp and rig.sim.behavior_lamps and frame["question"] == "head"
+    assert "box_restarts" in frame["warning_codes"] and _acts(rig) == ["open"] and not on_disk(rig)
+    assert rig.tracker.say_head(FIXED, KIT, confirmed=shown) == xgaze.LOOK_AGAIN
+
+
+def test_a_lamp_that_comes_back_after_a_release_is_told_free_again(rig):
+    """The box restarts as the head is released, and it comes back lit all the same."""
+    rig.open(FIXED)
+    rig.tracker.release(LEE)
+    rig.settle(1)
+    assert not rig.sim.eye_lamp
+    count = len(rig.sim.names("head"))
+    rig.sim.eye_lamp = True
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and len(rig.sim.names("head")) == count + 1
+
+
+def never_taken(rig):
+    """A session without eyes, opened while the box is unplugged."""
+    rig.sim._box = False
+    rig.open(FIXED)
+    assert rig.tracker.visit.word == "box_silent" and rig.tracker.without_eyes(KIT) is None
+    rig.settle(2)
+    assert rig.tracker.visit.phase == "open" and rig.sim.held["without_eyes"]
+    rig.tracker.heard()
+
+
+def test_a_free_the_box_cannot_answer_is_said_once_and_not_repeated(rig):
+    never_taken(rig)
+    count = len(rig.sim.names("head"))
+    rig.tracker.release(LEE)
+    rig.settle(30)
+    assert len(rig.sim.names("head")) == count + 1, "taken, so it is not sent for ever"
+    assert said_of(rig) == [xgaze.UNPROVED]
+    frame = rig.tracker.frame()
+    assert (frame["eye_lamp"], frame["may_be_on"], frame["pull_plug"]) == ("not known", True, True)
+    assert rig.tracker.released_said() == (False, "The release was taken. " + xgaze.PULL_PLUG)
+    row = [row for row in rig.rows("answered") if row["command"] == "head"][-1]
+    assert (row["answer"], row["why"]) == ("yes", xgaze.UNPROVED)
+
+
+def test_after_a_free_with_no_word_on_the_lamps_one_seen_lit_is_told_free_again(rig):
+    never_taken(rig)
+    rig.tracker.release(LEE)
+    rig.settle(3)
+    count = len(rig.sim.names("head"))
+    rig.sim._box, rig.sim.eye_lamp, rig.sim.held["taken"] = True, True, True
+    rig.settle(2)
+    assert len(rig.sim.names("head")) == count + 1 and rig.sim.names("close") == []
+    assert not rig.sim.eye_lamp and rig.tracker.frame()["eye_lamp"] == "off"
+
+
+@pytest.mark.parametrize("dark", ["missing", False, "yes", 1])
+def test_a_free_whose_answer_does_not_say_what_the_lamps_do_is_repeated(rig, dark):
+    rig.open(FIXED)
+    rig.sim._head = lambda fields: {"session_is": "open"} | ({} if dark == "missing" else
+                                                             {"lamps_dark": dark})
+    rig.tracker.release(LEE)
+    rig.settle(5)
+    assert len(rig.sim.names("head")) + len(rig.sim.names("close")) >= 3
+    assert xgaze.NO_WORD in [row["why"] for row in rig.rows("answered")]
+
+
+@pytest.mark.parametrize("answer, came", [
+    (None, False), ({"refused": "busy", "why": "x"}, False), ({"lamps_dark": True}, True),
+    ({"lamps_dark": None}, None), ({"lamps_dark": False}, False), ({}, False),
+    ({"session_is": "open", "lamps_dark": None}, None), ({"session_is": "not known"}, True),
+    ({"session_is": "closed"}, True), ({"lamps_dark": 1}, False)])
+def test_only_lamps_dark_true_proves_a_free(answer, came):
+    assert xgaze.taken("head", answer) is came
+    assert xgaze.taken("close", answer) is (came if answer is None or "refused" in answer else True)
+
+
+def test_a_number_the_trackers_disk_cannot_take_lights_nothing_and_darkens_all_the_same(rig):
+    rig.checked()
+    rig.sim.disk = False
+    rig.open(FIXED, check=False)
+    assert not rig.sim.eye_lamp and rig.tracker.visit.word == "cannot_write"
+    assert not on_disk(rig) and rig.tracker.visit.phase == "choose"
+    rig.sim.disk = True
+    assert rig.fixed() is None
+    rig.settle(2)
+    assert rig.sim.eye_lamp
+    rig.sim.disk = False
+    rig.tracker.release(LEE)
+    rig.settle(3)
+    assert not rig.sim.eye_lamp and rig.tracker.keeper.busy and len(rig.sim.names("head")) > 1
+    rig.sim.disk = True
+    rig.settle(3)
+    assert not rig.tracker.keeper.busy and rig.tracker.frame()["eye_lamp"] == "off"
+
+
+def test_a_free_that_nobody_pressed_names_this_program_and_never_a_person(rig):
+    rig.open(FIXED)
+    unresumed(rig)
+    rig.settle(eyelamp.UNASKED_S + 2)
+    rig.sim.held = {"session": "X9", "recording": 7, "head": FIXED, "without_eyes": False}
+    rig.sim._light()
+    rig.settle(3)
+    rig.sim.eye_lamp = True
+    rig.settle(3)
+    own = [fields for name, fields in rig.sim.asked if name in ("head", "close") and "who" in fields]
+    assert own and {fields["who"] for fields in own} == {"wl-xcon"}
+    assert [fields["who"] for fields in rig.sim.names("open")] == ["Kit"]
+
+
+def test_with_no_limit_the_lamp_stays_until_somebody_says_and_no_trial_reads_the_eyes(rig):
+    rig.unasked_s = math.inf
+    rig.open(FIXED)
+    unresumed(rig)
+    rig.settle(5)
+    rig.clock.at += 3 * 86400
+    rig.settle(5)
+    frame = rig.tracker.frame()
+    assert rig.sim.eye_lamp and frame["dark_in_s"] is None and frame["faults"] == ()
+    assert rig.tracker.keeper.due() is None, "nothing is due, and nothing waits for ever by a number"
+    taken_up(rig)
+    assert rig.tracker.frame()["question"] == "still" and rig.tracker.run_refused(True)
+    assert rig.fixed() is None and rig.tracker.run_refused(True) is None
+    unresumed(rig)
+    rig.tracker.release(LEE)
+    rig.settle(1)
+    assert not rig.sim.eye_lamp, "and a release counts as always"
+
+
+def test_another_limit_is_the_one_that_is_kept_and_said(rig):
+    rig.unasked_s = 120.0
+    rig.open(FIXED)
+    unresumed(rig)
+    rig.settle(115)
+    assert rig.sim.eye_lamp and rig.tracker.frame()["dark_in_s"] < 5
+    rig.settle(6)
+    assert not rig.sim.eye_lamp and rig.tracker.frame()["faults"] == (xgaze.unasked_said(120),)
+    assert "within 2 minutes" in xgaze.unasked_said(120)
+
+
+def test_the_standing_sign_names_every_session_nobody_closed(rig):
+    """With its animal and since when; after a restart of ours, a night without power, and once it has
+    ended here but is not closed there."""
+    assert rig.tracker.frame()["standing"] == ()
+    rig.open(FIXED)
+    (rig.folder() / "config.json").write_text('{"subject": "testmonk"}')
+    began = rig.rows()[0]["at"]
+    when = time.strftime("on %Y-%m-%d at %H:%M", time.localtime(began))
+    (said,) = rig.tracker.frame()["standing"]
+    assert said.startswith(f"Session {ONE} with testmonk, opened {when}, is open:")
+    rig.clock.at += 9 * 3600
+    rig.sim.power_cut()
+    unresumed(rig)
+    assert rig.tracker.frame()["standing"] == (said,), "with nobody at it, and since the same time"
+    taken_up(rig)
+    assert rig.tracker.frame()["standing"] == (said,)
+    rig.sim.deaf |= {"close", "state"}
+    rig.ended[ONE] = rig.folder()
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(2)
+    (said,) = rig.tracker.frame()["standing"]
+    assert "with testmonk" in said and "has not closed it yet" in said and xgaze.MAYBE_ON in said
+    rig.sim.deaf.clear()
+    rig.settle(3)
+    assert rig.tracker.frame()["standing"] == ()
+
+
+def test_the_standing_sign_where_the_record_says_little(rig):
+    (rig.folder("2027-01-13_01") / xgaze.ROWS).write_text("torn")
+    rig.folder("2027-01-12_01")
+    rig.waits.update({name: rig.folder(name) for name in ("2027-01-12_01", "2027-01-13_01")})
+    (said,) = rig.tracker.frame()["standing"]
+    assert said.startswith("Session 2027-01-13_01 with an animal not known, opened at a time not known, is")
+    rig.sim.held = {"session": "X9", "recording": 7, "head": FREE, "without_eyes": False}
+    rig.sim.deaf.add("close")
+    rig.settle(2)
+    assert any("holds session X9, which is not open here" in text
+               for text in rig.tracker.frame()["standing"])

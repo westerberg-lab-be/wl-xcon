@@ -647,6 +647,11 @@ def _session_geometry(args, rig: Rig) -> tuple[Geometry, list]:
         raise SystemExit(f"refused: {refused}") from refused
 
 
+def _seconds_or_none(said: str) -> float:
+    """A time in seconds, or `math.inf` for "none", which is no limit (`--eye-lamp-limit`)."""
+    return math.inf if said == "none" else float(said)
+
+
 def _clock(seconds: float) -> str:
     """`seconds` as `H:MM:SS` (or `M:SS` under an hour) -- S9a §4's own chair-time
     example (`1:47 / 4:00`). Formatting, not derivation: every digit comes from
@@ -2140,6 +2145,13 @@ def main(argv: list[str] | None = None) -> int:
         "--eye-tracker-reply-timeout", type=float, default=None, metavar="S",
         help="seconds to wait for the eye tracker's answer to any other command (default 10, "
         "an engineering default, unmeasured)",
+    )
+    service_parser.add_argument(
+        "--eye-lamp-limit", type=_seconds_or_none, default=None, metavar="S|none",
+        help="after a restart of wlx taskd in a head-fixed session: the seconds for which the lamp at the "
+        "animal's eye may stay on with nobody saying that the head is still fixed (default 600, a "
+        "proposal); none for no limit, where it stays on until somebody says. A person is asked either "
+        "way, and no trial reads the eyes before the answer",
     )
     service_parser.add_argument(
         "--allocation", type=Path, default=None,

@@ -2791,6 +2791,12 @@ class Session:
     #: the run in progress reads the eyes.
     tracker: "_xgaze.Tracker | None" = field(init=False, default=None, repr=False)
     _tracker_reads: bool = field(init=False, default=False, repr=False)
+    #: **How many of each eye's samples were used with their pulse in doubt**, left and right, numbers that
+    #: only rise (`xgazelive.LiveSource.doubted`; the service's), `None` for a gaze source with no such
+    #: mark; what they were as the trial began; and the eyes in doubt in the last trial, for its line.
+    eye_doubts: "Callable[[], tuple[int, int]] | None" = field(init=False, default=None, repr=False)
+    _doubts_from: tuple[int, int] = field(init=False, default=(0, 0), repr=False)
+    _doubted: tuple[str, ...] = field(init=False, default=(), repr=False)
     #: Whether the run in progress reads gaze and was last warned that no eye is in use
     #: (`_no_eye_warned`), so it is said once each time it comes about.
     _no_eye: bool = field(init=False, default=False, repr=False)
@@ -12095,6 +12101,7 @@ class Session:
                     tokens=None if bank is None else bank.as_line(),
                     # The rig's own reaction time, no key where the trial had none (XC-953).
                     rig_rt_s=rig_rt_s(result, self.spec.frame_period),
+                    eyes_in_doubt=self._doubted,
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
@@ -13203,7 +13210,8 @@ class Session:
                     position=dot.position, **self._paid_line(task, played),
                     run_s=self._rules_clock(), placed=result.placed,
                     calibration=self.spec.calibration, mapping_version=dot.version,
-                    rig_rt_s=rig_rt_s(result, self.spec.frame_period))
+                    rig_rt_s=rig_rt_s(result, self.spec.frame_period),
+                    eyes_in_doubt=self._doubted)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -13419,7 +13427,8 @@ class Session:
                     **self._paid_line(task, played),
                     placed=result.placed, calibration=self.spec.calibration,
                     mapping_version=dot.version, interlude=INTERLUDE,
-                    rig_rt_s=rig_rt_s(result, self.spec.frame_period))
+                    rig_rt_s=rig_rt_s(result, self.spec.frame_period),
+                    eyes_in_doubt=self._doubted)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -13792,6 +13801,8 @@ class Session:
         # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
         # says nothing of an eye, and its code would be a fixation nobody made.
         self._by_hand_open = by_hand
+        if self.eye_doubts is not None:
+            self._doubts_from = self.eye_doubts()
         try:
             result = run_trial(
                 trial,
@@ -13811,6 +13822,9 @@ class Session:
             self._press_ended()
             # Between trials the rig reads no gaze, so none is sent (`_gaze_now`).
             self._gaze_world = None
+            if self.eye_doubts is not None:
+                self._doubted = tuple(eye for eye, was, now in zip(
+                    ("left", "right"), self._doubts_from, self.eye_doubts()) if now > was)
             if self.tracker is not None:
                 self.tracker.trial_over()
         # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its

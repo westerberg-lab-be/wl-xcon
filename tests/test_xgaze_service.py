@@ -4,6 +4,7 @@ over the link as the page sends it, against the stand-in (`xgazesim.Simulated`),
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 
@@ -29,6 +30,9 @@ def _made(*args, **named):
     """`wlx taskd` started, or started again: the one of this test that ran before is gone at once."""
     while RUNNING:
         killed(RUNNING.pop().tracker)
+    sim = named.get("eye_tracker")
+    if sim is not None and sim.highest is None and not named.pop("very_first", False):
+        sim.highest = 0  # One that ran before: at its very first start "free" goes first.
     service = test_service._made(*args, **named)
     if service.tracker is not None:
         RUNNING.append(service)
@@ -387,6 +391,49 @@ def test_a_restart_of_ours_joins_and_an_ended_one_is_closed(tmp_path):
     until(third, lambda f: not sim.eye_lamp)
 
 
+def test_a_session_nobody_closed_stands_on_every_frame_with_its_animal_and_since_when(tmp_path):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    began = time.strftime("on %Y-%m-%d at %H:%M", time.localtime(rows(service)[0]["at"]))
+    named = f"Session {ONE} with testmonk, opened {began}, "
+    (said,) = _step(service).tracker.standing
+    assert said.startswith(named + "is open:") and "by themselves" in said
+    sim.power_cut()  # And our computer with it.
+    again = _made(folders, eye_tracker=sim)
+    frame = _step(again)
+    assert isinstance(frame, Idle) and frame.tracker.standing == (said,)
+    frame = until(again, lambda f: isinstance(f, Telemetry), commands=[
+        ResumeSession(by=BY, session_id=ONE)])
+    assert frame.tracker.standing == (said,)
+    sim.deaf |= {"close", "state"}
+    frame = until(again, lambda f: isinstance(f, Idle), commands=[_end()])
+    assert frame.tracker.standing[0].startswith(named + "has ended here")
+    sim.deaf.clear()
+    until(again, lambda f: f.tracker.standing == ())
+
+
+def test_a_tracker_at_its_very_first_start_is_told_free_and_a_session_opens(tmp_path):
+    sim = Simulated()
+    service = _made(_folders(tmp_path), eye_tracker=sim, very_first=True)
+    ready(service)
+    until(service, lambda f: isinstance(f, Telemetry) and f.tracker.eye_lamp == "on",
+          commands=[_open_now(service)])
+    assert [name for name, _ in sim.asked if name in ("open", "head")] == ["head", "open"]
+
+
+@pytest.mark.parametrize("given, kept, said", [
+    ([], 600.0, "for 600 s with nobody saying"), (["--eye-lamp-limit", "90"], 90.0, "for 90 s"),
+    (["--eye-lamp-limit", "none"], math.inf, "with no limit")])
+def test_the_limit_after_a_restart_is_a_setting_and_can_be_none(
+        tmp_path, monkeypatch, capsys, given, kept, said):
+    held = []
+    monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: held.append(
+        self.tracker.permission.unasked_s))
+    assert main(test_service._taskd_args(_folders(tmp_path), "--allocation", test_service.ALLOCATION,
+                                         "--eye-tracker", "simulated", *given)) == 0
+    assert held == [kept] and said in capsys.readouterr().out
+
+
 def test_a_stranded_session_ended_closes_there_too(tmp_path):
     folders = _folders(tmp_path)
     _, sim = opened(tmp_path, folders=folders)
@@ -421,6 +468,10 @@ def test_a_fault_in_our_side_of_it_never_ends_the_service_and_shows_no_lamp_as_o
     (["--eye-tracker", "simulated", "--eye-tracker-reply-timeout", "0"], "above 0"),
     (["--eye-tracker", "simulated", "--eye-tracker-reply-timeout", "nan"], "above 0"),
     (["--eye-tracker", "simulated", "--demo", "DEMO"], "a demo lights no lamp"),
+    (["--eye-lamp-limit", "none"], "with no --eye-tracker"),
+    (["--eye-tracker", "simulated", "--eye-lamp-limit", "0"], "above 0, or none"),
+    (["--eye-tracker", "simulated", "--eye-lamp-limit", "nan"], "above 0, or none"),
+    (["--eye-tracker", "simulated", "--eye-tracker-reply-timeout", "inf"], "above 0"),
 ])
 def test_wlx_taskd_refuses_what_it_cannot_do(tmp_path, more, said):
     from _rig import PATH
@@ -767,6 +818,10 @@ def test_a_release_as_it_opened_holds_after_a_restart_of_ours(tmp_path):
     _step(service, _open_now(service))
     assert took.wait(5) and sim.eye_lamp
     _step(service, act("released"))
+    limit = time.monotonic() + 10
+    while service.tracker.permission.owed:  # A kill before the disk has it loses the word.
+        assert time.monotonic() < limit
+        time.sleep(0.005)
     sim.deaf.clear()
     again = _made(folders, eye_tracker=sim)
     go.set()
@@ -898,7 +953,7 @@ def test_nobody_says_so_and_the_lamp_goes_after_the_time_that_is_left(tmp_path, 
         assert time.monotonic() < limit
         time.sleep(0.01)
     frame = until(again, lambda f: f.tracker.faults)
-    assert frame.tracker.faults == (xgaze.UNASKED_SAID,)
+    assert frame.tracker.faults == (xgaze.unasked_said(0.3),)
 
 
 def test_a_second_wlx_taskd_for_the_same_tracker_is_refused_and_says_who_has_it(tmp_path):

@@ -998,6 +998,7 @@ class SessionRecord:
         run_s: "float | None" = None,
         tokens: "dict | None" = None,
         rig_rt_s: "float | None" = None,
+        eyes_in_doubt: "tuple[str, ...]" = (),
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1136,6 +1137,12 @@ class SessionRecord:
         in it. **It is the rig's online estimate, unmeasured, and not the reaction time an analysis
         reports**, which wl-xgameover takes from wl-xpreproc's offline saccades.
 
+        **And the eyes whose time may be off, `eyes_in_doubt`** (XC-971; the PI, 2026-12-25: such a trial
+        goes on, is scored and is marked), a list of `"left"` and `"right"`, **the key absent where there
+        was none**: from the trial's start to its end the eye tracker marked at least one of that eye's
+        samples as used though it was not certain which image pulse its picture belongs to (its
+        `pulse_mark` 2). Its position is as good as ever; its time may be off by one or more pulses.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xlivefeed, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xlivefeed's plan, Call 1).
@@ -1200,6 +1207,7 @@ class SessionRecord:
                 **(lane if given else {}),
                 **({} if interlude is None else {"interlude": interlude}),
                 **({} if rig_rt_s is None else {"rig_rt_s": rig_rt_s}),
+                **({"eyes_in_doubt": list(eyes_in_doubt)} if eyes_in_doubt else {}),
             },
             sort_keys=True,
             default=_written,

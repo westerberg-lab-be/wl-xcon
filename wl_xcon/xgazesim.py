@@ -1,5 +1,5 @@
 """**A stand-in for the eye tracker** (XC-958; `xgaze`), until wl-xgaze's commands are built: the
-rules of its part 7 as agreed on 2026-12-25, in this process, with nothing behind them -- no camera,
+rules of its part 7 as built at its `f3cba6b` (2026-12-25), in this process, with nothing behind them -- no camera,
 no lamp, no box. For tests and for trying the console (`wlx taskd --eye-tracker simulated`).
 
 It keeps what the tracker says it keeps, so a test can ask whether a lamp *would* be lit
@@ -24,9 +24,10 @@ class Simulated:
     - `refuse[command]`: a list of words, one taken for each ask, each a refusal;
     - `mute`: the commands that act but whose answer never comes; `deaf`: those that never arrive;
     - `hold[command]`: an `Event` the answer waits for, or the ask's own time, or its being dropped;
-    - `box`: whether the eye box answers; `memory`: whether it can store a confirmation;
+    - `box`: whether the eye box answers; `memory`: whether it can store a confirmation; `disk`: whether
+      the tracker's own can take an `order`;
     - `counts`: whether the count check passes; `doubt`: the eyes the next `apply` starts again;
-      `highest`: the highest `order` seen, `None` for one that was lost;
+      `highest`: the highest `order` seen, `None` at the very first start, or for one that was lost;
       `starts`: how many times `state` says "starting" of one, and then `ends` ("known" or "off")."""
 
     address = "simulated"
@@ -37,7 +38,10 @@ class Simulated:
         self.mute: set[str] = set()
         self.deaf: set[str] = set()
         self.hold: dict[str, threading.Event] = {}
-        self._box, self.memory, self.counts = True, True, True
+        self._box, self.memory, self.counts, self.disk = True, True, True, True
+        #: The box's own program is starting again (`box_restarts`); and how often it did, within 10
+        #: minutes.
+        self.restarting, self.restarts = False, 0
         #: How many times `check` answers "not yet" before it says.
         self.checking = 0
         self._not_yet = 0
@@ -50,7 +54,7 @@ class Simulated:
         self.pulses = dict.fromkeys(EYES, "known")
         self.recordings = 0
         self.held: dict | None = None
-        self.highest: int | None = 0
+        self.highest: int | None = None
         #: The `order` of each ask that acts, `None` for one without; and how many times a connection
         #: was closed for good.
         self.orders: list[int | None] = []
@@ -87,7 +91,25 @@ class Simulated:
         however long after (wl-xgaze's rule of 2026-12-25), the eye lamp only once a person has said how
         the head is. So the behavior lamps say nothing of the head."""
         with self._lock:
-            self.behavior_lamps = self.held is not None and self.behavior_released and self.memory
+            self._light()
+
+    def box_restarts(self) -> None:
+        """The box's own program starts again: every lamp dark until `box_started`, and nothing is
+        confirmed meanwhile (`box_restarting`)."""
+        with self._lock:
+            self.restarting, self._box = True, False
+            self.eye_lamp = self.behavior_lamps = False
+
+    def box_started(self) -> None:
+        """It runs again: up to twice in 10 minutes every lamp comes back by itself, the third time the eye
+        lamp waits for a person."""
+        with self._lock:
+            self.restarting, self._box, self.restarts = False, True, self.restarts + 1
+            if self.restarts > 2 and self.held is not None:
+                self.held["head"] = "unknown"
+                self.warnings = [("The eye box restarts again and again. Say how the head is.",
+                                  "box_restarts")]
+            self._light()
 
     def names(self, command: str) -> list[dict]:
         """The fields of each ask of `command`, in order."""
@@ -122,15 +144,23 @@ class Simulated:
 
     def take(self, command: str, fields: dict) -> dict:
         """`command`, by the rule of its `order` first: what could light is refused unless its number is
-        above every one seen; what darkens never is."""
+        above every one seen; what darkens never is. An `open` while a session is open changes nothing,
+        whatever its number."""
         with self._lock:
             order = fields.get("order")
+            if command == "open" and self.held is not None:
+                return self._refused("session_open")
             if command in ORDERED:
-                if lights(command, fields):
+                lit = lights(command, fields)
+                if lit:
                     if order is None:
                         return self._refused("bad_request")
                     if self.highest is None or order <= self.highest:
                         return self._refused("too_old")
+                if not self.disk:
+                    if not lit:  # Dark all the same: only its answer waits for the disk.
+                        getattr(self, f"_{command}")(fields)
+                    return self._refused("cannot_write")
                 if order is not None:
                     self.highest = max(order, self.highest or 0)
             return getattr(self, f"_{command}")(fields)
@@ -140,13 +170,13 @@ class Simulated:
         return {"refused": word, "why": REFUSALS.get(word, "")}
 
     def _light(self) -> None:
+        """The box told what holds: nothing for a session that it never took (`_open`)."""
         held = self.held
         if not self.box:
             return
-        self.eye_lamp = (held is not None and held["head"] == "fixed"
-                         and not held["without_eyes"])
-        self.behavior_lamps = (held is not None and self.behavior_released
-                               and held["head"] in ("fixed", "free"))
+        taken = held is not None and held.get("taken", True)
+        self.eye_lamp = taken and held["head"] == "fixed" and not held["without_eyes"]
+        self.behavior_lamps = taken and self.behavior_released and self.memory
 
     def _is(self, fields: dict) -> str:
         if self.held is None or (fields.get("session"), fields.get("recording")) != (
@@ -155,8 +185,6 @@ class Simulated:
         return "open"
 
     def _open(self, fields: dict) -> dict:
-        if self.held is not None:
-            return self._refused("session_open")
         folder = Path(fields["folder"]).parent
         if not folder.is_dir():
             return self._refused("folder_missing")
@@ -165,13 +193,15 @@ class Simulated:
         without = fields.get("without_eyes") is True
         head = "fixed" if fields.get("head") == "fixed" else "free"
         if not without:
-            for ok, word in ((self.box, "box_silent"), (self.counts, "count_check"),
+            for ok, word in ((not self.restarting, "box_restarting"), (self.box, "box_silent"), (self.counts, "count_check"),
                              (self.memory or head == "free", "box_memory")):
                 if not ok:
                     return self._refused(word)
         self.recordings += 1
         self.held = {"session": fields["session"], "recording": self.recordings, "head": head,
-                     "without_eyes": without}
+                     "without_eyes": without, "taken": self.box}
+        if not self.box:
+            self.warnings = [("The eye box does not answer, so all lamps stay dark in this session.", "")]
         self._light()
         return {"recording": self.recordings, "head": head}
 
@@ -205,23 +235,29 @@ class Simulated:
             if self.held is not None:
                 self.held["head"] = "free"
             self._light()
-            if not self.box:
-                raise NoAnswer("no answer came")
-            return {}
+            return self._dark()
         if (known := self._is(fields)) != "open":
             return {"session_is": known}
         if fields["head"] == "fixed":
             if fields.get("confirmed") is not True:
                 return self._refused("bad_request")
+            if self.restarting:
+                return self._refused("box_restarting")
             if not self.memory:
                 return self._refused("box_memory")
         self.held["head"] = "fixed" if fields["head"] == "fixed" else "free"
         self.warnings = []
         self._light()
-        if fields["head"] == "free" and not self.box:
-            # "free" is answered only once the box has said that the lamps are dark.
+        return {"session_is": known} | (self._dark() if fields["head"] == "free" else {})
+
+    def _dark(self) -> dict:
+        """"free" is answered only once the box has said that the lamps are dark; but at once, and as not
+        known, in a session that the box never took (7.3 point 3)."""
+        if self.held is not None and not self.held.get("taken", True):
+            return {"lamps_dark": None}
+        if not self.box:
             raise NoAnswer("no answer came")
-        return {"session_is": known}
+        return {"lamps_dark": True}
 
     def _close(self, fields: dict) -> dict:
         if (known := self._is(fields)) != "open":

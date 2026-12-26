@@ -156,6 +156,7 @@ FRAGMENT_IDS = (
     "head-id",
     "presence",
     "strip",
+    "standing",
     "banners",
     "tracker",
     "tracker-wait",
@@ -4745,6 +4746,30 @@ def _tracker_button(act: str, words: str, view: View, *, eye: str = "", tone: st
             f'{which}{_gate(view)}>{_e(words)}</button>')
 
 
+#: Beside each control that turns the lamps off, in a session with both kinds (wl-xgaze's part 7.3).
+ALL_LAMPS_OFF = "This turns off all lamps in this session. To light them again, confirm the head."
+#: What stands where the page has heard nothing of the rig yet, so it can name no session.
+NOT_HEARD = ("This page has not heard from the rig yet, or cannot read what it says, so it does not know "
+             "whether a session is still open. If one is, the lamps in the booth can be on.")
+
+
+def _standing(t, tone: str) -> str:
+    """**The sign that a session is open**, with its animal and since when, in the bar that stays at the
+    top (`link.TrackerFrame.standing`; the PI, 2026-12-25). Empty on a rig that names no tracker."""
+    return "" if t is None else "".join(_banner(tone, "Open", _e(said)) for said in t.standing)
+
+
+def _held_there(t) -> bool:
+    """Whether the eye tracker holds a session, or may."""
+    return bool(t.session or t.phase in ("opening", "looking", "open", "closing"))
+
+
+def _all_off(t) -> str:
+    """`ALL_LAMPS_OFF`, where both kinds of lamps are on, or may be."""
+    both = t is not None and _held_there(t) and "off" not in (t.eye_lamp, t.behavior_lamps)
+    return f' <span class="alloff">{_e(ALL_LAMPS_OFF)}</span>' if both else ""
+
+
 def _tracker(t, view: View) -> str:
     """**The eye tracker's lamps, what it says and what it asks** (`link.TrackerFrame`; XC-958), above
     everything a run shows: each kind of lamp on, off or not known by itself; *The head is released*
@@ -4754,7 +4779,7 @@ def _tracker(t, view: View) -> str:
     if t is None:
         return ""
     lamps = (t.eye_lamp, t.behavior_lamps)
-    held = bool(t.session or t.phase in ("opening", "looking", "open", "closing"))
+    held, off = _held_there(t), _all_off(t)
     lit = "on" if "on" in lamps else "maybe" if held and "not known" in lamps else ""
 
     def lamp(name: str, word: str, more: str = "") -> str:
@@ -4773,7 +4798,7 @@ def _tracker(t, view: View) -> str:
         + f'<span class="one"><span class="k">Head</span><b>{_e(_HEAD_SAID.get(t.head, t.head))}</b></span>'
         + lamp("Behavior lamps", t.behavior_lamps)
         + lamp("Behavior video", t.behavior_video)
-        + release + "</div>"
+        + (f'<span class="one turnoff">{off}{release}</span>' if release else "") + "</div>"
     ]
     if t.may_be_on:
         out.append(_banner("crit", "Lamps", _e(PULL_PLUG if t.pull_plug else MAYBE_ON)))
@@ -4787,7 +4812,7 @@ def _tracker(t, view: View) -> str:
             f"{t.said} Is the head still fixed? No trial that reads the eyes starts until you say.")
             + ' <span class="acts">'
             + _tracker_button("fixed", STILL_FIXED, view, confirmed=t.changes)
-            + _tracker_button("free", "The head is free", view) + "</span>"))
+            + _tracker_button("free", "The head is free", view) + off + "</span>"))
     elif t.question == "choose":
         acts = ""
         if t.must_check and t.check != "running":
@@ -4801,7 +4826,7 @@ def _tracker(t, view: View) -> str:
         if t.answers:
             acts += _tracker_button("restart", "Start the tracker again", view)
         out.append(_banner("crit", "Not opened", f"{_e(t.said)} No run starts until you choose. "
-                                                 f'<span class="acts">{acts}</span>'))
+                                                 f'<span class="acts">{acts}{off}</span>'))
     elif t.question == "head":
         acts = ""
         if t.may_fix:
@@ -4811,13 +4836,13 @@ def _tracker(t, view: View) -> str:
         if t.may_go_without:
             acts += _tracker_button("without_eyes", "Go on without eye tracking", view)
         out.append(_banner("crit", "Head", f"{_e(t.said)} No trial starts until you choose. "
-                                           f'<span class="acts">{acts}</span>'))
+                                           f'<span class="acts">{acts}{off}</span>'))
     elif t.eyes_back:
         out.append(_banner("info", "Head", _e(
             "the eye box can store a confirmation again. To look for the eyes again, look at the head "
             "and say how it is.") + '<span class="acts">'
             + fixed
-            + _tracker_button("free", "The head is free", view) + "</span>"))
+            + _tracker_button("free", "The head is free", view) + off + "</span>"))
     elif t.said:
         out.append(_banner("warn" if t.phase in ("", "without", "open") else "info", "Eye tracker",
                            _e(t.said)))
@@ -4957,6 +4982,8 @@ def _idle_banners(frame: Idle, view: View) -> str:
                 f"{resume}"
                 f'<button type="button" class="btn small danger" '
                 f'data-return="{_e(found.session_id)}"{_gate(view)}>end session…</button>'
+                + (_all_off(frame.tracker) if frame.tracker is not None
+                   and frame.tracker.session == found.session_id else "")
             )
         out.append(_banner("crit", "Stranded", text))
     if frame.question is not None:
@@ -5004,6 +5031,7 @@ def _end_actions(frame: Telemetry | Idle | None, view: View) -> str:
         return (
             '<span class="pill neutral">open</span><button type="button" class="btn small '
             f'danger" data-cmd="end" data-session="{session}"{_gate(view)}>end session</button>'
+            + _all_off(frame.tracker)
         )
     if frame.phase == "awaiting_return":
         return (
@@ -5216,6 +5244,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-tag"] = _demo_tag(frame)
     panes["state"] = '<span class="pill neutral" data-state="idle">no session open</span>'
     panes["head-id"] = '<span class="nm">no session open</span>'
+    panes["standing"] = _standing(frame.tracker, "warn")
     panes["banners"] = _idle_banners(frame, view)
     panes["tracker"] = _tracker(frame.tracker, view)
     panes["dn-tracker"] = _dn_tracker(frame.tracker, view)
@@ -5565,6 +5594,8 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "head-id": _head(frame),
         "presence": _presence(view),
         "strip": _strip(frame, view),
+        "standing": _banner("info", "Rig", _e(NOT_HEARD)) if frame is None
+        else _standing(frame.tracker, "info"),
         "banners": _banners(frame, view),
         "tracker": "" if frame is None else _tracker(frame.tracker, view),
         "tracker-wait": "" if frame is None else _tracker_wait(frame.tracker),
@@ -7188,7 +7219,9 @@ body.demo-full { overflow: hidden; }
 .tracker:empty { display: none; }
 .tracker .lamps { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 6px 12px; font-size: 13.5px; }
 .tracker .one { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-.tracker .lamps .btn { margin-left: auto; }
+.tracker .turnoff { margin-left: auto; justify-content: flex-end; }
+.alloff { font-size: 12.5px; color: var(--muted); }
+#standing:empty { display: none; }
 .tracker .acts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; vertical-align: middle; }
 .dn-check { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: baseline; font-size: 13.5px; }
 .dn-check > span { min-width: 0; overflow-wrap: anywhere; }
@@ -12271,6 +12304,7 @@ def page(
       <button class="btn small" id="session-btn" type="button" aria-controls="session" aria-expanded="false" title="{_e(SESSION_SAID)}">session ▾</button>
       <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
     </div>
+    <div class="banners" id="standing" role="status">{p['standing']}</div>
     <div class="banner" id="stream" role="status" hidden></div>
     <div class="inline crit" id="stop-confirm" role="alertdialog" aria-label="confirm stop" hidden><span>stop at a trial boundary, after any commands already sent?</span><button class="btn danger" id="stop-yes" type="button">stop</button><button class="btn" id="stop-no" type="button">cancel</button></div>
     <div class="inline info" id="mark-form" role="dialog" aria-label="mark note" hidden><span>mark sent · note</span><input id="mark-note" maxlength="500" autocomplete="off" placeholder="Enter attaches it · Esc leaves the mark bare" aria-label="mark note"></div>

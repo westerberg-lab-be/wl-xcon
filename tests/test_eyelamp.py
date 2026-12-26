@@ -29,7 +29,7 @@ from _eyes import killed
 from wl_xcon import eyelamp
 from wl_xcon.actor import Box
 from wl_xcon.eyelamp import FIXED, FREE, Permission, Permit
-from wl_xcon.xgaze import GO, NoAnswer, State, Tracker
+from wl_xcon.xgaze import GO, REFUSALS, NoAnswer, State, Tracker
 from wl_xcon.xgazesim import Simulated
 
 KIT = Box("Kit")
@@ -183,7 +183,7 @@ class Lab:
             killed(self.tracker)
         self.tracker = Tracker(self.booth, orders=self.orders, wall=lambda: self.at - self.behind,
                                clock=lambda: self.at,
-                               ended_here=self.over.get, waits_here=self.waits.get, by_hand=True)
+                               ended_here=self.over.get, waiting=lambda: self.waits, by_hand=True)
         real = self.tracker.orders.next
 
         def number():
@@ -248,7 +248,7 @@ class Lab:
 
     def well(self):
         booth = self.booth
-        well = not booth.wire_says and booth.box and not booth.late
+        well = not booth.wire_says and booth.box and booth.disk and not booth.late
         if not well:
             self.well_from = None
         elif self.well_from is None:
@@ -375,8 +375,8 @@ class Lab:
     def goes_well(self):
         """Everything answers, and a person says that the head is fixed."""
         self.heard_again()
-        self.booth.memory = self.booth.box = True
-        self.full = False
+        self.booth.memory = self.booth.box = self.booth.disk = True
+        self.booth.restarting = self.full = False
         self.trial_ends()
         for _ in range(8):
             self.passes(1.0)
@@ -435,14 +435,38 @@ class Lab:
         self.booth._box = False
 
     def box_on(self):
-        self.booth.box = True
+        self.booth.restarting, self.booth.box = False, True
 
     def power(self):
         self.booth.power_cut()
 
     def power_back(self):
-        self.booth.box = True
+        self.box_on()
         self.booth.box_back()
+
+    def box_restarts(self):
+        self.booth.box_restarts()
+
+    def box_started(self):
+        """The first two of ten minutes light again by themselves what a person's word still covers."""
+        if self.booth.restarting:
+            if self.draw.random() < 0.3:
+                self.booth.restarts = 0
+            self.booth.box_started()
+
+    def their_disk(self):
+        self.booth.disk = not self.booth.disk
+
+    def unplugged(self):
+        """A session without eyes that the box never took, and it is plugged in again."""
+        self.box_off()
+        self.new()
+        for _ in range(3):
+            self.passes(1.0)
+        self.without()
+        for _ in range(3):
+            self.passes(1.0)
+        self.draw.choice([self.release, self.end, self.box_on])()
 
     def memory(self):
         self.booth.memory = not self.booth.memory
@@ -491,7 +515,8 @@ class Lab:
                + ["trial_starts"] * 3 + ["trial_ends"] * 3 + ["wire"] * 5 + ["silence"]
                + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2
                + ["power", "power_back", "memory", "forgets", "disk", "meddles", "meddles"]
-               + ["left_behind"] * 2)
+               + ["left_behind"] * 2 + ["box_restarts"] * 2 + ["box_started"] * 3
+               + ["their_disk", "unplugged"])
 
     # ---- what must hold ----
 
@@ -500,7 +525,8 @@ class Lab:
             frame = self.tracker.frame()
             assert frame["eye_lamp"] != "off", self.told("the page says off while the lamp is lit")
             text = " ".join([frame["said"], frame["not_looked_for"], frame["check_why"],
-                             *frame["faults"], *(said for _, _, said in self.tracker._said)])
+                             *frame["faults"], *(said for _, _, said in self.tracker._said
+                               if REFUSALS["box_restarting"] not in said)])
             for word in ("dark", "is off"):
                 assert word not in text, self.told(text)
 
@@ -528,8 +554,8 @@ class Lab:
         """The wire, the box and the disk well again: within seconds nothing is lit that may not be, and
         the page says what is."""
         self.booth.wire_says.clear()
-        self.booth.box = True
-        self.full = False
+        self.booth.box = self.booth.disk = True
+        self.booth.restarting = self.full = False
         trial = self.trial
         for _ in range(24):
             self.passes(0.5)

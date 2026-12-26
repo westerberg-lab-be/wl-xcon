@@ -7192,3 +7192,16 @@ def test_the_kiosk_open_asks_every_warning_but_the_chaired_sessions_head_free_on
     alone = replace(idle(), kiosk_host=True, warnings=(head_free,))
     assert (web.kiosk_fragments(alone, view())["k-openwarn"]
             == '<span class="nm">no warnings to accept</span>')
+
+
+def test_the_sign_that_a_session_is_open():
+    """In the bar at the top of the page (XC-958; the PI, 2026-12-25): none on a rig with no eye tracker,
+    and, before the first frame, that it is not known."""
+    from _frames import tracker
+
+    assert web.NOT_HEARD in fragments(None, view())["standing"]
+    assert fragments(frame(), view())["standing"] == fragments(idle(), view())["standing"] == ""
+    told = tracker(standing=("Session <A> is open.", "The eye tracker holds session B."))
+    for one in (frame(tracker=told), idle(tracker=told)):
+        shown = fragments(one, view())["standing"]
+        assert shown.count('class="banner') == 2 and "Session &lt;A&gt; is open." in shown
