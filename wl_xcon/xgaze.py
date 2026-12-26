@@ -1008,8 +1008,12 @@ class Tracker(Gate):
 
     def holds_files(self) -> bool:
         """Whether an ended session's first `close` is still out, so its files are not handed over
-        before its answer, or its silence, is written: bounded by the time an answer is waited for."""
-        return any(not one.tried for one in self.ended.values())
+        before its answer, or its silence, is written: bounded by the time an answer is waited for. **And
+        whether the row that ends a permission is still to be written** (`eyelamp.Beside`), unless the
+        disk refuses it."""
+        permission = self.permission
+        return (any(not one.tried for one in self.ended.values())
+                or permission.owed and not permission.refused)
 
     # ---- a pass, between trials ----
 

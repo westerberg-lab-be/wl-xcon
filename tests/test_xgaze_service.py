@@ -782,6 +782,24 @@ def test_who_stops_the_service_reads_that_the_lamp_stays_on(tmp_path, capsys):
 # ---- a new process of ours after one that was killed ----
 
 
+def test_a_sessions_files_wait_for_the_row_that_ends_its_permission(tmp_path, monkeypatch):
+    """It is written beside, on a thread of its own: landing while `DONE` was being written, it kept the
+    session from having one until the next start."""
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    until(service, lambda f: not service.tracker.permission.owed)
+    slow, write = threading.Event(), eyelamp.Permission.write_owed
+    monkeypatch.setattr(eyelamp.Permission, "write_owed", lambda self: slow.wait(20) and write(self))
+    xcon = folders[2] / ONE / "xcon"
+    until(service, lambda f: not service.tracker.ended, commands=[_end()])
+    for _ in range(40):
+        _step(service)
+    assert not (xcon / "DONE").exists()
+    slow.set()
+    until(service, lambda f: (xcon / "DONE").exists())
+    assert '"why": "ended"' in (xcon / "eye_tracker.jsonl").read_text()
+
+
 def test_a_lamp_left_on_by_an_ended_session_is_dark_before_the_next_animals_opens(tmp_path):
     folders = _folders(tmp_path)
     service, sim = opened(tmp_path, folders=folders)
