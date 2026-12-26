@@ -872,13 +872,18 @@ def test_nothing_that_lights_goes_without_a_permission(rig):
 
 
 def test_acts_leave_from_one_place():
-    """`_acts.send` is called in `_act` alone, so its guards hold for every act."""
-    tree = ast.parse(Path(xgaze.__file__).read_text())
-    found = [node.name for cls in tree.body if isinstance(cls, ast.ClassDef)
-             for node in cls.body if isinstance(node, ast.FunctionDef)
-             for call in ast.walk(node) if isinstance(call, ast.Call)
-             and ast.unparse(call.func) == "self._acts.send"]
-    assert found == ["_act"]
+    """`_acts.send` is called in `_act` alone, and the wire in `_ask`, both in `eyelamp`, so their guards
+    hold for every act; and a permission is given in `eyelamp.Gate._given` alone."""
+    def callers(called):
+        return [node.name for module in (xgaze, eyelamp)
+                for cls in ast.parse(Path(module.__file__).read_text()).body
+                if isinstance(cls, ast.ClassDef)
+                for node in cls.body if isinstance(node, ast.FunctionDef) and hasattr(eyelamp.Gate, node.name)
+                for call in ast.walk(node) if isinstance(call, ast.Call) and ast.unparse(call.func) == called]
+    assert callers("self._acts.send") == ["_act"] and callers("self.wire.ask") == ["_ask"]
+    assert callers("self.permission.give") == ["_given"]
+    text = Path(xgaze.__file__).read_text()
+    assert not any(word in text for word in ("wire.ask", "_acts.send", "permission.give("))
 
 
 def test_an_address_is_refused_until_the_commands_exist():
