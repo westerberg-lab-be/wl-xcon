@@ -154,6 +154,7 @@ work on AMD computers (read 2026-12-23).
 
 - **Data rate (calculated):** 16 probes and the signal card write about 402 MB/s, so a 4-hour session is 5.8 TB and the two drives hold two of them.
 - **SpikeGLX records from the NI card alone** by its documents and source, untested on this card. The training rig depends on it.
+- **Probe sync (the PI's decision of 2026-12-25, relayed by wl-sync):** one cable from the SMA of one Neuropixels module of the chassis, and only one, to the BNC "PROBE SYNC IN 0-5 V" on wl-sync's box, never above 5.25 V. In SpikeGLX: XD lines `7:31`, and NI digital bit 7 on the Sync tab. The wave changes twice a second; a steady 1 or a steady 0 is a fault (XC-993). wl-sync's design only: not built or measured.
 - **Neuropixels and Intan are recorded together (PI, 2026-12-23),** so a recording rig gets a second PC for Intan's program unless V8 (XC-075) shows that one is enough (XC-928).
 - **Buy one set first**, for rig 1: no report was found of this board with this link card. Its first tests: the link, a 4-hour run with the NI card alone, the leakage between inputs (XC-929), and the power at the wall.
 
