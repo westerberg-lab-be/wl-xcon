@@ -119,7 +119,7 @@ os.environ[hostclock.ENV] = "unread"
 #: **Which wl-xcon the suite's own process says it is** (`software`; XC-340): a made one, all of it
 #: known, so no test's record or warnings depend on the checkout running it, and no test asks git
 #: but those of the module itself.
-software._taken = software.Taken("test", "0" * 40, True)
+software._taken = software.Taken("0.0.0", "0" * 40, True)
 
 
 @pytest.fixture(autouse=True)

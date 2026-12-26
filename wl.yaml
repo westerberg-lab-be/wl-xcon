@@ -217,3 +217,12 @@ tools:
     topics: [kiosk, timing]
     what: >-
       Whole-line lane reader (whole_lines, behind, line_of, unwritten).
+
+  - name: console-fonts
+    at: wl_xcon/fonts
+    topics: [brand, console, style, fonts]
+    what: >-
+      The console's fonts as files, with their licenses, so that a page asks
+      nothing of the internet: IBM Plex Sans, Sans Condensed and Mono, and
+      Newsreader. The publishers' own files, unmodified (ADR-0004); wl-xgaze
+      copies them for its mock-ups.
