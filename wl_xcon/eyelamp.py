@@ -27,7 +27,8 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
    whole, and one that starts again after it leaves none (`this_boot`). **A last word
    that cannot be read, or cannot be written now, leaves no time at all**, whatever the setting. A start
    that fails, waits or hangs counts too (`xgaze.time_left`), and asks nobody, so it darkens what this
-   computer's own last word left lit (`service.run`, `Gate.no_start`).
+   computer's own last word left lit, again and again until it is confirmed (`service.run`, `Gate.no_start`,
+   `Gate.goes_on`).
    **A word that darkens counts as "asked" until the tracker is seen to have done it** (`Permission.unproved`,
    on the disk too): the next start sends "free" again, and goes on until it is confirmed. **A start that
    names no eye tracker sends nothing, and warns** until a person says that the lamp is off (`may_be_lit`).
@@ -95,6 +96,9 @@ NOT_STARTED = "not started"
 #: How long a start that failed sees to the lamp before it ends, at most: "off" is read from a `state` asked
 #: once whatever a program before it sent can light nothing any more (`TOO_OLD_S`).
 NO_START_S = 10.0
+#: How often what goes on darkening after that is seen to: new numbers stored, its thread running
+#: (`Gate.goes_on`); and how long until a try that broke is begun again (`service._go_dark`).
+DARK_AGAIN_S = 5.0
 #: How many numbers are kept for what darkens, with each one that is stored (`Orders.dark`).
 SPARE = 1000
 
@@ -878,6 +882,16 @@ class Keeper(Worker):
         self.told: deque = deque()
         super().__init__(by_hand)
 
+    def gone(self) -> None:
+        """Ended, and what is out let go: once this is back nothing more of it leaves, so that no late
+        "free" of this one meets what a person says to the next program. Waits `REPEAT_S` at most."""
+        super().gone()
+        with self._lock:
+            if self._cut is not None:
+                self._cut.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(REPEAT_S)
+
     def stir(self, *pressed: tuple) -> None:
         """Look, now; and send `pressed` first. From any thread; it never waits, unless the keeper's own
         thread is gone and none can be had: then the caller's takes a step."""
@@ -960,7 +974,9 @@ class Keeper(Worker):
             return self._cut
 
     def _send(self, command: str, session: str | None, recording: int | None, who) -> bool | None:
-        """Sent once; what came of it (`xgaze.Tracker.darken`)."""
+        """Sent once; what came of it (`xgaze.Tracker.darken`). Nothing once this has ended (`gone`)."""
+        if self._over:
+            return False
         cut, at = self._going(), self.tracker.moment()
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
         self.told.append((command, session, recording, who, at, answer, why, self.tracker.moment()))
@@ -1012,21 +1028,38 @@ class Gate:
         same = isinstance(confirmed, PageShown) and confirmed == ends + self._turned
         return Click(ends) if same and not self.presses else None
 
-    def no_start(self) -> bool | None:
+    def no_start(self, stop: Callable[[], bool] = lambda: False) -> bool | None:
         """**The program that made this could not start, so nobody can be asked how the head is**: no
         permission, and "free", waited for `NO_START_S` at most; whether the lamp was then seen to be off.
         The session stays open there, for the next start to take up. **Only where this computer's own last
         word is that the head is fixed, cannot be read, or darkens and was never confirmed**, for otherwise
-        what is lit there may be another computer's: `None`, and nothing is sent."""
+        what is lit there may be another computer's: `None`, and nothing is sent. `stop`: whether to wait no
+        longer. **`goes_on` goes on with it.**"""
         if self.permission.left is None and not self.permission.unproved:
             return None
         self.leaving = True
         self._no_more(NOT_STARTED)
         self.keeper.stir(("head", None, None, None))
         until = time.monotonic() + NO_START_S
-        while self.keeper.busy and time.monotonic() < until:
+        while self.keeper.busy and time.monotonic() < until and not stop():
             time.sleep(0.01)
         return self.eye_word() == "off"
+
+    def goes_on(self, stop: Callable[[], bool]) -> bool:
+        """**"Free" after a `no_start` that was not confirmed, until it is**, or until `stop` says so;
+        whether it was. The keeper sends it, every `REPEAT_S` while nothing answers, on the one connection
+        there is; every `DARK_AGAIN_S` new numbers are stored for it, and its thread is seen to run."""
+        def confirmed() -> bool:
+            return not self.permission.unproved or not self.keeper.busy and self.eye_word() == "off"
+
+        again = time.monotonic() + DARK_AGAIN_S
+        while not confirmed() and not stop():
+            time.sleep(0.05)
+            if time.monotonic() >= again:
+                again = time.monotonic() + DARK_AGAIN_S
+                self.orders.next()
+                self.keeper.revive()
+        return confirmed()
 
     @property
     def may_open(self) -> bool:

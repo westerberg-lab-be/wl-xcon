@@ -1145,11 +1145,18 @@ def raises(kind):
     return fails
 
 
-def dark_with_its_session(sim, capsys, how="did not start, "):
+def soon(true, within=10.0):
+    limit = time.monotonic() + within
+    while not true():
+        assert time.monotonic() < limit
+        time.sleep(0.01)
+
+
+def dark_with_its_session(sim, capsys):
     assert not sim.eye_lamp and sim.held["session"] == ONE and sim.names("close") == []
     assert len(sim.names("open")) == 1
     said = capsys.readouterr().err
-    assert f"{how}so the eye tracker was told that the head is free. The eye lamp is off." in said
+    assert "did not start, so the eye tracker was told that the head is free. The eye lamp is off." in said
 
 
 @pytest.mark.parametrize("owner, name, kind", [
@@ -1262,6 +1269,176 @@ def test_starts_that_hang_one_after_another_put_the_darkening_off_no_longer(left
     assert not sim.eye_lamp
 
 
+@pytest.fixture
+def silent(left_lit, monkeypatch):
+    """The eye tracker answers nothing, and what is said of it is short of patience."""
+    folders, sim = left_lit
+    monkeypatch.setattr(eyelamp, "NO_START_S", 0.2)
+    monkeypatch.setattr(eyelamp, "DARK_AGAIN_S", 0.2)
+    monkeypatch.setattr(eyelamp, "REPEAT_S", 0.05)
+    sim.deaf |= {"head", "close", "state"}
+    late = threading.Timer(15.0, sim.deaf.clear)  # So that a test that fails ends, too.
+    late.start()
+    yield folders, sim
+    late.cancel()
+
+
+def told_again(sim, times=4):
+    """`times` more of "free", each with a number of its own; and that it answers again."""
+    asked = len(sim.names("head"))
+    soon(lambda: len(sim.names("head")) >= asked + times)
+    assert sim.eye_lamp and len(set(sim.orders[-times:])) == times and sim.orders[-times:] == sorted(sim.orders[-times:])
+    sim.deaf.clear()
+    soon(lambda: not sim.eye_lamp)
+
+
+def test_a_start_that_hangs_tells_a_silent_eye_tracker_until_it_confirms(silent, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+
+    def hangs(path):
+        told_again(sim)
+        soon(lambda: "has confirmed it now" in heard())
+        asked = len(sim.asked)
+        time.sleep(0.4)
+        assert len(sim.asked) == asked, "confirmed, so nothing more is sent"
+        raise KeyboardInterrupt
+
+    said = []
+
+    def heard():
+        said.append(capsys.readouterr().err)
+        return "".join(said)
+
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders, "--eye-lamp-limit", "0.1")
+    assert heard().count("told that the head is free") == 1 and heard().count("has confirmed it now") == 1
+    assert sim.renewed <= 2, "one connection for all of it"
+
+
+def test_a_start_stopped_while_it_hangs_sends_nothing_after_it(silent, monkeypatch):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+
+    def hangs(path):
+        soon(lambda: len(sim.names("head")) > 2)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders, "--eye-lamp-limit", "0.1")
+    soon(lambda: not module._TRACKER_MADE.lock.locked())  # It has let go by itself.
+    asked = len(sim.asked)
+    time.sleep(0.4)
+    assert len(sim.asked) == asked
+
+
+def test_a_start_that_goes_on_is_not_held_up_and_its_person_has_the_last_word(silent, monkeypatch):
+    """The darkening lets go at once, the service's own goes on with it, and what a person then says stays."""
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    load, took, last = module._load_rig, [], []
+
+    def loads(path):
+        soon(lambda: len(sim.names("head")) > 2)
+        took.append(time.monotonic())
+        return load(path)
+
+    def serves(self, stop):
+        took.append(time.monotonic())
+        soon(lambda: self.tracker.permission.unproved and len(sim.names("head")) > 5)
+        sim.deaf.clear()
+        soon(lambda: not self.tracker.permission.unproved)
+        assert not sim.eye_lamp
+        asked = len(sim.names("head"))
+        permission = self.tracker.permission
+        time.sleep(0.6)
+        last.append((len(sim.names("head")) == asked, permission.unproved))
+
+    monkeypatch.setattr(module, "_load_rig", loads)
+    monkeypatch.setattr(test_service.Service, "serve", serves)
+    assert start(folders, "--eye-lamp-limit", "0.1") == 0
+    assert took[1] - took[0] < 5 and last == [(True, False)], "nothing of the darkening is left"
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_start_that_fails_ends_once_the_eye_tracker_confirms(silent, monkeypatch, capsys, stopped):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    real = eyelamp.Gate.goes_on
+
+    def goes_on(self, stop):
+        if stopped:
+            raise KeyboardInterrupt
+        threading.Thread(target=told_again, args=(sim,), daemon=True).start()
+        return real(self, stop)
+
+    monkeypatch.setattr(eyelamp.Gate, "goes_on", goes_on)
+    monkeypatch.setattr(module, "_load_rig", raises(SystemExit))
+    with pytest.raises(SystemExit, match="made to fail"):
+        start(folders)
+    said = capsys.readouterr().err
+    assert sim.eye_lamp is stopped and ("has confirmed it now" in said) is not stopped
+    assert "or with Ctrl-C. Why it did not start: made to fail" in said
+
+
+def test_a_start_that_waits_for_a_demo_goes_on_telling_it(silent, monkeypatch):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+
+    def lock(*, exclusive, wait=False):
+        if wait:
+            told_again(sim)
+            raise KeyboardInterrupt
+        return None
+
+    monkeypatch.setattr(module, "lock_rig", lock)
+    assert start(folders) == 130 and not sim.eye_lamp
+
+
+def test_a_darkening_that_breaks_is_tried_again(silent, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    sim.deaf.clear()
+    real, broken = module._xgaze.Tracker, []
+
+    def breaks(*args, **named):
+        if len(broken) < 3:
+            broken.append(1)
+            raise RuntimeError("no thread to be had")
+        return real(*args, **named)
+
+    monkeypatch.setattr(module._xgaze, "Tracker", breaks)
+    monkeypatch.setattr(module, "_load_rig", raises(SystemExit))
+    with pytest.raises(SystemExit):
+        start(folders)
+    assert not sim.eye_lamp and capsys.readouterr().err.count("could not be told") == 1
+
+
+def test_a_start_that_hangs_once_it_has_the_eye_tracker_goes_on_telling_it(silent, monkeypatch):
+    """Before its first pass between runs."""
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    path.write_text(json.dumps({**json.loads(path.read_text()), "fixed": False, "dark": False}))
+
+    def hangs(*args, **named):
+        told_again(sim)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_say_started", hangs)
+    start(folders, "--eye-lamp-limit", "none")
+    assert not sim.eye_lamp
+
+
 def test_a_start_that_cannot_tell_how_long_is_left_takes_it_that_none_is(left_lit, monkeypatch, capsys):
     from wl_xcon import service as module
 
@@ -1303,10 +1480,10 @@ def test_a_start_that_fails_as_its_time_runs_out_ends_only_once_the_lamp_was_see
     folders, sim = left_lit
     real, begun = xgaze.Tracker.no_start, threading.Event()
 
-    def slow(self):
+    def slow(self, stop):
         begun.set()
         time.sleep(0.3)
-        return real(self)
+        return real(self, stop)
 
     def hangs(path):
         assert begun.wait(10)
@@ -1327,10 +1504,10 @@ def test_a_start_that_goes_on_after_its_time_ran_out_waits_for_its_own_darkening
     folders, sim = left_lit
     real, load, begun, served = xgaze.Tracker.no_start, module._load_rig, threading.Event(), []
 
-    def slow(self):
+    def slow(self, stop):
         begun.set()
         time.sleep(0.5)
-        return real(self)
+        return real(self, stop)
 
     def loads(path):
         assert begun.wait(10)
@@ -1338,7 +1515,8 @@ def test_a_start_that_goes_on_after_its_time_ran_out_waits_for_its_own_darkening
 
     monkeypatch.setattr(xgaze.Tracker, "no_start", slow)
     monkeypatch.setattr(module, "_load_rig", loads)
-    monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: served.append(self.tracker))
+    monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: (
+        served.append(self.tracker), soon(lambda: not sim.eye_lamp)))
     assert start(folders, "--eye-lamp-limit", "0.2") == 0
     assert served and served[0].permission.left is None and not sim.eye_lamp
 
@@ -1364,8 +1542,9 @@ def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, m
                                   ("_load_rig", raises(OSError))))
     with pytest.raises(OSError):
         start(folders)
-    if last in ("asked", "torn"):  # No time is left, so it was told as the start began, or as it failed.
-        return dark_with_its_session(sim, capsys, how="")
+    if last in ("asked", "torn"):  # No time is left, so whichever came first told it, the service's own too.
+        assert not sim.eye_lamp and sim.held["session"] == ONE and sim.names("close") == []
+        return
     if last == "fixed":
         return dark_with_its_session(sim, capsys)
     assert sim.eye_lamp and sim.held["session"] == ONE

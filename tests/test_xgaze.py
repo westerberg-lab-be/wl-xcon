@@ -2353,6 +2353,57 @@ def test_a_state_from_before_the_release_confirms_nothing(rig):
     assert not tracker.permission.unproved
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_what_goes_on_telling_it_never_runs_out_of_numbers_nor_of_a_thread(rig, monkeypatch):
+    rig.open(FIXED)
+    killed(rig.tracker)
+    for name, value in (("NO_START_S", 0.1), ("REPEAT_S", 0.01), ("DARK_AGAIN_S", 0.1), ("SPARE", 60)):
+        monkeypatch.setattr(eyelamp, name, value)
+    rig.sim.deaf |= {"head", "close", "state"}
+    before = len(rig.sim.orders)
+    tracker = rig.tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    assert tracker.no_start() is False
+    until = time.monotonic() + 20
+    assert tracker.goes_on(lambda: len(rig.sim.orders) > before + 200 or time.monotonic() > until) is False
+    sent = rig.sim.orders[before:]
+    assert len(sent) > 200 and sent == sorted(set(sent)), "a new one each time"
+    assert max(sent) <= int((rig.root / "order").read_text()), "each on the disk before it"
+    thread = tracker.keeper._thread
+    monkeypatch.setattr(tracker.keeper, "due", lambda: 1 / 0)  # Its thread ends.
+    thread.join(5)
+    monkeypatch.undo()
+    monkeypatch.setattr(eyelamp, "DARK_AGAIN_S", 0.1)
+    rig.sim.deaf.clear()
+    assert not thread.is_alive()
+    assert tracker.goes_on(lambda: time.monotonic() > until) and not rig.sim.eye_lamp
+
+
+def test_once_it_is_gone_nothing_of_it_is_out_or_leaves(rig, monkeypatch):
+    """A late "free" would darken what a person has said since to the next program."""
+    rig.open(FIXED)
+    killed(rig.tracker)
+    monkeypatch.setattr(eyelamp, "NO_START_S", 0.2)
+    rig.sim.hold["head"], out, real = threading.Event(), [], rig.sim._carry
+
+    def carry(*args):
+        out.append(1)
+        try:
+            return real(*args)
+        finally:
+            time.sleep(0.1)
+            out.pop()
+
+    monkeypatch.setattr(rig.sim, "_carry", carry)
+    tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    assert tracker.no_start() is False and out, "one is out, and is not answered"
+    tracker.gone()
+    asked = len(rig.sim.asked)
+    assert out == []
+    time.sleep(0.3)
+    assert len(rig.sim.asked) == asked and rig.sim.eye_lamp
+    rig.tracker = tracker
+
+
 def test_a_start_that_failed_and_is_not_heard_says_so_in_time(rig, monkeypatch):
     rig.open(FIXED)
     killed(rig.tracker)

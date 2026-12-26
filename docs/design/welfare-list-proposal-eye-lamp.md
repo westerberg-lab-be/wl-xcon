@@ -14,7 +14,6 @@ been measured.
 | `xgaze.Tracker.turn` | What was left lit from before a restart is not looked at; a press is not taken in |
 | `Service._tracker_opened` | The form's head goes as a person's word of now after a far departure's question |
 | `link._confirmed` | A click counts for what holds now, not for what its page showed |
-| `Service._tracker_close` and `xgaze.Tracker.close` | A session that ends in any way but a press of End leaves its lamp lit |
 | `service.run`, `service._go_dark`, `service._lamp_time`, `xgaze.time_left` | A start that fails or hangs leaves a lamp lit |
 
 **Why the list is this short.** A request that could light a lamp leaves only through `eyelamp.Wire.ask`, which judges it by
@@ -35,9 +34,8 @@ from a person's own word. So a test holds each button to the one word it says
 
 **Mistakes outside the list can also keep a lamp lit.** On the ordinary way of a command, which waits for a trial to end:
 `Service._tracker_close`, `Tracker.close` and `Tracker.released`. A press of *The head is released*, *The head is free* or End
-on the console goes a second, direct way too (`xgazelink`), and darkens all the same. The first two are proposed above: they are small,
-and they are the only way for a session that ends on another path, such as a return recorded for a session left open by a crash.
-`released` is not: only those presses lead to it.
+on the console goes a second, direct way too (`xgazelink`), and darkens all the same. So none of the three is proposed: each of
+them matters only where the direct way has failed as well.
 
 **What the door does not guard against:** code that means to get round it, such as writing to `Permission._held`, or a wire
 that is not built on `eyelamp.Wire`. Nor does it guard against code that makes a `PageShown` of its own; a test finds one anywhere in the
@@ -50,8 +48,8 @@ fixed** (`--eye-lamp-limit`)? 10 minutes as proposed, or no limit. Whether the e
 |---|---|---|
 | `wlx taskd` is restarted and nobody answers | 10 min from the first start | never |
 | The computer restarts, then `wlx taskd` | at once if an earlier start had begun the count, else 10 min from this start | never |
-| A start fails, or waits for a demo | off only if this computer's last word is "fixed", unreadable, or a release that was never confirmed | the same |
-| A start hangs | 10 min from the first start; at once if a release was never confirmed | never; the same |
+| A start fails, or waits for a demo | told again until it is confirmed (a failed start ends only then, or with Ctrl-C), but only if this computer's last word is "fixed", unreadable, or a release that was never confirmed | the same |
+| A start hangs | 10 min from the first start, at once if a release was never confirmed; told again until the eye tracker confirms it | never; the same if a release was never confirmed |
 | A release was not confirmed, then a restart | the release is sent again | the release is sent again |
 | Started without `--eye-tracker` | never; a warning on the terminal and on every page | never; the same warning |
 | The last word cannot be read or written at a restart | yes | yes |
@@ -62,11 +60,11 @@ fixed** (`--eye-lamp-limit`)? 10 minutes as proposed, or no limit. Whether the e
 | The box loses power, or restarts a third time in 10 min | yes | yes |
 | wl-xgaze, or its link to the box, is silent for 60 s | yes | yes |
 
-**The 10 minutes are counted from the first start of `wlx taskd` after the lamp was lit, and the count, once begun, never gets
-longer.** If the computer restarts before any start has begun it, the first start after that gives the whole 10 minutes. If it
-restarts after, no time is left, and the next start sends "free" at once. Until 2026-12-26 that was not so, twice: a start soon after
-the computer's own went by the clock that can be set, and starts that hung counted 10 minutes each. A series of either could keep the
-lamp lit for ever.
+**The 10 minutes are counted from the first start of `wlx taskd` with `--eye-tracker` after the lamp was lit, and the count,
+once begun, never gets longer.** A start without `--eye-tracker` begins no count, and only warns. If the computer restarts
+before any start has begun it, the first start after that gives the whole 10 minutes. If it restarts after, no time is left, and
+the next start sends "free" at once. Until 2026-12-26 that was not so, twice: a start soon after the computer's own went by the
+clock that can be set, and starts that hung counted 10 minutes each. A series of either could keep the lamp lit for ever.
 
 **The warning without `--eye-tracker`** ends when a person says, under their name, that the lamp is off, or once a later start
 with the eye tracker confirms it. It has two gaps (XC-976): the last word of another account of the computer is not seen, and a

@@ -606,6 +606,8 @@ class Tracker(Gate):
             self._say("warning", WORD_LOST[self.permission.lost])
         for worker in (self.beside, self.keeper):  # Last: they read the rest of this.
             worker.revive()
+        if self.permission.unproved:  # Sent again, until it is confirmed, however long the first pass is off.
+            self.keeper.stir(("head", None, None, None))
 
     def gone(self) -> None:
         """**This program lets go of the eye tracker**, and sends it nothing (7.3 point 8): its last word
@@ -1102,8 +1104,8 @@ class Tracker(Gate):
         if self._busy_trial:
             return
         if not self.begun:  # Whatever was left lit before we started (`eyelamp`, rule 3).
-            self.begun = True  # What was never confirmed is sent again, until it is.
-            self.keeper.stir(*([("head", None, None, None)] if self.permission.unproved else []))
+            self.begun = True
+            self.keeper.stir()
         left = self.permission.left
         if self.visit is None and left is not None and self.waits_here(left.session) is None:
             self._no_more("ended")  # That session is not one of ours any more.

@@ -4462,7 +4462,9 @@ def run(args) -> int:
     the service's first pass, but a person's Ctrl-C, the eye tracker is told that the head is free
     (`_go_dark`), since nobody can be asked on a page that is not there; and so it is where the start
     waits, for a demo to end or for longer than the lamp may stay lit with nobody asked, **counted from
-    the first start on, whichever starts came between** (`_lamp_time`)."""
+    the first start on, whichever starts came between** (`_lamp_time`). **It is told again until it
+    confirms**: beside a start that hangs or waits, which goes on as soon as it can; and by one that
+    failed, which ends after that, or with a Ctrl-C."""
     args.start = start = _Start()
     left = _lamp_time(args)
     late = threading.Timer(left, lambda: start.tracker is None and _go_dark(args))
@@ -4473,15 +4475,23 @@ def run(args) -> int:
         return _begin(args)
     except KeyboardInterrupt:
         raise
-    except BaseException:
+    except BaseException as why:
         late.cancel()
-        if late.is_alive():  # Darkening just now, with the tracker's lock: this program ends after it.
-            late.join()
-        if start.tracker is None or not start.tracker.begun:
-            _go_dark(args, "did not start")
+        try:
+            for darkening in (late, start.waiting):
+                if darkening is not None and darkening.is_alive():  # With the tracker's lock: this ends after it.
+                    darkening.join(_eyelamp.NO_START_S)
+                    if darkening.is_alive():
+                        _tell(f"wlx taskd did not start: {_why_not(why)}. {_ENDS_LATER}")
+                        darkening.join()
+            if start.tracker is None or not start.tracker.begun:
+                _go_dark(args, "did not start", f" {_ENDS_LATER} Why it did not start: {_why_not(why)}")
+        except KeyboardInterrupt:
+            pass  # What ended the start is raised all the same.
         raise
     finally:
         late.cancel()
+        start.over.set()
 
 
 @dataclasses.dataclass
@@ -4489,11 +4499,46 @@ class _Start:
     """How far a start has come: the service's `xgaze.Tracker`, once it is made (`args.start`)."""
 
     tracker: "_xgaze.Tracker | None" = None
+    #: What darkens while the start waits for a demo to end.
+    waiting: threading.Thread | None = None
+    #: The program, or this start of it, has ended: nothing darkens for it any more.
+    over: threading.Event = dataclasses.field(default_factory=threading.Event)
 
 
-#: **Held while an eye tracker is being taken**, so that a start that goes on after all waits for its own
-#: darkening (`_go_dark`, on the timer's thread) instead of taking it for another `wlx taskd`.
-_TRACKER_MADE = threading.Lock()
+class _Making:
+    """**Held while an eye tracker is being taken**, so that a start that goes on after all waits for its
+    own darkening (`_go_dark`, on another thread) instead of taking it for another `wlx taskd`; and
+    `wanted`, which tells that darkening to let go at once: the service's own tracker goes on with it."""
+
+    def __init__(self) -> None:
+        self.lock, self.wanted = threading.Lock(), False
+
+    def __enter__(self) -> None:
+        self.wanted = True
+        self.lock.acquire()
+
+    def __exit__(self, *_fault) -> None:
+        self.wanted = False
+        self.lock.release()
+
+
+_TRACKER_MADE = _Making()
+
+#: What a start that failed says while its eye tracker has not confirmed yet.
+_ENDS_LATER = "It ends once the eye tracker has confirmed that the eye lamp is off, or with Ctrl-C."
+
+
+def _why_not(why: BaseException) -> str:
+    """What ended a start, as it would be read: a refusal is a sentence already."""
+    return str(why) if isinstance(why, SystemExit) else _said(why)
+
+
+def _tell(said: str) -> None:
+    """One line on this terminal, if there still is one: what darkens never ends for the lack of it."""
+    try:
+        print(f"taskd: {said}", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass
 
 
 def _lamp_time(args) -> float:
@@ -4511,29 +4556,53 @@ def _lamp_time(args) -> float:
         return 0.0
 
 
-def _go_dark(args, how: str = "has not started yet") -> None:
-    """**The eye tracker told that the head is free, by a start that cannot ask anybody** (`run`), and what
-    came of it said on this terminal. Nothing is sent where another `wlx taskd` uses it, whose session it
-    is, nor to one that cannot be reached by its name, nor where this computer's own last word left no lamp
-    lit (`eyelamp.Gate.no_start`): what is lit then may be another computer's."""
+def _go_dark(args, how: str = "has not started yet", then: str = "") -> None:
+    """**The eye tracker told that the head is free, by a start that cannot ask anybody** (`run`), **again
+    and again until it confirms that the eye lamp is off** (`eyelamp.Gate.goes_on`), or this start is over,
+    or the service itself takes the tracker, which goes on with it. Said on this terminal once, and once
+    more if it is confirmed late; `then`: what else to say if it is not confirmed yet. Nothing is sent
+    where another `wlx taskd` uses it, whose session it is, nor to one that cannot be reached by its name,
+    nor where this computer's own last word left no lamp lit (`eyelamp.Gate.no_start`): what is lit then
+    may be another computer's."""
     if getattr(args, "eye_tracker", None) is None:
         return
-    with _TRACKER_MADE:
-        try:
-            tracker = _xgaze.Tracker(_xgaze.named(args.eye_tracker), wall=time.time)
-        except (_eyelamp.TrackerTaken, _xgaze.Unwired):
-            return
-        except Exception as broken:  # noqa: BLE001 -- the start's own fault is what is raised
-            print(f"taskd: the eye tracker could not be told that the head is free ({_fault(broken)}). "
-                  f"{_xgaze.PULL_PLUG}", file=sys.stderr, flush=True)
-            return
-        try:
-            off = tracker.no_start()
-            if off is not None:
-                print(f"taskd: wlx taskd {how}, so the eye tracker was told that the head is free. "
-                      + ("The eye lamp is off." if off else _xgaze.PULL_PLUG), file=sys.stderr, flush=True)
-        finally:
-            tracker.gone()
+    over, late = args.start.over, False
+
+    def stop() -> bool:
+        return _TRACKER_MADE.wanted or over.is_set()
+
+    while True:
+        with _TRACKER_MADE.lock:
+            if stop():
+                return
+            tracker = None
+            try:
+                tracker = _xgaze.Tracker(_xgaze.named(args.eye_tracker), wall=time.time)
+                off = tracker.no_start(stop)
+                if off is False and not stop():
+                    if not late:
+                        _tell(f"wlx taskd {how}, so the eye tracker was told that the head is free, and has "
+                              f"not confirmed it. {_xgaze.PULL_PLUG} It is told again until it does.{then}")
+                    late = True
+                    off = tracker.goes_on(stop)
+                if off:
+                    _tell("the eye tracker has confirmed it now. The eye lamp is off." if late else
+                          f"wlx taskd {how}, so the eye tracker was told that the head is free. "
+                          f"The eye lamp is off.")
+                return
+            except (_eyelamp.TrackerTaken, _xgaze.Unwired):
+                return
+            except Exception as broken:  # noqa: BLE001 -- tried again: the start's own fault is what is raised
+                if not late:
+                    _tell(f"the eye tracker could not be told that the head is free ({_fault(broken)}). "
+                          f"{_xgaze.PULL_PLUG} It is tried again until it can.{then}")
+                late = True
+            finally:
+                if tracker is not None:
+                    tracker.gone()
+                    with contextlib.suppress(Exception):  # Nothing of it reaches the tracker late.
+                        tracker.wire.renew()
+        over.wait(_eyelamp.DARK_AGAIN_S)
 
 
 def _begin(args) -> int:
@@ -4686,7 +4755,11 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
             f"service starts once it ends -- Ctrl-C at the demo's terminal ends it",
             file=sys.stderr, flush=True,
         )
-        _go_dark(args)  # For as long as it waits nobody can be asked how the head is.
+        # For as long as it waits nobody can be asked how the head is. Beside it, once the first try is over.
+        args.start.waiting = threading.Thread(target=_go_dark, args=(args,), daemon=True,
+                                              name="wlx start darkens")
+        args.start.waiting.start()
+        args.start.waiting.join(_eyelamp.NO_START_S + _eyelamp.REPEAT_S)
         try:
             held = lock_rig(exclusive=False, wait=True)
         except KeyboardInterrupt:
