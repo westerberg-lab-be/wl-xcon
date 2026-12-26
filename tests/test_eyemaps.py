@@ -21,7 +21,7 @@ from wl_xcon.eye import SourceFacts
 from wl_xcon.eyemaps import EYE_MAPS, REFUSED_EYES, EyeMaps, Origin, last, past, scored
 
 SETTINGS = Settings()
-FACTS = SourceFacts("wl-xeyes", speed_hz=500.0, optical_setup="a")
+FACTS = SourceFacts("wl-xgaze", speed_hz=500.0, optical_setup="a")
 DOTS = tuple((float(x), float(y)) for x in (-8, 0, 8) for y in (-8, 0, 8))
 WHO = Box("Ann")
 
@@ -312,15 +312,15 @@ def test_a_past_map_is_the_newest_from_the_same_tracker_and_setup(tmp_path):
 def test_a_past_map_from_another_speed_or_optical_setup_is_not_used(tmp_path):
     """Review Focus 4. The lab's tracker runs at 1000 or 500 images a second."""
     _session(tmp_path, "2026-12-03_01", 3.0)
-    none, why = _past(tmp_path, SourceFacts("wl-xeyes", 1000.0, "a"))
+    none, why = _past(tmp_path, SourceFacts("wl-xgaze", 1000.0, "a"))
     assert none is None and "500" in why and "1000" in why and "2026-12-03_01" in why
-    none, why = _past(tmp_path, SourceFacts("wl-xeyes", 500.0, "b"))
+    none, why = _past(tmp_path, SourceFacts("wl-xgaze", 500.0, "b"))
     assert none is None and "'a'" in why and "'b'" in why
-    none, why = _past(tmp_path, SourceFacts("wl-xeyes", None, "a"))
+    none, why = _past(tmp_path, SourceFacts("wl-xgaze", None, "a"))
     assert none is None and "not stated" in why
-    assert _past(tmp_path, SourceFacts("wl-xeyes", 500, "a"))[1] == "2026-12-03_01"
+    assert _past(tmp_path, SourceFacts("wl-xgaze", 500, "a"))[1] == "2026-12-03_01"
     # An older one that does fit is used, past a newer that does not.
-    _session(tmp_path, "2026-12-04_01", 4.0, facts=SourceFacts("wl-xeyes", 1000.0, "a"))
+    _session(tmp_path, "2026-12-04_01", 4.0, facts=SourceFacts("wl-xgaze", 1000.0, "a"))
     assert _past(tmp_path)[1] == "2026-12-03_01"
     # Not stated matches not stated alone.
     unstated = SourceFacts("OpenIrisDPI")

@@ -4,11 +4,13 @@ and `WLX_XGAZE_EYES` a folder with simulated eyes (`left.ximg`, `right.ximg`, `s
 
 Tried on 2026-12-25 with wl-xgaze's `f3cba6b`, which is **the program from before the eye box**: it knows
 nothing of `head`, `without_eyes` or `order`, the commands that say what lights a lamp. So no wire of ours
-is built on it, `xgaze.named` still refuses an address, and the last test here says when that changes."""
+is built on it, `xgaze.named` still refuses an address, and the last test here says when that changes.
+What it says of its commands is the same at its `2419076`."""
 
 from __future__ import annotations
 
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -83,7 +85,11 @@ def test_a_session_opens_is_said_and_closes_over_the_real_wire(program):
     assert live._last is not None and live.refused == 0 and live.doubted == (0, 0)
     folder = root / "2027-01-14_01"
     folder.mkdir()
-    opened = ask("open", who="Kit", session=folder.name, animal="testmonk", folder=str(folder / "xeyes"))
+    names = dict(who="Kit", session=folder.name, animal="testmonk")
+    opened = ask("open", **names, folder=str(folder / xgaze.FOLDER))
+    if not opened["ok"]:  # A program of before version 2 of its files names its folder otherwise.
+        (named,) = re.findall(r"ends in /(\w+)", str(opened))
+        opened = ask("open", **names, folder=str(folder / named))
     assert opened["ok"] and opened["recording"] == 1, opened
     state = ask("state")
     assert state["ok"] and state["recording"]["session"] == folder.name, state

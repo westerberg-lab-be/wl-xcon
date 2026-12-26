@@ -2298,7 +2298,7 @@ hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `
   the record. Your `config.json` check reads past it.
 - **`rig` is `""` until a rig is named** in its rig file (our XC-741), which your lag correction reads as no rig.
   **`stimulus_calibration_id` is null** for a session on the sRGB standard, which nobody measured.
-- **`xeyes` is never listed** until your `SYSTEMS` has it.
+- **`xgaze` (`xeyes` before) is never listed** until your `SYSTEMS` has it.
 - **A demo** writes both, `expected_systems` empty, and `config.json`'s `demo` key still marks it. **Its own ID,
   `demo-YYYYMMDD-HHMMSS`, is no session number, so you quarantine such a folder as `manifest_invalid`.** A demo meant for
   you is numbered `YYYY-MM-DD_00`, which the sync box never gives. Say if you would rather take `demo-` IDs.
@@ -2771,7 +2771,8 @@ not read for names: never publish them.
 
 **The session's folders and markers** (agreed between wl-xgaze, you and us on 2026-12-25; its part 7.7):
 
-- The eye tracker writes in the session folder's own `xeyes/`, which `open` names; wl-xcon writes nothing there.
+- The eye tracker writes in the session folder's own `xgaze/` (`xeyes/` before version 2 of its files), which `open` names
+  from the disk's root on; wl-xcon writes nothing there.
 - **`open` is refused for a session that has its `DONE`** (`already_done`): its files are complete and may have been taken
   over, so nothing is added.
 - `close` always ends with the tracker's `VIDEO_DONE`, which also says when there is no video.

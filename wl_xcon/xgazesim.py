@@ -1,5 +1,5 @@
 """**A stand-in for the eye tracker** (XC-958; `xgaze`), until wl-xgaze's commands are built: the
-rules of its part 7 as built at its `f3cba6b` (2026-12-25), in this process, with nothing behind them -- no camera,
+rules of its part 7 as built at its `2419076` (2026-12-25), in this process, with nothing behind them -- no camera,
 no lamp, no box. For tests and for trying the console (`wlx taskd --eye-tracker simulated`).
 
 It keeps what the tracker says it keeps, so a test can ask whether a lamp *would* be lit

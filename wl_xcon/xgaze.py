@@ -23,9 +23,9 @@ in `tests/test_xgaze.py` (the rule's own is `tests/test_eyelamp.py`):
    own thread between trials (`Tracker.turn`), carried by a thread that ends with its answer (`Lane`),
    and a trial is let go only with every such thread ended (`before_trial`, `trial_begins`).
 
-**The wire is not built, and stays closed for sessions**: wl-xgaze's program, as built at its `f3cba6b`,
-has none of part 7's commands yet, so only the stand-in (`xgazesim.Simulated`, which follows the text of
-that sha) answers, and an address is refused (`named`; XC-971). On a rig that names no tracker every command
+**The wire is not built, and stays closed for sessions**: wl-xgaze's program, as built at its `f3cba6b` (what it
+says of its commands is the same at `2419076`), has none of part 7's commands yet, so only the stand-in
+(`xgazesim.Simulated`, which follows the text of part 7) answers, and an address is refused (`named`; XC-971). On a rig that names no tracker every command
 is refused, saying so (`NOT_NAMED`). Its live samples are read by `xgazelive`, which no session is given yet
 either.
 
@@ -73,9 +73,10 @@ def _locks() -> Path:
 #: **Where the lock of the one program for each eye tracker is** (`eyelamp.only_one`): one place for every
 #: account of this computer. `WLX_EYE_LOCKS` names another, for tests.
 LOCKS = Path(os.environ.get("WLX_EYE_LOCKS") or _locks())
-#: The tracker's own folder in the session's, **named here alone**: `xgaze` comes with version 2 of
-#: wl-xgaze's files, in one step with its name in `handoff.SYSTEMS` (XC-742).
-FOLDER = "xeyes"
+#: The tracker's own folder in the session's, **named here alone**: `xgaze` from version 2 of wl-xgaze's
+#: files, which refuse the `xeyes` of version 1. Nothing of ours reads what is in it, under either name;
+#: `handoff.SYSTEMS` gets it once the pipeline does (XC-742).
+FOLDER = "xgaze"
 #: The two `pulses` a trial may start on, and the one that is a failed start (7.4 points 3 and 4).
 SURE = ("known", "unmatched")
 OFF = "off"
@@ -682,7 +683,7 @@ class Tracker(Gate):
         visit.said, visit.word, visit.why, visit.reopen = head, "", "", None
         lights = head == FIXED and not without
         fields = {"session": visit.session, "animal": visit.animal, "who": by.name,
-                  "folder": str(visit.directory.parent / FOLDER), "head": head}
+                  "folder": str((visit.directory.parent / FOLDER).absolute()), "head": head}
         if without:
             fields["without_eyes"] = True
         visit.opening += lights

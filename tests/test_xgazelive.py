@@ -1,5 +1,5 @@
 """**wl-xgaze's live samples, read** (`xgazelive`; XC-971), held to its own examples
-(`tests/fixtures/xgaze-live-v1`, copied byte for byte from its `tests/golden/live-v1` at `f3cba6b`), and
+(`tests/fixtures/xgaze-live-v1`, copied byte for byte from its `tests/golden/live-v1` at `f3cba6b`, the same at `2419076`), and
 the way of an eye's `pulse_mark` to the trial's line."""
 
 from __future__ import annotations

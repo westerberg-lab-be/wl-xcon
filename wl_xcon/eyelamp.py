@@ -65,7 +65,8 @@ FIXED, FREE = "fixed", "free"
 #: **How long the eye lamp may stay lit after a restart of ours with nobody saying that the head is
 #: still fixed**, whether the session was taken up again or not. **The PI's to decide**: a proposal of
 #: 2026-12-25, and `wlx taskd --eye-lamp-limit` sets another, or none (`math.inf`): then the lamp stays
-#: until a person says, which is what the PI chose for wl-xgaze that day for a wl-xcon that is gone. With
+#: until a person says, which is what the PI chose for wl-xgaze that day for a wl-xcon that is gone. The contract
+#: allows this "free" of ours by name, `who` "wl-xcon", and leaves the minutes to the PI (at wl-xgaze's `2419076`). With
 #: any of them a person is asked, and no trial reads the eyes before the answer. **While no program of ours
 #: runs nothing here counts**: by the contract the lamps then stay on until a person closes the session (7.3
 #: point 8), and only wl-xgaze's own limit holds, every lamp dark after 60 s of silence of its own programs

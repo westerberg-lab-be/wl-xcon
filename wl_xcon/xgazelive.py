@@ -1,5 +1,5 @@
 """**wl-xgaze's live samples, read** (XC-971; its format version 1, `docs/contracts/live-sample.md` at its
-`f3cba6b`, read 2026-12-25): both eyes at each image pulse, with a mark for each eye on whether it is
+`2419076`, read 2026-12-25): both eyes at each image pulse, with a mark for each eye on whether it is
 certain which pulse its picture belongs to (`pulse_mark`; the PI, 2026-12-25: a trial goes on, is scored,
 and is marked).
 

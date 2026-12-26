@@ -155,7 +155,7 @@ def test_head_fixed_lights_the_eye_lamp_and_free_never_does(rig):
     assert rig.sim.eye_lamp is True
     (sent,) = rig.sim.names("open")
     assert sent["head"] == "fixed" and sent["who"] == "Kit" and "without_eyes" not in sent
-    assert sent["session"] == ONE and sent["folder"] == str(rig.root / ONE / "xeyes")
+    assert sent["session"] == ONE and sent["folder"] == str(rig.root / ONE / "xgaze")
     assert rig.tracker.visit.phase == "open" and rig.tracker.visit.recording == 1
     assert rig.tracker.frame()["eye_lamp"] == "on"
 
@@ -1825,7 +1825,7 @@ def test_a_state_asked_just_before_the_release_was_taken_closes_no_session(rig):
     assert rig.rows("mismatch") == []
 
 
-# ---- the contract as built at wl-xgaze's f3cba6b (2026-12-25) ----
+# ---- the contract as built at wl-xgaze's 2419076 (2026-12-25) ----
 
 
 def said_of(rig, kind="warning"):
@@ -2285,6 +2285,18 @@ def test_a_release_in_a_session_the_box_never_took_is_sent_and_said_once_a_start
     rig.settle(4)
     assert len(rig.sim.names("head")) == 2
     assert word(rig)["dark"] is True and xgaze.UNCONFIRMED not in rig.tracker.frame()["faults"]
+
+
+def test_the_folder_is_named_from_the_disks_root_on(rig, monkeypatch):
+    """The eye tracker runs on another computer's disk or in another folder: a relative one is no name."""
+    monkeypatch.chdir(rig.folder().parents[1])
+    rig.checked()
+    rig.tracker.open(ONE, Path(ONE) / "xcon", "testmonk", FIXED, KIT,
+                     confirmed=eyelamp.PageShown(rig.tracker.changes))
+    rig.settle(2)
+    (sent,) = rig.sim.names("open")
+    assert Path(sent["folder"]).is_absolute() and Path(sent["folder"]).parts[-2:] == (ONE, "xgaze")
+    assert Path(sent["folder"]).parent.samefile(rig.folder().parent)
 
 
 def test_a_number_that_no_request_carried_is_no_click(rig):

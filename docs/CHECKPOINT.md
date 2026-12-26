@@ -25,7 +25,7 @@ screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
 
 ## The session with the eye tracker (branch `gaze-session`, not on `main`)
-**wl-xcon's half of the contract with wl-xgaze, part 7, by its text at wl-xgaze's `f3cba6b`** (XC-958, XC-185):
+**wl-xcon's half of the contract with wl-xgaze, part 7, by its text at wl-xgaze's `2419076`** (XC-958, XC-185):
 `wl_xcon/eyelamp.py`, all of the rule on when the eye lamp may be lit and all that leaves for the tracker, `xgaze.py`,
 its stand-in `xgazesim.py`, `xgazelink.py` (a release or an End past the trial), `xgazelive.py` (the live samples, given
 to no session yet), the calls in `service.py` and `taskd.py`, the console's lamps, questions and standing sign,
