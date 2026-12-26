@@ -4000,6 +4000,8 @@ class Service:
             why = _xgaze.NOT_NAMED
         elif act == "released":  # Never refused, whatever is open.
             why = tracker.released(by, command.where)
+        elif act == "close_unfinished":  # Of a session that has ended here, whatever is open now.
+            why = tracker.close_unfinished(by)
         elif self.session is not None and self.session.tracker is None:
             why = ("this session has no eye tracker: a demo and a session at the cage light no "
                    "lamp, so nothing was sent")

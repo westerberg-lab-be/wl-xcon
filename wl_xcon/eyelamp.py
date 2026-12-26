@@ -891,6 +891,8 @@ class Keeper(Worker):
         #: The command now out, let go when a person presses.
         self._cut: threading.Event | None = None
         self._last: tuple | None = None
+        #: The session whose last `close` the tracker refused: "free" goes for it next (`step`).
+        self._refused: str | None = None
         #: What was sent and what came of it, for the session's own thread to write down.
         self.told: deque = deque()
         super().__init__(by_hand)
@@ -960,9 +962,15 @@ class Keeper(Worker):
             named = act, state.session, state.recording
             if named == self._last and act == "head":
                 act = "close" if state.session is not None else act  # "free" was not enough.
+            if act == "close" and self._refused == state.session and (
+                    state.eye_lamp_on is True or state.head == FIXED):
+                act = "head"  # A refused `close` darkens nothing; the next one is a `close` again.
+                self._refused = None
             again = (act, state.session, state.recording) == self._last
             taken = self._send(act, state.session, state.recording, None)
             # Taken with no word on the lamps (`None`): not sent again but for a `state` that shows one lit.
+            if act == "close" and self._refused is not None and state.eye_lamp_on is True:
+                return 0.0  # "Free" goes at once, not after a wait.
             return 0.0 if taken and not again else REPEAT_S
         if self._pressed:
             return REPEAT_S
@@ -999,7 +1007,11 @@ class Keeper(Worker):
             return False
         cut, at = self._going(), self.tracker.moment()
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
-        self._heard(command, session, recording, who, at, answer, why, self.tracker.moment())
+        self._heard(command, session, recording, who, at, answer, why, self.tracker.moment(),
+                    self.tracker.over_sent)
+        if command == "close":
+            refused = answer is not None and refused_word(answer) is not None
+            self._refused = session if refused else None
         if done:
             self._last = command, session, recording
         if done is not False:
@@ -1176,9 +1188,9 @@ class Gate:
             fields.update(head=FREE, who="wl-xcon" if who is None else who.name)
         else:
             visit = self.visit
-            fields["over"] = session in self.ended or (
+            fields["over"] = self.over_sent = session not in self.not_over and (session in self.ended or (
                 visit.ending if visit is not None and visit.session == session else
-                _soon(lambda: self.ended_here(session) is not None))
+                _soon(lambda: self.ended_here(session) is not None)))
         self.last_sent = object()
         answer, why = None, "its answer could not be read"
         try:

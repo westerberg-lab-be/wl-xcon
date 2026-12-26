@@ -137,6 +137,7 @@ SAYS = {
     "Start the left eye again": "start_eye", "Start the right eye again": "start_eye",
     "Go on with the left eye unmatched": "go_on_unmatched",
     "Go on with the right eye unmatched": "go_on_unmatched", "The lamp is off": "said_off",
+    "Close it without marking it finished": "close_unfinished",
 }
 
 
@@ -155,7 +156,8 @@ def test_each_button_sends_exactly_what_it_says():
                     continue  # What these say is not in its panes.
                 shows = web.fragments(replace(base(), tracker=told, lamp_left="It may be on."),
                                       view(can_write=True)) if base is idle else {
-                    "tracker": web._tracker(told, view(can_write=True))}
+                    "tracker": web._tracker(replace(told, close_refused="Refused.", may_close_unfinished=lit == "on"),
+                                            view(can_write=True))}
                 for pane in panes:
                     for said in re.finditer(r"<button([^>]*)>([^<]*)</button>", shows[pane]):
                         sent = re.search(r'data-act="(\w+)"', said[1])[1]
@@ -203,6 +205,27 @@ def test_from_the_page_to_the_lamp_and_back(tmp_path):
     until(service, lambda f: sim.names("close"))
     assert [name for name, _ in sim.asked if name in ("open", "head", "close")] == [
         "open", "open", "head", "close"]
+
+
+def test_a_session_the_tracker_will_not_finish_is_closed_from_the_page(tmp_path):
+    """`open` and `close` refused for a reason that this console has no word for: the whole sentence is on
+    the page each time, and the session is closed with the button there."""
+    why = "A file in this session's folder is of a version not known here. " * 8 + "END"
+    page = lambda f: web.fragments(f, view(can_write=True))["tracker"]  # noqa: E731
+    sim = Simulated()
+    sim.odd = why
+    service, sim = opened(tmp_path, sim)
+    first = _step(service)
+    assert web._e(why) in page(first)
+    sim.odd = ""
+    until(service, lambda f: sim.eye_lamp, commands=[pressed(page(first), "fixed")])
+    sim.odd = why
+    _step(service, _end())
+    refused = until(service, lambda f: f.tracker.may_close_unfinished and not sim.eye_lamp)
+    assert isinstance(refused, link.Idle) and web._e(why) in page(refused) and sim.held is not None
+    until(service, lambda f: sim.held is None and not f.tracker.close_refused,
+          commands=[pressed(page(refused), "close_unfinished")])
+    assert sim.names("close")[-1]["over"] is False
 
 
 def test_the_dialogs_open_sends_the_head_it_says(tmp_path):

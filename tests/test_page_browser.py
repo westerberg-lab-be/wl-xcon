@@ -13352,8 +13352,11 @@ def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
     not_looked_for="the head is free", pull_plug=True,
     warnings=("The box restarts in 40 s: " + "say how the head is afterwards " * 4,) * 2,
     warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0),
-    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, unasked_said(600)))],
-    ids=["ordinary", "everything", "doubt", "restarted"])
+    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, unasked_said(600))),
+    tracker(question="choose", phase="choose", said="A file in gaze_recordings_of_another_version.jsonl is odd. " * 9,
+            close_refused="The eye tracker refused to close session 2027-01-14_01 as finished: "
+            + "a file there is of a version not known here. " * 9, may_close_unfinished=True)],
+    ids=["ordinary", "everything", "doubt", "restarted", "refused"])
 def test_the_eye_trackers_panel_overlaps_and_cuts_nothing(rig, said):
     page = rig.browser_page()
     _sign_in(page)

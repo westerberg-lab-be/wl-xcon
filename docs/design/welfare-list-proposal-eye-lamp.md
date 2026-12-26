@@ -13,6 +13,11 @@ in the UI on 2026-12-26:
 been connected, nobody has seen a lamp light or go dark on a command of this code, and how long the box takes for either has not
 been measured.
 
+**Changed after the review, on the same day, and not part of what it was shown:** where the eye tracker *refuses* to close a
+session, an End left the eye lamp lit until a person pressed *The head is released*. Now "free" goes at once after the refusal,
+so an End turns the lamp off as rule 2 of the review says (`test_an_end_whose_close_is_refused_still_turns_the_eye_lamp_off`).
+Nothing that lights a lamp changed.
+
 **What was proposed for the list, and declined:**
 
 | Item | What goes wrong if it changes by mistake |

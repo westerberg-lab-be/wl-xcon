@@ -4814,6 +4814,11 @@ def _tracker(t, view: View) -> str:
             f"the eye tracker does not answer: {t.silent_why}") + " "
             + _tracker_button("restart", "Start the tracker again", view)))
     out += [_banner("crit", "Eye lamp", _e(said)) for said in t.faults]
+    if t.close_refused:
+        out.append(_banner("crit", "Not closed", _e(t.close_refused) + (
+            ' <span class="acts">' + _tracker_button(
+                "close_unfinished", "Close it without marking it finished", view) + "</span>"
+            if t.may_close_unfinished else "")))
     if t.question == "still":
         out.append(_banner("crit", "Head", _e(
             f"{t.said} Is the head still fixed? No trial that reads the eyes starts until you say.")

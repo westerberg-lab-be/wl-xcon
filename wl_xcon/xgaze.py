@@ -546,6 +546,11 @@ class Tracker(Gate):
         self.visit: Visit | None = None
         #: The sessions of ours that ended here and may still be held there.
         self.ended: dict[str, _Ended] = {}
+        #: **Each session whose last `close` the tracker refused**: its words, and whether that `close` had
+        #: `over`; those that a person has closed without it (`close_unfinished`); and the last one sent.
+        self.close_refused: dict[str, tuple[str, bool]] = {}
+        self.not_over: set[str] = set()
+        self.over_sent = False
         #: **Whether the eye lamp may be lit** (`eyelamp`), and what sees to it that it is not.
         self.permission = Permission(orders.with_name(f"{orders.name}.{named}.word"), day, clock,
                                      unasked_s=unasked_s, alone=self._alone is not None,
@@ -869,6 +874,34 @@ class Tracker(Gate):
         self.release(by, where, how)
         if not self._busy_trial:
             self._take_presses()
+
+    def close_unfinished(self, by: Actor) -> str | None:
+        """**A person closes a session that the tracker refused to close as finished**: `close` goes
+        without `over`, at once and until it is answered. Its recordings there are not marked complete."""
+        found = [session for session, (_, over) in self.close_refused.items() if over]
+        if not found:
+            return "the eye tracker has not refused to close a session as finished, so nothing was sent"
+        held = self.state
+        for session in found:
+            recording = held.recording if held is not None and held.session == session else None
+            self.not_over.add(session)
+            self._told.discard(("close", session, recording))
+            self._say("note", f"{by.name} closes session {session} at the eye tracker without marking it "
+                              f"finished")
+            # With no number known the keeper asks `state` first, and closes what that shows.
+            self.keeper.stir(*([] if recording is None else [("close", session, recording, by)]))
+        return None
+
+    def _refused_close(self) -> tuple[str, bool]:
+        """What the page says of a `close` that was refused, and whether a person may send it without
+        `over`; "" where none is."""
+        for session, (why, over) in self.close_refused.items():
+            offered = over and session not in self.not_over
+            return (f"The eye tracker refused to close session {session}{' as finished' if over else ''}: "
+                    f"{why.strip()} The session is still open there, and it is told again." + (
+                        " You can close it without marking it finished. Its recordings at the eye tracker are "
+                        "then not marked complete." if offered else "")), offered
+        return "", False
 
     def _take_presses(self) -> None:
         """What was pressed, taken in: the permission has ended, and what darkens is on its way."""
@@ -1219,7 +1252,7 @@ class Tracker(Gate):
     def _hear_keeper(self) -> None:
         """What was sent to darken a lamp, and what came of it, written down and said."""
         while self.keeper.told:
-            command, session, recording, who, at, answer, why, heard = self.keeper.told.popleft()
+            command, session, recording, who, at, answer, why, heard, *over = self.keeper.told.popleft()
             if command == "silent":
                 for one in self.ended.values():
                     if not one.tried:
@@ -1234,9 +1267,9 @@ class Tracker(Gate):
                     self._say("warning", f"what darkens the lamps failed here and is tried again ({why}). "
                                          f"{PULL_PLUG}")
             else:
-                self._darkened(command, session, recording, who, at, answer, why, heard)
+                self._darkened(command, session, recording, who, at, answer, why, heard, over == [True])
 
-    def _darkened(self, command, session, recording, who, at, answer, why, heard) -> None:
+    def _darkened(self, command, session, recording, who, at, answer, why, heard, with_over) -> None:
         self._looked_at = -math.inf  # The next `state` is asked now, and is from after it.
         visit, one = self.visit, self.ended.get(session)
         ours = visit is not None and visit.session == session
@@ -1247,12 +1280,18 @@ class Tracker(Gate):
             answer, why = None, NO_WORD
         elif came is None:
             why = answer.get("why") or UNPROVED
+        if command == "close":
+            if done:
+                self.close_refused.pop(session, None)
+                self.not_over.discard(session)
+            elif refused is not None:
+                self.close_refused[session] = refused[1], with_over
         named = command, session, recording
         again = named in self._told
         self._told.discard(named) if done else self._told.add(named)
         directory = visit.directory if ours else None if one is None or one.tried else one.directory
         if directory is not None and (done or not again):
-            over = {"over": one is not None or visit.ending} if command == "close" else {"head": FREE}
+            over = {"over": with_over} if command == "close" else {"head": FREE}
             if not again:
                 self._row("asked", directory=directory, by=who, at=at, command=command, **over)
             self._row("answered", directory=directory, at=heard, command=command,
@@ -1290,6 +1329,9 @@ class Tracker(Gate):
 
     def _not_held(self, session: str | None) -> None:
         """`state` holds `session`, or none: each ended one it does not hold is over there too."""
+        for name in [name for name in self.close_refused if name != session]:
+            del self.close_refused[name]
+            self.not_over.discard(name)
         for name in [name for name in self.ended if name != session]:
             if self.ended.pop(name).tried:
                 self._say("note", f"the eye tracker does not hold session {name} any more")
@@ -1760,6 +1802,8 @@ class Tracker(Gate):
             "faults": self._faults + (UNCONFIRMED,) * unconfirmed + (
                 unasked_said(self.permission.unasked_s),) * self._unasked,
             "standing": self.standing(),
+            "close_refused": self._refused_close()[0],
+            "may_close_unfinished": self._refused_close()[1],
             "dark_in_s": (None if self.permission.left is None or math.isinf(self.permission.until)
                           else self.permission.time_left()),
             "may_release": (eye != "off" or self.permission.held is not None

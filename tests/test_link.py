@@ -5560,7 +5560,7 @@ def _tracker_frame(**over):
         may_go_without=False, may_release=True, eyes_back=False, must_check=False, check="",
         check_why="", check_s=None, waited_s=None, doubted=("left",), not_looked_for="",
         warnings=("Soon.",), warning_codes=("box_restart_soon",),
-        pull_plug=False, release_port=5599, changes=3, dark_in_s=599.5, faults=("Not kept.",),
+        pull_plug=False, close_refused="Refused.", may_close_unfinished=True, release_port=5599, changes=3, dark_in_s=599.5, faults=("Not kept.",),
         standing=("Session 2027-01-14_01 is open.",))
     return TrackerFrame(**{**fields, **over})
 

@@ -226,6 +226,110 @@ def test_a_refusals_own_sentence_is_shown_but_for_the_agreed_one():
     assert xgaze.refusal({"refused": 5}) is not None and xgaze.refusal({}) is None
 
 
+#: A reason of the tracker's that this console has no word for, long, with its own sentence.
+ODD = ("A file in this session's folder is of version 9, and this eye tracker reads versions 1 and 2 only: "
+       "gaze_recordings.jsonl. " + "Start the newer eye tracker, or call whoever keeps it. " * 6 + "END")
+
+
+def test_an_opening_refused_for_a_reason_not_known_here_shows_its_whole_sentence(rig):
+    assert "odd_file" not in xgaze.REFUSALS
+    rig.sim.odd = ODD
+    rig.open(FIXED)
+    frame = rig.tracker.frame()
+    assert (frame["question"], frame["said"]) == ("choose", ODD) and not rig.sim.eye_lamp
+    assert rig.rows("answered")[-1]["why"] == ODD
+    rig.sim.odd = ""
+    assert rig.fixed() is None
+    rig.settle(1)
+    assert rig.tracker.visit.phase == "open" and rig.sim.eye_lamp
+
+
+def refused_at_the_end(rig):
+    rig.open(FIXED)
+    rig.sim.odd = ODD
+    rig.tracker.ending(ONE, KIT)
+
+
+def test_an_end_whose_close_is_refused_still_turns_the_eye_lamp_off(rig):
+    refused_at_the_end(rig)
+    rig.keep()
+    assert not rig.sim.eye_lamp and rig.sim.held is not None, "in the same step of the keeper"
+    assert rig.sim.names("head")[-1]["head"] == FREE
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(5)
+    assert rig.tracker.eye_word() == "off" and not rig.tracker.permission.held
+    assert len(rig.sim.names("head")) == 1 and len(rig.sim.names("close")) >= 4, "and `close` goes on"
+
+
+def test_after_a_refused_close_free_and_close_take_turns_until_the_lamp_is_off(rig):
+    rig.open(FIXED)
+    rig.sim.odd = ODD
+    rig.sim.refuse["head"] = ["busy", "busy"]
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(6)
+    assert not rig.sim.eye_lamp
+    sent = [name for name, _ in rig.sim.asked if name in ("head", "close")]
+    assert sent[:2] == ["close", "head"] and "close" in sent[2:sent.index("head", 2)]
+
+
+def test_a_session_whose_close_is_refused_counts_as_open_until_the_tracker_says(rig):
+    refused_at_the_end(rig)
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(3)
+    frame = rig.tracker.frame()
+    assert frame["session"] == ONE and any(ONE in said for said in frame["standing"])
+    assert ODD in frame["close_refused"] and frame["may_close_unfinished"]
+    assert not rig.tracker.may_open and not rig.tracker.holds_files()
+    rig.sim.odd = ""  # The file was seen to: the same `close` is taken.
+    rig.settle(3)
+    frame = rig.tracker.frame()
+    assert rig.sim.names("close")[-1]["over"] is True and rig.sim.held is None and rig.tracker.may_open
+    assert (frame["close_refused"], frame["may_close_unfinished"], frame["standing"]) == ("", False, ())
+
+
+@pytest.mark.parametrize("when", ["ending", "ended", "restarted"])
+def test_a_person_closes_without_over_what_the_tracker_will_not_finish(rig, when):
+    refused_at_the_end(rig)
+    rig.settle(1)
+    if when != "ending":
+        rig.tracker.close(ONE, rig.folder())
+    if when == "restarted":
+        rig.ended[ONE] = rig.folder()
+        rig.tracker = rig.again()
+    rig.settle(3)
+    assert rig.tracker.frame()["may_close_unfinished"]
+    assert all(sent["over"] for sent in rig.sim.names("close"))
+    assert rig.tracker.close_unfinished(KIT) is None
+    assert not rig.tracker.frame()["may_close_unfinished"]
+    rig.settle(3)
+    assert rig.sim.held is None and rig.sim.names("close")[-1] == {
+        "session": ONE, "recording": 1, "over": False}
+    assert rig.tracker.frame()["close_refused"] == "" and not rig.tracker.not_over
+    if when == "ending":
+        asked = [row for row in rig.rows("asked") if row["command"] == "close"]
+        assert [(row["over"], row["by"] and row["by"]["name"]) for row in asked] == [
+            (True, "Kit"), (False, "Kit")]
+        assert rig.rows("answered")[-1]["answer"] == "yes"
+
+
+def test_a_close_refused_without_over_too_shows_its_words_and_offers_nothing(rig):
+    refused_at_the_end(rig)
+    rig.settle(1)
+    assert rig.tracker.close_unfinished(KIT) is None
+    rig.sim.refuse["close"] = ["cannot_write"] * 50
+    rig.settle(3)
+    frame = rig.tracker.frame()
+    assert xgaze.REFUSALS["cannot_write"] in frame["close_refused"] and not frame["may_close_unfinished"]
+    assert rig.sim.held is not None and "nothing was sent" in rig.tracker.close_unfinished(KIT)
+
+
+def test_nothing_is_closed_unfinished_where_nothing_was_refused(rig):
+    rig.open(FIXED)
+    assert "nothing was sent" in rig.tracker.close_unfinished(KIT)
+    rig.settle(1)
+    assert rig.sim.names("close") == [] and rig.sim.eye_lamp
+
+
 def test_no_memory_offers_no_second_try(rig):
     rig.sim.memory = False
     rig.open(FIXED)

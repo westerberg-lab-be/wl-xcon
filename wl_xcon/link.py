@@ -1265,6 +1265,10 @@ class TrackerFrame:
     #: **Each session that nobody has closed**, with its animal and since when, a sentence each: a sign that
     #: stands for as long as it is so (`xgaze.Tracker.standing`; the PI, 2026-12-25).
     standing: tuple[str, ...]
+    #: A `close` that the tracker refused, in its own words, "" for none; and whether a person may close
+    #: that session without marking it finished (`xgaze.Tracker.close_unfinished`).
+    close_refused: str
+    may_close_unfinished: bool
     #: The refusal or the question, in words; and which: "" for none, `choose` the head's state again
     #: after a refused opening, `head`, how it is in the open session, or `still`, whether it is still
     #: fixed, after a restart of `wlx taskd`; and in how many seconds the eye lamp is told to go dark
@@ -5018,9 +5022,10 @@ class EyeCommand:
 #: **What a person may do of the eye tracker** (`TrackerCommand.act`; schema 34): the count check
 #: begun, or no longer waited for; the head said fixed or free, where the console asks; *the head is
 #: released*; go on without eye tracking; an eye started again, or gone on with though its pictures
-#: cannot be matched; the tracker started again.
+#: cannot be matched; the tracker started again; a session closed there without marking it finished,
+#: where the tracker refused to close it as finished.
 TRACKER_ACTS = ("check", "stop_check", "fixed", "free", "released", "without_eyes", "start_eye",
-                "go_on_unmatched", "restart", "said_off")
+                "go_on_unmatched", "restart", "said_off", "close_unfinished")
 #: Those that name an eye.
 TRACKER_EYES = ("start_eye", "go_on_unmatched")
 

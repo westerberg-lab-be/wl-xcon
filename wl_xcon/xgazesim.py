@@ -22,6 +22,8 @@ class Simulated(Wire):
     """The eye tracker's side of the contract. Its switches, each read as an ask comes:
 
     - `refuse[command]`: a list of words, one taken for each ask, each a refusal;
+    - `odd`: what is said of a file in the session's folder that cannot be read, "" for none: an `open`, and a
+      `close` with `over`, are refused then with a word that the console does not know;
     - `mute`: the commands that act but whose answer never comes; `deaf`: those that never arrive;
     - `hold[command]`: an `Event` the answer waits for, or the ask's own time, or its being dropped;
     - `box`: whether the eye box answers; `memory`: whether it can store a confirmation; `disk`: whether
@@ -36,6 +38,7 @@ class Simulated(Wire):
         #: What came through the wire's door (`eyelamp.Wire.ask`).
         self.asked: list[tuple[str, dict]] = []
         self.refuse: dict[str, list] = {}
+        self.odd = ""
         self.mute: set[str] = set()
         self.deaf: set[str] = set()
         self.hold: dict[str, threading.Event] = {}
@@ -191,6 +194,8 @@ class Simulated(Wire):
             return self._refused("folder_missing")
         if (folder / "DONE").exists():
             return self._refused("already_done")
+        if self.odd:
+            return {"refused": "odd_file", "why": self.odd}
         without = fields.get("without_eyes") is True
         head = "fixed" if fields.get("head") == "fixed" else "free"
         if not without:
@@ -263,6 +268,8 @@ class Simulated(Wire):
     def _close(self, fields: dict) -> dict:
         if (known := self._is(fields)) != "open":
             return {"session_is": known}
+        if self.odd and fields.get("over") is True:
+            return {"refused": "odd_file", "why": self.odd}
         self.held = None
         self._light()
         return {"session_is": known} | ({} if self.box else {"why": MAYBE_ON})
