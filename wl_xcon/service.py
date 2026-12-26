@@ -4445,6 +4445,9 @@ def run(args) -> int:
     except KeyboardInterrupt:
         raise
     except BaseException:
+        late.cancel()
+        if late.is_alive():  # Darkening just now, with the tracker's lock: this program ends after it.
+            late.join()
         if start.tracker is None or not start.tracker.begun:
             _go_dark(args)
         raise

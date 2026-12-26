@@ -156,9 +156,8 @@ class Lab:
         self.root, self.draw = root, random.Random(seed)
         root.mkdir(parents=True, exist_ok=True)
         self.at, self.count, self.steps = 1000.0, 0, []
-        #: How long the computer has slept, which only the wall clock counts; and whether that was set back
-        #: since our program started, when nothing can tell how long a sleep was.
-        self.slept, self.set_back = 0.0, False
+        #: How long the computer has slept, which our clock counts too (`welfare.steady_seconds`).
+        self.slept = 0.0
         self.people = People(lambda: self.at + self.slept)
         self.booth = Booth(lambda: self.at, self.people)
         self.open_here: str | None = None
@@ -185,9 +184,8 @@ class Lab:
         self.due, self.trial, self.meanwhile, self.booth.last_order = self.at, None, "", 0
         if self.tracker is not None:
             killed(self.tracker)
-        self.set_back = False
         self.tracker = Tracker(self.booth, orders=self.orders, wall=lambda: self.at - self.behind,
-                               clock=lambda: self.at, locks=self.root,
+                               clock=lambda: self.at + self.slept, locks=self.root,
                                day=lambda: self.at + self.slept - self.behind,
                                ended_here=self.over.get, waiting=lambda: self.waits, by_hand=True)
         real = self.tracker.orders.next
@@ -507,15 +505,13 @@ class Lab:
 
     def clock_set_back(self):
         self.behind += 1e6
-        self.set_back = True
 
     def sleeps(self):
         """The computer, for a night, a while after our program was started again."""
         if self.draw.random() < 0.5:
             self.kill()
             self.passes(1.0)
-        if not self.set_back:
-            self.slept += 8 * 3600.0
+        self.slept += 8 * 3600.0
 
     def another_process(self):
         """It takes numbers of its own, and tells the tracker to close a session that is not there."""

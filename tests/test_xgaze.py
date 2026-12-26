@@ -6,6 +6,7 @@ trial may start. The path through `wlx taskd` is `tests/test_xgaze_service.py`'s
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import math
 import os
@@ -2053,6 +2054,13 @@ def test_a_computer_that_slept_after_a_restart_darkens_as_it_wakes(rig):
     assert rig.tracker.frame()["dark_in_s"] == 0
     rig.settle(1.5)
     assert not rig.sim.eye_lamp
+
+
+def test_its_clock_goes_on_while_the_computer_sleeps():
+    """So a sleep counts though the wall clock is set back before anybody looks."""
+    from wl_xcon import welfare
+
+    assert inspect.signature(xgaze.Tracker).parameters["clock"].default is welfare.steady_seconds
 
 
 def test_with_no_limit_a_night_asleep_leaves_the_lamp_as_it_was(rig):

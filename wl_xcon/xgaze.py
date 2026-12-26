@@ -50,6 +50,7 @@ from .actor import Actor, to_map_or_none
 from .eyelamp import (  # noqa: F401 -- some are this module's to those who use it
     EYES, FIXED, FREE, ROWS, UNASKED, Beside, Gate, Keeper, Lighting, NoAnswer, Orders, Permission,
     Seen, State, _Press, refused_word, taken)
+from .welfare import steady_seconds
 
 #: **Where the number on each request is kept** (`eyelamp.Orders`): one file for every process and
 #: root on this computer. `WLX_EYE_ORDER` names another, for tests.
@@ -438,16 +439,16 @@ class Tracker(Gate):
 
     `wall` stamps the record, `clock` paces the asks. `ended_here(session)` is the `xcon` folder of a
     session that has ended on this rig, or `None`; `waiting()`, of each one that is open here or waits to
-    be taken up again, by its number. `unasked_s`: `eyelamp.UNASKED_S`, as this rig sets it. `day`: the
-    wall clock that time is counted by beside `clock`, which goes on while the computer sleeps, as
-    `service.Service.wall_now` does not. `by_hand`: a test takes its threads' steps itself.
+    be taken up again, by its number. `unasked_s`: `eyelamp.UNASKED_S`, as this rig sets it. **That
+    time is counted by `clock`, which goes on while the computer sleeps, and by `day`, a wall clock**.
+    `by_hand`: a test takes its threads' steps itself.
 
     **Raises `eyelamp.TrackerTaken` where another program has this eye tracker, and nothing else**: where
     nothing can be kept on the disk it is made all the same, darkens, lights nothing, and says why
     (`_sound`)."""
 
     def __init__(self, wire, *, wall: Callable[[], float],
-                 clock: Callable[[], float] = time.monotonic,
+                 clock: Callable[[], float] = steady_seconds,
                  ended_here: Callable[[str], Path | None] = lambda session: None,
                  waiting: Callable[[], dict[str, Path]] = dict,
                  state_s: float = STATE_S, reply_s: float = REPLY_S, by_hand: bool = False,

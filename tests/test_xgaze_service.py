@@ -1111,6 +1111,30 @@ def test_a_start_that_hangs_darkens_once_the_time_is_over(left_lit, monkeypatch,
     assert not sim.eye_lamp
 
 
+def test_a_start_that_fails_as_its_time_runs_out_ends_only_once_the_lamp_was_seen_to(
+        left_lit, monkeypatch, capsys):
+    """The thread that darkens after the limit goes with the program: it is waited for."""
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    real, begun = xgaze.Tracker.no_start, threading.Event()
+
+    def slow(self):
+        begun.set()
+        time.sleep(0.3)
+        return real(self)
+
+    def hangs(path):
+        assert begun.wait(10)
+        raise SystemExit("and gave up")
+
+    monkeypatch.setattr(xgaze.Tracker, "no_start", slow)
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(SystemExit, match="and gave up"):
+        start(folders, "--eye-lamp-limit", "0.2")
+    assert not sim.eye_lamp and "The eye lamp is off." in capsys.readouterr().err
+
+
 def test_a_start_refused_beside_another_wlx_taskd_sends_nothing(tmp_path, monkeypatch, capsys):
     folders = _folders(tmp_path)
     service, sim = opened(tmp_path, folders=folders)

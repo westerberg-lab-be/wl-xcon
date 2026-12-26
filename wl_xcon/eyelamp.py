@@ -159,8 +159,8 @@ class Permission:
 
     def time_left(self) -> float:
         """How long the lamp may still stay as a program before this one left it, `math.inf` for no limit.
-        **By both clocks, and the shorter counts**: `clock` stands still while the computer sleeps, and
-        `wall` can be set back."""
+        **By both clocks, and the shorter counts**: `clock` may stand still while a computer sleeps (it
+        does on neither Linux nor macOS, `welfare.steady_seconds`), and `wall` can be set back."""
         return max(0.0, min(self.until - self.clock(), self._day - self.wall()))
 
     def _next(self) -> int:
