@@ -52,6 +52,7 @@ class People:
         self.clock, self.now = clock, 0
         self.session = self.page = None
         self.used = self.before = False
+        #: `until`: when the ten minutes end, `None` while no start has begun them.
         self.dark_at, self.until = 0, None
         #: An old copy of the last word was put back, so what darkened since is lost.
         self.lost = False
@@ -76,6 +77,11 @@ class People:
         self.before = True
         if self.until is None:
             self.until = self.clock() + self.LEFT_S
+
+    def computer_restarts(self):
+        """Before our program starts again on it: ten minutes that had begun are over."""
+        if self.until is not None:
+            self.until = min(self.until, self.clock())
 
     @property
     def stands(self):
@@ -152,12 +158,17 @@ class Booth(Simulated):
 class Lab:
     """One rig over a whole order: our program, killed and started again, the booth, and people."""
 
+    #: How often the computer started, which names this start of it (`eyelamp.this_boot`).
+    boots = 0
+
     def __init__(self, root, seed):
         self.root, self.draw = root, random.Random(seed)
         root.mkdir(parents=True, exist_ok=True)
         self.at, self.count, self.steps = 1000.0, 0, []
         #: How long the computer has slept, which our clock counts too (`welfare.steady_seconds`).
         self.slept = 0.0
+        #: When the computer started last, and what its clock on the wall said as it first did.
+        self.booted, self.woke = 0.0, None
         self.people = People(lambda: self.at + self.slept)
         self.booth = Booth(lambda: self.at, self.people)
         self.open_here: str | None = None
@@ -187,7 +198,7 @@ class Lab:
         if self.tracker is not None:
             killed(self.tracker)
         self.tracker = Tracker(self.booth, orders=self.orders, wall=lambda: self.at - self.behind,
-                               clock=lambda: self.at + self.slept, locks=self.root,
+                               clock=lambda: self.at + self.slept - self.booted, locks=self.root,
                                day=lambda: self.at + self.slept - self.behind,
                                ended_here=self.over.get, waiting=lambda: self.waits, by_hand=True)
         real = self.tracker.orders.next
@@ -516,6 +527,22 @@ class Lab:
             self.passes(1.0)
         self.slept += 8 * 3600.0
 
+    def computer(self):
+        """It starts again, once or a few times over, now and then with a clock on its wall that says what
+        it said the last time."""
+        for _ in range(self.draw.choice([1, 1, 4])):
+            Lab.boots += 1
+            now = self.at + self.slept
+            self.booted = now - self.draw.uniform(5.0, 100.0)
+            if self.woke is None or self.draw.random() < 0.3:
+                self.woke = now - self.behind
+            else:
+                self.behind = now - self.woke
+            self.people.computer_restarts()
+            self.kill()
+            for _ in range(self.draw.choice([1, 20])):
+                self.passes(10.0)
+
     def another_process(self):
         """It takes numbers of its own, and tells the tracker to close a session that is not there."""
         number = self.other.next()
@@ -531,7 +558,7 @@ class Lab:
                + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2
                + ["power", "power_back", "memory", "forgets", "disk", "meddles", "meddles"]
                + ["left_behind"] * 2 + ["box_restarts"] * 2 + ["box_started"] * 3
-               + ["their_disk", "unplugged"] + ["sleeps"] * 2)
+               + ["their_disk", "unplugged"] + ["sleeps"] * 2 + ["computer"] * 2)
 
     # ---- what must hold ----
 
@@ -601,6 +628,7 @@ class Lab:
 @pytest.mark.parametrize("part", range(8))
 def test_random_orders_hold_the_rule(tmp_path, part, monkeypatch):
     lit = stray = 0
+    monkeypatch.setattr(eyelamp, "this_boot", lambda: f"boot {Lab.boots}")
     for seed in range(FROM + part, TO, 8):
         lab = Lab(tmp_path / str(seed), seed)
         monkeypatch.setattr(eyelamp.os, "fsync", lab.fsync)
@@ -635,12 +663,12 @@ class Kept:
 
     def __init__(self, tmp_path):
         self.path, self.rows, self.at = tmp_path / "sub" / "word", tmp_path / "rows.jsonl", 1000.0
-        self.back, self.limit, self.booted = 0.0, None, 0.0
+        self.back, self.limit, self.booted, self.boot = 0.0, None, 0.0, "boot 0"
         self.now = self.again()
 
     def again(self):
         self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at - self.booted,
-                              unasked_s=self.limit)
+                              unasked_s=self.limit, boot=self.boot)
         return self.now
 
     def give(self, ends=0, **more):
@@ -827,6 +855,54 @@ def test_after_the_computer_was_started_again_no_time_is_left(kept):
     assert kept.again().overdue()
     kept.limit = math.inf
     assert kept.again().time_left() == math.inf
+
+
+def test_a_computer_started_again_with_its_clock_wrong_leaves_no_time(kept):
+    """Starts at 40 s and 45 s after two starts of the computer, whose clock says each time what it said at
+    the first: 5 s seemed to have gone, however many there were."""
+    kept.give()
+    kept.booted = kept.at - 40
+    assert kept.again().time_left() == eyelamp.UNASKED_S, "nobody had begun to count"
+    kept.at += 500
+    kept.back, kept.booted, kept.boot = 495.0, kept.at - 45, "boot 1"
+    assert kept.again().overdue()
+
+
+@pytest.mark.parametrize("boot", [None, "boot 1"])
+def test_where_the_computer_may_have_started_again_no_time_is_left(kept, boot):
+    kept.boot = "boot 0" if boot else None
+    kept.give()
+    assert kept.again().time_left() == eyelamp.UNASKED_S
+    kept.boot = boot
+    kept.at += 1
+    assert kept.again().overdue()
+
+
+def test_the_count_once_begun_never_gets_longer(tmp_path):
+    """Whatever starts again, how often, and whatever the clock that can be set says."""
+    lasted = []
+    for seed in range(400):
+        draw, kept = random.Random(seed), Kept(tmp_path / str(seed))
+        kept.path.parent.mkdir(parents=True)
+        assert kept.give()
+        end = math.inf
+        for number in range(30):
+            how = draw.choice(["program", "program", "clock", "computer"] if seed % 2 else ["program", "clock"])
+            if how == "clock":
+                kept.back += draw.choice([-400.0, -5.0, 5.0, 60.0, 1e6])
+            elif how == "computer":
+                kept.booted, kept.boot = kept.at - draw.uniform(5, 100), f"boot {number + 1}"
+                kept.back += draw.choice([0.0, 60.0, 500.0])
+            left = kept.again().time_left()
+            assert left == 0 or kept.at + left <= end + 1e-3, (seed, number, how)
+            end = min(end, kept.at + left)
+            kept.at += draw.uniform(0, 60)
+        lasted.append(end)
+    assert len(set(lasted)) > 200
+
+
+def test_this_start_of_the_computer_has_a_name():
+    assert eyelamp.this_boot() and eyelamp.this_boot() == eyelamp.this_boot()
 
 
 def test_one_program_for_each_eye_tracker(tmp_path):

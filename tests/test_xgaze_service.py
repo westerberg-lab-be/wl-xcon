@@ -741,6 +741,18 @@ def test_a_far_departures_answer_never_sends_the_forms_head(tmp_path, answer):
     assert len(sim.names("open")) == 1
 
 
+@pytest.mark.parametrize("deployment, head", [("rig_fixed", "fixed"), ("rig_chaired", "free")])
+def test_the_form_says_of_the_head_exactly_what_was_chosen(tmp_path, deployment, head):
+    service = _made(_folders(tmp_path), eye_tracker=Simulated())
+    ready(service)
+    sim = service.tracker.wire
+    frame = until(service, lambda f: isinstance(f, Telemetry) and f.tracker.phase == "open",
+                  commands=[_open_now(service, deployment=deployment)])
+    assert [one["head"] for one in sim.names("open")] == [head] == [frame.tracker.head]
+    assert sim.eye_lamp is (head == "fixed")
+    assert [row["head"] for row in rows(service) if row["what"] == "head"] == [head]
+
+
 def test_a_far_departures_click_reaches_nothing_that_could_light(tmp_path, monkeypatch):
     """`Tracker.open` that did not heed why it is to ask would have lit on it."""
     service = _made(_folders(tmp_path), eye_tracker=Simulated())
@@ -787,19 +799,20 @@ def test_a_start_without_the_eye_tracker_warns_of_a_lamp_left_on(tmp_path, last)
     frame = _step(again)
     warned = last in ("fixed", "asked", "torn")
     assert (frame.lamp_left == xgaze.LEFT_LIT) is warned
-    assert ("Start with the eye tracker, or pull" in fragments(frame, view())["standing"]) is warned
+    said = fragments(frame, view())["standing"]
+    assert ("If it is on: pull the eye box" in said and "or start with the eye tracker." in said) is warned
     if not warned:
-        assert frame.lamp_left == "" and "asked about here" in _refused(_step(again, act("looked")))[-1]
+        assert frame.lamp_left == "" and "asked about here" in _refused(_step(again, act("said_off")))[-1]
         return
     frame = until(again, lambda f: isinstance(f, Telemetry), commands=[ResumeSession(by=BY, session_id=ONE)])
     assert frame.lamp_left == xgaze.LEFT_LIT, "in a session too"
-    assert "I have looked at the eye lamp" in fragments(frame, view())["standing"]
-    assert without(tmp_path, folders).lamp_left, "each start says it, until somebody looked"
-    frame = _step(again, act("looked"))
+    assert ">The lamp is off</button>" in fragments(frame, view())["standing"]
+    assert without(tmp_path, folders).lamp_left, "each start says it, until somebody says that it is off"
+    frame = _step(again, act("said_off"))
     assert frame.lamp_left == "" and fragments(frame, view())["standing"] == ""
-    assert any(row.by == BY and "looked at the eye lamp" in row.said for row in frame.controls)
+    assert any(row.by == BY and "says that the eye lamp, which may have been left on, is off" in row.said for row in frame.controls)
     kept = json.loads(word.read_text())
-    assert kept["looked"]["by"] == "jake" and (kept["fixed"] or kept["dark"] is False), "the word stays"
+    assert kept["said_off"]["by"] == "jake" and (kept["fixed"] or kept["dark"] is False), "the word stays"
     assert without(tmp_path, folders).lamp_left == ""
     assert len([name for name, _ in sim.asked[asked:] if name != "state"]) <= (last == "asked") * 99
 
@@ -810,10 +823,10 @@ def test_a_later_start_with_the_eye_tracker_ends_the_warning(tmp_path):
     assert test_service._made(folders).lamp_left == "", "another program uses it now, and sees to it"
     warned = without(tmp_path, folders)
     assert warned.lamp_left
-    _step(warned, act("looked"))
+    _step(warned, act("said_off"))
     again = _made(folders, eye_tracker=sim)
     assert again.lamp_left == "" and again.tracker.permission.left is not None
-    assert without(tmp_path, folders).lamp_left, "it was in use again since that person looked"
+    assert without(tmp_path, folders).lamp_left, "it was in use again since that person said so"
     again = _made(folders, eye_tracker=sim)
     until(again, lambda f: f.tracker.eye_lamp == "off" and not again.tracker.permission.unproved
           and not again.tracker.permission.owed, commands=[act("released")])
@@ -825,7 +838,7 @@ def test_a_look_the_disk_did_not_take_leaves_the_warning(tmp_path, monkeypatch):
     opened(tmp_path, folders=folders)
     again = without(tmp_path, folders)
     monkeypatch.setattr(eyelamp, "_whole", raises(OSError))
-    frame = _step(again, act("looked"))
+    frame = _step(again, act("said_off"))
     assert "the warning stays" in _refused(frame)[-1] and frame.lamp_left == xgaze.LEFT_LIT
 
 
@@ -1130,11 +1143,11 @@ def raises(kind):
     return fails
 
 
-def dark_with_its_session(sim, capsys):
+def dark_with_its_session(sim, capsys, how="did not start, "):
     assert not sim.eye_lamp and sim.held["session"] == ONE and sim.names("close") == []
     assert len(sim.names("open")) == 1
     said = capsys.readouterr().err
-    assert "did not start, so the eye tracker was told that the head is free. The eye lamp is off." in said
+    assert f"{how}so the eye tracker was told that the head is free. The eye lamp is off." in said
 
 
 @pytest.mark.parametrize("owner, name, kind", [
@@ -1217,6 +1230,51 @@ def test_a_start_that_hangs_darkens_once_the_time_is_over(left_lit, monkeypatch,
     assert not sim.eye_lamp
 
 
+@pytest.mark.parametrize("before", ["a start stopped", "a computer started again", "a release not confirmed"])
+def test_starts_that_hang_one_after_another_put_the_darkening_off_no_longer(left_lit, monkeypatch, capsys,
+                                                                            before):
+    """Each counted its own ten minutes, so one stopped and started again every nine left the lamp lit."""
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    monkeypatch.setattr(module, "_load_rig", raises(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):  # As if killed: a person's stop darkens nothing.
+        start(folders)
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    word = json.loads(path.read_text())
+    assert sim.eye_lamp and word["since"] is not None, "the first start began the count, however far it came"
+    path.write_text(json.dumps({**word, **{
+        "a start stopped": {"since": word["since"] - 599.8, "steady": word["steady"] - 599.8},
+        "a computer started again": {"boot": "another"},
+        "a release not confirmed": {"fixed": False, "dark": False}}[before]}))
+    limit = time.monotonic() + 10
+
+    def hangs(path):
+        while sim.eye_lamp and time.monotonic() < limit:
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders)
+    assert not sim.eye_lamp
+
+
+def test_a_start_that_hangs_with_no_limit_leaves_the_lamp(left_lit, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+
+    def hangs(path):
+        time.sleep(0.5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders, "--eye-lamp-limit", "none")
+    assert sim.eye_lamp
+
+
 def test_a_start_that_fails_as_its_time_runs_out_ends_only_once_the_lamp_was_seen_to(
         left_lit, monkeypatch, capsys):
     """The thread that darkens after the limit goes with the program: it is waited for."""
@@ -1286,7 +1344,9 @@ def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, m
                                   ("_load_rig", raises(OSError))))
     with pytest.raises(OSError):
         start(folders)
-    if last in ("asked", "fixed", "torn"):
+    if last in ("asked", "torn"):  # No time is left, so it was told as the start began, or as it failed.
+        return dark_with_its_session(sim, capsys, how="")
+    if last == "fixed":
         return dark_with_its_session(sim, capsys)
     assert sim.eye_lamp and sim.held["session"] == ONE
     assert not [name for name, _ in sim.asked[asked:] if name != "state"]
@@ -1298,7 +1358,7 @@ def test_the_terminal_warns_of_a_lamp_left_on_by_an_eye_tracker_it_does_not_name
     folders, sim = left_lit
     monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: None)
     args = test_service._taskd_args(folders, "--allocation", test_service.ALLOCATION)
-    assert main(args) == 0 and xgaze.LEFT_LIT in capsys.readouterr().err
+    assert main(args) == 0 and f"{xgaze.LEFT_LIT} {xgaze.LEFT_DO}" in capsys.readouterr().err
     assert start(folders) == 0 and xgaze.LEFT_LIT not in capsys.readouterr().err
     (word,) = xgaze.ORDER_FILE.parent.glob("*.word")
     word.unlink()

@@ -57,7 +57,7 @@ from pathlib import PurePath
 from wl_xcon import animals as _names
 from wl_xcon import handoff
 from wl_xcon import health as _health
-from wl_xcon.xgaze import MAYBE_ON, PULL_PLUG
+from wl_xcon.xgaze import LEFT_DO, MAYBE_ON, PULL_PLUG
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
@@ -4757,10 +4757,11 @@ def _standing(frame, tone: str, view: View) -> str:
     """**The sign that a session is open**, with its animal and since when, in the bar that stays at the
     top (`link.TrackerFrame.standing`; the PI, 2026-12-25). **And a lamp that this
     computer may have left on, with an eye tracker it does not use now** (`Idle.lamp_left`), until a person
-    says that they looked."""
+    says that it is off, and what to do if it is on."""
     left = "" if not frame.lamp_left else _banner("crit", "Eye lamp", (
-        f'{_e(frame.lamp_left)} <span class="acts">'
-        f'{_tracker_button("looked", "I have looked at the eye lamp", view)}</span>'))
+        f'{_e(frame.lamp_left)} Look at it. <span class="acts">'
+        f'{_tracker_button("said_off", "The lamp is off", view)}'
+        f'<span>If it is on: {_e(LEFT_DO[0].lower() + LEFT_DO[1:])}</span></span>'))
     t = frame.tracker
     return left + ("" if t is None else "".join(_banner(tone, "Open", _e(said)) for said in t.standing))
 

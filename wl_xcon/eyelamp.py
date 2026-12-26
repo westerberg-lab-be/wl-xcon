@@ -24,13 +24,13 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
    trial reads the eyes until then, and nothing that lights is sent (`Permission.left`). Two clocks count
    it, across restarts too, and the shorter time holds (`Permission._found`, `time_left`). **The count
    begins with the first start after the word**: a computer that starts again before that leaves the time
-   whole, and one that starts again after it leaves none. **A last word
+   whole, and one that starts again after it leaves none (`this_boot`). **A last word
    that cannot be read, or cannot be written now, leaves no time at all**, whatever the setting. A start
-   that fails, waits or hangs asks nobody, so it darkens what this computer's own last word left lit
-   (`service.run`, `Gate.no_start`).
+   that fails, waits or hangs counts too (`xgaze.time_left`), and asks nobody, so it darkens what this
+   computer's own last word left lit (`service.run`, `Gate.no_start`).
    **A word that darkens counts as "asked" until the tracker is seen to have done it** (`Permission.unproved`,
    on the disk too): the next start sends "free" again, and goes on until it is confirmed. **A start that
-   names no eye tracker sends nothing, and warns** until a person says that they looked (`may_be_lit`).
+   names no eye tracker sends nothing, and warns** until a person says that the lamp is off (`may_be_lit`).
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
@@ -47,9 +47,11 @@ Standard library only, and POSIX (`fcntl`), but for `codelog.append_lines` and `
 from __future__ import annotations
 
 import fcntl
+import functools
 import json
 import math
 import os
+import subprocess
 import threading
 import time
 from collections import deque
@@ -111,6 +113,25 @@ class Permit:
     at: float
 
 
+#: Longer than any time a rig sets, in seconds: what has gone where there is no telling.
+LONG_S = 1e12
+
+
+@functools.cache
+def this_boot() -> str | None:
+    """**This start of this computer**, by the name its system gives it, another each time; `None` where it
+    gives none."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
+    except (OSError, ValueError):
+        pass
+    try:  # macOS.
+        return subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], capture_output=True,
+                              text=True, timeout=2.0).stdout.strip() or None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 class PageShown(int):
     """**What a person's page showed of the head as they clicked "fixed"** (`Gate.changes`, then), made
     where their request is read and nowhere else (`link._confirmed`). A plain number is none (`_clicked`),
@@ -151,8 +172,10 @@ class Permission:
 
     def __init__(self, path: Path, wall: Callable[[], float], clock: Callable[[], float],
                  beside: Callable[[], None] = lambda: None, unasked_s: float | None = None,
-                 alone: bool = True):
+                 alone: bool = True, boot: str | None = None):
         self.path, self.wall, self.clock, self._beside = path, wall, clock, beside
+        #: Which start of the computer this is (`this_boot`), `None` where it cannot be told.
+        self.boot = boot
         #: Whether no other program can have this eye tracker (`only_one`): if not, none is ever given.
         self.alone = alone
         #: `UNASKED_S`, or what this rig sets; `math.inf` for no limit.
@@ -199,7 +222,11 @@ class Permission:
 
         **How long it has been, by the clock that says longest**: the wall's, or `clock`, which nobody sets
         and which goes on from one program to the next until the computer starts again. Where either has
-        gone back there is no telling, so no time is left. A word that no program has found yet has no
+        gone back there is no telling, so no time is left. **Nor is any where the computer has started again
+        since the count began** (`this_boot`), or may have: only the wall's clock would count across that,
+        and one that a computer loses each time it starts would put the end off for ever. **What each start
+        finds gone is kept as gone** (`since` and `steady` are moved back by it), so the count, once begun, is
+        never longer at a later start, whatever a clock says then. A word that no program has found yet has no
         count to go on, so the first start gives the time whole, whatever happened to the computer."""
         now, steady = self.wall(), self.clock()
         try:
@@ -214,15 +241,17 @@ class Permission:
             left = Permit(str(word["session"]), int(word["opening"]), str(word["by"]), float(word["at"]))
             first = word.get("since") is None
             since, began = (now, steady) if first else (float(word["since"]), float(word["steady"]))
-            gone = max(now - since, steady - began) if now >= since and steady >= began else math.inf
+            same = first or self.boot is not None and word.get("boot") == self.boot
+            gone = max(now - since, steady - began) if same and now >= since and steady >= began else LONG_S
+            since, began = now - gone, steady - gone
             stays = self.unasked_s if math.isinf(self.unasked_s) else max(0.0, self.unasked_s - gone)
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             self.lost = UNREAD
         else:
-            word.pop("looked", None)  # That was of the time before this program.
-            if self.alone and self._put({**word, "since": since, "steady": began}):
+            word.pop("said_off", None)  # That was of the time before this program.
+            if self.alone and self._put({**word, "since": since, "steady": began, "boot": self.boot}):
                 self._left, self._day, self.until = left, now + stays, steady + stays
                 return
             self.lost = UNKEPT
@@ -369,18 +398,18 @@ def _whole(path: Path, word: dict) -> None:
 def may_be_lit(path: Path) -> bool:
     """**Whether the last word at `path` leaves a lamp that may still be on**, for a program that does not
     use that eye tracker: "fixed", one that darkens and was never confirmed, or one that cannot be read;
-    and nobody has said since that they looked (`looked`)."""
+    and nobody has said since that it is off (`said_off`)."""
     try:
         word = json.loads(path.read_text(encoding="utf-8"))
-        return not word.get("looked") and not (word["fixed"] is False and word.get("dark") is True)
+        return not word.get("said_off") and not (word["fixed"] is False and word.get("dark") is True)
     except FileNotFoundError:
         return False
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return True
 
 
-def looked(path: Path, by: str, at: float) -> bool:
-    """**A person looked at that lamp**: written into the last word, which stays what it was, so that a
+def said_off(path: Path, by: str, at: float) -> bool:
+    """**A person says that this lamp is off**: written into the last word, which stays what it was, so that a
     start with the eye tracker still darkens it. Whether the disk took it."""
     try:
         word = json.loads(path.read_text(encoding="utf-8"))
@@ -388,7 +417,7 @@ def looked(path: Path, by: str, at: float) -> bool:
     except (OSError, ValueError, KeyError, TypeError):
         word = {"n": int(at * 1e6), "fixed": False, "dark": False, "why": UNREAD}
     try:
-        _whole(path, {**word, "looked": {"by": by, "at": at}})
+        _whole(path, {**word, "said_off": {"by": by, "at": at}})
     except OSError:
         return False
     return True

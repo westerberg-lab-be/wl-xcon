@@ -1234,7 +1234,7 @@ class Service:
             raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
                              f"and its session stays as it is: stop that one first") from None
         #: **The eye trackers this computer left with a lamp that may still be on**, and that this service
-        #: does not use (`xgaze.left_lit`): said on every page until a person says that they looked.
+        #: does not use (`xgaze.left_lit`): said on every page until a person says that the lamp is off.
         self._lamps_left = _xgaze.left_lit(None if self.tracker is None else self.tracker.permission.path)
 
     def wall_now(self) -> float:
@@ -3994,8 +3994,8 @@ class Service:
         tracker, by, act = self.tracker, command.by, command.act
         if tracker is not None and (self.session is None or self.session.phase != "running"):
             tracker.between_runs()
-        if act == "looked":
-            why = self._lamp_looked(by)
+        if act == "said_off":
+            why = self._lamp_said_off(by)
         elif tracker is None:
             why = _xgaze.NOT_NAMED
         elif act == "released":  # Never refused, whatever is open.
@@ -4019,18 +4019,18 @@ class Service:
     def lamp_left(self) -> str:
         return _xgaze.LEFT_LIT if self._lamps_left else ""
 
-    def _lamp_looked(self, by: "Actor") -> str | None:
-        """**A person looked at the lamp that an eye tracker not used here may have left on**: that ends
-        its warning, once it is written down."""
+    def _lamp_said_off(self, by: "Actor") -> str | None:
+        """**A person says that the lamp which an eye tracker not used here may have left on is off**: that
+        ends its warning, once it is written down with their name."""
         if not self._lamps_left:
             return "no eye lamp left on from before is asked about here"
         self._lamps_left = tuple(path for path in self._lamps_left
-                                 if not _xgaze.looked(path, by.name, self.wall_now()))
+                                 if not _xgaze.said_off(path, by.name, self.wall_now()))
         if self.session is not None:
             self.session.lamp_left = self.lamp_left
         if self._lamps_left:
-            return "that you looked could not be written down, so the warning stays"
-        self._tracker_say("note", by, "looked at the eye lamp that may have been left on; its warning is over")
+            return "that the lamp is off could not be written down, so the warning stays"
+        self._tracker_say("note", by, "says that the eye lamp, which may have been left on, is off; its warning is over")
         return None
 
     def _tracker_turn(self) -> None:
@@ -4461,12 +4461,13 @@ def run(args) -> int:
     **No start that names an eye tracker fails with a lamp left lit** (XC-958): whatever ends it before
     the service's first pass, but a person's Ctrl-C, the eye tracker is told that the head is free
     (`_go_dark`), since nobody can be asked on a page that is not there; and so it is where the start
-    waits, for a demo to end or for longer than the lamp may stay lit with nobody asked."""
+    waits, for a demo to end or for longer than the lamp may stay lit with nobody asked, **counted from
+    the first start on, whichever starts came between** (`_lamp_time`)."""
     args.start = start = _Start()
-    limit = getattr(args, "eye_lamp_limit", None) or _eyelamp.UNASKED_S
-    late = threading.Timer(limit, lambda: start.tracker is None and _go_dark(args))
+    left = _lamp_time(args)
+    late = threading.Timer(left, lambda: start.tracker is None and _go_dark(args))
     late.daemon = True
-    if getattr(args, "eye_tracker", None) is not None and 0 < limit < math.inf:
+    if left < math.inf:
         late.start()
     try:
         return _begin(args)
@@ -4493,6 +4494,21 @@ class _Start:
 #: **Held while an eye tracker is being taken**, so that a start that goes on after all waits for its own
 #: darkening (`_go_dark`, on the timer's thread) instead of taking it for another `wlx taskd`.
 _TRACKER_MADE = threading.Lock()
+
+
+def _lamp_time(args) -> float:
+    """**How long this start may go on before it darkens what our last word left lit** (`xgaze.time_left`),
+    `math.inf` for ever: no limit is set, no eye tracker is named, or the one named is not to be told
+    (`_go_dark`). A limit that is no time is refused later on, which darkens too."""
+    limit = getattr(args, "eye_lamp_limit", None) or _eyelamp.UNASKED_S
+    if getattr(args, "eye_tracker", None) is None or not limit > 0:
+        return math.inf
+    try:
+        return _xgaze.time_left(_xgaze.named(args.eye_tracker), limit)
+    except (_eyelamp.TrackerTaken, _xgaze.Unwired):
+        return math.inf
+    except Exception:  # noqa: BLE001 -- no telling, so no time is left
+        return 0.0
 
 
 def _go_dark(args, how: str = "has not started yet") -> None:
@@ -4746,7 +4762,7 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
         print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
     _say_sync_box(service, defaulted)
     if service.lamp_left:
-        print(f"taskd: {service.lamp_left}", file=sys.stderr, flush=True)
+        print(f"taskd: {service.lamp_left} {_xgaze.LEFT_DO}", file=sys.stderr, flush=True)
     if service.tracker is not None:
         print(f"  eye tracker: {service.tracker.wire.address}"
               + (", which lights no lamp and watches none"

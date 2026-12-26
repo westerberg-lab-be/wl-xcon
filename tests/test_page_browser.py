@@ -13268,8 +13268,24 @@ def test_the_sign_that_a_session_is_open_stands_at_the_top_whatever_the_page_sho
             assert page.is_visible("#standing .banner")
 
 
+@pytest.mark.parametrize("words, sent", [
+    ("The head is fixed: I have looked", {"act": "fixed", "confirmed": 7}),
+    ("The head is free", {"act": "free", "confirmed": None}),
+    ("The head is released", {"act": "released", "confirmed": None}),
+    ("Go on without eye tracking", {"act": "without_eyes", "confirmed": None})])
+def test_a_press_on_what_a_button_says_sends_that_and_nothing_else(rig, words, sent):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=tracker(question="head", said="Say how the head is.", changes=7,
+                                        may_go_without=True)))
+    page.click(f'#tracker button:text-is("{words}")')
+    rig.wait_for(lambda: rig.dispatch.seen)
+    (told,) = rig.dispatch.seen
+    assert {"act": told.act, "confirmed": told.confirmed} == sent
+
+
 @pytest.mark.parametrize("told", [frame, idle], ids=["session", "no session"])
-def test_a_lamp_left_on_warns_on_every_page_until_somebody_says_they_looked(rig, told):
+def test_a_lamp_left_on_warns_on_every_page_until_somebody_says_it_is_off(rig, told):
     from wl_xcon.xgaze import LEFT_LIT
 
     page = rig.browser_page()
@@ -13289,9 +13305,10 @@ def test_a_lamp_left_on_warns_on_every_page_until_somebody_says_they_looked(rig,
         if tab.is_visible():
             tab.click()
             assert page.is_visible("#standing .banner")
-    page.click('#standing [data-act="looked"]')
+    assert "If it is on: pull the eye box's plug, or start with the eye tracker." in page.inner_text("#standing")
+    page.click('#standing button:has-text("The lamp is off")')
     rig.wait_for(lambda: rig.dispatch.seen)
-    assert (rig.dispatch.seen[-1].act, rig.dispatch.seen[-1].by.name) == ("looked", "Jake Westerberg")
+    assert (rig.dispatch.seen[-1].act, rig.dispatch.seen[-1].by.name) == ("said_off", "Jake Westerberg")
 
 
 def test_each_control_that_turns_the_lamps_off_says_so_where_both_kinds_are_on(rig):

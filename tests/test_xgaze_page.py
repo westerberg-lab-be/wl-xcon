@@ -127,6 +127,50 @@ def test_the_dialog_gives_back_what_it_showed():
     assert 'data-changes="9"' in shown(base=idle, pane="dn-tracker", changes=9)
 
 
+#: **What each button says, and the one word it sends.** A button that said *free* and sent "fixed" lit
+#: a lamp in the review of 2026-12-26: nothing after the page can tell that from a person's own word.
+SAYS = {
+    "The head is fixed: I have looked": "fixed", "The head is still fixed: I have looked": "fixed",
+    "The head is free": "free", "The head is released": "released",
+    "Go on without eye tracking": "without_eyes", "Start the tracker again": "restart",
+    "Check the eye cameras": "check", "Check": "check", "Check again": "check", "Stop waiting": "stop_check",
+    "Start the left eye again": "start_eye", "Start the right eye again": "start_eye",
+    "Go on with the left eye unmatched": "go_on_unmatched",
+    "Go on with the right eye unmatched": "go_on_unmatched", "The lamp is off": "said_off",
+}
+
+
+def test_each_button_sends_exactly_what_it_says():
+    import itertools
+
+    found, places = {}, set()
+    flags = ("may_fix", "may_free", "may_go_without", "must_check", "eyes_back", "answers", "may_release")
+    for question, check, lit in itertools.product(
+            ("", "choose", "head", "still"), ("", "running", "passed", "failed", "stopped"), ("on", "off")):
+        for given in itertools.product((False, True), repeat=len(flags)):
+            told = tracker(question=question, check=check, eye_lamp=lit, doubted=("left", "right"), changes=9,
+                           **dict(zip(flags, given)))
+            for base, panes in ((frame, ("tracker",)), (idle, ("dn-tracker", "standing"))):
+                if base is idle and any(given):
+                    continue  # What these say is not in its panes.
+                shows = web.fragments(replace(base(), tracker=told, lamp_left="It may be on."),
+                                      view(can_write=True)) if base is idle else {
+                    "tracker": web._tracker(told, view(can_write=True))}
+                for pane in panes:
+                    for said in re.finditer(r"<button([^>]*)>([^<]*)</button>", shows[pane]):
+                        sent = re.search(r'data-act="(\w+)"', said[1])[1]
+                        confirmed = re.search(r'data-confirmed="(\d+)"', said[1])
+                        eye = re.search(r'data-eye="(\w+)"', said[1])
+                        assert (sent == "fixed") == (confirmed is not None), said[0]
+                        assert eye is None or f"the {eye[1]} eye" in said[2], said[0]
+                        found.setdefault(said[2], set()).add(sent)
+                        places.add((question, said[2]))
+    assert found == {words: {act} for words, act in SAYS.items()}
+    assert {question for question, words in places if words == "The head is free"} >= {
+        "choose", "head", "still"}
+    assert set(SAYS.values()) == set(link.TRACKER_ACTS)
+
+
 # ---- the whole path ----
 
 

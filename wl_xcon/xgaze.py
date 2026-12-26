@@ -153,8 +153,8 @@ MAYBE_ON = "The lamps may still be on."
 #: What stands on the page until the tracker has confirmed what darkens (`eyelamp.Permission.unproved`).
 UNCONFIRMED = "The eye lamp may still be on: the eye tracker has not confirmed the release."
 #: What a start that does not name the eye tracker says of what it finds (`left_lit`).
-LEFT_LIT = ("The eye lamp may still be on: this computer lit it and never confirmed that it is off. Start with "
-            "the eye tracker, or pull the eye box's plug.")
+LEFT_LIT = "The eye lamp may still be on: this computer lit it and never confirmed that it is off."
+LEFT_DO = "Pull the eye box's plug, or start with the eye tracker."
 PULL_PLUG = f"{MAYBE_ON} Keep trying, or pull the box's plug."
 CHANGED_SINCE = ("Something changed after the form was sent (the head, the eye box or its session), so "
                  "the form's word on the head was not sent. Look at the head, and say how it is.")
@@ -439,10 +439,39 @@ def _only_one(named: str, locks: Path | None = None):
                             f"process {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M')}")
 
 
+def _hash(wire) -> str:
+    """What the files of this eye tracker are called by: its address's hash."""
+    return hashlib.sha256(str(wire.address).encode()).hexdigest()[:12]
+
+
+def time_left(wire, unasked_s: float) -> float:
+    """**How long the eye lamp may still stay lit as this start of `wlx taskd` finds it**, before anything
+    else of it is made: the count begins here if no start had begun it, so a start that hangs counts too
+    (`service.run`). None where a release was never confirmed; all of `unasked_s` where our last word left
+    nothing lit. Sends nothing. Raises `eyelamp.TrackerTaken`."""
+    named = _hash(wire)
+    try:
+        alone = _only_one(named)
+    except OSError:
+        alone = None
+    try:
+        permission = Permission(ORDER_FILE.with_name(f"{ORDER_FILE.name}.{named}.word"), time.time,
+                                steady_seconds, unasked_s=unasked_s, alone=alone is not None,
+                                boot=eyelamp.this_boot())
+        if permission.left is None:
+            return 0.0 if permission.unproved else unasked_s
+        return permission.time_left()
+    finally:
+        if alone is not None:
+            alone.close()
+
+
 def left_lit(but: Path | None = None) -> tuple[Path, ...]:
     """**The last words of this computer that leave an eye lamp which may still be on** (`LEFT_LIT`,
     `eyelamp.may_be_lit`), but for `but`, our own eye tracker's, and for any that another program uses now,
-    which sees to it."""
+    which sees to it. **Two gaps** (XC-1000): the last word of another account of this computer, in its own
+    home, is not seen; and a program that uses the tracker now and is killed later leaves no warning here
+    until our next start."""
     found = []
     for path in sorted(ORDER_FILE.parent.glob(f"{ORDER_FILE.name}.*.word")):
         if path != but and eyelamp.may_be_lit(path):
@@ -456,8 +485,8 @@ def left_lit(but: Path | None = None) -> tuple[Path, ...]:
     return tuple(found)
 
 
-def looked(path: Path, by: str, at: float) -> bool:
-    """`eyelamp.looked`, never beside a program that uses that eye tracker now: its own word holds."""
+def said_off(path: Path, by: str, at: float) -> bool:
+    """`eyelamp.said_off`, never beside a program that uses that eye tracker now: its own word holds."""
     try:
         alone = _only_one(path.name.split(".")[-2])
     except eyelamp.TrackerTaken:
@@ -465,7 +494,7 @@ def looked(path: Path, by: str, at: float) -> bool:
     except OSError:
         alone = None
     try:
-        return eyelamp.looked(path, by, at)
+        return eyelamp.said_off(path, by, at)
     finally:
         if alone is not None:
             alone.close()
@@ -504,8 +533,7 @@ class Tracker(Gate):
         #: The number on each request that acts, one for every process of this computer.
         orders = orders or ORDER_FILE
         self.orders = Orders(orders, wall)
-        address = str(wire.address)
-        named = hashlib.sha256(address.encode()).hexdigest()[:12]
+        named = _hash(wire)
         try:
             self._alone = _only_one(named, locks)
         except OSError:
@@ -518,7 +546,8 @@ class Tracker(Gate):
         self.ended: dict[str, _Ended] = {}
         #: **Whether the eye lamp may be lit** (`eyelamp`), and what sees to it that it is not.
         self.permission = Permission(orders.with_name(f"{orders.name}.{named}.word"), day, clock,
-                                     unasked_s=unasked_s, alone=self._alone is not None)
+                                     unasked_s=unasked_s, alone=self._alone is not None,
+                                     boot=eyelamp.this_boot())
         wire.permission = self.permission  # The door takes this one's passes from here on (`eyelamp.Wire`).
         self.keeper = Keeper(self, by_hand)
         self.beside = Beside(self.permission, self.orders, by_hand)

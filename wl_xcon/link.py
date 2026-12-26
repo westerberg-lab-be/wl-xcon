@@ -5020,7 +5020,7 @@ class EyeCommand:
 #: released*; go on without eye tracking; an eye started again, or gone on with though its pictures
 #: cannot be matched; the tracker started again.
 TRACKER_ACTS = ("check", "stop_check", "fixed", "free", "released", "without_eyes", "start_eye",
-                "go_on_unmatched", "restart", "looked")
+                "go_on_unmatched", "restart", "said_off")
 #: Those that name an eye.
 TRACKER_EYES = ("start_eye", "go_on_unmatched")
 
