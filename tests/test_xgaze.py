@@ -261,6 +261,85 @@ def test_an_end_whose_close_is_refused_still_turns_the_eye_lamp_off(rig):
     assert len(rig.sim.names("head")) == 1 and len(rig.sim.names("close")) >= 4, "and `close` goes on"
 
 
+def lose(sim, kind):
+    """The tracker's answers go wrong in one way; what it is told to darken still arrives unless "deaf"."""
+    if kind == "refused":
+        sim.odd = ODD
+    elif kind == "lost":
+        sim.mute.add("close")
+        sim.odd = ODD  # Refused, and even that never comes.
+    elif kind == "unheard":
+        sim.deaf.add("close")
+    elif kind == "silent":
+        sim.deaf |= {"close", "state"}
+    elif kind == "all lost":
+        sim.mute |= {"head", "close", "state"}
+        sim.odd = ODD
+
+
+WRONG = ["refused", "lost", "unheard", "silent", "all lost"]
+
+
+@pytest.mark.parametrize("kind", WRONG)
+@pytest.mark.parametrize("way", ["in a trial", "End", "ended", "restarted", "restarted, never pressed"])
+def test_an_end_turns_the_eye_lamp_off_first_whatever_becomes_of_the_close(rig, kind, way):
+    rig.open(FIXED)
+    if way == "in a trial":
+        assert rig.before() == (GO, "")
+    if way.startswith("restarted"):
+        rig.sim.deaf |= {"head", "close"}
+    if way in ("in a trial", "End", "restarted"):
+        if way != "restarted":
+            lose(rig.sim, kind)
+        assert rig.tracker.ending(ONE, KIT)
+    elif way == "ended":
+        lose(rig.sim, kind)
+        rig.tracker.close(ONE, rig.folder())
+    if way.startswith("restarted"):
+        rig.keep()
+        assert rig.sim.eye_lamp
+        rig.ended[ONE] = rig.folder()
+        rig.sim.deaf.clear()
+        lose(rig.sim, kind)
+        rig.tracker = rig.again()
+        rig.tracker.turn()
+    rig.keep()  # No pass of the trial loop is needed.
+    assert not rig.sim.eye_lamp
+    first = next((name, f.get("head"), f.get("who")) for name, f in rig.sim.asked if name in ("head", "close"))
+    assert first == ("head", FREE, "wl-xcon")
+
+
+@pytest.mark.parametrize("kind", ["refused", "lost", "unheard"])
+def test_a_close_repeated_for_ever_leaves_the_lamp_confirmed_off(rig, kind):
+    rig.open(FIXED)
+    lose(rig.sim, kind)
+    rig.tracker.ending(ONE, KIT)
+    rig.settle(1)
+    rig.tracker.close(ONE, rig.folder())
+    closes = len(rig.sim.names("close"))
+    for _ in range(60):
+        rig.settle(0.1)
+        assert rig.tracker.eye_word() == "off" and not rig.tracker.permission.unproved
+        assert not rig.tracker.frame()["pull_plug"] and rig.tracker.frame()["faults"] == ()
+    assert len(rig.sim.names("close")) > closes + 3
+    assert rig.tracker.released_said() == (True, "The release was taken. The eye lamp is off.")
+
+
+def test_a_free_is_repeated_until_a_state_shows_it_was_taken(rig):
+    rig.open(FIXED)
+    rig.sim.deaf |= {"head", "close"}
+    rig.tracker.ending(ONE, KIT)
+    rig.settle(4)
+    assert rig.sim.eye_lamp and rig.tracker.eye_word() != "off" and len(rig.sim.names("head")) >= 3
+    rig.sim.deaf = {"close"}
+    rig.sim.mute.add("head")  # Taken, and its answer lost.
+    rig.settle(2)
+    sent = len(rig.sim.names("head"))
+    assert not rig.sim.eye_lamp and rig.tracker.eye_word() == "off"
+    rig.settle(5)
+    assert len(rig.sim.names("head")) == sent, "seen to be taken, so it is not sent again"
+
+
 def test_after_a_refused_close_free_and_close_take_turns_until_the_lamp_is_off(rig):
     rig.open(FIXED)
     rig.sim.odd = ODD
@@ -269,7 +348,7 @@ def test_after_a_refused_close_free_and_close_take_turns_until_the_lamp_is_off(r
     rig.settle(6)
     assert not rig.sim.eye_lamp
     sent = [name for name, _ in rig.sim.asked if name in ("head", "close")]
-    assert sent[:2] == ["close", "head"] and "close" in sent[2:sent.index("head", 2)]
+    assert sent[:5] == ["head", "close", "head", "close", "head"]
 
 
 def test_a_session_whose_close_is_refused_counts_as_open_until_the_tracker_says(rig):
@@ -651,7 +730,7 @@ def test_close_is_repeated_until_answered_and_named(rig):
     assert rig.tracker.holds_files()
     rig.settle(5)
     assert len(rig.sim.names("close")) >= 3 and not rig.tracker.holds_files()
-    assert rig.tracker.frame()["may_be_on"] and rig.sim.eye_lamp
+    assert not rig.sim.eye_lamp and rig.tracker.eye_word() == "off", "the lamp does not wait for it"
     rig.sim.deaf.clear()
     rig.settle(3)
     assert rig.sim.held is None and rig.sim.eye_lamp is False
@@ -1117,7 +1196,7 @@ def test_every_act_carries_a_rising_number_and_nothing_else_does(rig):
     rig.tracker.close(ONE, rig.folder())
     rig.settle(1)
     numbered = [(name, order) for name, order in seen if order is not None]
-    assert [name for name, _ in numbered] == ["open", "head", "close"]
+    assert [name for name, _ in numbered] == ["open", "head", "head", "close"]
     orders = [order for _, order in numbered]
     assert orders == sorted(set(orders)) and orders[0] >= 1
 
@@ -1403,7 +1482,7 @@ def test_a_release_outlives_a_restart_of_ours(rig, answer):
 
 def test_an_end_outlives_a_restart_of_ours(rig):
     rig.open(FIXED)
-    rig.sim.deaf.add("close")
+    rig.sim.deaf |= {"head", "close"}
     rig.tracker.close(ONE, rig.folder())
     rig.settle(2)
     assert rig.sim.eye_lamp
@@ -2090,7 +2169,7 @@ def test_a_number_the_trackers_disk_cannot_take_lights_nothing_and_darkens_all_t
     rig.sim.disk = False
     rig.tracker.release(LEE)
     rig.settle(3)
-    assert not rig.sim.eye_lamp and rig.tracker.keeper.busy and len(rig.sim.names("head")) > 1
+    assert not rig.sim.eye_lamp and rig.tracker.eye_word() == "off", "`state` confirms it, whatever the answer"
     rig.sim.disk = True
     rig.settle(3)
     assert not rig.tracker.keeper.busy and rig.tracker.frame()["eye_lamp"] == "off"

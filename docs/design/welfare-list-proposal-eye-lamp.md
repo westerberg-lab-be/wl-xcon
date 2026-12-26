@@ -9,14 +9,16 @@ in the UI on 2026-12-26:
 3. **Any named person may confirm that the head is fixed**, from any console.
 4. **The protected list: proposed and declined.** None of the parts below is on it, or in `tests/welfare_manifest.json`.
 
-**A real eye tracker, its box and its lamps must be tried before the first animal (XC-1000).** All of it was tested on a stand-in, a program that answers as the contract says.** No real eye tracker and no eye box have
+**A real eye tracker, its box and its lamps must be tried before the first animal (XC-1000).** All of it was tested on a
+stand-in, a program that answers as the contract says. No real eye tracker and no eye box have
 been connected, nobody has seen a lamp light or go dark on a command of this code, and how long the box takes for either has not
 been measured.
 
-**Changed after the review, on the same day, and not part of what it was shown:** where the eye tracker *refuses* to close a
-session, an End left the eye lamp lit until a person pressed *The head is released*. Now "free" goes at once after the refusal,
-so an End turns the lamp off as rule 2 of the review says (`test_an_end_whose_close_is_refused_still_turns_the_eye_lamp_off`).
-Nothing that lights a lamp changed.
+**Changed after the review, on the same day, and not part of what it was shown:** an End sent `close` alone, so where the eye
+tracker refused it, or did not answer, the eye lamp stayed lit until a person pressed *The head is released*. Now an End sends
+"free" first, every time, and `close` after it. That is what the PI approved: ending the session turns the lamp off at once,
+even in the middle of a trial, and wl-xcon repeats this until the eye tracker confirms it
+(`test_an_end_turns_the_eye_lamp_off_first_whatever_becomes_of_the_close`). Nothing that lights a lamp changed.
 
 **What was proposed for the list, and declined:**
 

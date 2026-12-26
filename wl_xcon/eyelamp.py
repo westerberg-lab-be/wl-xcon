@@ -775,6 +775,14 @@ class Lighting:
         return self.sent + TOO_OLD_S if self.answered is None else self.answered
 
 
+def darkened(state) -> bool:
+    """**Whether `state` shows that "free" was taken**: the eye lamp off, and nothing held that could light it
+    again. Whether the session is closed there is another matter."""
+    return state.eye_lamp_on is False and not state.unordered and (
+        state.session is None or state.closing or state.without_eyes is True
+        or state.head in (FREE, "unknown", "no animal"))
+
+
 @dataclass(frozen=True, slots=True)
 class Seen:
     """One `state`, or that none came (`None`): when it was **asked**, and after which of our
@@ -798,6 +806,15 @@ def lamp_word(lit: bool | None, seen: Seen, last: object, lighting: Lighting,
     fresh = seen.asked >= lighting.settled()
     named = session is None or seen.state.session == session
     return "off" if fresh and named else "not known"
+
+
+def ends(session: str | None, recording: int | None, by) -> list[tuple]:
+    """**What an End sends, in its order: the lamp first, the files after.** "Free" is taken at any time and
+    refused by no rule of the tracker's; a `close` may be. The person ended the session and released nobody,
+    so "free" goes in this program's name. With no number known yet, `close` waits until `state` gives it."""
+    if recording is None:
+        return [("head", None, None, None)]
+    return [("head", session, recording, None), ("close", session, recording, by)]
 
 
 class Worker:
@@ -885,14 +902,13 @@ class Keeper(Worker):
         #: Of those, only that the box does not say whether the lamp is dark: that keeps no session from
         #: being opened, since the tracker then holds none.
         self.watching = False
-        #: What a person pressed, newest first, sent before anything is asked: `(command, session,
-        #: recording, who)`, `who` the person (`actor.Actor`).
+        #: What a person pressed, and what goes with it, newest first, until it is done: `(command,
+        #: session, recording, who)`, `who` the person (`actor.Actor`). Each "free" goes before anything is
+        #: asked.
         self._pressed: list[tuple] = []
         #: The command now out, let go when a person presses.
         self._cut: threading.Event | None = None
         self._last: tuple | None = None
-        #: The session whose last `close` the tracker refused: "free" goes for it next (`step`).
-        self._refused: str | None = None
         #: What was sent and what came of it, for the session's own thread to write down.
         self.told: deque = deque()
         super().__init__(by_hand)
@@ -910,9 +926,8 @@ class Keeper(Worker):
     def stir(self, *pressed: tuple) -> None:
         """Look, now; and send `pressed` first. From any thread; it never waits, unless the keeper's own
         thread is gone and none can be had: then the caller's takes a step."""
+        self._keep(*pressed)
         with self._lock:
-            for one in pressed:
-                self._pressed = [one, *(old for old in self._pressed if old[:3] != one[:3])]
             self.busy, self.watching = True, False
             self._wake.set()
             if pressed and self._cut is not None:
@@ -938,12 +953,16 @@ class Keeper(Worker):
             return REPEAT_S
 
     def step(self) -> float | None:
-        """**One look, and what it asks for sent**: how long until the next, 0 once a `state`
-        asked after all of it shows nothing uncovered, and nothing of ours can still light a lamp."""
+        """**"Free" first, then a look, then `close`**: how long until the next, 0 once a `state`
+        asked after all of it shows nothing uncovered, and nothing of ours can still light a lamp.
+        **A `close` waits for no more than one answer to "free" and one `state`**, and neither its silence
+        nor its refusal holds up the next "free"."""
         self._wake.clear()
         tracker = self.tracker
-        for command, session, recording, who in list(self._pressed):
-            self._send(command, session, recording, who)
+        pressed = list(self._pressed)  # One that comes later waits for the next step, "free" first again.
+        heads = [one for one in pressed if one[0] == "head"]
+        for one in heads:
+            self._send(*one)
         lighting, sent = tracker.lighting, tracker.last_sent
         cut = self._going()
         seen = tracker.ask_state(cut)
@@ -951,27 +970,37 @@ class Keeper(Worker):
             return 0.0
         if seen.state is None:
             self.watching = False
+            for one in [one for one in pressed if one[0] == "close"]:
+                self._send(*one)
             self._heard("silent", None, None, None, "", None, "", seen.asked)
             return REPEAT_S
         state = seen.state
-        with self._lock:
-            self._pressed = [one for one in self._pressed if one[1] == state.session]
+        dark = darkened(state)
+        # Seen to be taken. A head that is unknown there is dark too, but has not heard the "free".
+        heard = dark and (state.session is None or state.head == FREE)
+        with self._lock:  # A "free" pressed since this step began has not been sent yet: it stays.
+            self._pressed = [one for one in self._pressed if (
+                one[1] == state.session and not (heard and one[0] == "head")
+                or one[0] == "head" and one not in heads)]
         act = tracker.uncovered_by(state)
         if act is not None:
             self.watching = False
-            named = act, state.session, state.recording
-            if named == self._last and act == "head":
-                act = "close" if state.session is not None else act  # "free" was not enough.
-            if act == "close" and self._refused == state.session and (
-                    state.eye_lamp_on is True or state.head == FIXED):
-                act = "head"  # A refused `close` darkens nothing; the next one is a `close` again.
-                self._refused = None
-            again = (act, state.session, state.recording) == self._last
-            taken = self._send(act, state.session, state.recording, None)
+            held = state.session, state.recording
+            told = self._last == ("head", *held) or any(one[1:3] == held for one in heads)
+            if act == "head" and self._last == ("head", *held) and state.session is not None:
+                act = "close"  # "Free" was not enough.
+            if act == "close" and not dark and not told and self._send("head", *held, None):
+                return 0.0  # Looked at before the `close`, so that its answer keeps nobody waiting.
+            again = (act, *held) == self._last
+            who = next((one[3] for one in self._pressed if one[:3] == (act, *held)), None)
+            taken = self._send(act, *held, who)
+            if taken is False and act == "close":
+                self._keep(*(() if dark else (("head", *held, None),)), ("close", *held, who))
             # Taken with no word on the lamps (`None`): not sent again but for a `state` that shows one lit.
-            if act == "close" and self._refused is not None and state.eye_lamp_on is True:
-                return 0.0  # "Free" goes at once, not after a wait.
             return 0.0 if taken and not again else REPEAT_S
+        closes = [one for one in self._pressed if one[0] == "close" and one in pressed]
+        if closes:
+            return 0.0 if all([self._send(*one) for one in closes]) else REPEAT_S
         if self._pressed:
             return REPEAT_S
         if (tracker.last_sent is not sent or tracker.lighting is not lighting
@@ -986,6 +1015,15 @@ class Keeper(Worker):
             self.busy, self._last = False, None
         self._heard("rest", state.session, None, None, "", None, "", seen.asked)
         return 0.0
+
+    def _keep(self, *acts: tuple) -> None:
+        """`acts`, in their order, sent at each step until they are done, before anything else is asked,
+        whether `state` still answers or not. One that is kept already stays under its person's name."""
+        with self._lock:
+            for one in reversed(acts):
+                same = [old for old in self._pressed if old[:3] == one[:3]]
+                self._pressed = [same[0] if same and one[3] is None else one,
+                                 *(old for old in self._pressed if old[:3] != one[:3])]
 
     def _heard(self, *row) -> None:
         """`row` kept for the session's own thread; **the last alone where the program did not start**,
@@ -1009,11 +1047,10 @@ class Keeper(Worker):
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
         self._heard(command, session, recording, who, at, answer, why, self.tracker.moment(),
                     self.tracker.over_sent)
-        if command == "close":
-            refused = answer is not None and refused_word(answer) is not None
-            self._refused = session if refused else None
         if done:
             self._last = command, session, recording
+        elif command == "close":
+            self._last = None  # "Free" may go again before the next one.
         if done is not False:
             with self._lock:
                 self._pressed = [one for one in self._pressed
@@ -1107,8 +1144,7 @@ class Gate:
         """`uncovered` for the session `state` names. **Ours** is the open one, unless it is
         being closed, was refused there, or a person goes on without it; or one that waits here."""
         session, visit = state.session, self.visit
-        if state.unordered and self._numbered:
-            state = replace(state, unordered=False)  # Told once by us: more would not help it.
+        state = self._ordered(state)  # Told once by us: more would not help it.
         if session is None:
             return uncovered(state, False, False)
         if self.leaving:
@@ -1174,10 +1210,16 @@ class Gate:
                     self.permission.proved(seen.asked)
 
     def _proves(self, seen: Seen) -> bool:
-        """**Whether a `state` confirms the last word that darkens**: asked after it and after all we sent,
-        it shows the eye lamp off and nothing held that could light it again."""
+        """**Whether a `state` confirms the last word that darkens**: asked after it, and after all we sent
+        but a `close`, which can light nothing, it shows the eye lamp off and nothing held that could light it
+        again. A session that the tracker will not close keeps nothing from being confirmed."""
         return (seen.state.eye_lamp_on is False and seen.after is self.last_sent
-                and seen.asked >= self.lighting.settled() and self.uncovered_by(seen.state) is None)
+                and seen.asked >= self.lighting.settled()
+                and (darkened(self._ordered(seen.state)) or self.uncovered_by(seen.state) is None))
+
+    def _ordered(self, state: State) -> State:
+        """`state`, no longer without a number once something of ours that darkens gave it one."""
+        return replace(state, unordered=False) if state.unordered and self._numbered else state
 
     def darken(self, command: str, session: str | None, recording: int | None, who: Actor | None,
                cut: threading.Event) -> tuple[bool | None, dict | None, str]:
@@ -1191,7 +1233,12 @@ class Gate:
             fields["over"] = self.over_sent = session not in self.not_over and (session in self.ended or (
                 visit.ending if visit is not None and visit.session == session else
                 _soon(lambda: self.ended_here(session) is not None)))
-        self.last_sent = object()
+        # What was seen to be dark stays so: a "free" more lights nothing.
+        seen = self.seen
+        voids = command == "head" and not (
+            seen.after is self.last_sent and seen.state is not None and darkened(seen.state))
+        if voids:
+            self.last_sent = object()
         answer, why = None, "its answer could not be read"
         try:
             answer = self._ask(command, fields, self.state_s, cut)
@@ -1199,10 +1246,15 @@ class Gate:
             why = none.why
         except Exception as broken:  # noqa: BLE001 -- it may not have acted: sent again
             why = f"{type(broken).__name__}: {broken}"[:200]
-        self.last_sent = object()  # A `state` asked while it was out may be from before it was taken.
-        self._heard.set()
         answer = answer if isinstance(answer, dict) else None
         done = taken(command, answer)
+        # A `state` asked while it was out may be from before it was taken. **A `close` can light nothing, so
+        # what was seen of the lamps before it holds**, however often it is repeated.
+        if voids:
+            self.last_sent = object()
+        elif command == "close" and done:
+            self.closed_at = self.clock()
+        self._heard.set()
         self._numbered = self._numbered or done is not False
         return done, answer, why
 
@@ -1269,8 +1321,8 @@ class Gate:
         self._press(_Press(False, self.visit, by, where, self.moment(), how), "head")
 
     def ending(self, session: str | None, by: Actor, where: str = "") -> bool:
-        """**The session's End, from any thread and at any time**: the permission ends and `close` goes
-        at once; our own session ends as it always does, at the trial's end. **With none open here it
+        """**The session's End, from any thread and at any time**: the permission ends, "free" goes at once
+        and `close` after it; our own session ends as it always does, at the trial's end. **With none open here it
         counts too**: one may be opening. `False` where the End names another session than the one open
         here."""
         visit = self.visit
@@ -1290,11 +1342,11 @@ class Gate:
             held = visit.session, visit.recording
         elif seen is not None and seen.session is not None and command == "head":
             held = seen.session, seen.recording
-        else:  # "free" is taken with no session named; for a `close`, the keeper asks `state` first.
-            held = (None, None) if command == "head" else None
+        else:  # "Free" is taken with no session named; for a `close`, the keeper asks `state` first.
+            held = None, None
         if self._dark_from is None:
             self._dark_from = self.clock()
-        self.keeper.stir(*([] if held is None else [(command, *held, press.by)]))
+        self.keeper.stir(*(ends(*held, press.by) if command == "close" else [(command, *held, press.by)]))
         self._heard.set()
 
     def _word(self, lit: str) -> str:

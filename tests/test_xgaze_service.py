@@ -347,7 +347,8 @@ def test_the_end_closes_there_before_the_files_are_handed_over(tmp_path):
     service, sim = opened(tmp_path)
     sim.hold["close"] = threading.Event()
     frame = _step(service, _end())
-    assert isinstance(frame, Idle) and frame.tracker.may_be_on
+    assert isinstance(frame, Idle) and any("has not closed it yet" in said for said in frame.tracker.standing)
+    until(service, lambda f: not sim.eye_lamp and f.tracker.eye_lamp == "off")  # However slow the close is.
     for _ in range(5):
         _step(service)
     assert not (service.root / ONE / "xcon" / "DONE").exists()
@@ -383,6 +384,22 @@ def test_a_close_that_is_not_answered_never_holds_up_the_end(tmp_path):
     assert not sim.eye_lamp
 
 
+@pytest.mark.parametrize("wrong", ["refused", "lost", "silent"])
+def test_an_end_whose_close_goes_wrong_has_the_lamp_off_and_never_says_pull_the_plug(tmp_path, wrong):
+    service, sim = opened(tmp_path)
+    if wrong == "silent":
+        sim.deaf |= {"close", "state"}
+    else:
+        sim.odd = "A file there cannot be read."
+        sim.mute |= {"close"} if wrong == "lost" else set()
+    until(service, lambda f: not sim.eye_lamp, commands=[_end()])
+    if wrong != "silent":  # With no `state` nothing can confirm it, and the page says so.
+        until(service, lambda f: f.tracker.eye_lamp == "off" and len(sim.names("close")) >= 2)
+        frame = _step(service)
+        assert frame.tracker.eye_lamp == "off" and not frame.tracker.pull_plug and not frame.tracker.faults
+    assert sim.held is not None and sim.names("head")[0]["head"] == "free"
+
+
 def test_a_restart_of_ours_joins_and_an_ended_one_is_closed(tmp_path):
     folders = _folders(tmp_path)
     service, sim = opened(tmp_path, folders=folders)
@@ -392,7 +409,7 @@ def test_a_restart_of_ours_joins_and_an_ended_one_is_closed(tmp_path):
     assert len(sim.names("open")) == 1 and sim.names("close") == [] and sim.eye_lamp
     assert frame.tracker.eye_lamp == "on"
     # Ended here with the tracker silent, then restarted: the lost close is sent again.
-    sim.deaf |= {"close", "state"}
+    sim.deaf |= {"head", "close", "state"}
     until(again, lambda f: (folders[2] / ONE / "xcon" / "DONE").exists(), commands=[_end()])
     sim.deaf.clear()
     assert sim.eye_lamp
@@ -651,6 +668,37 @@ def test_a_trial_that_reads_the_eyes_ends_on_the_frame_after_a_release(tmp_path,
     assert frames[-1] - frames[0] < 5
     assert first["outcome"] == "tracker_lost"
     assert service.tracker.permission.held is None and frame is not None and link is not None
+
+
+@pytest.mark.parametrize("wrong", ["refused", "lost", "slow", "silent"])
+def test_an_end_in_a_trial_has_the_lamp_off_whatever_becomes_of_the_close(
+        tmp_path, monkeypatch, listening, wrong):
+    service, sim = opened(tmp_path)
+    monkeypatch.setattr(taskd, "_reads_gaze", lambda task: False)
+    tell, (over, frames) = line(service, listening), endless(monkeypatch)
+    slow = threading.Event()
+
+    def press():
+        try:
+            sim.odd = "A file there cannot be read."
+            sim.mute |= {"close"} if wrong == "lost" else set()
+            sim.deaf |= {"state"} if wrong == "silent" else set()
+            if wrong == "slow":
+                sim.hold["close"] = slow
+            tell(_end())
+            limit = time.monotonic() + 5
+            while sim.eye_lamp and time.monotonic() < limit:
+                time.sleep(0.002)
+            return sim.held is not None, sim.eye_lamp
+        finally:
+            over.set()
+
+    thread, gave = pressing(frames, press)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=1)])
+    thread.join(20)
+    sim.hold.clear()
+    slow.set()
+    assert gave[0] == (True, False)
 
 
 def test_an_end_in_a_trial_that_never_ends_darkens_at_once(tmp_path, monkeypatch, listening):

@@ -563,6 +563,8 @@ class Tracker(Gate):
         #: The last message of ours that could have changed a lamp, whatever it was; the last that could
         #: have lit one. **As this starts, one may be on its way still**, from before we were killed.
         self.last_sent: object = object()
+        #: When a `close` was last done: a `state` asked before may still name its session.
+        self.closed_at = -math.inf
         self.lighting = Lighting(sent=clock())
         #: The newest `state`, whoever asked for it: what a person reads of the lamps comes from it.
         self.seen = Seen(None, -math.inf, None)
@@ -700,7 +702,8 @@ class Tracker(Gate):
         """**What the person who released the head reads**, `DARK_SAID_S` after it at the latest, and
         whether the eye lamp is off. Waited for on the thread the press came on."""
         until = time.monotonic() + DARK_SAID_S
-        while self.keeper.busy and time.monotonic() < until:
+        while self.keeper.busy and time.monotonic() < until and (
+                self.permission.unproved or self.eye_word() != "off"):
             time.sleep(0.01)
         off = self.eye_word() == "off"
         return off, "The release was taken. " + ("The eye lamp is off." if off else PULL_PLUG)
@@ -1087,8 +1090,8 @@ class Tracker(Gate):
         self._looked_at = -math.inf
 
     def close(self, session: str, directory: Path) -> None:
-        """**Our session has ended**: the permission with it, and `close` goes until it is answered
-        (7.3 point 2)."""
+        """**Our session has ended**: the permission with it, and "free" goes, then `close` until it is
+        answered (7.3 point 2)."""
         self._take_presses()
         self._waiting_from = None
         self._let_go = self._in_trial = False
@@ -1097,8 +1100,8 @@ class Tracker(Gate):
         visit, held = self.visit, []
         if visit is not None and visit.session == session:
             self._no_more("ended")
-            if visit.recording is not None and not visit.ending:
-                held = [("close", session, visit.recording, None)]
+            if not visit.ending:
+                held = eyelamp.ends(session, visit.recording, None)
             self.visit = None
         self.ended[session] = _Ended(Path(directory))
         self.keeper.stir(*held)
@@ -1144,6 +1147,7 @@ class Tracker(Gate):
         left = self.permission.left
         if self.visit is None and left is not None and self.waits_here(left.session) is None:
             self._no_more("ended")  # That session is not one of ours any more.
+            self.keeper.stir(("head", None, None, None))
         self._sound()
         self._take_presses()
         self._hear_act()
@@ -1427,7 +1431,8 @@ class Tracker(Gate):
         # The next is due from this answer, never from its asking: an answer slower than the pace would
         # otherwise have the next one out at once, and no trial would ever be let go.
         self._looked_at = self.clock()
-        if self._look_after is not self.last_sent and ask.answer is not None:
+        if ask.answer is not None and (
+                self._look_after is not self.last_sent or self._look_from < self.closed_at):
             self._looked_at = -math.inf  # From before the last act that could change a lamp.
             return
         read = None if ask.answer is None or refusal(ask.answer) else State.read(ask.answer)

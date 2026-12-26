@@ -204,7 +204,7 @@ def test_from_the_page_to_the_lamp_and_back(tmp_path):
     _step(service, _end())
     until(service, lambda f: sim.names("close"))
     assert [name for name, _ in sim.asked if name in ("open", "head", "close")] == [
-        "open", "open", "head", "close"]
+        "open", "open", "head", "head", "close"]
 
 
 def test_a_session_the_tracker_will_not_finish_is_closed_from_the_page(tmp_path):
