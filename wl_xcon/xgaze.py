@@ -149,6 +149,8 @@ REFUSALS = {
 #: The refusals after which the session may be open all the same, so `state` is asked first.
 UNSETTLED = ("not_known", "session_open")
 MAYBE_ON = "The lamps may still be on."
+#: What stands on the page until the tracker has confirmed what darkens (`eyelamp.Permission.unproved`).
+UNCONFIRMED = "The eye lamp may still be on: the eye tracker has not confirmed the release."
 PULL_PLUG = f"{MAYBE_ON} Keep trying, or pull the box's plug."
 CHANGED_SINCE = ("Something changed after the form was sent (the head, the eye box or its session), so "
                  "the form's word on the head was not sent. Look at the head, and say how it is.")
@@ -1026,8 +1028,8 @@ class Tracker(Gate):
         if self._busy_trial:
             return
         if not self.begun:  # Whatever was left lit before we started (`eyelamp`, rule 3).
-            self.begun = True
-            self.keeper.stir()
+            self.begun = True  # What was never confirmed is sent again, until it is.
+            self.keeper.stir(*([("head", None, None, None)] if self.permission.unproved else []))
         left = self.permission.left
         if self.visit is None and left is not None and self.waits_here(left.session) is None:
             self._no_more("ended")  # That session is not one of ours any more.
@@ -1623,6 +1625,8 @@ class Tracker(Gate):
         "not known", and is not known whenever `state` does not answer."""
         s, visit = self.seen.state, self.visit
         eye, behavior = self.eye_word(), self._word("behavior_lamps_lit")
+        unconfirmed = (eye != "off" and self.permission.unproved
+                       and self.clock() - self.permission.asked_at >= DARK_SAID_S)
         if eye == "off":
             self._dark_from = None
         video = {True: "on", False: "off", None: "not known"}[s and s.behavior_video_recording]
@@ -1675,7 +1679,8 @@ class Tracker(Gate):
                         else question == "still" or self.may_fix and not stuck),
             "may_free": self.may_choose if question == "choose" else not stuck,
             "may_go_without": self.may_go_without,
-            "faults": self._faults + (unasked_said(self.permission.unasked_s),) * self._unasked,
+            "faults": self._faults + (UNCONFIRMED,) * unconfirmed + (
+                unasked_said(self.permission.unasked_s),) * self._unasked,
             "standing": self.standing(),
             "dark_in_s": (None if self.permission.left is None or math.isinf(self.permission.until)
                           else self.permission.time_left()),

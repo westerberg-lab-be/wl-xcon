@@ -176,6 +176,8 @@ class Lab:
         #: Since when wire and box are well, and since when the lamp is lit with nobody's word.
         self.well_from, self.stray_from = self.at, None
         self.strays = 0
+        #: An old copy of the last word was put back, and the lamp was lit, or could come back, ever since.
+        self.mixed = False
         self.start()
 
     # ---- our program ----
@@ -337,6 +339,7 @@ class Lab:
 
     def put_back(self):
         if self.copy is not None:
+            self.mixed = True
             self.kill(old_copy=True)
 
     def release(self):
@@ -522,7 +525,8 @@ class Lab:
     CHOICES = (["they_lose_the_number", "we_lose_the_number", "clock_set_back", "another_process",
                 "another_process"] + ["goes_well"] * 6 + ["time"] * 7 + ["long"] + ["new"] * 4
                + ["take_up"] * 3 + ["end"] * 2 + ["kill"] * 3 + ["copied"] * 2 + ["put_back"]
-               + ["release"] * 3 + ["crosses"] * 3 + ["unheard"] * 2 + ["stays_away"] + ["fixed"] * 5 + ["free", "without", "check", "restart"]
+               + ["release"] * 3 + ["crosses"] * 3 + ["unheard"] * 2 + ["stays_away"] + ["fixed"] * 5
+               + ["free", "without", "check", "restart"]
                + ["trial_starts"] * 3 + ["trial_ends"] * 3 + ["wire"] * 5 + ["silence"]
                + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2
                + ["power", "power_back", "memory", "forgets", "disk", "meddles", "meddles"]
@@ -557,9 +561,24 @@ class Lab:
             self.stray_from = self.at if self.stray_from is None else self.stray_from
             assert not well or self.at - max(self.stray_from, self.well_from) <= self.SOON_S, self.told(
                 "lit for too long on nobody's word")
+        self.on_the_disk()
         if self.trial and self.tracker.permission.held is None:
             self.trial_ends()  # Its next frame: what `taskd.Session._play` does.
         assert not self.trial or people.eyes, self.told("a trial goes on reading the eyes on nobody's word")
+
+    def on_the_disk(self):
+        """What a start that fails would go by, were we killed now: while a lamp we lit is lit, the last
+        word on the disk never says that the tracker has confirmed the dark."""
+        held = self.booth.held or {}
+        lit = self.booth.eye_lamp and held.get("session", "X9") != "X9"
+        # Dark for a moment while the head is held as fixed there, it would come back.
+        self.mixed = self.mixed and (lit or held.get("head") == FIXED)
+        if lit and not self.mixed:
+            try:
+                word = json.loads(self.tracker.permission.path.read_text())
+            except (OSError, ValueError):
+                return
+            assert word["fixed"] or word["dark"] is not True, self.told("confirmed while it is lit")
 
     def calm(self):
         """The wire, the box and the disk well again: within seconds nothing is lit that may not be, and
@@ -726,6 +745,30 @@ def test_an_end_that_cannot_be_written_holds_is_said_and_is_written_later(kept, 
     assert kept.now.write_owed() and not kept.now.refused and not kept.now.owed
     assert kept.again().left is None and kept.now.why == "released"
     assert [json.loads(line)["may_be_lit"] for line in kept.rows.read_text().splitlines()] == [True, False]
+
+
+def test_a_word_that_darkens_is_confirmed_on_the_disk_and_never_over_a_newer_one(kept):
+    kept.give()
+    kept.now.end(kept.rows, _row(why="released"))
+    kept.now.write_owed()
+    assert kept.now.unproved
+    asked = kept.now.asked_at
+    kept.now.proved(asked - 0.001)
+    assert kept.now.unproved, "by an answer to what was asked before it"
+    assert kept.again().unproved, "across a restart too"
+    kept.now.proved(asked)
+    kept.now.write_owed()
+    assert not kept.now.unproved and not kept.again().unproved and kept.now.why == "released"
+    kept.give()
+    kept.now.end(None, _row(why="released"))
+    late = kept.now._ended
+    kept.now.write_owed()
+    kept.give(kept.now.ends)
+    kept.now.proved(kept.at + 1)
+    assert not kept.now.owed
+    kept.now._owed.append([late[0], None, late[1]])  # One that was on its way as the head was said fixed.
+    kept.now.write_owed()
+    assert kept.again().left == _permit()
 
 
 def test_an_older_word_never_replaces_a_newer_one(kept):

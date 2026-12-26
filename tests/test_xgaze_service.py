@@ -785,7 +785,7 @@ def test_who_stops_the_service_reads_that_the_lamp_stays_on(tmp_path, capsys):
 def test_a_lamp_left_on_by_an_ended_session_is_dark_before_the_next_animals_opens(tmp_path):
     folders = _folders(tmp_path)
     service, sim = opened(tmp_path, folders=folders)
-    sim.deaf |= {"close", "state", "check"}
+    sim.deaf |= {"close", "head", "state", "check"}
     until(service, lambda f: (folders[2] / ONE / "xcon" / "DONE").exists(), commands=[_end()])
     again = _made(folders, eye_tracker=sim)
     frame = _step(again)
@@ -1159,7 +1159,7 @@ def test_a_start_that_goes_on_after_its_time_ran_out_waits_for_its_own_darkening
     assert served and served[0].permission.left is None and not sim.eye_lamp
 
 
-@pytest.mark.parametrize("last", ["none", "released", "fixed", "torn"])
+@pytest.mark.parametrize("last", ["none", "released", "asked", "fixed", "torn"])
 @pytest.mark.parametrize("late", [False, True])
 def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, monkeypatch, capsys, last,
                                                                      late):
@@ -1170,8 +1170,9 @@ def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, m
     (word,) = xgaze.ORDER_FILE.parent.glob("*.word")
     if last == "none":
         word.unlink()
-    elif last == "released":
-        word.write_text(json.dumps({**json.loads(word.read_text()), "fixed": False, "why": "released"}))
+    elif last in ("released", "asked"):  # Confirmed by the eye tracker, or not.
+        word.write_text(json.dumps({**json.loads(word.read_text()), "fixed": False, "why": "released",
+                                    "dark": last == "released"}))
     elif last == "torn":
         word.write_text("{torn")
     asked = len(sim.asked)
@@ -1179,7 +1180,7 @@ def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, m
                                   ("_load_rig", raises(OSError))))
     with pytest.raises(OSError):
         start(folders)
-    if last in ("fixed", "torn"):
+    if last in ("asked", "fixed", "torn"):
         return dark_with_its_session(sim, capsys)
     assert sim.eye_lamp and sim.held["session"] == ONE
     assert not [name for name, _ in sim.asked[asked:] if name != "state"]

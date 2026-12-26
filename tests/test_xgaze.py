@@ -1253,7 +1253,7 @@ def test_a_head_the_box_does_not_know_ends_the_permission_on_the_disk(rig):
 
 def test_an_old_sessions_lamp_goes_dark_before_the_next_animals_session_opens(rig):
     rig.open(FIXED)
-    rig.sim.deaf |= {"close", "state", "check"}
+    rig.sim.deaf |= {"close", "head", "state", "check"}
     rig.ended[ONE] = rig.folder()
     rig.tracker.close(ONE, rig.folder())
     rig.settle(3)
@@ -1577,7 +1577,8 @@ def test_a_release_neither_heard_nor_written_darkens_at_the_restart(rig, monkeyp
     rig.sim.deaf.clear()
     rig.settle(2)
     assert not rig.sim.eye_lamp and rig.tracker.visit is None
-    assert rig.sim.names("head")[-1] == {"head": FREE, "who": "wl-xcon", "session": ONE, "recording": 1}
+    said = rig.sim.names("head")[-1]
+    assert (said["head"], said["who"]) == (FREE, "wl-xcon")
     assert any(xgaze.WORD_LOST[eyelamp.UNKEPT] in text for _, _, text in rig.tracker.heard())
     assert xgaze.NOT_KEPT in rig.tracker.frame()["faults"]
     rig.tracker.resume(ONE, rig.folder(), "testmonk")
@@ -2214,6 +2215,93 @@ def test_a_start_that_failed_tells_it_that_the_head_is_free_and_keeps_the_sessio
     rig.waits[ONE] = rig.folder()
     rig.tracker = rig.again()
     assert rig.tracker.permission.left is None, "the next start finds none"
+
+
+def word(rig):
+    (path,) = rig.root.glob("order.*.word")
+    return json.loads(path.read_text())
+
+
+@pytest.mark.parametrize("how", ["killed", "the computer too", "a failed start", "never killed"])
+def test_a_release_the_tracker_never_confirmed_goes_on_until_it_is(rig, how, monkeypatch):
+    rig.open(FIXED)
+    rig.waits[ONE] = rig.folder()
+    rig.sim.deaf |= {"head", "close", "state"}
+    rig.tracker.release(LEE)
+    rig.settle(1)
+    assert word(rig)["fixed"] is False and word(rig)["dark"] is False
+    assert xgaze.UNCONFIRMED in rig.tracker.frame()["faults"]
+    if how == "a failed start":
+        monkeypatch.setattr(eyelamp, "NO_START_S", 0.1)
+        killed(rig.tracker)
+        for _ in range(2):  # The first is not heard either, so the second tells it too.
+            asked = len(rig.sim.names("head"))
+            tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+            assert tracker.no_start() is False and len(rig.sim.names("head")) > asked
+            tracker.gone()
+    elif how != "never killed":
+        if how == "the computer too":
+            rig.clock.at = 5.0  # Its steady clock begins anew.
+        rig.tracker = rig.again()
+    if how == "a failed start":
+        rig.tracker = rig.again()
+    for _ in range(3):
+        asked = len(rig.sim.names("head"))
+        rig.settle(3)
+        assert xgaze.UNCONFIRMED in rig.tracker.frame()["faults"] and rig.sim.eye_lamp
+        assert len(rig.sim.names("head")) > asked, "it goes on"
+    rig.sim.deaf.clear()
+    rig.settle(6)
+    assert not rig.sim.eye_lamp and xgaze.UNCONFIRMED not in rig.tracker.frame()["faults"]
+    assert word(rig)["dark"] is True
+    asked = len(rig.sim.names("head"))
+    rig.tracker = rig.again()
+    rig.settle(6)
+    assert len(rig.sim.names("head")) == asked, "confirmed, so the next start says nothing"
+    killed(rig.tracker)
+    rig.sim.eye_lamp = True  # Another computer's.
+    tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    assert tracker.no_start() is None and len(rig.sim.names("head")) == asked
+    tracker.gone()
+
+
+def test_a_release_in_a_session_the_box_never_took_is_sent_and_said_once_a_start(rig):
+    """The contract's rule for a null answer. It is no word that the lamp is dark, so it never counts as
+    one, and the next start asks once more."""
+    rig.open(FIXED)
+    rig.sim.held["taken"] = rig.sim.box = rig.sim.eye_lamp = False
+    rig.tracker.release(LEE)
+    rig.settle(8)
+    assert len(rig.sim.names("head")) == 1 and rig.tracker.frame()["eye_lamp"] == "not known"
+    assert [text for _, _, text in rig.tracker.heard()].count(xgaze.UNPROVED) == 1
+    assert word(rig)["dark"] is False and xgaze.UNCONFIRMED in rig.tracker.frame()["faults"]
+    rig.waits[ONE] = rig.folder()
+    rig.tracker = rig.again()
+    rig.settle(8)
+    assert len(rig.sim.names("head")) == 2
+    rig.sim.box = True  # It answers again, and shows the lamp off.
+    rig.settle(4)
+    assert len(rig.sim.names("head")) == 2
+    assert word(rig)["dark"] is True and xgaze.UNCONFIRMED not in rig.tracker.frame()["faults"]
+
+
+def test_a_state_from_before_the_release_confirms_nothing(rig):
+    """The box starting again: its lamp is off, and comes back by itself for a head held as fixed."""
+    rig.open(FIXED)
+    tracker = rig.tracker
+    asked = rig.clock.at
+    rig.clock.at += 0.1
+    tracker.release(LEE)
+    dark = eyelamp.State.read({**rig.sim._state({}), "eye_lamp_on": False})
+    after = eyelamp.replace(dark, head=FREE)
+    tracker._see(eyelamp.Seen(after, asked, tracker.last_sent))
+    assert tracker.permission.unproved, "asked before it"
+    tracker._see(eyelamp.Seen(dark, rig.clock.at, tracker.last_sent))
+    assert tracker.permission.unproved, "a head held as fixed there"
+    tracker._see(eyelamp.Seen(after, rig.clock.at, object()))
+    assert tracker.permission.unproved, "from before our last message"
+    tracker._see(eyelamp.Seen(after, rig.clock.at, tracker.last_sent))
+    assert not tracker.permission.unproved
 
 
 def test_a_start_that_failed_and_is_not_heard_says_so_in_time(rig, monkeypatch):

@@ -24,7 +24,10 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
    trial reads the eyes until then, and nothing that lights is sent (`Permission.left`). Two clocks count
    it, across restarts too, and the shorter time holds (`Permission._found`, `time_left`). **A last word
    that cannot be read, or cannot be written now, leaves no time at all**, whatever the setting. A start
-   that fails, waits or hangs asks nobody, so it darkens what this computer's own last word left lit (`service.run`, `Gate.no_start`).
+   that fails, waits or hangs asks nobody, so it darkens what this computer's own last word left lit
+   (`service.run`, `Gate.no_start`).
+   **A word that darkens counts as "asked" until the tracker is seen to have done it** (`Permission.unproved`,
+   on the disk too): the next start sends "free" again, and goes on until it is confirmed.
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
@@ -132,7 +135,8 @@ class Permission:
     ended one, so what a person was shown before it is told from what holds now.
 
     **The last word is one file for each eye tracker** (`path`), whatever the session, replaced whole:
-    `n`, a number that only rises; `fixed`; and since when nobody has been asked. The session's own
+    `n`, a number that only rises; `fixed`; since when nobody has been asked; and, of one that ended it,
+    `dark`, whether the lamp has been seen to be off since. The session's own
     record gets an `eye_lamp` row of each too, which nothing here reads."""
 
     def __init__(self, path: Path, wall: Callable[[], float], clock: Callable[[], float],
@@ -160,6 +164,10 @@ class Permission:
         self.refused = False
         #: Why the last word ended one, where that is what it says.
         self.why = ""
+        #: **What darkens was asked for, and the tracker has not confirmed it** (`proved`); since when.
+        self.unproved, self.asked_at = False, -math.inf
+        #: The last word that ended one: its number, and what it said.
+        self._ended: tuple[int, dict] = (0, {})
         self._n = 0
         self._found()
 
@@ -187,7 +195,8 @@ class Permission:
             word = json.loads(self.path.read_text(encoding="utf-8"))
             self._n = int(word["n"])
             if word["fixed"] is False:
-                self.why = str(word.get("why") or "")
+                self.why, self.unproved = str(word.get("why") or ""), word.get("dark") is not True
+                self._ended = self._n, {"by": {"name": word.get("by")}, "at": word.get("at"), "why": self.why}
                 return
             if word["fixed"] is not True:
                 raise ValueError
@@ -243,7 +252,7 @@ class Permission:
             put = put and not _over(rows)
         with self._lock:
             if put and ends == self.ends:
-                self._held, self._left = permit, None
+                self._held, self._left, self.unproved = permit, None, False
                 if request is not None:
                     self._pass = _Pass(request[0], dict(request[1]), permit, self.clock() + PASS_S)
                 return True
@@ -272,13 +281,27 @@ class Permission:
 
     def end(self, rows: Path | None, row: dict) -> None:
         """**No permission from here on**: here and now, and the caller sends what darkens at once. **It
-        never fails and never waits**: it is written beside that (`write_owed`)."""
+        never fails and never waits**: it is written beside that (`write_owed`), and a program that dies
+        before leaves "fixed", which the next start darkens too."""
         self._held = self._left = None
         with self._lock:
             self._held = self._left = self._pass = None
+            self.unproved, self.asked_at = True, self.clock()
             self.ends, self.why = self.ends + 1, row["why"]
-            self._owed.append([self._next(), rows, {**row, "what": "eye_lamp", "may_be_lit": False,
-                                                    "session": None, "opening": None}])
+            self._ended = self._next(), row
+            self._owed.append([self._ended[0], rows, {**row, "what": "eye_lamp", "may_be_lit": False,
+                                                      "session": None, "opening": None}])
+        self._beside()
+
+    def proved(self, asked: float) -> None:
+        """**The tracker has confirmed the last word that darkens** (`Gate._proves`), in a `state` asked at
+        `asked`: never one that came since. Written over that word, under its own number, so never over a
+        "fixed" given since."""
+        with self._lock:
+            if not self.unproved or asked < self.asked_at:
+                return
+            self.unproved = False
+            self._owed.append([self._ended[0], None, self._ended[1]])
         self._beside()
 
     def overdue(self) -> bool:
@@ -297,7 +320,8 @@ class Permission:
                 n, rows, row = one
                 put = self._put({"n": n, "fixed": False, "session": None, "opening": None,
                                  "by": None if row.get("by") is None else row["by"].get("name"),
-                                 "at": row.get("at"), "why": row.get("why"), "since": None})
+                                 "at": row.get("at"), "why": row.get("why"), "since": None,
+                                 "dark": not self.unproved})
                 if put and (rows is None or _write(rows, row)):
                     self._owed.remove(one)
                 else:
@@ -918,10 +942,9 @@ class Gate:
         """**The program that made this could not start, so nobody can be asked how the head is**: no
         permission, and "free", waited for `NO_START_S` at most; whether the lamp was then seen to be off.
         The session stays open there, for the next start to take up. **Only where this computer's own last
-        word is that the head is fixed, or cannot be read**, for otherwise what is lit there may be
-        another computer's: `None`, and nothing is sent."""
-        permission = self.permission
-        if permission.left is None and permission.why not in (UNREAD, UNKEPT, NOT_STARTED):
+        word is that the head is fixed, cannot be read, or darkens and was never confirmed**, for otherwise
+        what is lit there may be another computer's: `None`, and nothing is sent."""
+        if self.permission.left is None and not self.permission.unproved:
             return None
         self.leaving = True
         self._no_more(NOT_STARTED)
@@ -1006,6 +1029,14 @@ class Gate:
                 self.orders.heard(seen.state.highest)
                 if not seen.state.unordered:
                     self._numbered = False
+                if self._proves(seen):
+                    self.permission.proved(seen.asked)
+
+    def _proves(self, seen: Seen) -> bool:
+        """**Whether a `state` confirms the last word that darkens**: asked after it and after all we sent,
+        it shows the eye lamp off and nothing held that could light it again."""
+        return (seen.state.eye_lamp_on is False and seen.after is self.last_sent
+                and seen.asked >= self.lighting.settled() and self.uncovered_by(seen.state) is None)
 
     def darken(self, command: str, session: str | None, recording: int | None, who: Actor | None,
                cut: threading.Event) -> tuple[bool | None, dict | None, str]:
