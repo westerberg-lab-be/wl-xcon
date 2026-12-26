@@ -53,27 +53,28 @@ class People:
         self.session = self.page = None
         self.used = self.before = False
         self.dark_at, self.until = 0, None
-        #: Said while the disk took nothing, so a kill loses it.
-        self.unwritten = self.lost = False
+        #: An old copy of the last word was put back, so what darkened since is lost.
+        self.lost = False
 
-    def dark(self, full=False):
+    def dark(self):
         self.now += 1
         self.dark_at, self.lost = self.now, False
-        self.unwritten = self.unwritten or full
 
     def fixed(self, session, page):
         """Clicked on a page drawn at `page`. One from before the last word is no word."""
         if session is not None and page >= self.dark_at:
             self.now += 1
             self.session, self.page, self.used, self.before = session, page, False, False
-            self.until, self.lost, self.unwritten = None, False, False
+            self.until, self.lost = None, False
 
     def restarted(self, full=False, old_copy=False):
-        if self.unwritten and full or old_copy:
+        """With a disk that takes nothing what was said before counts for nothing."""
+        if old_copy:
             self.lost, self.until = True, None
-        self.unwritten = self.unwritten and full
+        if full:
+            self.dark()
         self.before = True
-        if self.until is None or full:
+        if self.until is None:
             self.until = self.clock() + self.LEFT_S
 
     @property
@@ -155,7 +156,10 @@ class Lab:
         self.root, self.draw = root, random.Random(seed)
         root.mkdir(parents=True, exist_ok=True)
         self.at, self.count, self.steps = 1000.0, 0, []
-        self.people = People(lambda: self.at)
+        #: How long the computer has slept, which only the wall clock counts; and whether that was set back
+        #: since our program started, when nothing can tell how long a sleep was.
+        self.slept, self.set_back = 0.0, False
+        self.people = People(lambda: self.at + self.slept)
         self.booth = Booth(lambda: self.at, self.people)
         self.open_here: str | None = None
         #: Sessions left open by a kill, and those that ended.
@@ -181,8 +185,10 @@ class Lab:
         self.due, self.trial, self.meanwhile, self.booth.last_order = self.at, None, "", 0
         if self.tracker is not None:
             killed(self.tracker)
+        self.set_back = False
         self.tracker = Tracker(self.booth, orders=self.orders, wall=lambda: self.at - self.behind,
-                               clock=lambda: self.at,
+                               clock=lambda: self.at, locks=self.root,
+                               day=lambda: self.at + self.slept - self.behind,
                                ended_here=self.over.get, waiting=lambda: self.waits, by_hand=True)
         real = self.tracker.orders.next
 
@@ -283,7 +289,7 @@ class Lab:
             if head == FIXED and not ask:
                 self.people.fixed(session, drawn)
             elif head == FREE:
-                self.people.dark(self.full)
+                self.people.dark()
             if self.draw.random() < 0.15:  # Our own opening takes a while, and somebody else presses.
                 self.steps.append("released while it opens")
                 self.release()
@@ -300,7 +306,7 @@ class Lab:
 
     def end(self):
         if self.open_here is not None or self.waits:
-            self.people.dark(self.full)
+            self.people.dark()
         if self.trial is not None:  # The End's press goes ahead of the trial; the end waits for it.
             self.tracker.ending(self.open_here, KIT)
         elif self.open_here is not None:
@@ -336,7 +342,7 @@ class Lab:
             self.kill(old_copy=True)
 
     def release(self):
-        self.people.dark(self.full)
+        self.people.dark()
         self.tracker.release(KIT)
 
     def fixed(self):
@@ -387,12 +393,12 @@ class Lab:
 
     def free(self):
         if self.open_here is not None:
-            self.people.dark(self.full)
+            self.people.dark()
             self.tracker.say_head(FREE, KIT)
 
     def without(self):
         if self.trial is None and self.tracker.without_eyes(KIT) is None:
-            self.people.dark(self.full)
+            self.people.dark()
 
     def check(self):
         self.tracker.start_check(KIT)
@@ -501,6 +507,15 @@ class Lab:
 
     def clock_set_back(self):
         self.behind += 1e6
+        self.set_back = True
+
+    def sleeps(self):
+        """The computer, for a night, a while after our program was started again."""
+        if self.draw.random() < 0.5:
+            self.kill()
+            self.passes(1.0)
+        if not self.set_back:
+            self.slept += 8 * 3600.0
 
     def another_process(self):
         """It takes numbers of its own, and tells the tracker to close a session that is not there."""
@@ -516,7 +531,7 @@ class Lab:
                + ["heard_again"] * 3 + ["box_off"] + ["box_on"] * 2
                + ["power", "power_back", "memory", "forgets", "disk", "meddles", "meddles"]
                + ["left_behind"] * 2 + ["box_restarts"] * 2 + ["box_started"] * 3
-               + ["their_disk", "unplugged"])
+               + ["their_disk", "unplugged"] + ["sleeps"] * 2)
 
     # ---- what must hold ----
 
@@ -603,11 +618,12 @@ class Kept:
 
     def __init__(self, tmp_path):
         self.path, self.rows, self.at = tmp_path / "sub" / "word", tmp_path / "rows.jsonl", 1000.0
-        self.back = 0.0
+        self.back, self.limit = 0.0, None
         self.now = self.again()
 
     def again(self):
-        self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at)
+        self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at,
+                              unasked_s=self.limit)
         return self.now
 
     def give(self, ends=0, **more):
@@ -727,8 +743,8 @@ def test_an_older_word_never_replaces_a_newer_one(kept):
 def test_a_word_that_cannot_be_read_leaves_nothing(kept, last):
     kept.give()
     kept.path.write_text(last)
-    assert kept.again().left is None and not kept.now.covers("S1")
-    assert kept.give() and kept.again().left == _permit(), "and the next is written over it"
+    assert kept.again().left is None and not kept.now.covers("S1") and kept.now.lost == eyelamp.UNREAD
+    assert kept.give(kept.now.ends) and kept.again().left == _permit(), "and the next is written over it"
 
 
 def test_ten_minutes_after_a_restart_and_not_ten_more_at_the_next(kept):
@@ -876,14 +892,80 @@ def test_the_time_a_lamp_may_stay_after_a_restart_is_the_owners():
     assert eyelamp.UNASKED_S == 600.0
 
 
-def test_with_no_room_at_the_restart_the_time_is_kept_once_there_is(kept, monkeypatch):
-    """Else the next restart began it anew (the random test's seed 10902)."""
+@pytest.mark.parametrize("limit", [None, math.inf])
+def test_with_no_room_at_the_restart_nothing_is_left_nor_after_it(kept, monkeypatch, limit):
+    """Else each restart began the ten minutes anew, and a release that was not written was lost."""
+    kept.limit = limit
     assert kept.give()
     monkeypatch.setattr(eyelamp.os, "fsync", lambda _: (_ for _ in ()).throw(OSError("no room")))
-    now = kept.again()
-    assert now.left is not None and now.owed and not now.write_owed() and now.refused
+    for _ in range(3):
+        now = kept.again()
+        assert now.left is None and now.lost == eyelamp.UNKEPT and not now.covers("S1")
+        assert now.owed and not now.write_owed() and now.refused and not kept.give(now.ends)
     monkeypatch.undo()
-    kept.at += 100
     assert now.write_owed() and not now.owed and not now.refused
-    kept.at += 100
-    assert kept.again().until - kept.at == pytest.approx(eyelamp.UNASKED_S - 200)
+    assert kept.again().left is None and kept.now.lost == "", "the disk has it now, that none is left"
+
+
+@pytest.mark.parametrize("mode", [0o000, 0o444])
+def test_a_word_of_a_folder_that_may_not_be_written_leaves_nothing(kept, mode):
+    assert kept.give()
+    kept.path.chmod(mode)
+    kept.path.parent.chmod(0o555)
+    try:
+        assert kept.again().left is None and kept.now.lost == (
+            eyelamp.UNREAD if mode == 0 else eyelamp.UNKEPT)
+    finally:
+        kept.path.parent.chmod(0o755)
+
+
+def test_a_computer_that_slept_has_no_time_left(kept):
+    assert kept.give()
+    kept.again()
+    kept.at += 8
+    assert kept.now.time_left() == eyelamp.UNASKED_S - 8 and kept.now.covers("S1")
+    kept.back = -8 * 3600.0  # Which only the wall clock counts.
+    assert kept.now.time_left() == 0 and kept.now.overdue() and not kept.now.covers("S1")
+
+
+def test_a_clock_set_back_while_it_counts_gives_no_more_time(kept):
+    assert kept.give()
+    kept.again()
+    kept.back = 1e6
+    kept.at += eyelamp.UNASKED_S
+    assert kept.now.time_left() == 0 and kept.now.overdue()
+
+
+def test_with_no_limit_neither_a_sleep_nor_a_clock_ends_it(kept):
+    kept.limit = math.inf
+    assert kept.give()
+    for back in (0.0, -1e6, 1e6):
+        kept.back = back
+        assert kept.again().time_left() == math.inf and kept.now.covers("S1") and not kept.now.overdue()
+
+
+def test_no_word_lights_where_another_program_may_have_the_tracker(kept):
+    assert kept.give()
+    now = Permission(kept.path, lambda: kept.at, lambda: kept.at, alone=False)
+    assert now.left is None and not now.give(kept.rows, _permit(), _row(why=None), now.ends)
+
+
+def test_the_lock_is_every_accounts(tmp_path, monkeypatch):
+    """Another account's file: it may be read alone, and it locks all the same."""
+    path = tmp_path / "lock"
+    old = os.umask(0o077)
+    try:
+        eyelamp.only_one(path, "Kit's").close()
+    finally:
+        os.umask(old)
+    assert path.stat().st_mode & 0o777 == 0o666
+    path.chmod(0o444)
+    first = eyelamp.only_one(path, "Lee's")
+    with pytest.raises(eyelamp.TrackerTaken, match="Kit's"):
+        eyelamp.only_one(path, "mine")
+    first.close()
+    path.unlink()
+    path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(OSError):
+        eyelamp.only_one(path, "mine")
+    assert not (tmp_path / "elsewhere").exists()

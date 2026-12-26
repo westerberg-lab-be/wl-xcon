@@ -27,9 +27,14 @@ RUNNING: list = []
 
 
 def _made(*args, **named):
-    """`wlx taskd` started, or started again: the one of this test that ran before is gone at once."""
+    """`wlx taskd` started, or started again: the one of this test that ran before is killed, once the disk
+    has what was pressed (a kill in the milliseconds before that loses it: `tests/test_xgaze.py`)."""
     while RUNNING:
-        killed(RUNNING.pop().tracker)
+        before = RUNNING.pop().tracker
+        limit = time.monotonic() + 5
+        while before.permission.owed and not before.permission.refused and time.monotonic() < limit:
+            time.sleep(0.002)
+        killed(before)
     sim = named.get("eye_tracker")
     if sim is not None and sim.highest is None and not named.pop("very_first", False):
         sim.highest = 0  # One that ran before: at its very first start "free" goes first.
@@ -114,6 +119,7 @@ def quick(monkeypatch, tmp_path_factory):
     """`state` asked every 20 ms, so no test waits a second for it."""
     monkeypatch.setattr(xgaze, "LOOK_EVERY_S", 0.02)
     monkeypatch.setattr(xgaze, "ORDER_FILE", tmp_path_factory.mktemp("tracker") / "order")
+    monkeypatch.setattr(xgaze, "LOCKS", tmp_path_factory.mktemp("locks"))
     monkeypatch.setattr(eyelamp, "REPEAT_S", 0.02)
     monkeypatch.setattr(eyelamp, "WATCH_S", 0.005)
     monkeypatch.setattr(eyelamp, "TOO_OLD_S", 0.05)
@@ -818,10 +824,6 @@ def test_a_release_as_it_opened_holds_after_a_restart_of_ours(tmp_path):
     _step(service, _open_now(service))
     assert took.wait(5) and sim.eye_lamp
     _step(service, act("released"))
-    limit = time.monotonic() + 10
-    while service.tracker.permission.owed:  # A kill before the disk has it loses the word.
-        assert time.monotonic() < limit
-        time.sleep(0.005)
     sim.deaf.clear()
     again = _made(folders, eye_tracker=sim)
     go.set()
@@ -994,3 +996,154 @@ def test_a_disk_that_hangs_at_a_release_holds_up_no_frame_and_the_lamp_goes(tmp_
     answer, lit, more, waiting = gave[0]
     assert answer and answer["off"] is True and not lit and more > 5 and waiting == 1
     until(service, lambda f: not service.tracker.permission.owed)
+
+
+# ---- no start ends with a lamp left lit (the review of 2026-12-25) ----
+
+
+@pytest.fixture
+def left_lit(tmp_path, monkeypatch):
+    """A lamp lit in a session whose `wlx taskd` was killed, and `--eye-tracker simulated` naming the
+    tracker that holds it; its folders."""
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    killed(RUNNING.pop().tracker)
+    monkeypatch.setattr(xgaze, "named", lambda name: sim)
+    assert sim.eye_lamp
+    return folders, sim
+
+
+def start(folders, *more, **named):
+    return main(test_service._taskd_args(folders, "--allocation", test_service.ALLOCATION,
+                                         "--eye-tracker", "simulated", *more, **named))
+
+
+def raises(kind):
+    def fails(*args, **named):
+        raise kind("made to fail")
+    return fails
+
+
+def dark_with_its_session(sim, capsys):
+    assert not sim.eye_lamp and sim.held["session"] == ONE and sim.names("close") == []
+    assert len(sim.names("open")) == 1
+    said = capsys.readouterr().err
+    assert "did not start, so the eye tracker was told that the head is free. The eye lamp is off." in said
+
+
+@pytest.mark.parametrize("owner, name, kind", [
+    ("cli", "_require_file", SystemExit), ("service", "_bridge_refused", SystemExit),
+    ("service", "_tracker_refused", ValueError), ("service", "_load_rig", SystemExit),
+    ("service", "_load_allocation", SystemExit), ("service", "_sync_refused", SystemExit),
+    ("cli", "_trial_stream_key", SystemExit), ("service", "lock_rig", OSError),
+    ("link", "ZmqLink", OSError), ("cli", "_open_trial_stream", OSError),
+    ("service", "_sync_box", OSError), ("service", "display_for", RuntimeError),
+    ("stranded", "find", OSError), ("service", "_demo_folder_split", OSError),
+    ("kiosk", "open_kiosks", OSError), ("handoff", "owed", PermissionError),
+    ("hostclock", "for_warning", RuntimeError), ("service.Service", "__init__", MemoryError),
+    ("xgazelink", "Listener", OSError), ("service", "_say_started", BrokenPipeError),
+    ("service.Service", "_refresh_host_clock", RuntimeError), ("service.Service", "publish", None),
+])
+def test_whatever_ends_a_start_the_lamp_goes_dark(left_lit, monkeypatch, capsys, owner, name, kind):
+    """Each thing a start does before the eye tracker's first pass, made to fail."""
+    import importlib
+
+    folders, sim = left_lit
+    module, _, cls = owner.partition(".")
+    target = importlib.import_module(f"wl_xcon.{module}")
+    target = getattr(target, cls) if cls else target
+    if kind is None:  # From the first pass on it is the running program's: 7.3 point 8.
+        monkeypatch.setattr(target, name, raises(RuntimeError))
+        with pytest.raises(RuntimeError):
+            start(folders)
+        assert sim.eye_lamp and "may still be on" in capsys.readouterr().err
+        return
+    monkeypatch.setattr(target, name, raises(kind))
+    with pytest.raises(kind):
+        start(folders, "--demo-root", str(folders[2].parent / "demos"))
+    dark_with_its_session(sim, capsys)
+
+
+@pytest.mark.parametrize("more, over", [
+    (["--eye-lamp-limit", "0"], {}), (["--eye-tracker-state-timeout", "nan"], {}), (["--kiosk"], {}),
+    (["--sync-token-file", "x"], {}), (["--eye-source", "nonsense"], {}), ([], {"link": "tcp://127.0.0.1:0"}),
+    ([], {"link": "tcp://10.1.2.3:0,tcp://10.1.2.3:0"}), (["--demo-root", "FILE"], {}),
+    (["--eye-lamp-limit", "none", "--kiosk"], {}), (["--demo", "DEMO"], {})])
+def test_a_start_that_is_refused_darkens(left_lit, tmp_path, capsys, more, over):
+    folders, sim = left_lit
+    (tmp_path / "FILE").write_text("")
+    with pytest.raises(SystemExit):
+        start(folders, *[str(tmp_path / one) if one in ("FILE", "DEMO") else one for one in more], **over)
+    dark_with_its_session(sim, capsys)
+
+
+def test_a_start_that_waits_for_a_demo_to_end_darkens_first(left_lit, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    seen = []
+
+    def lock(*, exclusive, wait=False):
+        if wait:
+            seen.append(sim.eye_lamp)
+            raise KeyboardInterrupt
+        return None
+
+    monkeypatch.setattr(module, "lock_rig", lock)
+    assert start(folders) == 130 and seen == [False]
+
+
+def test_a_start_that_hangs_darkens_once_the_time_is_over(left_lit, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    limit = time.monotonic() + 10
+
+    def hangs(path):
+        while sim.eye_lamp:
+            assert time.monotonic() < limit
+            time.sleep(0.01)
+        raise SystemExit("and gave up")
+
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(SystemExit, match="and gave up"):
+        start(folders, "--eye-lamp-limit", "0.2")
+    assert not sim.eye_lamp
+
+
+def test_a_start_refused_beside_another_wlx_taskd_sends_nothing(tmp_path, monkeypatch, capsys):
+    folders = _folders(tmp_path)
+    service, sim = opened(tmp_path, folders=folders)
+    monkeypatch.setattr(xgaze, "named", lambda name: sim)
+    asked = sim.names("head")
+    for more in ([], ["--eye-lamp-limit", "0"]):
+        with pytest.raises(SystemExit):
+            start(folders, *more)
+    assert sim.eye_lamp and sim.names("head") == asked
+    assert "did not start" not in capsys.readouterr().err
+
+
+def test_it_starts_with_a_folder_it_may_not_write_darkens_and_says_why(left_lit, monkeypatch):
+    """`~/.wlx` read-only: it refused to start, sent nothing, and the lamp stayed lit."""
+    folders, sim = left_lit
+    home, shown = xgaze.ORDER_FILE.parent, []
+    for path in home.iterdir():
+        path.chmod(0o444)
+    home.chmod(0o555)
+
+    def serve(self, stop):
+        limit = time.monotonic() + 10
+        while sim.eye_lamp or not self.tracker.permission.refused:
+            assert time.monotonic() < limit
+            self.step()
+        self.step()
+        shown.append(self.tracker.frame())
+
+    monkeypatch.setattr(test_service.Service, "serve", serve)
+    try:
+        assert start(folders) == 0
+    finally:
+        home.chmod(0o755)
+    (frame,) = shown
+    assert {xgaze.NOT_KEPT, xgaze.NOT_STORED} <= set(frame["faults"]) and frame["eye_lamp"] != "on"
+    assert sim.held["session"] == ONE and len(sim.names("open")) == 1

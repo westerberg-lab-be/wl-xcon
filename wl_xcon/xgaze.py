@@ -52,9 +52,25 @@ from .eyelamp import (  # noqa: F401 -- some are this module's to those who use 
 
 #: **Where the number on each request is kept** (`eyelamp.Orders`): one file for every process and
 #: root on this computer. `WLX_EYE_ORDER` names another, for tests.
-#: **Beside it, for each eye tracker by its address**: the last word on the head (`eyelamp.Permission`),
-#: and the lock of the one program that may use it (`eyelamp.only_one`).
+#: **Beside it, for each eye tracker by its address**: the last word on the head (`eyelamp.Permission`).
 ORDER_FILE = Path(os.environ.get("WLX_EYE_ORDER") or Path.home() / ".wlx" / "eye_tracker_order")
+
+
+def _locks() -> Path:
+    """The first of these that every account of this computer may write to, by its mode, so that every
+    account finds the same one."""
+    for folder in ("/run/lock", "/Users/Shared"):
+        try:
+            if os.stat(folder).st_mode & 0o002:
+                return Path(folder)
+        except OSError:
+            pass
+    return Path("/var/tmp")
+
+
+#: **Where the lock of the one program for each eye tracker is** (`eyelamp.only_one`): one place for every
+#: account of this computer. `WLX_EYE_LOCKS` names another, for tests.
+LOCKS = Path(os.environ.get("WLX_EYE_LOCKS") or _locks())
 #: The tracker's own folder in the session's, **named here alone**: `xgaze` comes with version 2 of
 #: wl-xgaze's files, in one step with its name in `handoff.SYSTEMS` (XC-742).
 FOLDER = "xeyes"
@@ -73,6 +89,9 @@ REPLY_S = 10.0
 #: How long a release may go unproved before staff are told to pull the box's plug: "free" is answered
 #: only once the box has said that the lamps are dark. wl-xgaze's proposal of 2026-12-25, unmeasured.
 DARK_SAID_S = 0.5
+#: How long a start that failed sees to the lamp before it ends, at most (`Tracker.no_start`): "off" is
+#: said only once nothing sent before can light it any more (`eyelamp.TOO_OLD_S`).
+NO_START_S = 10.0
 #: How often a tracker that does not answer is asked, before a trial that uses no eye.
 SILENT_LOOK_S = 30.0
 
@@ -155,6 +174,21 @@ NO_WORD = "its answer does not say what the lamps do"
 #: What stands on the page while the rule on the eye lamp is not whole on our side.
 NOT_KEPT = ("The last word on the head could not be written to the disk. It holds now, but a restart of "
             "wlx taskd would not know of it. It is tried again: make room on the disk.")
+#: The same, of the number that each request carries (`eyelamp.Orders`).
+NOT_STORED = ("This computer cannot store what it must before a lamp is lit (the folder .wlx of the account "
+              "that runs wlx taskd), so it lights none. It is tried again: make room on the disk, or make "
+              "that folder writable.")
+#: While it is not known whether another program uses the same eye tracker.
+NOT_ALONE = ("This computer cannot tell whether another wlx taskd uses this eye tracker (its lock could not "
+             "be made), so this one lights no lamp. See to the disk, then stop wlx taskd and start it "
+             "again.")
+#: What a program before this one left is not taken (`eyelamp.Permission.lost`), in words.
+WORD_LOST = {
+    eyelamp.UNREAD: "What was said of the head before wlx taskd was started again could not be read, so the "
+                    "eye tracker is told that the head is free.",
+    eyelamp.UNKEPT: "What was said of the head before wlx taskd was started again cannot be kept on this "
+                    "computer's disk, so it does not count, and the eye tracker is told that the head is free.",
+}
 NO_KEEPER = ("The part of wlx taskd that turns the eye lamp off is not running, so no trial starts. Take "
              "the animal out of the booth, then stop wlx taskd and start it again.")
 IN_TRIAL = "a trial is about to run, and nothing is sent to the eye tracker in one; press again"
@@ -403,16 +437,21 @@ class Tracker(Gate):
 
     `wall` stamps the record, `clock` paces the asks. `ended_here(session)` is the `xcon` folder of a
     session that has ended on this rig, or `None`; `waiting()`, of each one that is open here or waits to
-    be taken up again, by its number. `unasked_s`: `eyelamp.UNASKED_S`, as this rig sets it. `by_hand`: a test takes its threads' steps itself. **Raises
-    `eyelamp.TrackerTaken` where another program has this eye tracker**, and `OSError` where nothing can be kept
-    on the disk for it."""
+    be taken up again, by its number. `unasked_s`: `eyelamp.UNASKED_S`, as this rig sets it. `day`: the
+    wall clock that time is counted by beside `clock`, which goes on while the computer sleeps, as
+    `service.Service.wall_now` does not. `by_hand`: a test takes its threads' steps itself.
+
+    **Raises `eyelamp.TrackerTaken` where another program has this eye tracker, and nothing else**: where
+    nothing can be kept on the disk it is made all the same, darkens, lights nothing, and says why
+    (`_sound`)."""
 
     def __init__(self, wire, *, wall: Callable[[], float],
                  clock: Callable[[], float] = time.monotonic,
                  ended_here: Callable[[str], Path | None] = lambda session: None,
                  waiting: Callable[[], dict[str, Path]] = dict,
                  state_s: float = STATE_S, reply_s: float = REPLY_S, by_hand: bool = False,
-                 orders: Path | None = None, unasked_s: float | None = None):
+                 orders: Path | None = None, unasked_s: float | None = None,
+                 locks: Path | None = None, day: Callable[[], float] = time.time):
         self.wire, self.wall, self.clock = wire, wall, clock
         self.ended_here, self.waiting = ended_here, waiting
         #: What each session is called on the standing sign, once it could be read (`_called`).
@@ -424,9 +463,12 @@ class Tracker(Gate):
         orders = orders or ORDER_FILE
         self.orders = Orders(orders, wall)
         address = str(wire.address)
-        mine = f"{orders.name}.{hashlib.sha256(address.encode()).hexdigest()[:12]}"
-        self._alone = eyelamp.only_one(orders.with_name(mine + ".lock"), (
-            f"process {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M')}"))
+        named = hashlib.sha256(address.encode()).hexdigest()[:12]
+        try:
+            self._alone = eyelamp.only_one((locks or LOCKS) / f"wlx-eye-tracker.{named}.lock", (
+                f"process {os.getpid()}, started {time.strftime('%Y-%m-%d %H:%M')}"))
+        except OSError:
+            self._alone = None
         self.orders.next()  # So that what darkens has a number from the start.
         #: Something that darkens has been answered since the tracker last said it has no number.
         self._numbered = False
@@ -434,10 +476,12 @@ class Tracker(Gate):
         #: The sessions of ours that ended here and may still be held there.
         self.ended: dict[str, _Ended] = {}
         #: **Whether the eye lamp may be lit** (`eyelamp`), and what sees to it that it is not.
-        self.permission = Permission(orders.with_name(mine + ".word"), wall, clock,
-                                     unasked_s=unasked_s)
+        self.permission = Permission(orders.with_name(f"{orders.name}.{named}.word"), day, clock,
+                                     unasked_s=unasked_s, alone=self._alone is not None)
         self.keeper = Keeper(self, by_hand)
-        self.beside = Beside(self.permission, by_hand)
+        self.beside = Beside(self.permission, self.orders, by_hand)
+        #: This program did not start (`no_start`).
+        self.leaving = False
         #: The last message of ours that could have changed a lamp, whatever it was; the last that could
         #: have lit one. **As this starts, one may be on its way still**, from before we were killed.
         self.last_sent: object = object()
@@ -485,7 +529,10 @@ class Tracker(Gate):
         self._unwritten = False
         #: The acts that darken whose first silence, or refusal, has been said.
         self._told: set = set()
-        self._stirred = False
+        #: Whether the first pass was taken, and with it what was left lit from before was looked at.
+        self.begun = False
+        if self.permission.lost:
+            self._say("warning", WORD_LOST[self.permission.lost])
         for worker in (self.beside, self.keeper):  # Last: they read the rest of this.
             worker.revive()
 
@@ -497,7 +544,21 @@ class Tracker(Gate):
             time.sleep(0.01)
         self.keeper.gone()
         self.beside.gone()
-        self._alone.close()
+        if self._alone is not None:
+            self._alone.close()
+
+    def no_start(self) -> str:
+        """**The program that made this could not start, so nobody can be asked how the head is**: no
+        permission, and "free", waited for `NO_START_S` at most; what to say of it. The session stays open
+        there, for the next start to take up."""
+        self.leaving = True
+        self._no_more("not started")
+        self.keeper.stir(("head", None, None, None))
+        until = time.monotonic() + NO_START_S
+        while self.keeper.busy and time.monotonic() < until:
+            time.sleep(0.01)
+        return ("wlx taskd did not start, so the eye tracker was told that the head is free. "
+                + ("The eye lamp is off." if self.eye_word() == "off" else PULL_PLUG))
 
     # ---- the record and the feed ----
 
@@ -667,6 +728,8 @@ class Tracker(Gate):
                                  "for it, or go on without eye tracking.")
         if self.state.session is not None or self.ended:
             return "closing", REFUSALS["closing"]
+        if not self.permission.alone:
+            return "not_alone", NOT_ALONE
         return "busy", f"What the eye tracker lights is not settled yet: {STILL_ANSWERING}."
 
     def _head_said(self, head: str, by: Actor, how: str, where: str = "",
@@ -979,8 +1042,8 @@ class Tracker(Gate):
             self._patient = True
         if self._busy_trial:
             return
-        if not self._stirred:  # Whatever was left lit before we started (`eyelamp`, rule 3).
-            self._stirred = True
+        if not self.begun:  # Whatever was left lit before we started (`eyelamp`, rule 3).
+            self.begun = True
             self.keeper.stir()
         left = self.permission.left
         if self.visit is None and left is not None and self.waits_here(left.session) is None:
@@ -1003,7 +1066,8 @@ class Tracker(Gate):
                 worker.died = False
                 self._say("warning", f"a part of wlx taskd that sees to the eye lamp had stopped "
                                      f"({worker.name}), and was started again")
-        faults = (NO_KEEPER,) * bool(dead) + (NOT_KEPT,) * self.permission.refused
+        faults = ((NO_KEEPER,) * bool(dead) + (NOT_ALONE,) * (not self.permission.alone)
+                  + (NOT_KEPT,) * self.permission.refused + (NOT_STORED,) * (not self.orders.stored))
         for said in faults:
             if said not in self._faults:
                 self._say("warning", said)
@@ -1349,6 +1413,8 @@ class Tracker(Gate):
             visit.unknown = False
             self._eyes()
             return
+        if self.presses:
+            return  # One came while this was compared, and what it ended is no disagreement.
         self._row("mismatch", said=visit.sent, held=s.head, without_eyes=visit.without,
                   held_without_eyes=s.without_eyes)
         self._no_more("the tracker held another head")
@@ -1629,7 +1695,7 @@ class Tracker(Gate):
             "faults": self._faults + (unasked_said(self.permission.unasked_s),) * self._unasked,
             "standing": self.standing(),
             "dark_in_s": (None if self.permission.left is None or math.isinf(self.permission.until)
-                          else max(0.0, self.permission.until - self.clock())),
+                          else self.permission.time_left()),
             "may_release": (eye != "off" or self.permission.held is not None
                             or self.permission.left is not None
                             or visit is not None and visit.phase in ("opening", "looking")),

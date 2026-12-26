@@ -22,7 +22,7 @@ def rig(tmp_path):
     """A tracker with a head-fixed session open and its lamp lit, its keeper on its own thread; nobody
     takes a pass of it from here on, as in a trial."""
     sim = Simulated()
-    made = xgaze.Tracker(sim, wall=time.time, orders=tmp_path / "order")
+    made = xgaze.Tracker(sim, wall=time.time, orders=tmp_path / "order", locks=tmp_path)
     folder = tmp_path / ONE / "xcon"
     folder.mkdir(parents=True)
     made.lighting = xgaze.Lighting()  # Nothing is on its way from before it.

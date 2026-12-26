@@ -44,6 +44,7 @@ class Rig:
         #: The sessions that ended here, and the ones that wait to be taken up again.
         self.ended, self.waits = {}, {}
         self.unasked_s = None
+        self.day = 0.0  # How far the wall clock has gone beyond the other: a sleep, or a clock set.
         self.tracker = None
         self.tracker = self.again()
 
@@ -54,7 +55,8 @@ class Rig:
             killed(self.tracker)
         return Tracker(self.sim, wall=lambda: 1.0 + self.clock.at, clock=self.clock,
                        ended_here=self.ended.get, waiting=lambda: self.waits, by_hand=True,
-                       orders=self.root / "order", unasked_s=self.unasked_s)
+                       orders=self.root / "order", unasked_s=self.unasked_s, locks=self.root,
+                       day=lambda: 1.0 + self.clock.at + self.day)
 
     def keep(self) -> None:
         """The keeper's steps that are due, as its thread takes them."""
@@ -1455,6 +1457,28 @@ def test_a_form_with_no_word_on_what_it_showed_lights_nothing(rig):
     assert not rig.sim.eye_lamp and rig.tracker.visit.word == "ask"
 
 
+@pytest.mark.parametrize("limit", [None, math.inf])
+def test_a_release_neither_heard_nor_written_darkens_at_the_restart(rig, monkeypatch, limit):
+    """Each restart began the ten minutes anew, and the lamp was lit after four of them."""
+    rig.unasked_s = limit
+    rig.open(FIXED)
+    monkeypatch.setattr(eyelamp.Permission, "_put", lambda self, word: False)
+    rig.sim.deaf |= {"head", "state"}
+    rig.tracker.release(LEE)
+    rig.settle(2)
+    unresumed(rig)
+    assert rig.sim.eye_lamp
+    rig.sim.deaf.clear()
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and rig.tracker.visit is None
+    assert rig.sim.names("head")[-1] == {"head": FREE, "who": "wl-xcon", "session": ONE, "recording": 1}
+    assert any(xgaze.WORD_LOST[eyelamp.UNKEPT] in text for _, _, text in rig.tracker.heard())
+    assert xgaze.NOT_KEPT in rig.tracker.frame()["faults"]
+    rig.tracker.resume(ONE, rig.folder(), "testmonk")
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and rig.tracker.permission.held is None
+
+
 def test_a_release_the_disk_did_not_take_lights_for_ten_minutes_at_most_after_a_kill(rig, monkeypatch):
     rig.open(FIXED)
     monkeypatch.setattr(eyelamp.Permission, "_put", lambda self, word: False)
@@ -1463,8 +1487,8 @@ def test_a_release_the_disk_did_not_take_lights_for_ten_minutes_at_most_after_a_
     rig.settle(2)
     assert xgaze.NOT_KEPT in rig.tracker.frame()["faults"]
     assert [text for kind, _, text in rig.tracker.heard() if text == xgaze.NOT_KEPT] == [xgaze.NOT_KEPT]
+    monkeypatch.undo()  # There is room again just as our program is killed.
     unresumed(rig)
-    monkeypatch.undo()
     rig.sim.deaf.clear()
     rig.settle(30)
     assert rig.sim.eye_lamp and rig.tracker.frame()["dark_in_s"] > 500, "nobody can know better"
@@ -1573,17 +1597,19 @@ def test_a_second_program_for_the_same_tracker_is_none_and_closes_nothing(rig):
     rig.open(FIXED)
     asked = list(rig.sim.asked)
     with pytest.raises(eyelamp.TrackerTaken, match=f"process {os.getpid()}"):
-        Tracker(rig.sim, wall=time.time, orders=rig.root / "order")
+        Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    with pytest.raises(eyelamp.TrackerTaken):  # Another account, whose own folder is elsewhere.
+        Tracker(rig.sim, wall=time.time, orders=rig.root / "another home" / "order", locks=rig.root)
     assert rig.sim.eye_lamp and rig.sim.asked == asked
     other = Simulated()
     other.address = "another tracker"
-    killed(Tracker(other, wall=time.time, by_hand=True, orders=rig.root / "order"))
+    killed(Tracker(other, wall=time.time, by_hand=True, orders=rig.root / "order", locks=rig.root))
 
 
 def test_a_disk_that_hangs_holds_up_nothing_that_darkens(tmp_path, monkeypatch):
     """On the threads as they are, from the thread the press came on."""
     sim, go = Simulated(), threading.Event()
-    tracker = Tracker(sim, wall=time.time, orders=tmp_path / "order")
+    tracker = Tracker(sim, wall=time.time, orders=tmp_path / "order", locks=tmp_path)
     tracker.lighting = eyelamp.Lighting()
     folder = tmp_path / ONE / "xcon"
     folder.mkdir(parents=True)
@@ -1939,3 +1965,150 @@ def test_the_standing_sign_where_the_record_says_little(rig):
     rig.settle(2)
     assert any("holds session X9, which is not open here" in text
                for text in rig.tracker.frame()["standing"])
+
+
+# ---- what a start finds (the review of 2026-12-25) ----
+
+
+def never_lit(rig):
+    """Whatever a person tries: no lamp of this rig is lit, and none was asked to be."""
+    before = len(rig.sim.names("open"))
+    rig.tracker.start_check(KIT)
+    rig.settle(2)
+    rig.tracker.open("2027-01-14_02", rig.folder("2027-01-14_02"), "testmonk", FIXED, KIT,
+                     confirmed=rig.tracker.changes)
+    rig.settle(2)
+    rig.fixed()
+    rig.settle(2)
+    rig.tracker.without_eyes(KIT)
+    rig.settle(8)
+    assert not rig.sim.eye_lamp and not rig.sim.names("open")[before:]
+
+
+@pytest.mark.parametrize("limit", [None, math.inf])
+def test_a_folder_that_may_not_be_written_starts_all_the_same_darkens_and_lights_nothing(rig, limit):
+    rig.unasked_s = limit
+    rig.root = home = rig.root / "home"
+    home.mkdir()
+    rig.tracker = rig.again()
+    rig.open(FIXED)
+    assert rig.sim.eye_lamp
+    home.chmod(0o555)
+    for path in home.glob("order*"):
+        path.chmod(0o444)
+    try:
+        again(rig)
+        rig.settle(2)
+        assert not rig.sim.eye_lamp
+        assert {xgaze.NOT_KEPT, xgaze.NOT_STORED} <= set(rig.tracker.frame()["faults"])
+        (home / ONE).chmod(0o755)
+        rig.sim.held = None
+        home.chmod(0o755)
+        rig.folder("2027-01-14_02")
+        home.chmod(0o555)
+        never_lit(rig)
+    finally:
+        home.chmod(0o755)
+        for path in home.glob("order*"):
+            path.chmod(0o644)
+    rig.settle(4)
+    assert rig.tracker.frame()["faults"] == (), "it is tried again until it goes"
+
+
+def again(rig):
+    """Killed, and started again, with its session waiting here."""
+    rig.waits[ONE] = rig.folder()
+    rig.tracker = rig.again()
+
+
+@pytest.mark.parametrize("limit", [None, math.inf])
+def test_with_no_lock_to_be_had_it_starts_darkens_and_lights_nothing(rig, monkeypatch, limit):
+    rig.unasked_s = limit
+    rig.open(FIXED)
+    monkeypatch.setattr(eyelamp, "only_one", lambda *a: (_ for _ in ()).throw(PermissionError(13, "no")))
+    again(rig)
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and xgaze.NOT_ALONE in rig.tracker.frame()["faults"]
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(2)
+    never_lit(rig)
+    rig.tracker.gone()
+
+
+def test_a_word_that_cannot_be_read_darkens_at_once_and_says_why(rig):
+    rig.open(FIXED)
+    rig.tracker.permission.path.write_text("{torn")
+    again(rig)
+    rig.settle(2)
+    assert not rig.sim.eye_lamp
+    assert any(xgaze.WORD_LOST[eyelamp.UNREAD] in text for _, _, text in rig.tracker.heard())
+
+
+def test_a_computer_that_slept_after_a_restart_darkens_as_it_wakes(rig):
+    rig.open(FIXED)
+    again(rig)
+    rig.settle(8)
+    assert rig.sim.eye_lamp and rig.tracker.frame()["dark_in_s"] > 500
+    rig.day += 8 * 3600
+    assert rig.tracker.frame()["dark_in_s"] == 0
+    rig.settle(1.5)
+    assert not rig.sim.eye_lamp
+
+
+def test_with_no_limit_a_night_asleep_leaves_the_lamp_as_it_was(rig):
+    rig.unasked_s = math.inf
+    rig.open(FIXED)
+    again(rig)
+    rig.day += 8 * 3600
+    rig.settle(5)
+    assert rig.sim.eye_lamp and rig.tracker.frame()["dark_in_s"] is None
+
+
+@pytest.mark.parametrize("when", ["as the permission ends", "as it is compared"])
+def test_a_state_judged_as_a_release_is_pressed_closes_nothing(rig, monkeypatch, when):
+    """The press comes on a thread of its own, in the middle of the session thread's `_judge`."""
+    rig.open(FIXED)
+    permission, judge = rig.tracker.permission, rig.tracker._judge
+    if when == "as the permission ends":
+        end = permission.end
+        monkeypatch.setattr(permission, "end", lambda *a: (end(*a), judge()))
+        rig.tracker.release(LEE)
+    else:
+        covers = permission.covers
+
+        def pressed(session):
+            monkeypatch.setattr(permission, "covers", covers)
+            rig.tracker.release(LEE)
+            return covers(session)
+
+        monkeypatch.setattr(permission, "covers", pressed)
+        judge()
+    assert rig.tracker.visit.phase == "open" and rig.rows("mismatch") == []
+    monkeypatch.undo()
+    rig.settle(2)
+    assert not rig.sim.eye_lamp and rig.tracker.visit.phase == "open" and rig.sim.names("close") == []
+
+
+def test_a_start_that_failed_tells_it_that_the_head_is_free_and_keeps_the_session(rig, monkeypatch):
+    rig.open(FIXED)
+    killed(rig.tracker)
+    monkeypatch.setattr(eyelamp, "TOO_OLD_S", 0.05)
+    tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    said = tracker.no_start()
+    tracker.gone()
+    assert not rig.sim.eye_lamp and "The eye lamp is off." in said and rig.sim.names("close") == []
+    assert rig.sim.names("head")[-1]["who"] == "wl-xcon"
+    rig.waits[ONE] = rig.folder()
+    rig.tracker = rig.again()
+    assert rig.tracker.permission.left is None, "the next start finds none"
+
+
+def test_a_start_that_failed_and_is_not_heard_says_so_in_time(rig, monkeypatch):
+    rig.open(FIXED)
+    killed(rig.tracker)
+    monkeypatch.setattr(xgaze, "NO_START_S", 0.2)
+    rig.sim.deaf |= {"head", "state"}
+    tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    began = time.monotonic()
+    assert xgaze.PULL_PLUG in tracker.no_start() and time.monotonic() - began < 2
+    rig.tracker = tracker

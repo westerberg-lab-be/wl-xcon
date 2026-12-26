@@ -2491,11 +2491,6 @@ def main(argv: list[str] | None = None) -> int:
 
         # Which wl-xcon this is, before anything can change under it (XC-340).
         _software.take()
-        # A missing rig or allocation is a sentence here, as in `check` and `run` (XC-145).
-        # `--subjects` and `--tasks` are held to being folders in `service.run`; `--bounds` is
-        # not a flag of this command (its animals' own are loaded by `Service._open`).
-        _require_file(args.rig, "--rig")
-        _require_file(args.allocation, "--allocation")
         return _service.run(args)
 
     if args.command == "run":

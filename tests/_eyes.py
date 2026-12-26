@@ -7,4 +7,5 @@ def killed(tracker) -> None:
     """`tracker`'s program gone at once: nothing more is sent or written, and its lock is free."""
     tracker.keeper.gone()
     tracker.beside.gone()
-    tracker._alone.close()
+    if tracker._alone is not None:
+        tracker._alone.close()

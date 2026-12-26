@@ -65,6 +65,8 @@ LOCK_S = 0.2
 #: What lights a lamp is refused by the tracker once it is this old, so one that had no answer may
 #: still be taken until then, and not after.
 TOO_OLD_S = 5.0
+#: Why what a program before this one left does not count.
+UNREAD, UNKEPT = "not readable", "not kept"
 #: How many numbers are kept for what darkens, with each one that is stored (`Orders.dark`).
 SPARE = 1000
 
@@ -94,21 +96,25 @@ class Permission:
     record gets an `eye_lamp` row of each too, which nothing here reads."""
 
     def __init__(self, path: Path, wall: Callable[[], float], clock: Callable[[], float],
-                 beside: Callable[[], None] = lambda: None, unasked_s: float | None = None):
+                 beside: Callable[[], None] = lambda: None, unasked_s: float | None = None,
+                 alone: bool = True):
         self.path, self.wall, self.clock, self._beside = path, wall, clock, beside
+        #: Whether no other program can have this eye tracker (`only_one`): if not, none is ever given.
+        self.alone = alone
         #: `UNASKED_S`, or what this rig sets; `math.inf` for no limit.
         self.unasked_s = UNASKED_S if unasked_s is None else unasked_s
         self.held: Permit | None = None
         self.left: Permit | None = None
-        self.until = -math.inf
+        #: Until when, on `clock` and on `wall`: whichever says first that it is over (`time_left`).
+        self.until = self._day = -math.inf
+        #: Why what a program before this one left does not count: `UNREAD`, `UNKEPT`, or "".
+        self.lost = ""
         self.ends = 0
         #: Short, and never held over a write; `_disk` is the writers' own.
         self._lock, self._disk = threading.Lock(), threading.Lock()
         #: The words that ended one and are not on the disk yet: `[n, rows, row]`; whether the first of
         #: them was tried in vain.
         self._owed: deque = deque()
-        #: The word found, with when this program started, while the disk has not taken that.
-        self._started: dict | None = None
         self.refused = False
         #: Why the last word ended one, where that is what it says.
         self.why = ""
@@ -116,27 +122,40 @@ class Permission:
         self._found()
 
     def _found(self) -> None:
-        """**What a program before this one left** (rule 3). A file that is missing or cannot be read, or
-        says anything but "fixed", leaves nothing. When the first program after the word started is
-        kept in it, so that one started again and again does not begin the time anew."""
+        """**What a program before this one left** (rule 3). A file that is missing, or says anything but
+        "fixed", leaves nothing. When the first program after the word started is kept in it, so that
+        one started again and again does not begin the time anew. **One that cannot be read, or that
+        cannot be written now, leaves nothing either**: a word that ended it may have been lost, and the
+        time could not be kept. That is a word of its own, written as soon as the disk takes it."""
+        now = self.wall()
         try:
             word = json.loads(self.path.read_text(encoding="utf-8"))
             self._n = int(word["n"])
-            if word["fixed"] is not True:
+            if word["fixed"] is False:
                 self.why = str(word.get("why") or "")
                 return
+            if word["fixed"] is not True:
+                raise ValueError
             left = Permit(str(word["session"]), int(word["opening"]), str(word["by"]), float(word["at"]))
-            now = self.wall()
             since = float(now if word.get("since") is None else word["since"])
             # A clock set back since says nothing of how long it was: no time is left then.
-            stays = (self.unasked_s if math.isinf(self.unasked_s)
-                     else since + self.unasked_s - now if since <= now else 0.0)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            day = since + self.unasked_s if since <= now or math.isinf(self.unasked_s) else now
+        except FileNotFoundError:
             return
-        if word.get("since") is None:
-            started = {**word, "since": now}
-            self._started = None if self._put(started) else started
-        self.left, self.until = left, self.clock() + stays
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            self.lost = UNREAD
+        else:
+            if self.alone and self._put({**word, "since": since}):
+                self.left, self._day, self.until = left, day, self.clock() + (day - now)
+                return
+            self.lost = UNKEPT
+        self.end(None, {"why": self.lost, "by": None, "at": now})
+
+    def time_left(self) -> float:
+        """How long the lamp may still stay as a program before this one left it, `math.inf` for no limit.
+        **By both clocks, and the shorter counts**: `clock` stands still while the computer sleeps, and
+        `wall` can be set back."""
+        return max(0.0, min(self.until - self.clock(), self._day - self.wall()))
 
     def _next(self) -> int:
         self._n = max(self._n + 1, int(self.wall() * 1e6))
@@ -146,12 +165,12 @@ class Permission:
         """Whether the lamp may stay lit in `session`."""
         held, left = self.held, self.left
         return (held is not None and held.session == session
-                or left is not None and left.session == session and self.clock() < self.until)
+                or left is not None and left.session == session and self.time_left() > 0)
 
     def give(self, rows: Path, permit: Permit, row: dict, ends: int) -> bool:
         """`permit` held once it is on the disk, after every word before it; not where it could not be
         written, nor where a word ended one since `ends` was read."""
-        if not self.write_owed():
+        if not self.alone or not self.write_owed():
             return False
         with self._lock:
             if ends != self.ends:
@@ -183,20 +202,16 @@ class Permission:
 
     def overdue(self) -> bool:
         """Whether nobody has said for `unasked_s` that the head is still fixed."""
-        return self.left is not None and self.clock() >= self.until
+        return self.left is not None and self.time_left() <= 0
 
     @property
     def owed(self) -> bool:
-        return bool(self._owed or self._started)
+        return bool(self._owed)
 
     def write_owed(self) -> bool:
         """What is not on the disk yet, tried in its order; whether none is left. A session's own row
         that cannot be written keeps no word from its file."""
         with self._disk:
-            if self._started is not None and not self._put(self._started):
-                self.refused = True
-                return False
-            self._started = None
             for one in list(self._owed):
                 n, rows, row = one
                 put = self._put({"n": n, "fixed": False, "session": None, "opening": None,
@@ -265,19 +280,34 @@ class TrackerTaken(Exception):
 
 def only_one(path: Path, who: str):
     """**This program's alone, until the file given back is closed** or the program is gone, however it
-    ended: a lock on a file named for the eye tracker's address. `TrackerTaken` names who holds it."""
+    ended: a lock on a file named for the eye tracker's address, **for every account of this computer**
+    (`xgaze.LOCKS`), so one account's file must do for another's: opened to read is enough for a lock.
+    `TrackerTaken` names who holds it; `OSError` where there is no telling whether anybody does."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    file = open(os.open(path, os.O_RDWR | os.O_CREAT, 0o666), "r+", encoding="utf-8")
+    try:
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o666))
+        os.chmod(path, 0o666)  # Whatever this account's own mask is.
+    except FileExistsError:
+        pass
+    try:
+        file = open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+", encoding="utf-8", errors="replace")
+    except PermissionError:
+        file = open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8", errors="replace")
     try:
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    except BlockingIOError:
         said = file.read(500).strip()
         file.close()
-        raise TrackerTaken(f"another wlx taskd on this computer uses this eye tracker "
-                    f"({said or 'it does not say which'})") from None
-    file.truncate(0)
-    file.write(who)
-    file.flush()
+        raise TrackerTaken("another wlx taskd on this computer uses this eye tracker "
+                           f"({said or 'it does not say which'})") from None
+    except OSError:
+        file.close()
+        raise
+    try:
+        os.truncate(file.fileno(), 0)
+        os.pwrite(file.fileno(), who.encode("utf-8"), 0)
+    except OSError:
+        pass  # Another account's file, or no room: locked all the same.
     return file
 
 
@@ -310,6 +340,8 @@ class Orders:
         self._highest = 0
         #: The numbers stored and not given out yet: the next, and the last.
         self._spare = (1, 0)
+        #: Whether the last try to store one went well; `Beside` tries again until it does.
+        self.stored = True
         self._lock = threading.Lock()
 
     def heard(self, highest: int | None) -> None:
@@ -329,7 +361,7 @@ class Orders:
                 last = int(said) if said.isdecimal() and int(said) <= MOST else 0
                 order = max(last, self._highest, self._spare[1], int(self.wall() * 1e6) - 1) + 1
                 if order + SPARE > MOST:
-                    return None
+                    raise OverflowError
                 file.seek(0)
                 # As wide as any, so a shorter one never leaves digits of a longer one behind.
                 file.write(f"{order + SPARE:019d}\n")
@@ -337,10 +369,12 @@ class Orders:
                 file.flush()
                 os.fsync(file.fileno())
         except (OSError, ValueError, OverflowError):
+            self.stored = False
             return None
         with self._lock:
             self._highest = max(self._highest, order)
             self._spare = order + 1, order + SPARE
+        self.stored = True
         return order
 
     def dark(self) -> int | None:
@@ -585,21 +619,23 @@ class Worker:
 
 class Beside(Worker):
     """**The writing that nothing waits for**: each word that ended a permission, until the disk takes
-    it."""
+    it; and numbers for `orders`, once it takes those again."""
 
     name = "wlx eye lamp writer"
 
-    def __init__(self, permission: Permission, by_hand: bool = False):
-        self.permission = permission
+    def __init__(self, permission: Permission, orders: Orders, by_hand: bool = False):
+        self.permission, self.orders = permission, orders
         super().__init__(by_hand)
         permission._beside = self._wake.set
-        if permission.owed:
+        if permission.owed or not orders.stored:
             self._wake.set()
 
     def due(self) -> float | None:
         self._wake.clear()
         try:
-            return None if self.permission.write_owed() else REPEAT_S
+            written = self.permission.write_owed()
+            stored = self.orders.stored or self.orders.next() is not None
+            return None if written and stored else REPEAT_S
         except Exception:  # noqa: BLE001 -- tried again, whatever it was
             self.permission.refused = True
             return REPEAT_S
@@ -652,8 +688,9 @@ class Keeper(Worker):
             if self.busy:
                 return self.step()
             permission = self.tracker.permission
-            return None if permission.left is None or math.isinf(permission.until) else max(
-                0.0, permission.until - self.tracker.clock())
+            # Looked at every `REPEAT_S`: a wait would stand still, too, while the computer sleeps.
+            return None if permission.left is None or math.isinf(permission.until) else min(
+                REPEAT_S, permission.time_left())
         except Exception as broken:  # noqa: BLE001 -- what darkens never ends with a fault
             self.told.append(("broken", None, None, None, 0.0, None,
                               f"{type(broken).__name__}: {broken}"[:200], 0.0))
@@ -762,7 +799,7 @@ class Gate:
         darkens is owed, and nothing pressed waits."""
         return (self.state is not None and self.state.session is None and not self.presses
                 and (not self.keeper.busy or self.keeper.watching) and self._acts.out is None
-                and self.keeper.alive and self.beside.alive)
+                and self.keeper.alive and self.beside.alive and self.permission.alone)
 
     def uncovered_by(self, state: State) -> str | None:
         """`uncovered` for the session `state` names. **Ours** is the open one, unless it is
@@ -772,7 +809,9 @@ class Gate:
             state = replace(state, unordered=False)  # Told once by us: more would not help it.
         if session is None:
             return uncovered(state, False, False)
-        if visit is not None and visit.session == session:
+        if self.leaving:
+            ours = True  # This program did not start: "free" is enough, and the next one sees to the rest.
+        elif visit is not None and visit.session == session:
             ours = visit.phase in ("opening", "looking", "open") and not visit.ending
         else:
             ours = session not in self.ended and self.waits_here(session) is not None
@@ -936,8 +975,9 @@ class Gate:
 
     def _press(self, press: _Press, command: str) -> None:
         visit, seen = press.visit, self.seen.state
-        self._no_more(press.how, press.by, press.where, press.at)
+        # In this order, so that whoever sees the permission ended for it sees the press too (`_judge`).
         self.presses.append(press)
+        self._no_more(press.how, press.by, press.where, press.at)
         if visit is not None and visit.recording is not None:
             held = visit.session, visit.recording
         elif seen is not None and seen.session is not None and command == "head":

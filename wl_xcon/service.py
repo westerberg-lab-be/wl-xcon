@@ -1156,18 +1156,6 @@ class Service:
         #: The stranded sessions under `--root`, each demo's among them offered only *end*, and
         #: after them each real one in the demo folder (`stranded_astray`).
         self.stranded: list = _demos_marked(_stranded.find(self.root), self.root)
-        #: **The eye tracker** (`xgaze.Tracker`; `--eye-tracker`), for this service's life, or `None`
-        #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for.
-        try:
-            self.tracker = None if eye_tracker is None else _xgaze.Tracker(
-                eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
-                waiting=lambda: self._waiting, **(eye_tracker_bounds or {}))
-        except _eyelamp.TrackerTaken as other:
-            raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
-                             f"and its session stays as it is: stop that one first") from None
-        except OSError as failed:
-            raise SystemExit(f"refused: what is said of the animal's head cannot be kept on this computer, "
-                             f"so no eye lamp may be lit ({failed.strerror})") from None
         #: **The stranded demos in this rig's demo folder** (`--demo-root`), each offered only
         #: *end*: kept apart from `stranded`, which `_open` refuses every open on, so a crashed
         #: demo never holds up a real animal's open (the PI, 2026-11-14). It holds up another demo
@@ -1233,6 +1221,17 @@ class Service:
         now = self.wall_now()
         self._host_clock: tuple = (now, _hostclock.for_warning(now))
         self._host_clock_thread: threading.Thread | None = None
+        #: **The eye tracker** (`xgaze.Tracker`; `--eye-tracker`), for this service's life, or `None`
+        #: where none is named. Given its wire (`xgaze.named`) and how long it is waited for. **Made last**,
+        #: so that a service that cannot be made leaves the eye tracker to `run`, which darkens it.
+        self._tracker_waits()
+        try:
+            self.tracker = None if eye_tracker is None else _xgaze.Tracker(
+                eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
+                waiting=lambda: self._waiting, **(eye_tracker_bounds or {}))
+        except _eyelamp.TrackerTaken as other:
+            raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
+                             f"and its session stays as it is: stop that one first") from None
 
     def wall_now(self) -> float:
         """The service's wall: a test's, or its own `SessionClock`, anchored once."""
@@ -4042,8 +4041,6 @@ class Service:
     def _tracker_waits(self) -> None:
         """**The rig's sessions here whose animal's return is not recorded**, for the eye tracker's own
         thread, which reads them at any time: made anew here, between trials, and never changed."""
-        if self.tracker is None:
-            return
         here = [found.session_id for found in self.stranded]
         if self.session is not None and self.session.tracker is not None:
             here.append(self.session.spec.session_id)
@@ -4052,7 +4049,7 @@ class Service:
 
     def tracker_left(self) -> None:
         """**What whoever stops `wlx taskd` reads of the eye lamp** (`xgaze.Tracker.left`)."""
-        said = "" if self.tracker is None else self.tracker.left()
+        said = self.tracker.left() if self.tracker is not None and self.tracker.begun else ""
         if said:
             print(f"taskd: {said}", file=sys.stderr)
 
@@ -4431,7 +4428,64 @@ def run(args) -> int:
     known, and is then refused for the camera it waits for (`_kiosk_devices`, `KIOSK_WAITS_FOR`),
     before anything else is loaded. **The trial stream's flags are refused, and the rig's key read,
     before the lock is taken or anything binds** (`cli._trial_stream_key`; wl-xlivefeed's plan, Task
-    3); the stream itself is opened after the link (`_serve`), so a link refused binds no stream."""
+    3); the stream itself is opened after the link (`_serve`), so a link refused binds no stream.
+
+    **No start that names an eye tracker fails with a lamp left lit** (XC-958): whatever ends it before
+    the service's first pass, but a person's Ctrl-C, the eye tracker is told that the head is free
+    (`_go_dark`), since nobody can be asked on a page that is not there; and so it is where the start
+    waits, for a demo to end or for longer than the lamp may stay lit with nobody asked."""
+    start = _Start()
+    limit = getattr(args, "eye_lamp_limit", None) or _eyelamp.UNASKED_S
+    late = threading.Timer(limit, lambda: start.tracker is None and _go_dark(args))
+    late.daemon = True
+    if getattr(args, "eye_tracker", None) is not None and 0 < limit < math.inf:
+        late.start()
+    try:
+        return _begin(args, start)
+    except KeyboardInterrupt:
+        raise
+    except BaseException:
+        if start.tracker is None or not start.tracker.begun:
+            _go_dark(args)
+        raise
+    finally:
+        late.cancel()
+
+
+@dataclasses.dataclass
+class _Start:
+    """How far a start has come: the service's `xgaze.Tracker`, once it is made."""
+
+    tracker: "_xgaze.Tracker | None" = None
+
+
+def _go_dark(args) -> None:
+    """**The eye tracker told that the head is free, by a start that cannot ask anybody** (`run`), and what
+    came of it said on this terminal. Nothing is sent where another `wlx taskd` uses it, whose session it
+    is, nor to one that cannot be reached by its name."""
+    if getattr(args, "eye_tracker", None) is None:
+        return
+    try:
+        tracker = _xgaze.Tracker(_xgaze.named(args.eye_tracker), wall=time.time)
+    except (_eyelamp.TrackerTaken, _xgaze.Unwired):
+        return
+    except Exception as broken:  # noqa: BLE001 -- the start's own fault is what is raised
+        print(f"taskd: the eye tracker could not be told that the head is free ({_fault(broken)}). "
+              f"{_xgaze.PULL_PLUG}", file=sys.stderr, flush=True)
+        return
+    try:
+        print(f"taskd: {tracker.no_start()}", file=sys.stderr, flush=True)
+    finally:
+        tracker.gone()
+
+
+def _begin(args, start: _Start) -> int:
+    """`run`'s own, once it is seen to that no start leaves a lamp lit."""
+    # A missing rig or allocation is a sentence here, as in `check` and `run` (XC-145).
+    # `--subjects` and `--tasks` are held to being folders in `_run`; `--bounds` is
+    # not a flag of this command (its animals' own are loaded by `Service._open`).
+    _cli._require_file(args.rig, "--rig")
+    _cli._require_file(args.allocation, "--allocation")
     _bridge_refused(args)
     if args.kiosk:
         port = None if getattr(args, "bridge", None) is None else _bridge_opened(args)
@@ -4443,8 +4497,8 @@ def run(args) -> int:
                 raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
                                  "it strobes its events and gives water. Nothing was loaded or made")
             return _run(args, {**devices, "bridge": port,
-                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)})
-    return _run(args)
+                               "kiosk_pictures": getattr(args, "kiosk_pictures", None)}, start)
+    return _run(args, None, start)
 
 
 def _kiosk_devices(args) -> dict:
@@ -4496,7 +4550,7 @@ def _bridge_opened(args) -> _bridge.Port:
     return port
 
 
-def _run(args, kiosk_parts: dict | None = None) -> int:
+def _run(args, kiosk_parts: dict | None, start: _Start) -> int:
     """`run`'s own, a kiosk's devices and its open bridge in `kiosk_parts`."""
     demo_kiosk = getattr(args, "demo_kiosk", None)
     kiosk_task = getattr(args, "demo_kiosk_task", None)
@@ -4564,7 +4618,7 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
     # (wl-xlivefeed's plan, Task 3): a key that will not read is a sentence naming its file now.
     stream_key = _cli._trial_stream_key(args, parts)
     if demo is not None:
-        return _serve(args, rig, allocation, parts, stream_key)
+        return _serve(args, rig, allocation, parts, start, stream_key)
     # **A rig service holds the rig lock for its life** (`RIG_LOCK`; demo mode §5 item 3), shared,
     # so `wlx demo` is refused beside it; while a demo holds it, this one says so and waits for the
     # demo to end rather than serving beside it, since its frames would share the processor.
@@ -4575,13 +4629,14 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
             f"service starts once it ends -- Ctrl-C at the demo's terminal ends it",
             file=sys.stderr, flush=True,
         )
+        _go_dark(args)  # For as long as it waits nobody can be asked how the head is.
         try:
             held = lock_rig(exclusive=False, wait=True)
         except KeyboardInterrupt:
             print("taskd: interrupted", file=sys.stderr)
             return 130
     try:
-        return _serve(args, rig, allocation, parts, stream_key, kiosk_parts)
+        return _serve(args, rig, allocation, parts, start, stream_key, kiosk_parts)
     finally:
         os.close(held)
 
@@ -4848,7 +4903,7 @@ def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
     return syncbox.Http(host, port, args.sync_token_file, **bounds)
 
 
-def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
+def _serve(args, rig: Rig, allocation: Allocation, parts: list, start: _Start, stream_key=None,
            kiosk_parts: dict | None = None) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
@@ -4916,6 +4971,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
                 ("unasked_s", getattr(args, "eye_lamp_limit", None))) if value is not None},
         )
         service.stand_in_housings = stand_in
+        start.tracker = service.tracker
         if service.tracker is not None:
             held.callback(service.tracker.gone)
             # *The head is released* and End, heard on a thread of their own, in a trial too.
