@@ -9,6 +9,7 @@ Simulated frames throughout: nothing here measures the rig's accuracy or its lat
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -132,8 +133,17 @@ def test_a_session_writes_it_on_each_line_that_has_one_and_nowhere_else(tmp_path
 
 
 def test_the_pipelines_reader_takes_a_line_with_it(tmp_path):
-    """wl-xpreproc's reader passes over a key it does not know: no trial lost, no problem said."""
-    rigtrials = pytest.importorskip("wl_xpreproc.events.rigtrials")
+    """wl-xsavefile's reader passes over a key it does not know: no trial lost, no problem said.
+
+    Without their package it is skipped, and fails under `WLX_REQUIRE_PREPROC=1`, which is what CI
+    sets, as `test_gaze.py`'s contract does. It named an old alias of theirs until 2026-12-25, and
+    would have been skipped in silence once that was gone."""
+    try:
+        from wl_xsavefile.events import rigtrials
+    except ImportError as error:
+        if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
+            raise
+        pytest.skip(f"wl-xsavefile is not beside this repository: {error}")
     script = ["right", "none"]
     session = _session(tmp_path, [_block(Staircase("set_size", (4, 6)), script)], script)
     session.run()
