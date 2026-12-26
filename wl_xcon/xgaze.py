@@ -4,8 +4,9 @@ without eyes, and holding a trial back while an eye cannot be trusted. **Welfare
 said "fixed" is what alone may light an infrared lamp at the animal's eye.** The PI reviews it, as
 built, before any animal.
 
-**When the eye lamp may be lit, what darkens it and what a person reads of it is `eyelamp`'s**, one
-rule for all of it; this module asks there and never decides it by itself. The rest, each with a test
+**When the eye lamp may be lit, what darkens it, what a person reads of it and all that leaves for the
+tracker is `eyelamp`'s** (`eyelamp.Gate`, on which `Tracker` is built), one rule for all of it; this
+module never decides it by itself. The rest, each with a test
 in `tests/test_xgaze.py` (the rule's own is `tests/test_eyelamp.py`):
 
 1. **What lights a lamp is sent once, at once, never queued and never repeated** (7.3 point 7):
@@ -22,11 +23,11 @@ in `tests/test_xgaze.py` (the rule's own is `tests/test_eyelamp.py`):
    own thread between trials (`Tracker.turn`), carried by a thread that ends with its answer (`Lane`),
    and a trial is let go only with every such thread ended (`before_trial`, `trial_begins`).
 
-**The wire is not built**: wl-xgaze's commands wait for its plan's Tasks 15 to 19, so only the
-stand-in (`xgazesim.Simulated`) answers, and an address is refused (`named`). On a rig that names
-no tracker every command is refused, saying so (`NOT_NAMED`). The live sample's reader and each eye's `pulse_mark` are not
-here either: until they are, `state`'s `pulses` decides whether a trial starts and nothing marks a
-trial's own samples (XC-971).
+**The wire is not built, and stays closed for sessions**: wl-xgaze's program, as built at its `f3cba6b`,
+has none of part 7's commands yet, so only the stand-in (`xgazesim.Simulated`, which follows the text of
+that sha) answers, and an address is refused (`named`; XC-971). On a rig that names no tracker every command
+is refused, saying so (`NOT_NAMED`). Its live samples are read by `xgazelive`, which no session is given yet
+either.
 
 Standard library only.
 """

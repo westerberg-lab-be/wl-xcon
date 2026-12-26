@@ -2742,7 +2742,7 @@ not read for names: never publish them.
 | `what` | Its own fields | It says |
 |---|---|---|
 | `head` | `head` "fixed" or "free"; `how` "form", "form, not sent: asked again", "chosen again", "the head was asked for", "still fixed, after a restart" (of wl-xcon), "released" or "said to be free"; `where`, the page or the other computer it came from, "" where that is not said | What a person said of the head, and when. Never written by a program |
-| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or as the one that darkens it goes. After a restart of wl-xcon (`joining`) none holds until a new row says true, though the lamp may be on. `why` "not said again": nobody said within 10 minutes of such a restart that the head was still fixed. It is no word that the lamp was lit: `lamps` says that |
+| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or as the one that darkens it goes. After a restart of wl-xcon (`joining`) none holds until a new row says true, though the lamp may be on. `why` "not said again": nobody said within the time set (10 minutes unless the rig sets another, or none) after such a restart that the head was still fixed. It is no word that the lamp was lit: `lamps` says that |
 | `asked` | `command` ("open", "head", "close", "start_eye", "go_on_unmatched", "restart"); `head`, `confirmed`, `without_eyes`, `eye`, `over` | A command that left for the eye tracker; `by` is the person whose press it carries, null where wl-xcon sent it by itself |
 | `answered` | `command`; `answer` "yes", "refused" or "none"; `refused` (the fixed word); `why`, a sentence; `recording`; `session_is`; `starting` | What came of it. "none": no answer, so whether it was done is not known. `apply`, sent after every trial, has a row only where it was refused, unanswered, or named an eye |
 | `eyes` | `looked_for` true or false; `why`, **one of four words**: "looked_for", "head_free" (the head is not fixed), "without_eyes" (a person went on without eye tracking), "box_memory" (the eye box could not store the confirmation); `said`, a sentence beside it; `chosen`, true on the row of a person's choice to go on without eyes; `where` | **From this row on, whether the eyes were looked for.** False: read no eye position, and expect none |
@@ -2763,8 +2763,11 @@ not read for names: never publish them.
   have not seen before.
 - **The release our own record marks at a run's or a session's end is not in this file**, and is never told to the eye
   tracker: only a person's *The head is released* is.
-- **The scoring of a sample whose pulse is in doubt (`pulse_mark`) is not in this build** (XC-971): no trial's line is
-  marked. Until it is, join the `pulses` rows to the trials.
+- **A trial whose eye samples may be mistimed has `eyes_in_doubt` on its line in `trials.jsonl`** (XC-971): a list of
+  "left" and "right", each an eye of which at least one sample from the trial's start to its end was used though the eye
+  tracker marked its pulse as in doubt (`pulse_mark` 2). The trial went on and was scored; that eye's positions are good
+  and their times may be off by one or more pulses. **The key is absent where there was none.** No session has it yet: the
+  live samples are not connected. Until they are, join the `pulses` rows to the trials.
 
 **The session's folders and markers** (agreed between wl-xgaze, you and us on 2026-12-25; its part 7.7):
 

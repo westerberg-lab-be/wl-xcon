@@ -1,6 +1,7 @@
 """**The lamp at the animal's eye: the one rule on when it may be lit** (XC-958; the contract with
 wl-xgaze, its part 7; 2026-12-25). Welfare-relevant, and all of the rule is here, so that a person can
-read it whole; `xgaze` holds the rest of the eye tracker's session, and asks here.
+read it whole; `xgaze` holds the rest of the eye tracker's session, and is built on `Gate`: **nothing
+leaves for the tracker, and no permission begins or ends, but here.**
 
 **The rule: a person's last word decides.** The eye lamp may be lit only while the last word is a named
 person's that the head is fixed, in this session, for this opening of it (`Permit`). Then:
@@ -15,17 +16,21 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
    until the disk takes it.
 3. **After a restart of ours no permission counts by itself.** The lamp may stay as it was for
    `UNASKED_S` at most (a setting, "no limit" too), for a person to say that the head is still fixed; no
-   trial reads the eyes until then, and nothing that lights is sent (`Permission.left`).
+   trial reads the eyes until then, and nothing that lights is sent (`Permission.left`). Two clocks count
+   it, and the shorter time holds (`Permission.time_left`). **A last word that cannot be read, or cannot be
+   written now, leaves no time at all**, whatever the setting. A start that fails, waits or hangs asks
+   nobody, so it darkens (`service.run`, `xgaze.Tracker.no_start`).
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
 5. Each request that acts carries a number that only rises (`Orders`), so the tracker refuses one that
    lights and arrives late, after a release; one that darkens it never refuses for its number.
-6. **One program for each eye tracker** (`only_one`).
+6. **One program for each eye tracker**, of every account of this computer (`only_one`). Where that cannot
+   be made sure of, this one darkens and lights nothing (`Permission.alone`).
 7. What a person reads of a lamp comes from `lamp_word` alone: "off" only from a `state` that was asked
    after the last message of ours that could have changed it.
 
-Standard library only, and POSIX (`fcntl`), but for `codelog.append_lines`.
+Standard library only, and POSIX (`fcntl`), but for `codelog.append_lines` and `actor`.
 """
 
 from __future__ import annotations
@@ -50,9 +55,10 @@ FIXED, FREE = "fixed", "free"
 #: still fixed**, whether the session was taken up again or not. **The PI's to decide**: a proposal of
 #: 2026-12-25, and `wlx taskd --eye-lamp-limit` sets another, or none (`math.inf`): then the lamp stays
 #: until a person says, which is what the PI chose for wl-xgaze that day for a wl-xcon that is gone. With
-#: any of them a person is asked, and no trial reads the eyes before the answer. **While no program of ours runs nothing here counts**: by the contract the lamps then stay
-#: on until a person closes the session (7.3 point 8), and only wl-xgaze's own limit holds, every lamp
-#: dark after 60 s of silence of its own programs towards the box (7.3 point 4).
+#: any of them a person is asked, and no trial reads the eyes before the answer. **While no program of ours
+#: runs nothing here counts**: by the contract the lamps then stay on until a person closes the session (7.3
+#: point 8), and only wl-xgaze's own limit holds, every lamp dark after 60 s of silence of its own programs
+#: towards the box (7.3 point 4).
 UNASKED_S = 600.0
 
 # **Engineering defaults, unmeasured, but `TOO_OLD_S`**, which is the contract's (7.1 point 4).
