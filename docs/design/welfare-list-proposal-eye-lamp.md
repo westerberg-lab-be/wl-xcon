@@ -69,5 +69,5 @@ the computer's own went by the clock that can be set, and starts that hung count
 lamp lit for ever.
 
 **The warning without `--eye-tracker`** ends when a person says, under their name, that the lamp is off, or once a later start
-with the eye tracker confirms it. It has two gaps (XC-1000): the last word of another account of the computer is not seen, and a
+with the eye tracker confirms it. It has two gaps (XC-976): the last word of another account of the computer is not seen, and a
 program that uses the eye tracker as this one starts may be killed later, which only the next start says.

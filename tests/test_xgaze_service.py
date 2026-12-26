@@ -355,7 +355,9 @@ def test_the_end_closes_there_before_the_files_are_handed_over(tmp_path):
     until(service, lambda f: done.exists() and not f.tracker.may_be_on)
     assert not sim.eye_lamp and sim.names("close") == [
         {"session": ONE, "recording": 1, "over": True}]
-    assert rows(service)[-1]["command"] == "close" and rows(service)[-1]["answer"] == "yes"
+    # The row that ends the permission is written beside, so it may be the last.
+    last = [row for row in rows(service) if "command" in row][-1]
+    assert last["command"] == "close" and last["answer"] == "yes"
 
 
 def test_an_end_with_no_return_yet_darkens_at_once(tmp_path):

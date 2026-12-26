@@ -469,7 +469,7 @@ def time_left(wire, unasked_s: float) -> float:
 def left_lit(but: Path | None = None) -> tuple[Path, ...]:
     """**The last words of this computer that leave an eye lamp which may still be on** (`LEFT_LIT`,
     `eyelamp.may_be_lit`), but for `but`, our own eye tracker's, and for any that another program uses now,
-    which sees to it. **Two gaps** (XC-1000): the last word of another account of this computer, in its own
+    which sees to it. **Two gaps** (XC-976): the last word of another account of this computer, in its own
     home, is not seen; and a program that uses the tracker now and is killed later leaves no warning here
     until our next start."""
     found = []
