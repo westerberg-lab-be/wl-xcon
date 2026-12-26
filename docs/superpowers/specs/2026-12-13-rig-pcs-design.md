@@ -39,7 +39,7 @@ Success is six PCs that:
 3. **Rack-mounted, in a Sliger 4U case** (2026-12-16). The rack stands beside the rig. Three PCs take 12U per rig.
 4. **Fiber links where possible**:
    - direct fiber from the task PC to the tracker;
-   - direct fiber from the task PC to the camera PC;
+   - direct fiber from the task PC to the camera PC (through the rig's switch since 2026-12-25, §5.3);
    - 25G fiber to the lab network.
 5. **Ordinary (non-ECC) memory.**
 6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8. **The task PC is bought first**, early, so the lab's clock can be tested against it (PI, 2026-12-23).
@@ -73,7 +73,7 @@ These parts are the same in all six PCs. One spare of each part marked * (§8).
 | Optics | **25GBASE-SR** modules, OM4 multimode (PI) | The lab switch must offer 25G ports |
 | System drive | 1 TB TLC NVMe for Linux | |
 
-**Kernel, every Linux PC:** never one older than 6.12.25, nor 6.13 to 6.14.3, so not Ubuntu's 6.8, 6.11 or 6.14: faults in the I226-V driver's clock code (`igc`, PTM) can stop the lab clock's `phc2sys`. wl-time read the fixes in the kernel.org change logs of 6.12.25 and 6.14.4 (2026-12-23). Start with Ubuntu 24.04's 6.17; try 7.0 beside it, since users report dropouts of this port on 7.0.14.
+**Kernel, every Linux PC:** never one older than 6.12.25, nor 6.13 to 6.14.3, so not Ubuntu's 6.8, 6.11 or 6.14: faults in the I226-V driver's clock code (`igc`, PTM) can stop the lab clock's `phc2sys`. wl-time read the fixes in the kernel.org change logs of 6.12.25 and 6.14.4 (2026-12-23). Start with Ubuntu 24.04's 6.17; try 7.0 beside it, since users report dropouts of this port on 7.0.14. The task and camera PCs stay on 6.17: NI's driver promises nothing newer (§5.3).
 
 **Board settings, every PC:** x8/x8 on the CPU slots; Wi-Fi module removed; USB4 disabled where the BIOS allows (UNVERIFIED on this board).
 
@@ -98,12 +98,12 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 | Where | Device |
 |---|---|
 | Position 2 (CPU x8) | **ASUS ProArt GeForce RTX 5070 Ti 16 GB** (PI), 304 × 126 × 50 mm, 2.5 slots, so it covers openings 2-4. One 16-pin socket; ASUS recommends 850 W (ASUS spec page, 2026-12-16) |
-| Position 5 (CPU x8) | ConnectX-6 Lx: port 1 to the tracker, port 2 to the camera PC, both direct |
+| Position 5 (CPU x8) | ConnectX-6 Lx: port 1 direct to the tracker, port 2 to the rig's switch, 25G (until 2026-12-25 direct to the camera PC, §5.3) |
 | Position 7 (chipset x4) | NI PCIe-6353 (PI, 2026-12-23). x1, half length; at most 4.6 W at 3.3 V and 5.4 W at 12 V from the slot with no extra power connector (NI 374592D-01, June 2016, read 2026-12-23) |
 | M.2_1 | 2 TB NVMe: session records and preloaded images |
 | M.2_3 / M.2_4 | Linux / Windows |
 | Onboard AQC113 10GbE | Lab network |
-| Onboard I226-V 2.5GbE | Lab time by PTP, on a cable of its own to the rig's switch, since both fiber ports are direct links. Not needed if the AQC113 passes wl-time's clock test |
+| Onboard I226-V 2.5GbE | Lab time by PTP, on a cable of its own to the rig's switch. Not needed if the AQC113 passes wl-time's clock test |
 
 - **Display:** PG32UCDM3, 4K 240 Hz 10-bit, over DisplayPort UHBR20.
 - **Until a UHBR20 fiber cable exists:** an active DP80 copper cable, about 3 m, through the waveguide beside the Intan and Neuropixels cables (PI, 2026-12-16).
@@ -115,13 +115,24 @@ controller for each camera (Teledyne ACC-01-1205, PCIe 2.0 x4), position 5 stays
 | Where | Device |
 |---|---|
 | Position 2 (CPU x8) | **ASUS ProArt RTX 5070 Ti 16 GB** (PI), for live pose and video encoding |
-| Position 5 (CPU x8) | Behavior-camera card, which follows the eye-camera maker: KAYA Komodo III Quad CoF, an XIMEA MTP host adapter, or a 4-port ConnectX-7 for Emergent |
-| Position 7 (chipset x4) | ConnectX-6 Lx: port 1 direct to the task PC, port 2 to the lab |
+| Position 5 (CPU x8) | ConnectX-6 Lx. **Port 1: the behavior cameras alone,** 10G fiber from the booth's camera switch. Port 2: the rig's switch, 25G, and through it the task PC and the lab |
+| Position 7 (chipset x4) | **NI PCIe-6341** (PI, 2026-12-25), x1: two mics, accelerometer, time code, pulse and breathing |
 | M.2_1, M.2_3 | Behavior video, size from the wl-xspectator design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
 | M.2_4 | Linux |
-| USB | The live acquisition card (two mics, accelerometer, barcode): MCC USB-1608GX, unless NI confirms Linux USB support in writing (PI, 2026-12-13) |
+| Onboard copper port | The heat camera (Gigabit) |
 
-The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xspectator design draft (`.superpowers/xcamacq/`).
+**One network card and an NI card (PI, 2026-12-25):** "NI card, one network card". The MCC USB-1608GX chosen on 2026-12-13 is no longer made. The behavior cameras are network cameras
+(tentative, PI, 2026-12-23), so they no longer need a camera card of their own.
+
+- **The NI card's work:** six signals at about 50 kS/s each, so 300 of its 500 kS/s. $1,418, 12 to 13 weeks (NI's shop, read by wl-xspectator on 2026-12-25).
+- **NI's Linux support,** read by wl-xspectator on 2026-12-25; a person looks at both pages before the first NI card is ordered, since they also cover the task PC's PCIe-6353 (XC-991):
+  - [cards](https://www.ni.com/en/support/documentation/compatibility/21/ni-hardware-and-operating-system-compatibility.html): PCIe-6341 and PCIe-6353 on Ubuntu 24.04 from the 2024 Q4 drivers; the USB-6341 on no Linux;
+  - [kernels](https://www.ni.com/en/support/documentation/compatibility/26/ni-linux-device-drivers-2026-q4-compatibility.html): 6.17 is the least supported for Ubuntu 24.04 with the 2026 Q4 drivers. Nothing newer is promised, so a PC with an NI card stays on 6.17.
+- **The cameras' load:** about 8.7 Gb/s for five cameras (calculated by wl-xspectator).
+- **The network card at 10G on one port and 25G on the other:** NVIDIA's [manual](https://networking-docs.nvidia.com/connectx6lxhw/specifications) gives "1/10/25 Gb/s" and 10GBASE-SR, and does not say whether the
+  ports may differ (read 2026-12-25). So wl-xspectator's four-hour camera test on rig 1 runs in that state with port 2 under full load, and no picture may be lost. Until then no such card is bought for another rig's camera PC. If it fails: a 25G uplink on the booth's switch, or both ports at 10G.
+- **The direct link to the task PC goes.** Messages about what the cameras see pass the rig's switch; the delay is measured on rig 1 both ways (XC-992). The task PC's second fiber port is free for that switch.
+- **Lab time** comes in as the time code on the NI card, so this PC needs no network port for it.
 
 ### 5.4 Acquisition PC and its chassis (`rig/ephys`): Windows 11, SpikeGLX
 
@@ -149,23 +160,25 @@ work on AMD computers (read 2026-12-23).
 ## 6. Links between them
 
 ```
-        lab network / NAS (25G fiber; task PC on 10GbE copper)
+        lab network / NAS (25G fiber)
           |        |        |
-       [eye]    [task]    [cam]
-          \      /    \     /
-       fiber, direct   fiber, direct
+          |   the rig's switch
+          |        |        |
+       [eye]    [task]    [cam] --- booth's camera switch (10G fiber)
+          \      /
+       fiber, direct
 ```
 
 - **Tracker ↔ task:** samples, time messages, control and console pictures.
 - **Camera ↔ task:** named signals and keypoints (about 2 KB a message, 100/s), control and pictures. Video goes to the NAS from the camera PC.
-- **No switch:** each link is a point-to-point 25G-capable fiber.
+- **Tracker ↔ task has no switch:** a point-to-point 25G-capable fiber. Camera ↔ task passes the rig's switch since 2026-12-25 (§5.3).
 - **Timing does not ride these links:** the sync box's barcode and the eye box's pulses place every image on lab time.
 
 ## 7. Calls, and what is left
 
 **Calls (mine; correct any):**
 - **The lab network (PI, 2026-12-23, to wl-works): each rig has its own switch, "100g from server room main switch to each rig switch ... 25g between systems in rig".** So the tracker, camera and
-  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by copper **[call]**: its slots are full, and its fiber ports keep the direct links. The switches are a MikroTik CRS510 (25G fiber) and a CRS312 (copper) in each rig (PI, 2026-12-23, to wl-stack). The racks stand outside the booth's room, with 3.5 m of cable or less to the monitor (PI), so
+  acquisition PCs reach that switch by 25G fiber. The task PC reaches it by its second fiber port, free since 2026-12-25, and by copper. The switches are a MikroTik CRS510 (25G fiber) and a CRS312 (copper) in each rig (PI, 2026-12-23, to wl-stack). The racks stand outside the booth's room, with 3.5 m of cable or less to the monitor (PI), so
   the real route is measured before a rack or its cables are bought. As first written: the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
 - **Screens:** the tracker and camera PCs run headless, administered over the network. One keyboard, screen and mouse on a cart serves BIOS work.
 - **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
@@ -197,4 +210,5 @@ work on AMD computers (read 2026-12-23).
 - 10 each of ConnectX-6 Lx (9 + 1 spare); 10 each of CPU and board for these three roles (9 + 1 spare, which also serves the recording PCs), the training rig's and rig 2's after XC-947;
 - 9 each of case, cooler and power supply;
 - 6 GPUs (task and camera PC per rig);
-- 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.
+- 25G SR modules: 2 per tracker and task PC, 1 per camera PC (its other port takes a 10G SR module for the cameras), plus 2 spare, plus the lab switch's own;
+- 3 NI PCIe-6341, one per camera PC, rig 1's first.
