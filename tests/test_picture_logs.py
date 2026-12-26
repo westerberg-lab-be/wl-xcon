@@ -833,6 +833,17 @@ def test_a_run_with_no_picture_is_copied(tmp_path):
     assert (shared / row["file"]).exists()
 
 
+def test_a_broken_picture_is_counted_too(tmp_path):
+    """Format 2 gives it a line with no number, `complete` 0 (`picturelog`'s head)."""
+    folder, shared = tmp_path / "pictures", _closed(tmp_path)
+    text = _sample("broken")
+    assert len(re.findall(rb"(?m)^,.*,0$", text)) == 1, "one broken picture"
+    _put(folder, text, WALL)
+    assert _file(shared, folder) == []
+    (row,) = _rows(shared)
+    assert (row["format"], row["rows"], row["still_going"], row["problem"]) == (2, 31, False, None)
+
+
 # --- whatever is wrong with them -------------------------------------------------------------------
 
 

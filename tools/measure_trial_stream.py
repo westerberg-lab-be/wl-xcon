@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What one trial-stream offer costs at the trial boundary (wl-xonline's plan, Task 2, Step 4).
+"""What one trial-stream offer costs at the trial boundary (wl-xlivefeed's plan, Task 2, Step 4).
 
 CLAUDE.md: no timing claim without a measurement. `taskd.Session.run` offers each trial's line to
 `trialstream.ZmqTrialStream` once a trial, right after `record.trial` writes it. This script times

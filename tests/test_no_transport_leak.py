@@ -72,7 +72,7 @@ def test_link_taskd_cli_health_serve_web_shm_and_display_import_with_transport_a
     assert "PASS: wl_xcon.shm imported" in result.stdout, result.stdout
     # Build E's Task 2: what crosses to the display, msgpack imported only where it packs.
     assert "PASS: wl_xcon.display imported" in result.stdout, result.stdout
-    # wl-xonline's Task 2: the trial stream `taskd` holds, and its `Off`, with no transport.
+    # wl-xlivefeed's Task 2: the trial stream `taskd` holds, and its `Off`, with no transport.
     assert "PASS: wl_xcon.trialstream imported" in result.stdout, result.stdout
     assert ("PASS: trialstream.Off offered nothing and frames made 2 parts, with no transport"
             in result.stdout), result.stdout

@@ -1134,11 +1134,11 @@ class SessionRecord:
         count** at the session's frame period (`run.rig_rt_s`): a whole number of frames, no
         timestamp of the eye tracker's and no photodiode's, and a refresh the display missed is not
         in it. **It is the rig's online estimate, unmeasured, and not the reaction time an analysis
-        reports**, which wl-xeval takes from wl-xpreproc's offline saccades.
+        reports**, which wl-xgameover takes from wl-xpreproc's offline saccades.
 
-        **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
+        **The line has two readers**: wl-preproc, from the file, and wl-xlivefeed, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
-        A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
+        A change that renames or removes a key is told to both (wl-xlivefeed's plan, Call 1).
         """
         lane = {"trial_in_animal": trial_in_animal, "identity_source": identity_source,
                 "asserted_by": asserted_by, "lab_day": lab_day}

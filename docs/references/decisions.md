@@ -1344,7 +1344,7 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Decided:** 2026-10-07, the PI (the brainstorm notes, §12 Batch 1; inventory disagreement 11).
 - **Where:** [engine spec §15](../superpowers/specs/2026-10-07-engine-design.md#15-adaptivity-n12) item 3; the brainstorm notes, [§12, Batch 1](../superpowers/specs/2026-10-07-engine-brainstorm-notes.md#12-adaptivity).
 - **Basis:** PI decision, agreeing with the method's definition. [@levitt1971transformed] — the transformed up-down rule classifies every trial as a positive or a negative response, and convergence is defined on those sequences (p. 472, Sec. II.B), so leaving out a trial with an answer breaks that definition. In a detection task a miss is an answer, the negative one: [@stanislaw1999calculation] (abstract); [@luo2015neuronal] (Experimental Procedures). Trials that end before the decision carry no response to the stimulus, so ignoring them is consistent with this. `adaptive_detection`'s own rule differs today (TSK-34).
-- **Revised:** 2026-12-07, the PI, answering the final review of wl-xeval's build 1: a break on a catch trial (`CATCH_BREAK`) is a failure, on the rig as offline; the rig ignoring it is "a mistake on the rig". Built 2026-12-24 in `STAIRCASE_FAILURES` (XC-952), so it steps a staircase easier and is a wrong answer in a confirmed progression's bars (TSK-72). A block's own rule and the console's counts still left it out that day; see the next line.
+- **Revised:** 2026-12-07, the PI, answering the final review of wl-xeval's build 1: a break on a catch trial (`CATCH_BREAK`) is a failure, on the rig as offline; the rig ignoring it is "a mistake on the rig". Built 2026-12-24 in `STAIRCASE_FAILURES` (XC-952), so it is a wrong answer in a confirmed progression's bars (TSK-72), and steps a staircase easier in a task that declares no special trials; where it does, a catch trial is a special one and only normal trials step a staircase (TSK-80). A block's own rule and the console's counts still left it out that day; see the next line.
 - **Revised:** 2026-12-24, the PI, asked in the UI whether the percent correct of a block that moves on by itself, and the console's right/wrong count, should count a break on a catch trial as wrong too: **"Yes, wrong everywhere"**. Built the same day in `Scheduler._scored` (XC-952; TSK-26).
 
 ### TSK-34 — `adaptive_detection`: a one-up two-down staircase on contrast "converging near 71% correct", step factor 0.8, floor 0.02, ceiling 1.0; only correct and wrong-target trials move it; contrast 0.02-1.0 as a bare fraction; eccentricity 2-16° in mini-blocks of held eccentricity
@@ -1879,6 +1879,8 @@ entry has its three lines, that every link names a file that exists, and that ev
 
 ## Base analyses (wl-xeval)
 
+Since 2026-12-25 wl-xeval is wl-xgameover (`wl_xgameover`) and wl-xonline is wl-xlivefeed (`wl_xlivefeed`); the entries keep the names they were written with.
+
 The expectations and defaults of the base analyses wl-xeval runs on each session, as the PI decided them answering wl-xeval's Task 13 (2026-12-06). A declaration lives beside its task in wl-xtasks (`tasks/<task>/analysis.toml`), and the analyses in wl-xeval (`wl_xeval/<block>.py`); both are other repositories, so their files are named here rather than linked.
 
 ### BAS-01 — The pop-out search's bar to move up is 75% correct of the last 50 answers, both as the stage expectation wl-xeval checks and as the task's `move_up_bar` start
@@ -1913,7 +1915,7 @@ The expectations and defaults of the base analyses wl-xeval runs on each session
 
 ### BAS-07 — Each trial's line carries the rig's own reaction time, `rig_rt_s`, so a live panel can show it
 - **Decided:** 2026-12-06, the PI, asked in the UI on wl-xeval's Task 13: live reaction times come from the rig's own scoring, and the rig writes its own on each trial's line. The name and what it runs from and to are the builder's (XC-953, 2026-12-24): the name is wl-xeval's for the same interval, and the interval is the one each task declares (`ReactionTime`), in the pop-out search from the go to the eye leaving the fixation window.
-- **Where:** [`wl_xcon/record.py`](../../wl_xcon/record.py) (`SessionRecord.trial`, what it is and is not); [`wl_xcon/run.py`](../../wl_xcon/run.py) (`Result.reaction`, `rig_rt_s`); [pending-wl-xonline-amendments.md](../pending-wl-xonline-amendments.md); [pending-wl-preproc-amendments.md](../pending-wl-preproc-amendments.md).
+- **Where:** [`wl_xcon/record.py`](../../wl_xcon/record.py) (`SessionRecord.trial`, what it is and is not); [`wl_xcon/run.py`](../../wl_xcon/run.py) (`Result.reaction`, `rig_rt_s`); [pending-wl-xlivefeed-amendments.md](../pending-wl-xlivefeed-amendments.md); [pending-wl-preproc-amendments.md](../pending-wl-preproc-amendments.md).
 - **Basis:** PI decision. It is an online estimate counted in frames, unmeasured; the reaction time an analysis reports stays the offline one (wl-xeval's `reaction_times`; BAS-03 compares the two). No published source was opened.
 
 ## Other

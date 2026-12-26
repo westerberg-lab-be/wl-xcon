@@ -1,5 +1,5 @@
 """The trial stream (`wl_xcon/trialstream.py`): each trial's record line, published at the trial
-boundary on a socket of its own, for the live-analysis PC (wl-xonline's plan, Task 2).
+boundary on a socket of its own, for the live-analysis PC (wl-xlivefeed's plan, Task 2).
 
 What these tests pin, each from the plan's Global Constraints or the PI's ruling:
 

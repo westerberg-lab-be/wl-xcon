@@ -1,4 +1,4 @@
-"""`tools/measure_trial_stream.py` (wl-xonline's plan, Task 2, Step 4): the measurement runs, times
+"""`tools/measure_trial_stream.py` (wl-xlivefeed's plan, Task 2, Step 4): the measurement runs, times
 every offer the session makes in each condition, and its report says what it is and what it is not.
 
 The numbers it produces are not tested -- they are what it exists to find out, and are committed

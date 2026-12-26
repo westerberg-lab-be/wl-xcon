@@ -116,7 +116,7 @@ import wl_xcon.shm as _shm  # noqa: E402
 # Build E's Task 2: what crosses to the display. It packs the layout message with msgpack, imported
 # inside the functions that pack, so the rig service imports it without the console extra.
 import wl_xcon.display as _display  # noqa: E402
-# wl-xonline's Task 2: the trial stream, which `taskd` holds as `Off` in every session. It imports
+# wl-xlivefeed's Task 2: the trial stream, which `taskd` holds as `Off` in every session. It imports
 # `zmq` only inside `ZmqTrialStream` and the key's functions, so the rig without the console extra
 # imports it, and its `Off` offers nothing.
 import wl_xcon.trialstream as _trialstream  # noqa: E402
