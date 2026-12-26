@@ -1285,6 +1285,17 @@ def test_starts_that_hang_one_after_another_put_the_darkening_off_no_longer(left
 
 
 @pytest.fixture
+def told(monkeypatch):
+    """What a start says, each as it is said. **Not `capsys`**: it loses what another thread prints while it
+    is read (`getvalue`, then `truncate`)."""
+    from wl_xcon import service as module
+
+    said, real = [], module._tell
+    monkeypatch.setattr(module, "_tell", lambda one: (real(one), said.append(one)))
+    return said
+
+
+@pytest.fixture
 def silent(left_lit, monkeypatch):
     """The eye tracker answers nothing, and what is said of it is short of patience."""
     folders, sim = left_lit
@@ -1307,30 +1318,119 @@ def told_again(sim, times=4):
     soon(lambda: not sim.eye_lamp)
 
 
-def test_a_start_that_hangs_tells_a_silent_eye_tracker_until_it_confirms(silent, monkeypatch, capsys):
+def test_a_start_that_hangs_tells_a_silent_eye_tracker_until_it_confirms(silent, monkeypatch, told):
     from wl_xcon import service as module
 
     folders, sim = silent
 
     def hangs(path):
+        # A fast computer had its four tries within the first wait, and was confirmed with one message.
+        soon(lambda: len(told) == 1)
+        assert "does not confirm" in told[0]
         told_again(sim)
-        soon(lambda: "has confirmed it now" in heard())
+        soon(lambda: len(told) == 2)
+        soon(lambda: not module._TRACKER_MADE.lock.locked())  # It has let go.
         asked = len(sim.asked)
         time.sleep(0.4)
         assert len(sim.asked) == asked, "confirmed, so nothing more is sent"
         raise KeyboardInterrupt
 
-    said = []
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders, "--eye-lamp-limit", "0.1")
+    assert len(told) == 2 and "told that the head is free" in told[0] and "has confirmed it now" in told[1]
+    assert sim.renewed <= 2, "one connection for all of it"
 
-    def heard():
-        said.append(capsys.readouterr().err)
-        return "".join(said)
+
+@pytest.mark.parametrize("how", ["answers", "one answer lost", "answers, and one lost later", "the box is back"])
+def test_whenever_the_eye_tracker_answers_again_it_is_confirmed_and_said(silent, monkeypatch, how):
+    """At each point between a "free" asked for, its number on the disk, sent, answered, and `state` read."""
+    import types
+
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    for name, value in (("NO_START_S", 0.03), ("REPEAT_S", 0.002), ("WATCH_S", 0.002), ("TOO_OLD_S", 0.02),
+                        ("DARK_AGAIN_S", 0.01)):
+        monkeypatch.setattr(eyelamp, name, value)
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    word, held, said = path.read_text(), dict(sim.held), []
+    monkeypatch.setattr(module, "_tell", said.append)
+    count = at = 0
+    lose = []
+
+    def point(where):
+        nonlocal count
+        count += 1
+        if count == at:
+            sim.deaf.clear()
+            sim.box = True
+            if how == "one answer lost":
+                lose.append(1)
+        elif count == at + 3 and how == "answers, and one lost later":
+            lose.append(1)
+
+    def around(owner, name):
+        real = getattr(owner, name)
+
+        def wrapped(*args, **named):
+            point(name)
+            try:
+                return real(*args, **named)
+            finally:
+                point(name)
+
+        monkeypatch.setattr(owner, name, wrapped)
+
+    carry = sim._carry
+
+    def carried(*args):
+        point("sent")
+        answer = carry(*args)
+        point("answered")
+        if lose:
+            lose.pop()
+            raise xgaze.NoAnswer("no answer came")
+        return answer
+
+    monkeypatch.setattr(sim, "_carry", carried)
+    for owner, name in ((eyelamp.Orders, "dark"), (eyelamp.Orders, "next"), (eyelamp, "_whole"),
+                        (xgaze.Tracker, "_see"), (eyelamp.Permission, "proved"), (eyelamp.Permission, "end"),
+                        (eyelamp.Keeper, "step"), (eyelamp.Gate, "goes_on"), (eyelamp.Gate, "eye_word")):
+        around(owner, name)
+    for at in [*range(1, 60), *range(60, 400, 9)]:
+        path.write_text(word)
+        sim.held, sim.eye_lamp, sim.box, count = dict(held), True, how != "the box is back", 0
+        sim.deaf |= {"head", "close", "state"} if how != "the box is back" else set()
+        said.clear()
+        start_ = module._Start()
+        thread = threading.Thread(target=module._go_dark, args=(types.SimpleNamespace(
+            eye_tracker="simulated", start=start_),), daemon=True)
+        thread.start()
+        thread.join(5)
+        ended = not thread.is_alive()
+        start_.over.set()
+        assert ended and not sim.eye_lamp and said[-1].endswith("The eye lamp is off."), (at, said)
+        assert len(said) <= 2 and json.loads(path.read_text())["dark"] is True, (at, said, path.read_text())
+        assert sim.held["head"] == "free", at
+
+
+def test_an_eye_tracker_that_answers_in_the_first_wait_is_said_once(silent, monkeypatch, told):
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    monkeypatch.setattr(eyelamp, "NO_START_S", 10.0)
+
+    def hangs(path):
+        told_again(sim)
+        soon(lambda: told)
+        soon(lambda: not module._TRACKER_MADE.lock.locked())
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(module, "_load_rig", hangs)
     with pytest.raises(KeyboardInterrupt):
         start(folders, "--eye-lamp-limit", "0.1")
-    assert heard().count("told that the head is free") == 1 and heard().count("has confirmed it now") == 1
-    assert sim.renewed <= 2, "one connection for all of it"
+    assert len(told) == 1 and told[0].endswith("told that the head is free. The eye lamp is off.")
 
 
 def test_a_start_stopped_while_it_hangs_sends_nothing_after_it(silent, monkeypatch):

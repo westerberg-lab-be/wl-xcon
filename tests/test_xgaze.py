@@ -2378,6 +2378,29 @@ def test_what_goes_on_telling_it_never_runs_out_of_numbers_nor_of_a_thread(rig, 
     assert tracker.goes_on(lambda: time.monotonic() > until) and not rig.sim.eye_lamp
 
 
+def test_a_lamp_that_is_off_and_may_come_back_is_not_confirmed(rig, monkeypatch):
+    """The box restarts: its lamps are off, and the tracker, which takes no "free", still has the head fixed."""
+    rig.open(FIXED)
+    killed(rig.tracker)
+    for name, value in (("NO_START_S", 0.3), ("REPEAT_S", 0.01), ("TOO_OLD_S", 0.05)):
+        monkeypatch.setattr(eyelamp, name, value)
+    rig.sim.deaf |= {"head", "close"}
+    rig.sim.eye_lamp = False
+    tracker = rig.tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
+    send = tracker.keeper._send
+    # The time runs out between a `state` that shows the lamp off and the next "free".
+    monkeypatch.setattr(tracker.keeper, "_send", lambda *args: (time.sleep(0.2), send(*args))[1])
+    monkeypatch.setattr(eyelamp.time, "monotonic", lambda real=time.monotonic: real() + 1e6 * (
+        tracker.eye_word() == "off"))
+    assert tracker.no_start() is False
+    monkeypatch.undo()
+    rig.sim.eye_lamp = True
+    rig.sim.deaf.clear()
+    until = time.monotonic() + 10
+    assert tracker.goes_on(lambda: time.monotonic() > until) and not rig.sim.eye_lamp
+    assert rig.sim.held["head"] == FREE
+
+
 def test_once_it_is_gone_nothing_of_it_is_out_or_leaves(rig, monkeypatch):
     """A late "free" would darken what a person has said since to the next program."""
     rig.open(FIXED)

@@ -1061,23 +1061,25 @@ class Gate:
         until = time.monotonic() + NO_START_S
         while self.keeper.busy and time.monotonic() < until and not stop():
             time.sleep(0.01)
-        return self.eye_word() == "off"
+        return self._confirmed()
+
+    def _confirmed(self) -> bool:
+        """Whether "free" was seen to be done. **Not by a lamp that is off alone**: while the tracker still
+        has the head fixed, a box that comes back lights it again."""
+        return not self.permission.unproved or not self.keeper.busy and self.eye_word() == "off"
 
     def goes_on(self, stop: Callable[[], bool]) -> bool:
         """**"Free" after a `no_start` that was not confirmed, until it is**, or until `stop` says so;
         whether it was. The keeper sends it, every `REPEAT_S` while nothing answers, on the one connection
         there is; every `DARK_AGAIN_S` new numbers are stored for it, and its thread is seen to run."""
-        def confirmed() -> bool:
-            return not self.permission.unproved or not self.keeper.busy and self.eye_word() == "off"
-
         again = time.monotonic() + DARK_AGAIN_S
-        while not confirmed() and not stop():
+        while not self._confirmed() and not stop():
             time.sleep(0.05)
             if time.monotonic() >= again:
                 again = time.monotonic() + DARK_AGAIN_S
                 self.orders.next()
                 self.keeper.revive()
-        return confirmed()
+        return self._confirmed()
 
     @property
     def may_open(self) -> bool:
