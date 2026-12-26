@@ -1,8 +1,8 @@
 """**The eye tracker's session, from our side** (XC-958; the contract with wl-xgaze, its part 7,
 agreed 2026-12-25): opening and closing it, saying whether the animal's head is fixed, going on
 without eyes, and holding a trial back while an eye cannot be trusted. **Welfare-relevant: a head
-said "fixed" is what alone may light an infrared lamp at the animal's eye.** The PI reviews it, as
-built, before any animal.
+said "fixed" is what alone may light an infrared lamp at the animal's eye.** The PI approved its rules as
+built on 2026-12-26 (`docs/design/welfare-list-proposal-eye-lamp.md`).
 
 **When the eye lamp may be lit, what darkens it, what a person reads of it and all that leaves for the
 tracker is `eyelamp`'s** (`eyelamp.Gate`, on which `Tracker` is built), one rule for all of it; this

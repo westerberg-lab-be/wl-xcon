@@ -1537,7 +1537,9 @@ def test_a_start_that_fails_with_no_terminal_ends_by_itself_and_the_next_one_tel
     assert ended.value.code == module.UNCONFIRMED and 1.0 <= time.monotonic() - began < 10
     said = capsys.readouterr().err
     assert "made to fail" in said and said.count("Not tried any more after 1 s") == 1
-    assert said.splitlines()[-1].endswith("then start without --eye-tracker.") and sim.eye_lamp
+    last = said.splitlines()[-1]
+    assert last.endswith("To work without the eye tracker: start without --eye-tracker.") and sim.eye_lamp
+    assert "Ctrl-C" not in last, "it has ended"
     assert warned == [1], "a start that only tries keeps no warning back"
     (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
     word = json.loads(path.read_text())

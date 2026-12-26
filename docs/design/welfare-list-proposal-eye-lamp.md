@@ -1,11 +1,19 @@
-# Proposed for the welfare list: the lamp at the animal's eye
+# The lamp at the animal's eye: the PI's welfare review of 2026-12-26
 
-**A proposal of 2026-12-26 (XC-958), not approved.** Nothing here is in `tests/welfare_manifest.json`. The PI decides
-whether it joins, after reviewing the code as built.
+**A record, closed: nothing here waits for an answer** (XC-958). The PI reviewed the code as built (`b87c1ae7`) and decided, asked
+in the UI on 2026-12-26:
 
-**All of it was tested on a stand-in, a program that answers as the contract says.** No real eye tracker and no eye box have
+1. **The lamp's rules as built are approved.** A pause because the eyes cannot be tracked has no time limit.
+2. **After a restart with nobody answering, the lamp goes off after 10 minutes**, and each rig can set another time
+   (`--eye-lamp-limit`). For a wl-xcon that is gone for good, "stay on until closed" stands (2026-12-25).
+3. **Any named person may confirm that the head is fixed**, from any console.
+4. **The protected list: proposed and declined.** None of the parts below is on it, or in `tests/welfare_manifest.json`.
+
+**A real eye tracker, its box and its lamps must be tried before the first animal (XC-1000).** All of it was tested on a stand-in, a program that answers as the contract says.** No real eye tracker and no eye box have
 been connected, nobody has seen a lamp light or go dark on a command of this code, and how long the box takes for either has not
 been measured.
+
+**What was proposed for the list, and declined:**
 
 | Item | What goes wrong if it changes by mistake |
 |---|---|
@@ -16,7 +24,7 @@ been measured.
 | `link._confirmed` | A click counts for what holds now, not for what its page showed |
 | `service.run`, `service._go_dark`, `service._darkened`, `service._lamp_time`, `xgaze.time_left` | A start that fails or hangs leaves a lamp lit |
 
-**Why the list is this short.** A request that could light a lamp leaves only through `eyelamp.Wire.ask`, which judges it by
+**Why the proposal was this short.** A request that could light a lamp leaves only through `eyelamp.Wire.ask`, which judges it by
 what it says and lets it through only on a pass made for exactly that request, once, and good for 5 s
 (`Permission.lets`). For the lamp at the eye the pass is made in the same step as the permission (`Permission.give`), and
 only from a click compared with what has happened since its page was drawn (`Gate._clicked`). The click's number is made
@@ -34,15 +42,14 @@ from a person's own word. So a test holds each button to the one word it says
 
 **Mistakes outside the list can also keep a lamp lit.** On the ordinary way of a command, which waits for a trial to end:
 `Service._tracker_close`, `Tracker.close` and `Tracker.released`. A press of *The head is released*, *The head is free* or End
-on the console goes a second, direct way too (`xgazelink`), and darkens all the same. So none of the three is proposed: each of
+on the console goes a second, direct way too (`xgazelink`), and darkens all the same. So none of the three was proposed: each of
 them matters only where the direct way has failed as well.
 
 **What the door does not guard against:** code that means to get round it, such as writing to `Permission._held`, or a wire
 that is not built on `eyelamp.Wire`. Nor does it guard against code that makes a `PageShown` of its own; a test finds one anywhere in the
 program (`test_what_a_page_showed_is_made_where_its_request_is_read_and_nowhere_else`).
 
-**For the PI with it: how long may the lamp stay lit after a restart of `wlx taskd` with nobody saying that the head is still
-fixed** (`--eye-lamp-limit`)? 10 minutes as proposed, or no limit. Whether the eye lamp goes off by itself, in each case:
+**Whether the eye lamp goes off by itself**, with the 10 minutes decided, and on a rig that sets no limit:
 
 | What happens | With 10 minutes | With no limit |
 |---|---|---|

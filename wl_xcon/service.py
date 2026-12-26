@@ -4526,8 +4526,8 @@ UNCONFIRMED = 4
 
 #: What a person at the terminal reads while the eye tracker has not confirmed; and how to go on.
 _LAMP_OWED = "The eye lamp may still be on, and the eye tracker does not confirm that it is off."
-_GO_ON = ("If the lamp is on: pull the eye box's plug. To work without the eye tracker: press Ctrl-C, then start "
-          "without --eye-tracker.")
+_PULL = "If the lamp is on: pull the eye box's plug. To work without the eye tracker:"
+_GO_ON = f"{_PULL} press Ctrl-C, then start without --eye-tracker."
 
 
 def _seen() -> bool:
@@ -4571,7 +4571,7 @@ def _darkened(args, late: threading.Thread, why: BaseException) -> bool:
     if not start.over.is_set() or not (start.owed or thread.is_alive()):
         return True
     _tell(f"{_LAMP_OWED} Not tried any more after {UNSEEN_S:g} s, and wlx taskd ends (exit code {UNCONFIRMED}); its "
-          f"next start with the eye tracker tells it again. {_GO_ON}")
+          f"next start with the eye tracker tells it again. {_PULL} start without --eye-tracker.")
     return False
 
 
