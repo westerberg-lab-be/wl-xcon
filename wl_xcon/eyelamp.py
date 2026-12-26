@@ -412,6 +412,17 @@ def may_be_lit(path: Path) -> bool:
         return True
 
 
+def by_a_persons_word(path: Path) -> bool:
+    """**Whether the last word at `path` is a person's "fixed" that no start has come after**: what a
+    program that uses the tracker now holds its lamp by. Not one that is only starting, or trying to
+    darken, or that has had no answer yet to whether the head is still fixed."""
+    try:
+        word = json.loads(path.read_text(encoding="utf-8"))
+        return word["fixed"] is True and word.get("since") is None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def said_off(path: Path, by: str, at: float) -> bool:
     """**A person says that this lamp is off**: written into the last word, which stays what it was, so that a
     start with the eye tracker still darkens it. Whether the disk took it."""
@@ -918,8 +929,8 @@ class Keeper(Worker):
             return None if permission.left is None or math.isinf(permission.until) else min(
                 REPEAT_S, permission.time_left())
         except Exception as broken:  # noqa: BLE001 -- what darkens never ends with a fault
-            self.told.append(("broken", None, None, None, 0.0, None,
-                              f"{type(broken).__name__}: {broken}"[:200], 0.0))
+            self._heard("broken", None, None, None, 0.0, None,
+                        f"{type(broken).__name__}: {broken}"[:200], 0.0)
             return REPEAT_S
 
     def step(self) -> float | None:
@@ -936,7 +947,7 @@ class Keeper(Worker):
             return 0.0
         if seen.state is None:
             self.watching = False
-            self.told.append(("silent", None, None, None, "", None, "", seen.asked))
+            self._heard("silent", None, None, None, "", None, "", seen.asked)
             return REPEAT_S
         state = seen.state
         with self._lock:
@@ -963,8 +974,15 @@ class Keeper(Worker):
             if self._wake.is_set():
                 return 0.0
             self.busy, self._last = False, None
-        self.told.append(("rest", state.session, None, None, "", None, "", seen.asked))
+        self._heard("rest", state.session, None, None, "", None, "", seen.asked)
         return 0.0
+
+    def _heard(self, *row) -> None:
+        """`row` kept for the session's own thread; **the last alone where the program did not start**,
+        since nobody writes them down there (`Gate.no_start`)."""
+        if self.tracker.leaving:
+            self.told.clear()
+        self.told.append(row)
 
     def _going(self) -> threading.Event:
         with self._lock:
@@ -979,7 +997,7 @@ class Keeper(Worker):
             return False
         cut, at = self._going(), self.tracker.moment()
         done, answer, why = self.tracker.darken(command, session, recording, who, cut)
-        self.told.append((command, session, recording, who, at, answer, why, self.tracker.moment()))
+        self._heard(command, session, recording, who, at, answer, why, self.tracker.moment())
         if done:
             self._last = command, session, recording
         if done is not False:

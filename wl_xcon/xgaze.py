@@ -468,8 +468,9 @@ def time_left(wire, unasked_s: float) -> float:
 
 def left_lit(but: Path | None = None) -> tuple[Path, ...]:
     """**The last words of this computer that leave an eye lamp which may still be on** (`LEFT_LIT`,
-    `eyelamp.may_be_lit`), but for `but`, our own eye tracker's, and for any that another program uses now,
-    which sees to it. **Two gaps** (XC-976): the last word of another account of this computer, in its own
+    `eyelamp.may_be_lit`), but for `but`, our own eye tracker's, and for any whose lamp another program
+    that runs now holds lit by a person's word (`eyelamp.by_a_persons_word`): one that is only starting, or
+    that failed and still tries to darken it, does not count. **Two gaps** (XC-976): the last word of another account of this computer, in its own
     home, is not seen; and a program that uses the tracker now and is killed later leaves no warning here
     until our next start."""
     found = []
@@ -478,7 +479,8 @@ def left_lit(but: Path | None = None) -> tuple[Path, ...]:
             try:
                 _only_one(path.name.split(".")[-2]).close()
             except eyelamp.TrackerTaken:
-                continue
+                if eyelamp.by_a_persons_word(path):
+                    continue
             except OSError:
                 pass  # No telling whether anybody uses it, so it is said.
             found.append(path)

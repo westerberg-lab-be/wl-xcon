@@ -4464,7 +4464,8 @@ def run(args) -> int:
     waits, for a demo to end or for longer than the lamp may stay lit with nobody asked, **counted from
     the first start on, whichever starts came between** (`_lamp_time`). **It is told again until it
     confirms**: beside a start that hangs or waits, which goes on as soon as it can; and by one that
-    failed, which ends after that, or with a Ctrl-C."""
+    failed, which ends after that, or with a Ctrl-C, or, where no terminal shows it, after `UNSEEN_S`, with
+    the exit code `UNCONFIRMED` (`_darkened`)."""
     args.start = start = _Start()
     left = _lamp_time(args)
     late = threading.Timer(left, lambda: start.tracker is None and _go_dark(args))
@@ -4477,18 +4478,9 @@ def run(args) -> int:
         raise
     except BaseException as why:
         late.cancel()
-        try:
-            for darkening in (late, start.waiting):
-                if darkening is not None and darkening.is_alive():  # With the tracker's lock: this ends after it.
-                    darkening.join(_eyelamp.NO_START_S)
-                    if darkening.is_alive():
-                        _tell(f"wlx taskd did not start: {_why_not(why)}. {_ENDS_LATER}")
-                        darkening.join()
-            if start.tracker is None or not start.tracker.begun:
-                _go_dark(args, "did not start", f" {_ENDS_LATER} Why it did not start: {_why_not(why)}")
-        except KeyboardInterrupt:
-            pass  # What ended the start is raised all the same.
-        raise
+        if _darkened(args, late, why):
+            raise
+        raise SystemExit(UNCONFIRMED) from why
     finally:
         late.cancel()
         start.over.set()
@@ -4503,6 +4495,8 @@ class _Start:
     waiting: threading.Thread | None = None
     #: The program, or this start of it, has ended: nothing darkens for it any more.
     over: threading.Event = dataclasses.field(default_factory=threading.Event)
+    #: The eye tracker was told that the head is free, and has not confirmed it (`_go_dark`).
+    owed: bool = False
 
 
 class _Making:
@@ -4524,8 +4518,61 @@ class _Making:
 
 _TRACKER_MADE = _Making()
 
-#: What a start that failed says while its eye tracker has not confirmed yet.
-_ENDS_LATER = "It ends once the eye tracker has confirmed that the eye lamp is off, or with Ctrl-C."
+#: How long a start that failed goes on telling an eye tracker that does not confirm, where no terminal
+#: shows that it does (a service, a log): an engineering default. The next start tells it again.
+UNSEEN_S = 60.0
+#: The exit code of one that ended so: the eye lamp may still be on.
+UNCONFIRMED = 4
+
+#: What a person at the terminal reads while the eye tracker has not confirmed; and how to go on.
+_LAMP_OWED = "The eye lamp may still be on, and the eye tracker does not confirm that it is off."
+_GO_ON = ("If the lamp is on: pull the eye box's plug. To work without the eye tracker: press Ctrl-C, then start "
+          "without --eye-tracker.")
+
+
+def _seen() -> bool:
+    """Whether a terminal shows what this program says."""
+    try:
+        return sys.stderr.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _darkened(args, late: threading.Thread, why: BaseException) -> bool:
+    """**A start that failed sees to the lamp before it ends** (`run`): what darkens already is waited for,
+    then `_go_dark`. Whether it may end as it failed: not where it stopped by itself, after `UNSEEN_S` with
+    no terminal, and the eye tracker had not confirmed. The last word on the disk stays "not confirmed"."""
+    start = args.start
+    unseen = None if _seen() else time.monotonic() + UNSEEN_S
+
+    def wait(thread: threading.Thread) -> None:
+        while thread.is_alive():
+            thread.join(0.05)
+            if unseen is not None and time.monotonic() >= unseen:
+                start.over.set()
+                return thread.join(2 * _eyelamp.REPEAT_S)  # Its last word is given time to reach the disk.
+
+    thread = late
+    try:
+        for thread in [late] + ([] if start.waiting is None else [start.waiting]):
+            if thread.is_alive():  # It has the tracker's lock.
+                _tell(f"wlx taskd did not start: {_why_not(why)}")
+                wait(thread)
+        if (start.tracker is None or not start.tracker.begun) and not start.over.is_set():
+            thread = threading.Thread(target=_go_dark, args=(args, "did not start", why), daemon=True,
+                                      name="wlx failed start darkens")
+            thread.start()
+            wait(thread)
+    except KeyboardInterrupt:  # What ended the start is raised all the same.
+        start.over.set()
+        if thread.is_alive():
+            thread.join(2 * _eyelamp.REPEAT_S)
+        return True
+    if not start.over.is_set() or not (start.owed or thread.is_alive()):
+        return True
+    _tell(f"{_LAMP_OWED} Not tried any more after {UNSEEN_S:g} s, and wlx taskd ends (exit code {UNCONFIRMED}); its "
+          f"next start with the eye tracker tells it again. {_GO_ON}")
+    return False
 
 
 def _why_not(why: BaseException) -> str:
@@ -4556,17 +4603,18 @@ def _lamp_time(args) -> float:
         return 0.0
 
 
-def _go_dark(args, how: str = "has not started yet", then: str = "") -> None:
+def _go_dark(args, how: str = "has not started yet", failed: BaseException | None = None) -> None:
     """**The eye tracker told that the head is free, by a start that cannot ask anybody** (`run`), **again
     and again until it confirms that the eye lamp is off** (`eyelamp.Gate.goes_on`), or this start is over,
     or the service itself takes the tracker, which goes on with it. Said on this terminal once, and once
-    more if it is confirmed late; `then`: what else to say if it is not confirmed yet. Nothing is sent
+    more if it is confirmed late; `failed`: what ended the start, said if it is not confirmed yet. Nothing is sent
     where another `wlx taskd` uses it, whose session it is, nor to one that cannot be reached by its name,
     nor where this computer's own last word left no lamp lit (`eyelamp.Gate.no_start`): what is lit then
     may be another computer's."""
     if getattr(args, "eye_tracker", None) is None:
         return
-    over, late = args.start.over, False
+    start, late = args.start, False
+    over, then = start.over, "" if failed is None else f" Why it did not start: {_why_not(failed)}"
 
     def stop() -> bool:
         return _TRACKER_MADE.wanted or over.is_set()
@@ -4581,11 +4629,12 @@ def _go_dark(args, how: str = "has not started yet", then: str = "") -> None:
                 off = tracker.no_start(stop)
                 if off is False and not stop():
                     if not late:
-                        _tell(f"wlx taskd {how}, so the eye tracker was told that the head is free, and has "
-                              f"not confirmed it. {_xgaze.PULL_PLUG} It is told again until it does.{then}")
-                    late = True
+                        _tell(f"wlx taskd {how}, so the eye tracker was told that the head is free. "
+                              f"{_LAMP_OWED} Trying again every second. {_GO_ON}{then}")
+                    late = start.owed = True
                     off = tracker.goes_on(stop)
                 if off:
+                    start.owed = False
                     _tell("the eye tracker has confirmed it now. The eye lamp is off." if late else
                           f"wlx taskd {how}, so the eye tracker was told that the head is free. "
                           f"The eye lamp is off.")
@@ -4595,8 +4644,8 @@ def _go_dark(args, how: str = "has not started yet", then: str = "") -> None:
             except Exception as broken:  # noqa: BLE001 -- tried again: the start's own fault is what is raised
                 if not late:
                     _tell(f"the eye tracker could not be told that the head is free ({_fault(broken)}). "
-                          f"{_xgaze.PULL_PLUG} It is tried again until it can.{then}")
-                late = True
+                          f"{_LAMP_OWED} Trying again. {_GO_ON}{then}")
+                late = start.owed = True
             finally:
                 if tracker is not None:
                     tracker.gone()

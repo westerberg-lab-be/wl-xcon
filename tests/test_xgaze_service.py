@@ -3,6 +3,7 @@ over the link as the page sends it, against the stand-in (`xgazesim.Simulated`),
 
 from __future__ import annotations
 
+import _thread
 import json
 import math
 import threading
@@ -835,6 +836,20 @@ def test_a_later_start_with_the_eye_tracker_ends_the_warning(tmp_path):
     assert without(tmp_path, folders).lamp_left == ""
 
 
+@pytest.mark.parametrize("last", ["a person's word", "a start that has no answer yet", "a release not confirmed",
+                                  "confirmed", "torn"])
+def test_a_program_that_only_tries_keeps_no_warning_back(tmp_path, last):
+    folders = _folders(tmp_path)
+    opened(tmp_path, folders=folders)  # It has the eye tracker's lock.
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    word = json.loads(path.read_text())
+    path.write_text("{" if last == "torn" else json.dumps({**word, **{
+        "a person's word": {}, "a start that has no answer yet": {"since": 1.0, "steady": 1.0},
+        "a release not confirmed": {"fixed": False, "dark": False},
+        "confirmed": {"fixed": False, "dark": True}}[last]}))
+    assert bool(test_service._made(folders).lamp_left) is (last not in ("a person's word", "confirmed"))
+
+
 def test_a_look_the_disk_did_not_take_leaves_the_warning(tmp_path, monkeypatch):
     folders = _folders(tmp_path)
     opened(tmp_path, folders=folders)
@@ -1371,10 +1386,14 @@ def test_a_start_that_fails_ends_once_the_eye_tracker_confirms(silent, monkeypat
 
     folders, sim = silent
     real = eyelamp.Gate.goes_on
+    monkeypatch.setattr(module, "_seen", lambda: True)
+    monkeypatch.setattr(module, "UNSEEN_S", 0.1)
 
     def goes_on(self, stop):
+        assert len(self.keeper.told) <= 1
         if stopped:
-            raise KeyboardInterrupt
+            threading.Timer(0.5, _thread.interrupt_main).start()
+            return real(self, stop)
         threading.Thread(target=told_again, args=(sim,), daemon=True).start()
         return real(self, stop)
 
@@ -1384,7 +1403,61 @@ def test_a_start_that_fails_ends_once_the_eye_tracker_confirms(silent, monkeypat
         start(folders)
     said = capsys.readouterr().err
     assert sim.eye_lamp is stopped and ("has confirmed it now" in said) is not stopped
-    assert "or with Ctrl-C. Why it did not start: made to fail" in said
+    assert said.count("The eye lamp may still be on, and the eye tracker does not confirm that it is off. Trying "
+                      "again every second. If the lamp is on: pull the eye box's plug. To work without the eye "
+                      "tracker: press Ctrl-C, then start without --eye-tracker. Why it did not start: made to "
+                      "fail\n") == 1
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    if stopped:
+        soon(lambda: json.loads(path.read_text())["fixed"] is False)
+        assert json.loads(path.read_text())["dark"] is False
+        assert test_service._made(folders).lamp_left == xgaze.LEFT_LIT, "started without it, as it says"
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_a_start_that_fails_with_no_terminal_ends_by_itself_and_the_next_one_tells_it(
+        silent, monkeypatch, capsys, before):
+    """`before`: while its time was over already, so that another thread was at it."""
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    monkeypatch.setattr(module, "UNSEEN_S", 1.0)
+    warned = []
+
+    def fails(path):
+        if before:
+            soon(lambda: len(sim.names("head")) > 2)
+        threading.Timer(0.6, lambda: warned.append(len(xgaze.left_lit()))).start()
+        raise SystemExit("made to fail")
+
+    monkeypatch.setattr(module, "_load_rig", fails)
+    began = time.monotonic()
+    with pytest.raises(SystemExit) as ended:
+        start(folders, *(["--eye-lamp-limit", "0.05"] if before else []))
+    assert ended.value.code == module.UNCONFIRMED and 1.0 <= time.monotonic() - began < 10
+    said = capsys.readouterr().err
+    assert "made to fail" in said and said.count("Not tried any more after 1 s") == 1
+    assert said.splitlines()[-1].endswith("then start without --eye-tracker.") and sim.eye_lamp
+    assert warned == [1], "a start that only tries keeps no warning back"
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    word = json.loads(path.read_text())
+    assert word["fixed"] is False and word["dark"] is False
+    sim.deaf.clear()
+    monkeypatch.setattr(module, "_load_rig", raises(SystemExit))
+    with pytest.raises(SystemExit, match="made to fail"):
+        start(folders)
+    assert not sim.eye_lamp
+
+
+def test_no_terminal_is_one_that_shows_nothing(monkeypatch):
+    import types
+
+    from wl_xcon import service as module
+
+    for stream, seen in ((None, False), (types.SimpleNamespace(isatty=lambda: True), True),
+                         (types.SimpleNamespace(isatty=lambda: False), False)):
+        monkeypatch.setattr(module.sys, "stderr", stream)
+        assert module._seen() is seen
 
 
 def test_a_start_that_waits_for_a_demo_goes_on_telling_it(silent, monkeypatch):

@@ -14,7 +14,7 @@ been measured.
 | `xgaze.Tracker.turn` | What was left lit from before a restart is not looked at; a press is not taken in |
 | `Service._tracker_opened` | The form's head goes as a person's word of now after a far departure's question |
 | `link._confirmed` | A click counts for what holds now, not for what its page showed |
-| `service.run`, `service._go_dark`, `service._lamp_time`, `xgaze.time_left` | A start that fails or hangs leaves a lamp lit |
+| `service.run`, `service._go_dark`, `service._darkened`, `service._lamp_time`, `xgaze.time_left` | A start that fails or hangs leaves a lamp lit |
 
 **Why the list is this short.** A request that could light a lamp leaves only through `eyelamp.Wire.ask`, which judges it by
 what it says and lets it through only on a pass made for exactly that request, once, and good for 5 s
@@ -48,7 +48,7 @@ fixed** (`--eye-lamp-limit`)? 10 minutes as proposed, or no limit. Whether the e
 |---|---|---|
 | `wlx taskd` is restarted and nobody answers | 10 min from the first start | never |
 | The computer restarts, then `wlx taskd` | at once if an earlier start had begun the count, else 10 min from this start | never |
-| A start fails, or waits for a demo | told again until it is confirmed (a failed start ends only then, or with Ctrl-C), but only if this computer's last word is "fixed", unreadable, or a release that was never confirmed | the same |
+| A start fails, or waits for a demo | told again until it is confirmed (a failed start ends only then, or with Ctrl-C, or after 60 s where no terminal shows it), but only if this computer's last word is "fixed", unreadable, or a release that was never confirmed | the same |
 | A start hangs | 10 min from the first start, at once if a release was never confirmed; told again until the eye tracker confirms it | never; the same if a release was never confirmed |
 | A release was not confirmed, then a restart | the release is sent again | the release is sent again |
 | Started without `--eye-tracker` | never; a warning on the terminal and on every page | never; the same warning |
@@ -66,6 +66,8 @@ before any start has begun it, the first start after that gives the whole 10 min
 the next start sends "free" at once. Until 2026-12-26 that was not so, twice: a start soon after the computer's own went by the
 clock that can be set, and starts that hung counted 10 minutes each. A series of either could keep the lamp lit for ever.
 
-**The warning without `--eye-tracker`** ends when a person says, under their name, that the lamp is off, or once a later start
-with the eye tracker confirms it. It has two gaps (XC-976): the last word of another account of the computer is not seen, and a
-program that uses the eye tracker as this one starts may be killed later, which only the next start says.
+**The warning without `--eye-tracker`** is left out only where the release was confirmed, or while a running `wlx taskd` holds
+the lamp lit by a person's word; one that is only starting, or that failed and still tries to darken it, does not count. It ends
+when a person says, under their name, that the lamp is off, or once a later start with the eye tracker confirms it. It has two
+gaps (XC-976): the last word of another account of the computer is not seen, and a program that uses the eye tracker as this one
+starts may be killed later, which only the next start says.
