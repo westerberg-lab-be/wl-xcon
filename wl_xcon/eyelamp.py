@@ -1,7 +1,12 @@
 """**The lamp at the animal's eye: the one rule on when it may be lit** (XC-958; the contract with
 wl-xgaze, its part 7; 2026-12-25). Welfare-relevant, and all of the rule is here, so that a person can
-read it whole; `xgaze` holds the rest of the eye tracker's session, and is built on `Gate`: **nothing
-leaves for the tracker, and no permission begins or ends, but here.**
+read it whole; `xgaze` holds the rest of the eye tracker's session, and is built on `Gate`.
+
+**One door for light: `Wire.ask`**, the only way to the tracker, whoever calls it. It judges a request by
+what it says: one that could light a lamp leaves only on a `_Pass`, made here for exactly that request, once,
+and good for a few seconds. One that lights the lamp at the eye gets its pass in the same step as the
+person's permission (`Permission.give`), and that step takes nothing but a `Click` that was checked against
+what has happened since its page was drawn (`Gate._clicked`).
 
 **The rule: a person's last word decides.** The eye lamp may be lit only while the last word is a named
 person's that the head is fixed, in this session, for this opening of it (`Permit`). Then:
@@ -9,17 +14,17 @@ person's that the head is fixed, in this session, for this opening of it (`Permi
 1. **A release, or an End, is a word of its own**, whatever is open or known, and so is whatever else
    ends one: another session, a head the box does not know any more, a refusal (`Permission.end`). A
    "fixed" counts only if no such word came after what its person was shown as they clicked
-   (`xgaze.Tracker.changes`).
+   (`Gate.changes`).
 2. **What lights waits for the disk; what darkens never does.** A "fixed" is on the disk before the
-   first message that lights (`Permission.give`), and is looked at once more as that message leaves. A
-   word that ends it holds in memory at once, is sent at once, and is written beside that (`Beside`),
-   until the disk takes it.
+   first message that lights (`Permission.give`), and is looked at once more as that message leaves
+   (`Permission.lets`). A word that ends it holds in memory at once, is sent at once, and is written
+   beside that (`Beside`), until the disk takes it.
 3. **After a restart of ours no permission counts by itself.** The lamp may stay as it was for
    `UNASKED_S` at most (a setting, "no limit" too), for a person to say that the head is still fixed; no
    trial reads the eyes until then, and nothing that lights is sent (`Permission.left`). Two clocks count
-   it, and the shorter time holds (`Permission.time_left`). **A last word that cannot be read, or cannot be
-   written now, leaves no time at all**, whatever the setting. A start that fails, waits or hangs asks
-   nobody, so it darkens (`service.run`, `xgaze.Tracker.no_start`).
+   it, across restarts too, and the shorter time holds (`Permission._found`, `time_left`). **A last word
+   that cannot be read, or cannot be written now, leaves no time at all**, whatever the setting. A start
+   that fails, waits or hangs asks nobody, so it darkens what this computer's own last word left lit (`service.run`, `Gate.no_start`).
 4. Whatever the tracker holds or lights that this does not cover is told to go dark, whoever's session
    it is, again and again until it is answered **and** a `state` asked after it shows it (`uncovered`,
    `Keeper`), before anything is opened. That waits for no trial.
@@ -71,8 +76,16 @@ LOCK_S = 0.2
 #: What lights a lamp is refused by the tracker once it is this old, so one that had no answer may
 #: still be taken until then, and not after.
 TOO_OLD_S = 5.0
+#: How long a request that could light a lamp may take to leave, from the person's word on (`_Pass`): an
+#: engineering default, unmeasured.
+PASS_S = 5.0
 #: Why what a program before this one left does not count.
 UNREAD, UNKEPT = "not readable", "not kept"
+#: Why one ended where the program did not start (`Gate.no_start`).
+NOT_STARTED = "not started"
+#: How long a start that failed sees to the lamp before it ends, at most: "off" is read from a `state` asked
+#: once whatever a program before it sent can light nothing any more (`TOO_OLD_S`).
+NO_START_S = 10.0
 #: How many numbers are kept for what darkens, with each one that is stored (`Orders.dark`).
 SPARE = 1000
 
@@ -89,6 +102,27 @@ class Permit:
     opening: int
     by: str
     at: float
+
+
+class Click:
+    """**A person's "the head is fixed", clicked on a page that shows things as they are now**: made by
+    `Gate._clicked` alone, and good for one permission. `ends` is `Permission.ends` as it was checked."""
+
+    __slots__ = ("ends", "used")
+
+    def __init__(self, ends: int):
+        self.ends, self.used = ends, False
+
+
+@dataclass(frozen=True, slots=True)
+class _Pass:
+    """**One request that could light a lamp may leave**: this command with these fields, until `until`
+    (`clock`), and only while `permit` is held; `None` for one that cannot light the lamp at the eye."""
+
+    command: str
+    fields: dict
+    permit: Permit | None
+    until: float
 
 
 class Permission:
@@ -109,8 +143,10 @@ class Permission:
         self.alone = alone
         #: `UNASKED_S`, or what this rig sets; `math.inf` for no limit.
         self.unasked_s = UNASKED_S if unasked_s is None else unasked_s
-        self.held: Permit | None = None
-        self.left: Permit | None = None
+        self._held: Permit | None = None
+        self._left: Permit | None = None
+        #: The one request that could light a lamp and may leave now (`lets`), or `None`.
+        self._pass: _Pass | None = None
         #: Until when, on `clock` and on `wall`: whichever says first that it is over (`time_left`).
         self.until = self._day = -math.inf
         #: Why what a program before this one left does not count: `UNREAD`, `UNKEPT`, or "".
@@ -127,13 +163,26 @@ class Permission:
         self._n = 0
         self._found()
 
+    @property
+    def held(self) -> Permit | None:
+        """Read by anybody, and set by `give` and `end` alone."""
+        return self._held
+
+    @property
+    def left(self) -> Permit | None:
+        return self._left
+
     def _found(self) -> None:
         """**What a program before this one left** (rule 3). A file that is missing, or says anything but
         "fixed", leaves nothing. When the first program after the word started is kept in it, so that
         one started again and again does not begin the time anew. **One that cannot be read, or that
         cannot be written now, leaves nothing either**: a word that ended it may have been lost, and the
-        time could not be kept. That is a word of its own, written as soon as the disk takes it."""
-        now = self.wall()
+        time could not be kept. That is a word of its own, written as soon as the disk takes it.
+
+        **How long it has been, by the clock that says longest**: the wall's, or `clock`, which nobody sets
+        and which goes on from one program to the next until the computer starts again. Where either has
+        gone back there is no telling, so no time is left."""
+        now, steady = self.wall(), self.clock()
         try:
             word = json.loads(self.path.read_text(encoding="utf-8"))
             self._n = int(word["n"])
@@ -143,16 +192,17 @@ class Permission:
             if word["fixed"] is not True:
                 raise ValueError
             left = Permit(str(word["session"]), int(word["opening"]), str(word["by"]), float(word["at"]))
-            since = float(now if word.get("since") is None else word["since"])
-            # A clock set back since says nothing of how long it was: no time is left then.
-            day = since + self.unasked_s if since <= now or math.isinf(self.unasked_s) else now
+            first = word.get("since") is None
+            since, began = (now, steady) if first else (float(word["since"]), float(word["steady"]))
+            gone = max(now - since, steady - began) if now >= since and steady >= began else math.inf
+            stays = self.unasked_s if math.isinf(self.unasked_s) else max(0.0, self.unasked_s - gone)
         except FileNotFoundError:
             return
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             self.lost = UNREAD
         else:
-            if self.alone and self._put({**word, "since": since}):
-                self.left, self._day, self.until = left, day, self.clock() + (day - now)
+            if self.alone and self._put({**word, "since": since, "steady": began}):
+                self._left, self._day, self.until = left, now + stays, steady + stays
                 return
             self.lost = UNKEPT
         self.end(None, {"why": self.lost, "by": None, "at": now})
@@ -173,11 +223,14 @@ class Permission:
         return (held is not None and held.session == session
                 or left is not None and left.session == session and self.time_left() > 0)
 
-    def give(self, rows: Path, permit: Permit, row: dict, ends: int) -> bool:
-        """`permit` held once it is on the disk, after every word before it; not where it could not be
-        written, nor where a word ended one since `ends` was read."""
-        if not self.alone or not self.write_owed():
+    def give(self, rows: Path, permit: Permit, row: dict, click: Click | None,
+             request: tuple[str, dict] | None = None) -> bool:
+        """`permit` held once it is on the disk, after every word before it; not without a `click` of its
+        own, nor where it could not be written, nor where a word ended one since the click was checked.
+        `request`, `(command, fields)`: the one that lights the lamp for it, which may leave now."""
+        if not isinstance(click, Click) or click.used or not self.alone or not self.write_owed():
             return False
+        click.used, ends = True, click.ends
         with self._lock:
             if ends != self.ends:
                 return False
@@ -190,17 +243,39 @@ class Permission:
             put = put and not _over(rows)
         with self._lock:
             if put and ends == self.ends:
-                self.held, self.left = permit, None
+                self._held, self._left = permit, None
+                if request is not None:
+                    self._pass = _Pass(request[0], dict(request[1]), permit, self.clock() + PASS_S)
                 return True
         self.end(rows, {**row, "why": "not written"})  # Either file may say "fixed" all the same.
         return False
 
+    def unlit(self, command: str, fields: dict, without: bool) -> None:
+        """**A request that could light the behavior lamps, and not the one at the eye, may leave**; for one
+        that could light that one, nothing happens. `without`: the tracker itself says that the session it
+        holds is one without eyes, where a head said to be fixed lights nothing at the eye (7.2b)."""
+        if command == "open" and (fields.get("head") == FREE or fields.get("without_eyes") is True) or (
+                command == "head" and without):
+            with self._lock:
+                self._pass = _Pass(command, dict(fields), None, self.clock() + PASS_S)
+
+    def lets(self, command: str, fields: dict) -> bool:
+        """**Whether this request, which could light a lamp, may leave now**: exactly the one a pass was
+        made for (but for its `order`), once, and while its permission is held."""
+        with self._lock:
+            one, plain = self._pass, {name: said for name, said in fields.items() if name != "order"}
+            if (one is None or (one.command, one.fields) != (command, plain) or self.clock() > one.until
+                    or one.permit is not None and self._held is not one.permit):
+                return False
+            self._pass = None
+            return True
+
     def end(self, rows: Path | None, row: dict) -> None:
         """**No permission from here on**: here and now, and the caller sends what darkens at once. **It
         never fails and never waits**: it is written beside that (`write_owed`)."""
-        self.held = self.left = None
+        self._held = self._left = None
         with self._lock:
-            self.held = self.left = None
+            self._held = self._left = self._pass = None
             self.ends, self.why = self.ends + 1, row["why"]
             self._owed.append([self._next(), rows, {**row, "what": "eye_lamp", "may_be_lit": False,
                                                     "session": None, "opening": None}])
@@ -324,14 +399,48 @@ ORDERED = ("open", "head", "lamp", "behavior_lamps", "close")
 MOST = 2**63 - 1
 
 
+#: **The requests that light nothing, whatever they say**; one that is not known here counts as one that
+#: could.
+LIGHTLESS = ("state", "check", "apply", "close", "start_eye", "go_on_unmatched", "restart")
+
+
 def lights(command: str, fields: dict) -> bool:
     """**Whether a request could light a lamp**, one at the eye or a behavior lamp: any `open`, a head
-    said to be anything but free, a level above zero."""
+    said to be anything but free, a level that is not zero."""
     if command == "head":
         return fields.get("head") != FREE
     if command == "lamp":
         return fields.get("w_m2") != 0
-    return command in ("open", "behavior_lamps")
+    return command not in LIGHTLESS
+
+
+class Wire:
+    """**What carries a request to an eye tracker, and the one door for light**: every wire is built on
+    this and says only how bytes go (`_carry`), so there is no way to a tracker round `ask`. One that could
+    light a lamp goes no further than here unless `permission` has a pass for exactly it."""
+
+    address = ""
+    #: Whose passes count: the `Permission` of the tracker this wire was given to; none, and none does.
+    permission: Permission | None = None
+
+    def __init_subclass__(cls, **named):
+        super().__init_subclass__(**named)
+        if "ask" in cls.__dict__:
+            raise TypeError(f"{cls.__name__} has an `ask` of its own: a wire says only how it carries")
+
+    def ask(self, command: str, fields: dict, reply_s: float | None, cut: threading.Event) -> dict:
+        """The answer, waited for `reply_s` at most (`None`: no limit), or until `cut`; `NoAnswer`."""
+        if lights(command, fields) and not (
+                self.permission is not None and self.permission.lets(command, fields)):
+            return {"refused": "released"}
+        return self._carry(command, fields, reply_s, cut)
+
+    def _carry(self, command: str, fields: dict, reply_s: float | None, cut: threading.Event) -> dict:
+        raise NotImplementedError
+
+    def renew(self) -> None:
+        """The connection closed for good, with whatever was still to leave on it, and a new one made."""
+        raise NotImplementedError
 
 
 class Orders:
@@ -787,17 +896,40 @@ class _Press:
 
 
 class Gate:
-    """**What `xgaze.Tracker` is built on: the one place anything leaves for the tracker**, and every word
+    """**What `xgaze.Tracker` is built on: how anything leaves for the tracker**, and every word
     that begins or ends the permission. What only carries it (lanes, passes, the record's stamps, the
     session's own phases) is `Tracker`'s: `wire`, `clock`, `permission`, `orders`, `keeper`, `visit`,
-    `ended`, `presses`, `moment`, `_stamp` and the rest are made there."""
+    `ended`, `presses`, `leaving`, `moment`, `_stamp` and the rest are made there."""
 
     @property
     def changes(self) -> int:
         """**How often what a person is asked about the head has changed.** A "fixed" names the count
         its page showed, so one pressed on a page from before a release, a power cut or another change
-        is refused (`say_head`)."""
+        is refused (`_clicked`)."""
         return self.permission.ends + self._turned
+
+    def _clicked(self, confirmed: int | None) -> Click | None:
+        """**A person's "fixed", if their page showed things as they are now** (`changes`); `None` for one
+        from before a release or another change, or where something pressed waits: they look again."""
+        ends = self.permission.ends
+        return Click(ends) if confirmed == ends + self._turned and not self.presses else None
+
+    def no_start(self) -> bool | None:
+        """**The program that made this could not start, so nobody can be asked how the head is**: no
+        permission, and "free", waited for `NO_START_S` at most; whether the lamp was then seen to be off.
+        The session stays open there, for the next start to take up. **Only where this computer's own last
+        word is that the head is fixed, or cannot be read**, for otherwise what is lit there may be
+        another computer's: `None`, and nothing is sent."""
+        permission = self.permission
+        if permission.left is None and permission.why not in (UNREAD, UNKEPT, NOT_STARTED):
+            return None
+        self.leaving = True
+        self._no_more(NOT_STARTED)
+        self.keeper.stir(("head", None, None, None))
+        until = time.monotonic() + NO_START_S
+        while self.keeper.busy and time.monotonic() < until:
+            time.sleep(0.01)
+        return self.eye_word() == "off"
 
     @property
     def may_open(self) -> bool:
@@ -830,11 +962,11 @@ class Gate:
             self._unasked = True
             self._press(_Press(False, self.visit, None, "", self.moment(), UNASKED), "head")
 
-    def _ask(self, command: str, fields: dict, reply_s: float | None, cut: threading.Event,
-             may: Callable[[], bool] = lambda: True) -> dict:
-        """**The one place anything leaves for the tracker**, on a thread that is not the trial loop's.
-        What lights gets its number first and `may` is asked after, so whatever ends the permission has
-        the higher number or stops this; **what darkens waits for no disk** (`Orders.dark`). **What could
+    def _ask(self, command: str, fields: dict, reply_s: float | None, cut: threading.Event) -> dict:
+        """**What every request goes through**, on a thread that is not the trial loop's, to the door
+        (`Wire.ask`). What lights gets its number first and is let through after, so whatever ends the
+        permission has the higher number or stops this; **what darkens waits for no disk**
+        (`Orders.dark`). **What could
         light a lamp and has no answer has its connection closed for good** (`wire.renew`: linger 0, and a
         new one from here), so that nothing of it can still leave this computer."""
         lit = lights(command, fields)
@@ -844,8 +976,6 @@ class Gate:
                 fields = {**fields, "order": order}
             elif lit:
                 return {"refused": "no_number"}
-        if not may():
-            return {"refused": "released"}
         try:
             return self.wire.ask(command, fields, reply_s, cut)
         except Exception:
@@ -904,19 +1034,17 @@ class Gate:
         self._numbered = self._numbered or done is not False
         return done, answer, why
 
-    def _act(self, command: str, fields: dict, reply_s: float | None = None,
-             permit: Permit | None = None, unlit: bool = False) -> None:
-        """**The one place every other act leaves from**, never in a trial. **One that lights the eye
-        lamp needs `permit`, which is looked at once more as it leaves**; `unlit` is one that lights none, in
-        a session without eyes. A `state` out meanwhile is
+    def _act(self, command: str, fields: dict, reply_s: float | None = None) -> None:
+        """**Every other act**, never in a trial. One that lights the lamp at the eye has had its pass from
+        `_given`; one that could light the behavior lamps alone gets it here. A `state` out meanwhile is
         from before it, so it is let go **and asked again as soon as the act is answered**: an `apply`
         goes at every boundary, and would otherwise let go each `state` that fell due in the trial
         before, so that a run of long trials never heard one."""
         if self._in_trial or self._let_go:
             raise RuntimeError(f"{command} in a trial: nothing is sent to the eye tracker in one")
-        if (command in ("open", "head") and fields.get("head") == FIXED
-                and permit is None and not unlit):
-            raise RuntimeError(f"{command} would light the eye lamp with no permission to")
+        held = self.seen.state
+        self.permission.unlit(command, fields, held is not None and held.without_eyes is True and (
+            held.session, held.recording) == (fields.get("session"), fields.get("recording")))
         if self._looks.out is not None:
             self._looks.drop()
             self._looked_at = -math.inf
@@ -926,8 +1054,6 @@ class Gate:
         if command in ("open", "head"):
             self.last_sent, self.lighting = object(), Lighting(sent=self.clock())
             with_it = {"heard": self._settles(self.lighting)}
-            if permit is not None:
-                with_it["may"] = lambda: self.permission.held is permit
         self._acts.send(command, fields, self.reply_s if reply_s is None else reply_s, **with_it)
 
     def _settles(self, lighting: Lighting) -> Callable[[object], None]:
@@ -941,24 +1067,28 @@ class Gate:
 
         return heard
 
-    def _given(self, by: Actor, where: str, ends: int) -> Permit | None:
-        """The permission, by `by`'s own word just given; `None` where it could not be written, or was
-        ended meanwhile."""
+    def _given(self, click: Click | None, by: Actor, where: str,
+               request: tuple[str, dict] | None = None) -> bool:
+        """**The permission, by `by`'s own word just given**, and with it the pass for the one `request`
+        that lights the lamp; `False` where the word is none (`_clicked`), could not be written, or was ended
+        meanwhile."""
         visit = self.visit
         at = self.moment()
         permit = Permit(visit.session, visit.opening, by.name, at[0])
-        return permit if self.permission.give(
-            visit.rows, permit, {**self._stamp(by, at), "why": None, "where": where}, ends) else None
+        return self.permission.give(
+            visit.rows, permit, {**self._stamp(by, at), "why": None, "where": where}, click, request)
 
     def _no_more(self, why: str, by: Actor | None = None, where: str = "",
-                 at: tuple | None = None) -> None:
+                 at: tuple | None = None, click: Click | None = None) -> None:
         """**The permission ended, here and now**, whatever is open or known; its row goes to the session
-        it was for."""
+        it was for. `click`: the one this makes room for, which it does not outdate."""
         visit, was = self.visit, self.permission.held or self.permission.left
         directory = visit.directory if visit is not None else (
             None if was is None else self.waits_here(was.session))
         self.permission.end(None if directory is None else directory / ROWS,
                             {**self._stamp(by, at), "why": why, "where": where})
+        if click is not None:
+            click.ends += 1
 
     def release(self, by: Actor, where: str = "", how: str = "released") -> None:
         """**"The head is released", from any thread, at any time and in any phase, a trial's middle

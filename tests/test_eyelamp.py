@@ -111,7 +111,7 @@ class Booth(Simulated):
         #: The highest number on anything our program sent since it was started.
         self.last_order = 0
 
-    def ask(self, command, fields, reply_s, dropped):
+    def _carry(self, command, fields, reply_s, dropped):
         how = self.wire_says.pop(command, "") or self.wire_says.get("*", "")
         if command in ("open", "head") and fields.get("head") == FIXED:
             unlit = fields.get("without_eyes") or command == "head" and (self.held or {}).get("without_eyes")
@@ -127,15 +127,15 @@ class Booth(Simulated):
                 self.late.append((self.clock() + self.after, command, dict(fields)))
             raise NoAnswer("no answer came")
         if how == "mute":
-            super().ask(command, fields, reply_s, dropped)
+            super()._carry(command, fields, reply_s, dropped)
             raise NoAnswer("no answer came")
         if how == "twice":
-            super().ask(command, fields, reply_s, dropped)
+            super()._carry(command, fields, reply_s, dropped)
         if how == "not known" and command in ("head", "close"):
             return {"session_is": "not known"}
         if how == "busy" and command not in ("state",):
             return self._refused("busy")
-        return super().ask(command, fields, reply_s, dropped)
+        return super()._carry(command, fields, reply_s, dropped)
 
     after = 1.0
 
@@ -504,7 +504,7 @@ class Lab:
         self.orders.unlink(missing_ok=True)
 
     def clock_set_back(self):
-        self.behind += 1e6
+        self.behind += self.draw.choice([1e6, 495.0, 60.0])
 
     def sleeps(self):
         """The computer, for a night, a while after our program was started again."""
@@ -614,16 +614,16 @@ class Kept:
 
     def __init__(self, tmp_path):
         self.path, self.rows, self.at = tmp_path / "sub" / "word", tmp_path / "rows.jsonl", 1000.0
-        self.back, self.limit = 0.0, None
+        self.back, self.limit, self.booted = 0.0, None, 0.0
         self.now = self.again()
 
     def again(self):
-        self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at,
+        self.now = Permission(self.path, lambda: self.at - self.back, lambda: self.at - self.booted,
                               unasked_s=self.limit)
         return self.now
 
     def give(self, ends=0, **more):
-        return self.now.give(self.rows, _permit(**more), _row(why=None), ends)
+        return self.now.give(self.rows, _permit(**more), _row(why=None), eyelamp.Click(ends))
 
 
 @pytest.fixture
@@ -761,6 +761,27 @@ def test_a_clock_set_back_gives_no_more_time(kept):
     kept.again()
     kept.back = 1e6
     assert kept.again().overdue()
+
+
+@pytest.mark.parametrize("back, gone", [(0.0, 500), (495.0, 500), (499.0, 500), (-60.0, 560), (501.0, 600)])
+def test_the_clock_that_says_longest_counts_across_restarts(kept, back, gone):
+    """A clock set back, and then a restart of ours: the one that nobody sets has gone on."""
+    kept.give()
+    kept.again()
+    kept.at += 500
+    kept.back = back
+    assert kept.again().time_left() == eyelamp.UNASKED_S - gone
+
+
+def test_after_the_computer_was_started_again_no_time_is_left(kept):
+    """Its steady clock began anew, so only a clock that can be set says how long that was."""
+    kept.give()
+    kept.again()
+    kept.at += 10
+    kept.booted = kept.at - 5
+    assert kept.again().overdue()
+    kept.limit = math.inf
+    assert kept.again().time_left() == math.inf
 
 
 def test_one_program_for_each_eye_tracker(tmp_path):
@@ -943,7 +964,7 @@ def test_with_no_limit_neither_a_sleep_nor_a_clock_ends_it(kept):
 def test_no_word_lights_where_another_program_may_have_the_tracker(kept):
     assert kept.give()
     now = Permission(kept.path, lambda: kept.at, lambda: kept.at, alone=False)
-    assert now.left is None and not now.give(kept.rows, _permit(), _row(why=None), now.ends)
+    assert now.left is None and not now.give(kept.rows, _permit(), _row(why=None), eyelamp.Click(now.ends))
 
 
 def test_the_lock_is_every_accounts(tmp_path, monkeypatch):

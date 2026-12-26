@@ -5,7 +5,6 @@ trial may start. The path through `wlx taskd` is `tests/test_xgaze_service.py`'s
 
 from __future__ import annotations
 
-import ast
 import inspect
 import json
 import math
@@ -775,14 +774,14 @@ def test_no_trial_is_let_go_with_a_thread_alive(rig):
 
 def test_a_state_slower_than_its_pace_still_lets_a_trial_go(rig, monkeypatch):
     rig.open(FREE)
-    real = rig.sim.ask
+    real = rig.sim._carry
 
     def slow(command, *rest):
         if command == "state":
             rig.clock.at += 1.5
         return real(command, *rest)
 
-    monkeypatch.setattr(rig.sim, "ask", slow)
+    monkeypatch.setattr(rig.sim, "_carry", slow)
     for _ in range(3):
         rig.clock.at += 5
         assert rig.before(reads=False)[0] == GO
@@ -868,25 +867,131 @@ def test_nothing_is_queued(rig):
     rig.sim.hold["restart"].set()
 
 
-def test_nothing_that_lights_goes_without_a_permission(rig):
-    with pytest.raises(RuntimeError):
-        rig.tracker._act("open", {"head": FIXED})
-    assert rig.sim.names("open") == []
+LIT = {"session": ONE, "animal": "testmonk", "who": "Kit", "folder": "x", "head": FIXED}
 
 
-def test_acts_leave_from_one_place():
-    """`_acts.send` is called in `_act` alone, and the wire in `_ask`, both in `eyelamp`, so their guards
-    hold for every act; and a permission is given in `eyelamp.Gate._given` alone."""
-    def callers(called):
-        return [node.name for module in (xgaze, eyelamp)
-                for cls in ast.parse(Path(module.__file__).read_text()).body
-                if isinstance(cls, ast.ClassDef)
-                for node in cls.body if isinstance(node, ast.FunctionDef) and hasattr(eyelamp.Gate, node.name)
-                for call in ast.walk(node) if isinstance(call, ast.Call) and ast.unparse(call.func) == called]
-    assert callers("self._acts.send") == ["_act"] and callers("self.wire.ask") == ["_ask"]
-    assert callers("self.permission.give") == ["_given"]
-    text = Path(xgaze.__file__).read_text()
-    assert not any(word in text for word in ("wire.ask", "_acts.send", "permission.give("))
+def _sends(lane):
+    return lambda tracker, fields: getattr(tracker, lane).send("open", fields, 1.0)
+
+
+def _held_by_hand(tracker, fields):
+    tracker.permission.held = eyelamp.Permit(ONE, 1, "Kit", 1.0)
+    tracker._act("open", fields)
+
+
+def _given_by_hand(tracker, fields):
+    permission = tracker.permission
+    permission.give(tracker.visit.rows, eyelamp.Permit(ONE, 1, "Kit", 1.0), {"at": 1.0}, permission.ends,
+                    ("open", fields))
+    tracker._act("open", fields)
+
+
+def _given_again(tracker, fields):
+    tracker._given(None, KIT, "", ("open", fields))
+    tracker._act("open", fields)
+
+
+def _by_another_name(tracker, fields):
+    there = tracker.wire
+    there.ask("open", {**fields, "order": 2**62}, 1.0, threading.Event())
+
+
+#: A plain mistake each, in code to come: a way to the tracker round what decides about light.
+ROUND = {
+    "the acts' lane": _sends("_acts"), "the lane of looks": _sends("_looks"),
+    "the lane of checks": _sends("_checks"),
+    "_ask": lambda tracker, fields: tracker._ask("open", fields, 1.0, threading.Event()),
+    "_act": lambda tracker, fields: tracker._act("open", fields),
+    "_act, a head": lambda tracker, fields: tracker._act("head", {"session": ONE, "recording": 1, "head": FIXED,
+                                                                "confirmed": True}),
+    "a level": lambda tracker, fields: tracker._act("lamp", {"eye": "left", "w_m2": 2.0}),
+    "the behavior lamps": lambda tracker, fields: tracker._act("behavior_lamps", {"w_m2": 1.0}),
+    "a command nobody knows": lambda tracker, fields: tracker._act("lamps_on", {}),
+    "the wire, as the service has it": lambda tracker, fields: tracker.wire.ask(
+        "open", {**fields, "order": 2**62}, 1.0, threading.Event()),
+    "the wire by another name": _by_another_name,
+    "a permission set by hand": _held_by_hand, "a permission given by hand": _given_by_hand,
+    "a second caller of _given": _given_again,
+    "an open with no click": lambda tracker, fields: tracker._send_open(FIXED, KIT, without=False),
+    "said to light nothing": lambda tracker, fields: (tracker.permission.unlit("open", fields, True),
+                                                      tracker._act("open", fields)),
+}
+
+
+@pytest.mark.parametrize("way", ROUND)
+def test_no_way_round_lights_a_lamp(rig, way):
+    rig.sim.behavior_released = True
+    rig.checked()
+    rig.tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Asked.")
+    rig.settle(1)
+    assert rig.tracker.may_open
+    try:
+        ROUND[way](rig.tracker, dict(LIT))
+    except (AttributeError, TypeError):
+        pass  # As loud as can be, and nothing left.
+    for lane in (rig.tracker._acts, rig.tracker._looks, rig.tracker._checks):
+        if lane._out is not None:
+            lane._out.thread.join(5)
+    rig.settle(1)
+    assert not [name for name, fields in rig.sim.asked if name not in ("state", "check", "close")
+                and (name, fields.get("head")) != ("head", FREE)]
+    assert not rig.sim.eye_lamp and not rig.sim.behavior_lamps and rig.sim.held is None
+
+
+@pytest.mark.parametrize("other", [{}, {"session": "2027-01-14_02"}, {"head": "unknown"}, {"animal": "other"},
+                                   {"more": 1}, "late", "released", "being released", "a head"])
+def test_a_pass_is_for_one_request_once_and_soon(rig, other):
+    tracker, cut = rig.tracker, threading.Event()
+    rig.checked()
+    tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Asked.")
+    fields = {**LIT, "folder": str(rig.folder())}
+    assert tracker._given(tracker._clicked(tracker.changes), KIT, "", ("open", fields))
+    command, sent = "open", {**fields, "order": 2**62}
+    if other == "late":
+        rig.clock.at += eyelamp.PASS_S + 0.1
+    elif other == "released":
+        tracker.release(LEE)
+    elif other == "being released":  # `Permission.end` on another thread, still waiting for the lock.
+        tracker.permission._held = None
+    elif other == "a head":
+        command = "head"
+    elif other:
+        assert tracker.wire.ask("open", {**sent, **other}, 1.0, cut) == {"refused": "released"}
+        assert "recording" in tracker.wire.ask("open", sent, 1.0, cut), "its own is still good"
+        return
+    else:
+        assert "recording" in tracker.wire.ask("open", sent, 1.0, cut)
+        rig.sim.held = None
+    asked = len(rig.sim.asked)
+    assert tracker.wire.ask(command, sent, 1.0, cut) == {"refused": "released"}
+    assert len(rig.sim.asked) == asked
+
+
+@pytest.mark.parametrize("how", ["a release", "another click", "nothing named"])
+def test_a_click_from_before_makes_no_permission(rig, how):
+    """The one place a click is compared: with nothing else in its way, an old one gives nothing."""
+    tracker = rig.tracker
+    rig.checked()
+    tracker.open(ONE, rig.folder(), "testmonk", FIXED, KIT, ask="Asked.")
+    drawn, click = tracker.changes, tracker._clicked(tracker.changes)
+    if how == "a release":
+        tracker.released(LEE)
+        assert tracker._clicked(drawn) is None
+    elif how == "another click":
+        assert tracker._given(click, KIT, "")
+    else:
+        click = tracker._clicked(None)
+        assert click is None
+    assert not tracker._given(click, KIT, "", ("open", dict(LIT)))
+    assert not tracker.permission.lets("open", dict(LIT))
+
+
+def test_every_wire_has_the_one_door():
+    with pytest.raises(TypeError, match="says only how it carries"):
+        type("Mine", (eyelamp.Wire,), {"ask": lambda self, *a: {}})
+    sent = []
+    alone = type("Mine", (eyelamp.Wire,), {"_carry": lambda self, *a: sent.append(a)})()
+    assert alone.ask("open", dict(LIT), 1.0, None) == {"refused": "released"} and sent == []
 
 
 def test_an_address_is_refused_until_the_commands_exist():
@@ -899,8 +1004,8 @@ def test_an_address_is_refused_until_the_commands_exist():
 
 
 def test_every_act_carries_a_rising_number_and_nothing_else_does(rig):
-    seen, real = [], rig.sim.ask
-    rig.sim.ask = lambda command, fields, *a: (seen.append((command, fields.get("order"))),
+    seen, real = [], rig.sim._carry
+    rig.sim._carry = lambda command, fields, *a: (seen.append((command, fields.get("order"))),
                                                real(command, fields, *a))[1]
     rig.open(FIXED)
     rig.tracker.released(LEE)
@@ -950,7 +1055,7 @@ def test_an_unanswered_request_that_lights_closes_its_connection_for_good(rig, c
 
 def test_a_late_open_after_the_close_lights_nothing_and_is_never_repeated(rig):
     rig.checked()
-    late, real = [], rig.sim.ask
+    late, real = [], rig.sim._carry
 
     def slow(command, fields, *more):
         if command == "open" and not late:
@@ -958,7 +1063,7 @@ def test_a_late_open_after_the_close_lights_nothing_and_is_never_repeated(rig):
             raise xgaze.NoAnswer("no answer came")
         return real(command, fields, *more)
 
-    rig.sim.ask = slow
+    rig.sim._carry = slow
     rig.open(FIXED, check=False)
     rig.tracker.close(ONE, rig.folder())
     rig.sim.held = {"session": "X", "recording": 9, "head": "free", "without_eyes": False}
@@ -1697,12 +1802,12 @@ def test_a_state_asked_just_before_the_release_was_taken_closes_no_session(rig):
     """It was asked after the release left, and says "fixed" all the same: the session's own thread took
     that for another head than was said, once in ten runs of the test through `wlx taskd`."""
     rig.open(FIXED)
-    real, tracker = rig.sim.ask, rig.tracker
+    real, tracker = rig.sim._carry, rig.tracker
 
     def crossed(command, fields, *rest):
         if command != "head":
             return real(command, fields, *rest)
-        rig.sim.ask = real
+        rig.sim._carry = real
         tracker._looked_at = -math.inf
         tracker._looks.drop()
         tracker._look()
@@ -1710,7 +1815,7 @@ def test_a_state_asked_just_before_the_release_was_taken_closes_no_session(rig):
         assert tracker._looks._out.answer["head"] == "fixed"
         return real(command, fields, *rest)
 
-    rig.sim.ask = crossed
+    rig.sim._carry = crossed
     tracker.release(LEE)
     rig.settle(2)
     assert dark(rig) and tracker.visit.phase == "open" and rig.sim.names("close") == []
@@ -2102,9 +2207,9 @@ def test_a_start_that_failed_tells_it_that_the_head_is_free_and_keeps_the_sessio
     killed(rig.tracker)
     monkeypatch.setattr(eyelamp, "TOO_OLD_S", 0.05)
     tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
-    said = tracker.no_start()
+    off = tracker.no_start()
     tracker.gone()
-    assert not rig.sim.eye_lamp and "The eye lamp is off." in said and rig.sim.names("close") == []
+    assert not rig.sim.eye_lamp and off is True and rig.sim.names("close") == []
     assert rig.sim.names("head")[-1]["who"] == "wl-xcon"
     rig.waits[ONE] = rig.folder()
     rig.tracker = rig.again()
@@ -2114,9 +2219,9 @@ def test_a_start_that_failed_tells_it_that_the_head_is_free_and_keeps_the_sessio
 def test_a_start_that_failed_and_is_not_heard_says_so_in_time(rig, monkeypatch):
     rig.open(FIXED)
     killed(rig.tracker)
-    monkeypatch.setattr(xgaze, "NO_START_S", 0.2)
+    monkeypatch.setattr(eyelamp, "NO_START_S", 0.2)
     rig.sim.deaf |= {"head", "state"}
     tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
     began = time.monotonic()
-    assert xgaze.PULL_PLUG in tracker.no_start() and time.monotonic() - began < 2
+    assert tracker.no_start() is False and time.monotonic() - began < 2
     rig.tracker = tracker

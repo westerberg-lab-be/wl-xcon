@@ -11,14 +11,14 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from .eyelamp import ORDERED, lights
+from .eyelamp import ORDERED, Wire, lights
 from .xgaze import EYES, MAYBE_ON, REFUSALS, NoAnswer
 
 #: The level a simulated session opens at: the contract's first start level.
 FIRST_W_M2 = 2.0
 
 
-class Simulated:
+class Simulated(Wire):
     """The eye tracker's side of the contract. Its switches, each read as an ask comes:
 
     - `refuse[command]`: a list of words, one taken for each ask, each a refusal;
@@ -33,6 +33,7 @@ class Simulated:
     address = "simulated"
 
     def __init__(self) -> None:
+        #: What came through the wire's door (`eyelamp.Wire.ask`).
         self.asked: list[tuple[str, dict]] = []
         self.refuse: dict[str, list] = {}
         self.mute: set[str] = set()
@@ -117,8 +118,8 @@ class Simulated:
 
     # ---- the wire ----
 
-    def ask(self, command: str, fields: dict, reply_s: float | None,
-            dropped: threading.Event) -> dict:
+    def _carry(self, command: str, fields: dict, reply_s: float | None,
+               dropped: threading.Event) -> dict:
         self.asked.append((command, {k: v for k, v in fields.items() if k != "order"}))
         if command in ORDERED:
             self.orders.append(fields.get("order"))

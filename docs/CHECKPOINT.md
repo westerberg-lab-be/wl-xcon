@@ -32,8 +32,8 @@ to no session yet), the calls in `service.py` and `taskd.py`, the console's lamp
 `link.SCHEMA` 34, and the record `xcon/eye_tracker.jsonl`. architecture.md's rows of those names say how it works.
 `wlx taskd --eye-tracker simulated` runs it; an address is refused, for wl-xgaze's program has none of part 7's commands
 yet (XC-971). No welfare-listed function changed.
-**Before it merges:** the review of what came after its third; the PI's welfare review of it as built (it decides whether
-the lamp at an animal's eye may be lit, whether it joins the welfare list, and **how long the lamp may stay lit after a
+**Before it merges:** the review of what came after its fourth; the PI's welfare review of it as built (it decides whether
+the lamp at an animal's eye may be lit, whether it joins the welfare list, as `docs/design/welfare-list-proposal-eye-lamp.md` proposes, and **how long the lamp may stay lit after a
 restart of `wlx taskd` with nobody saying that the head is still fixed: `--eye-lamp-limit`, 10 minutes as proposed, or no
 limit, as the PI chose for wl-xgaze on 2026-12-25**), and wl-xsavefile's answer on the record's rows
 (`docs/pending-wl-preproc-amendments.md`, its last section). Left: XC-971, XC-972, XC-974 and XC-975.

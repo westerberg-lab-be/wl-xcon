@@ -48,7 +48,7 @@ from pathlib import Path
 from . import eyelamp
 from .actor import Actor, to_map_or_none
 from .eyelamp import (  # noqa: F401 -- some are this module's to those who use it
-    EYES, FIXED, FREE, ROWS, UNASKED, Beside, Gate, Keeper, Lighting, NoAnswer, Orders, Permission,
+    EYES, FIXED, FREE, ROWS, UNASKED, Beside, Click, Gate, Keeper, Lighting, NoAnswer, Orders, Permission,
     Seen, State, _Press, refused_word, taken)
 from .welfare import steady_seconds
 
@@ -91,9 +91,6 @@ REPLY_S = 10.0
 #: How long a release may go unproved before staff are told to pull the box's plug: "free" is answered
 #: only once the box has said that the lamps are dark. wl-xgaze's proposal of 2026-12-25, unmeasured.
 DARK_SAID_S = 0.5
-#: How long a start that failed sees to the lamp before it ends, at most (`Tracker.no_start`): "off" is
-#: said only once nothing sent before can light it any more (`eyelamp.TOO_OLD_S`).
-NO_START_S = 10.0
 #: How often a tracker that does not answer is asked, before a trial that uses no eye.
 SILENT_LOOK_S = 30.0
 
@@ -239,15 +236,14 @@ def unasked_said(seconds: float) -> str:
 
 
 class _Ask:
-    __slots__ = ("command", "fields", "dropped", "ended", "answer", "why", "thread", "may", "heard")
+    __slots__ = ("command", "fields", "dropped", "ended", "answer", "why", "thread", "heard")
 
     def __init__(self, command: str, fields: dict):
         self.command, self.fields = command, fields
         self.dropped, self.ended = threading.Event(), False
         self.answer: dict | None = None
         self.why = ""
-        #: Asked as it leaves: whether it still may; and told once it has ended.
-        self.may: Callable[[], bool] = lambda: True
+        #: Told once it has ended.
         self.heard: Callable[[_Ask], None] = lambda ask: None
 
 
@@ -282,7 +278,7 @@ class Lane:
 
         def carry() -> None:
             try:
-                answer = self._ask(command, ask.fields, reply_s, ask.dropped, ask.may)
+                answer = self._ask(command, ask.fields, reply_s, ask.dropped)
                 if isinstance(answer, dict):
                     ask.answer = answer
                 else:
@@ -480,9 +476,10 @@ class Tracker(Gate):
         #: **Whether the eye lamp may be lit** (`eyelamp`), and what sees to it that it is not.
         self.permission = Permission(orders.with_name(f"{orders.name}.{named}.word"), day, clock,
                                      unasked_s=unasked_s, alone=self._alone is not None)
+        wire.permission = self.permission  # The door takes this one's passes from here on (`eyelamp.Wire`).
         self.keeper = Keeper(self, by_hand)
         self.beside = Beside(self.permission, self.orders, by_hand)
-        #: This program did not start (`no_start`).
+        #: This program did not start (`eyelamp.Gate.no_start`).
         self.leaving = False
         #: The last message of ours that could have changed a lamp, whatever it was; the last that could
         #: have lit one. **As this starts, one may be on its way still**, from before we were killed.
@@ -548,19 +545,6 @@ class Tracker(Gate):
         self.beside.gone()
         if self._alone is not None:
             self._alone.close()
-
-    def no_start(self) -> str:
-        """**The program that made this could not start, so nobody can be asked how the head is**: no
-        permission, and "free", waited for `NO_START_S` at most; what to say of it. The session stays open
-        there, for the next start to take up."""
-        self.leaving = True
-        self._no_more("not started")
-        self.keeper.stir(("head", None, None, None))
-        until = time.monotonic() + NO_START_S
-        while self.keeper.busy and time.monotonic() < until:
-            time.sleep(0.01)
-        return ("wlx taskd did not start, so the eye tracker was told that the head is free. "
-                + ("The eye lamp is off." if self.eye_word() == "off" else PULL_PLUG))
 
     # ---- the record and the feed ----
 
@@ -649,16 +633,18 @@ class Tracker(Gate):
         return self._row("asked", by=by, command=command, **fields)
 
     def _send_open(self, head: str, by: Actor, where: str = "", *, without: bool,
-                   ends: int | None = None) -> None:
+                   click: Click | None = None) -> None:
         """**An `open`, sent once** (7.1 point 4), written down before it goes: one that could not
         be written is not sent, since it may light a lamp nobody could later account for."""
         visit = self.visit
         visit.said, visit.word, visit.why, visit.reopen = head, "", "", None
-        permit, lights = None, head == FIXED and not without
-        if lights:
-            visit.opening += 1
-            permit = self._given(by, where, self.permission.ends if ends is None else ends)
-        if lights and permit is None or not self._asked(
+        lights = head == FIXED and not without
+        fields = {"session": visit.session, "animal": visit.animal, "who": by.name,
+                  "folder": str(visit.directory.parent / FOLDER), "head": head}
+        if without:
+            fields["without_eyes"] = True
+        visit.opening += lights
+        if lights and not self._given(click, by, where, ("open", fields)) or not self._asked(
                 "open", by, head=head, without_eyes=without):
             if lights:  # Its permission's row may be there all the same.
                 self._no_more("not written")
@@ -666,14 +652,10 @@ class Tracker(Gate):
             visit.why = ("The choice could not be written to the session's record, so nothing was "
                          "sent. Make room on the disk, then choose again.")
             return
-        fields = {"session": visit.session, "animal": visit.animal, "who": by.name,
-                  "folder": str(visit.directory.parent / FOLDER), "head": head}
-        if without:
-            fields["without_eyes"] = True
         visit.sent, visit.without, visit.was_fixed = head, without, head == FIXED
         visit.phase, visit.recording, visit.unknown = "opening", None, False
         visit.free_due = visit.unanswered = False
-        self._act("open", fields, permit=permit, unlit=without)
+        self._act("open", fields)
 
     # ---- what a person does ----
 
@@ -690,12 +672,11 @@ class Tracker(Gate):
         self._told.clear()
         self.between_runs()
         self._take_presses()
-        ends = self.permission.ends
-        if not ask and head == FIXED and confirmed != ends + self._turned:
+        click = self._clicked(confirmed)
+        if not ask and head == FIXED and click is None:
             ask = CHANGED_SINCE
         if self.permission.held is not None or self.permission.left is not None:
-            self._no_more("another session")
-            ends += 1
+            self._no_more("another session", click=click)
         self._turned += 1
         self._unasked = False
         self.visit = visit = Visit(session, Path(directory), animal, said=head)
@@ -717,7 +698,7 @@ class Tracker(Gate):
             visit.word, visit.why = self._not_yet()
         else:
             visit.settled = False
-            self._send_open(head, by, where, without=False, ends=ends)
+            self._send_open(head, by, where, without=False, click=click)
         if visit.checked:
             self.check = ""  # A pass is one session's: the next runs its own.
         if self.check != "running":
@@ -749,7 +730,7 @@ class Tracker(Gate):
             return "the head is fixed or free"
         if not self._busy_trial:
             self._take_presses()
-        visit, ends = self.visit, self.permission.ends
+        visit = self.visit
         if head == FREE:
             if (visit is not None and self.may_choose and self.may_open
                     and not self._busy_trial):
@@ -767,7 +748,8 @@ class Tracker(Gate):
             return IN_TRIAL
         if confirmed is None:
             return "a head is said to be fixed only by a person who confirms it on the console"
-        if confirmed != ends + self._turned or self.presses:
+        click = self._clicked(confirmed)
+        if click is None:
             return LOOK_AGAIN
         if visit.phase == "choose":
             if not self.may_choose:
@@ -775,12 +757,12 @@ class Tracker(Gate):
             if not self.may_open:
                 return self._not_yet()[1]
             self._head_said(head, by, "chosen again", where)
-            self._send_open(head, by, where, without=False, ends=ends)
+            self._send_open(head, by, where, without=False, click=click)
             return None
         if self._still_asked:
             # It is held as fixed there, so nothing is sent and no lamp changes (7.1 point 5).
-            if not self._head_said(head, by, "still fixed, after a restart", where) or self._given(
-                    by, where, ends) is None:
+            if not self._head_said(head, by, "still fixed, after a restart", where) or not self._given(
+                    click, by, where):
                 self._no_more("not written")
                 return "the answer could not be written to the session's record, so it does not count"
             visit.still = False
@@ -795,16 +777,15 @@ class Tracker(Gate):
                     "fixed since needs the session ended and a new one opened")
         if self._acts.out is not None or self.keeper.busy and not self.keeper.watching:
             return STILL_ANSWERING
-        permit = None if visit.without else self._given(by, where, ends)
-        if permit is None and not visit.without or not self._head_said(
+        fields = {**self._names(), "head": FIXED, "confirmed": True, "who": by.name}
+        if not visit.without and not self._given(click, by, where, ("head", fields)) or not self._head_said(
                 head, by, "the head was asked for", where) or not self._asked(
                 "head", by, head=FIXED, confirmed=True):
             self._no_more("not written")
             return "the answer could not be written to the session's record, so nothing was sent"
         visit.before, visit.sent, visit.still = visit.sent, FIXED, False
         # In a session without eyes the word is taken, and the eye lamp is not lit for it (7.2b).
-        self._act("head", {**self._names(), "head": FIXED, "confirmed": True, "who": by.name},
-                  permit=permit, unlit=visit.without)
+        self._act("head", fields)
         return None
 
     def released(self, by: Actor, where: str = "", how: str = "released") -> None:

@@ -1226,9 +1226,10 @@ class Service:
         #: so that a service that cannot be made leaves the eye tracker to `run`, which darkens it.
         self._tracker_waits()
         try:
-            self.tracker = None if eye_tracker is None else _xgaze.Tracker(
-                eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
-                waiting=lambda: self._waiting, **(eye_tracker_bounds or {}))
+            with _TRACKER_MADE:
+                self.tracker = None if eye_tracker is None else _xgaze.Tracker(
+                    eye_tracker, wall=self.wall_now, ended_here=self._ended_here,
+                    waiting=lambda: self._waiting, **(eye_tracker_bounds or {}))
         except _eyelamp.TrackerTaken as other:
             raise SystemExit(f"refused: {other}. Only one may use it at a time, so nothing was sent to it "
                              f"and its session stays as it is: stop that one first") from None
@@ -4449,7 +4450,7 @@ def run(args) -> int:
         if late.is_alive():  # Darkening just now, with the tracker's lock: this program ends after it.
             late.join()
         if start.tracker is None or not start.tracker.begun:
-            _go_dark(args)
+            _go_dark(args, "did not start")
         raise
     finally:
         late.cancel()
@@ -4462,24 +4463,34 @@ class _Start:
     tracker: "_xgaze.Tracker | None" = None
 
 
-def _go_dark(args) -> None:
+#: **Held while an eye tracker is being taken**, so that a start that goes on after all waits for its own
+#: darkening (`_go_dark`, on the timer's thread) instead of taking it for another `wlx taskd`.
+_TRACKER_MADE = threading.Lock()
+
+
+def _go_dark(args, how: str = "has not started yet") -> None:
     """**The eye tracker told that the head is free, by a start that cannot ask anybody** (`run`), and what
     came of it said on this terminal. Nothing is sent where another `wlx taskd` uses it, whose session it
-    is, nor to one that cannot be reached by its name."""
+    is, nor to one that cannot be reached by its name, nor where this computer's own last word left no lamp
+    lit (`eyelamp.Gate.no_start`): what is lit then may be another computer's."""
     if getattr(args, "eye_tracker", None) is None:
         return
-    try:
-        tracker = _xgaze.Tracker(_xgaze.named(args.eye_tracker), wall=time.time)
-    except (_eyelamp.TrackerTaken, _xgaze.Unwired):
-        return
-    except Exception as broken:  # noqa: BLE001 -- the start's own fault is what is raised
-        print(f"taskd: the eye tracker could not be told that the head is free ({_fault(broken)}). "
-              f"{_xgaze.PULL_PLUG}", file=sys.stderr, flush=True)
-        return
-    try:
-        print(f"taskd: {tracker.no_start()}", file=sys.stderr, flush=True)
-    finally:
-        tracker.gone()
+    with _TRACKER_MADE:
+        try:
+            tracker = _xgaze.Tracker(_xgaze.named(args.eye_tracker), wall=time.time)
+        except (_eyelamp.TrackerTaken, _xgaze.Unwired):
+            return
+        except Exception as broken:  # noqa: BLE001 -- the start's own fault is what is raised
+            print(f"taskd: the eye tracker could not be told that the head is free ({_fault(broken)}). "
+                  f"{_xgaze.PULL_PLUG}", file=sys.stderr, flush=True)
+            return
+        try:
+            off = tracker.no_start()
+            if off is not None:
+                print(f"taskd: wlx taskd {how}, so the eye tracker was told that the head is free. "
+                      + ("The eye lamp is off." if off else _xgaze.PULL_PLUG), file=sys.stderr, flush=True)
+        finally:
+            tracker.gone()
 
 
 def _begin(args) -> int:

@@ -1135,6 +1135,57 @@ def test_a_start_that_fails_as_its_time_runs_out_ends_only_once_the_lamp_was_see
     assert not sim.eye_lamp and "The eye lamp is off." in capsys.readouterr().err
 
 
+def test_a_start_that_goes_on_after_its_time_ran_out_waits_for_its_own_darkening(
+        left_lit, monkeypatch, capsys):
+    """Not "another wlx taskd": it is this one's own thread."""
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    real, load, begun, served = xgaze.Tracker.no_start, module._load_rig, threading.Event(), []
+
+    def slow(self):
+        begun.set()
+        time.sleep(0.5)
+        return real(self)
+
+    def loads(path):
+        assert begun.wait(10)
+        return load(path)
+
+    monkeypatch.setattr(xgaze.Tracker, "no_start", slow)
+    monkeypatch.setattr(module, "_load_rig", loads)
+    monkeypatch.setattr(test_service.Service, "serve", lambda self, stop: served.append(self.tracker))
+    assert start(folders, "--eye-lamp-limit", "0.2") == 0
+    assert served and served[0].permission.left is None and not sim.eye_lamp
+
+
+@pytest.mark.parametrize("last", ["none", "released", "fixed", "torn"])
+@pytest.mark.parametrize("late", [False, True])
+def test_a_start_that_fails_darkens_only_what_this_computer_left_lit(left_lit, monkeypatch, capsys, last,
+                                                                     late):
+    """The session may be another computer's. `late`: after our service has read the last word itself."""
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    (word,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    if last == "none":
+        word.unlink()
+    elif last == "released":
+        word.write_text(json.dumps({**json.loads(word.read_text()), "fixed": False, "why": "released"}))
+    elif last == "torn":
+        word.write_text("{torn")
+    asked = len(sim.asked)
+    monkeypatch.setattr(module, *(("_say_started", raises(OSError)) if late else
+                                  ("_load_rig", raises(OSError))))
+    with pytest.raises(OSError):
+        start(folders)
+    if last in ("fixed", "torn"):
+        return dark_with_its_session(sim, capsys)
+    assert sim.eye_lamp and sim.held["session"] == ONE
+    assert not [name for name, _ in sim.asked[asked:] if name != "state"]
+    assert "was told" not in capsys.readouterr().err
+
+
 def test_a_start_refused_beside_another_wlx_taskd_sends_nothing(tmp_path, monkeypatch, capsys):
     folders = _folders(tmp_path)
     service, sim = opened(tmp_path, folders=folders)
