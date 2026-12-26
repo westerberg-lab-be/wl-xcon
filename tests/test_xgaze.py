@@ -2130,6 +2130,18 @@ def again(rig):
     rig.tracker = rig.again()
 
 
+def test_the_time_goes_on_from_start_to_start_until_the_computer_starts_again(rig, monkeypatch):
+    rig.open(FIXED)
+    for _ in range(2):
+        again(rig)
+        rig.settle(1)
+        assert rig.sim.eye_lamp and rig.tracker.permission.time_left() > 500
+    monkeypatch.setattr(eyelamp, "this_boot", lambda: "another start of this computer")
+    again(rig)
+    rig.settle(1)
+    assert not rig.sim.eye_lamp
+
+
 @pytest.mark.parametrize("limit", [None, math.inf])
 def test_with_no_lock_to_be_had_it_starts_darkens_and_lights_nothing(rig, monkeypatch, limit):
     rig.unasked_s = limit

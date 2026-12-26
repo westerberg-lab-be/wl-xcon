@@ -1260,6 +1260,24 @@ def test_starts_that_hang_one_after_another_put_the_darkening_off_no_longer(left
     assert not sim.eye_lamp
 
 
+def test_a_start_that_cannot_tell_how_long_is_left_takes_it_that_none_is(left_lit, monkeypatch, capsys):
+    from wl_xcon import service as module
+
+    folders, sim = left_lit
+    limit = time.monotonic() + 10
+
+    def hangs(path):
+        while sim.eye_lamp and time.monotonic() < limit:
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(xgaze, "time_left", raises(RuntimeError))
+    monkeypatch.setattr(module, "_load_rig", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        start(folders)
+    assert not sim.eye_lamp
+
+
 def test_a_start_that_hangs_with_no_limit_leaves_the_lamp(left_lit, monkeypatch, capsys):
     from wl_xcon import service as module
 
