@@ -592,6 +592,8 @@ def test_random_orders_hold_the_rule(tmp_path, part, monkeypatch):
             lab.calm()
         except AssertionError as broken:
             raise AssertionError(f"seed {seed}: {broken}") from broken
+        finally:
+            killed(lab.tracker)  # Its lock closed: a long run opens tens of thousands.
         stray += lab.strays
     print(f"lit after {lit} steps, {stray} of them on nobody's word")
     assert lit > (TO - FROM) / 8 * 4 and stray > 2, (
@@ -873,7 +875,11 @@ def test_the_numbers_rise_over_a_restart_a_clock_set_back_and_a_lost_file(tmp_pa
 def test_two_processes_at_once_never_share_a_number(tmp_path):
     code = ("import sys; from pathlib import Path; from wl_xcon.eyelamp import Orders\n"
             "o = Orders(Path(sys.argv[1]), lambda: 1.0)\n"
-            "print(*[o.next() for _ in range(200)])")
+            "got = []\n"
+            "while len(got) < 200:\n"
+            "    n = o.next()\n"  # None where the others kept the lock for `LOCK_S`: nothing lights then.
+            "    got += [] if n is None else [n]\n"
+            "print(*got)")
     runs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "order")], text=True,
                              stdout=subprocess.PIPE) for _ in range(3)]
     got = [[int(n) for n in run.communicate(timeout=60)[0].split()] for run in runs]
