@@ -110,6 +110,16 @@ def test_each_plug_stays_under_usbs_ten_microfarads():
     assert microfarads([*circuit.PARTS, *more], "STOP") > 10
 
 
+def near_an_edge(parts: list[circuit.Part]) -> list[str]:
+    """Ceramics with their middle less than 11 mm from an edge of the 75 x 79 mm board: 10 mm to the part itself."""
+    return [p.ref for p in parts if p.ref[0] == "C" and min(p.at[0], p.at[1], 75 - p.at[0], 79 - p.at[1]) < 11]
+
+
+def test_the_ceramics_stand_away_from_the_edges():
+    assert near_an_edge(circuit.PARTS) == []
+    assert near_an_edge([circuit.two("C1", "1uF soft", "a", "b", (7.4, 48.6, 0))]) == ["C1"]
+
+
 def copper(board: str) -> list[tuple[str, float, float]]:
     """(net, least x, greatest x) of every track and via."""
     out = []
