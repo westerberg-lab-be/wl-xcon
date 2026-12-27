@@ -54,6 +54,9 @@ the drawing keeps 4 mm. `tests/test_pump_link.py` fails if a net or a part is sh
 
 **Where this board differs from the kiosk's block, on purpose.** Don't "correct" these back; each keeps a cracked or leaking part from heating for good (section 5).
 
+**The table stays open** until wl-xarcade's commit is on its `main`: it prepares the same resistor for C39, looks at whether C40 can go, and has D16's place with its reviewer (2026-12-27).
+Each row that it takes over goes from here.
+
 | Here | On the kiosk's board | Why |
 |---|---|---|
 | D101, D201 **behind** the fuse | D16 before F3 | before the fuse, only the computer's port ends a leaking clamp's heat. The cost: a static shock passes the fuse before it meets the clamp |
@@ -161,6 +164,9 @@ Simulated over 0.8 to 3 µH of cable, 0.3 to 1.1 µF left of each 1 µF and 1.8 
 | **CP2105,** behind 15 Ω, both halves | 5.25 V | 5.5 V | 5.8 V absolute; 5.25 V recommended, so A-to-C cables only. **Without R110 it could be 6.7 V** on the stop half, with a 3 µH cable and little left of C101 |
 | Raw 5 V, both halves (fuse, clamp, R103, R104, R109, R110, R203, R204, R206; Q101 through the dark LED) | 5.4 V | 5.7 V | the clamps stand off 8.0 V: they don't conduct. Fuses 24 and 60 V, Q101 30 V |
 | C106, behind R110 | under 5.25 V | under 5.5 V | 25 V. It fills in about 1 ms, without ringing |
+
+**Seen a second time, independently:** wl-xarcade's own model of its board (passed on 2026-12-27), with C39 straight on the 5 V, gives up to 6.21 V at the chip with 3 µH and 0.15 Ω in the loop, 5.68 V with
+0.3 Ω, and 6.97 V with 5 µH. With C39 behind 100 Ω the chip never sees more than 0.01 V over the port, up to 5 µH.
 
 Neither half rings, because no capacitor hangs on the raw 5 V: every one stands behind 15, 30 or 100 Ω. The data clamps U102 and U202 aren't on the 5 V. A test holds R110 and R206.
 
