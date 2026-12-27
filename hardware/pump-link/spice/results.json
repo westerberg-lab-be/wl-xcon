@@ -1,5 +1,5 @@
 {
-  "run_py_sha256": "1cdeb242299f9b75408d90d8f133b7a84855d962635c3451f7839a848fb04926",
+  "run_py_sha256": "a16a76ba5372520e2cd9bc91c3190391bc3f560bdd3572ec63ac9cfe1e150b51",
   "heat_w": {
     "D101 at the fuse's hold": 2.62,
     "D101 just under its trip": 5.25,
@@ -8,6 +8,12 @@
     "C101 to C105, C111, C201 to C204, C210, C211": 0.46,
     "C205 to C209": 0.23,
     "C106": 0.07,
+    "R103, R104, R203, R204 each, a dead short behind, port 5.25 V": 0.93,
+    "R206, a dead short behind, port 5.25 V": 0.93,
+    "R109, LED and transistor shorted, port 5.25 V": 0.65,
+    "R103, R104, R203, R204 each, a dead short behind, port 5.5 V": 1.02,
+    "R206, a dead short behind, port 5.5 V": 1.02,
+    "R109, LED and transistor shorted, port 5.5 V": 0.71,
     "R110, C106 a dead short": 0.28,
     "R110, the same at a port of 5.5 V": 0.31
   },

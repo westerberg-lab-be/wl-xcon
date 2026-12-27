@@ -129,7 +129,11 @@ def test_nothing_can_heat_past_the_fuse():
 def test_the_heat_of_a_fault_is_as_the_document_says():
     w = sim()["heat_w"]
     assert w["D201 just under its trip"] < 2 and w["D101 just under its trip"] == 5.25        # the second is open, for the reviewer
-    assert w["R110, the same at a port of 5.5 V"] < 0.82       # RC2512FK, 1 W at 70 C, 0 at 155 C: 0.82 W at 85 C
+    # every series resistor bears a dead short behind it for good: RC2512FK 1 W, -7W 2 W at 70 C, 0 at 155 C, so 82 % of it at 85 C
+    dead = {name: watt for name, watt in w.items() if name.startswith("R")}
+    assert len(dead) == 8
+    for name, watt in dead.items():
+        assert watt < 0.82 * float(circuit_value(name[:4]).split()[1][:-1]), name
 
 
 def near_an_edge(parts: list[circuit.Part]) -> list[str]:

@@ -332,8 +332,32 @@ but the socket stands before a fuse. The fuses hold 0.50 A (F101) and 0.14 A (F2
 | **D101,** the stop half's clamp | behind F101 | **2.6 W at the hold, under 5.3 W just below the trip** | F101 from 1.0 A, or the USB cable out |
 | D201, the status half's clamp | behind F201 | 0.7 W at the hold, under 1.8 W just below the trip | F201 from 0.34 A, or the cable out |
 | C106 | behind 100 Ω | 0.07 W in itself; 0.28 W in R110 when it is a dead short, 0.31 W at a port of 5.5 V | nothing needs to: R110 bears 1 W up to 70 °C and 0.8 W at 85 °C (YAGEO's sheet, as wl-xarcade read it) |
-| C101 to C105, C111, C201 to C204, C210, C211 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W | nothing needs to; at the most heat the chip has half its supply and the port is gone |
+| C101 to C105, C111, C201 to C204, C210, C211 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W in the capacitor; the resistors are below | nothing needs to; at the most heat the chip has half its supply and the port is gone |
 | C205 to C209 | behind 30 Ω, and mostly behind the converter | 0.23 W | nothing needs to |
+
+**The resistors, with a dead short behind them for good** (5.25 / 5.5 V at the port, the fuse's own resistance left out). The 15 Ω in front of each CP2105 are two parts of 30 Ω, 2 W each, so the heat is shared:
+
+| Resistor | Heat in each, at most | It bears at 70 / 85 °C | Does the fuse end it? | Noticed |
+|---|---|---|---|---|
+| R103, R104; R203, R204 (30 Ω, 2 W) | 0.93 / 1.02 W | 2 / 1.65 W | stop half: no, 0.35 A is under its hold up to about 60 °C. Status half: perhaps, 0.25 to 0.35 A lies between its hold and trip | at once: the port is gone |
+| R206 (30 Ω, 2 W, the same part) | 0.93 / 1.02 W | 2 / 1.65 W | perhaps, 0.17 A | 5 s: "blind" |
+| R109 (43 Ω, 1 W), the LED and Q101 both shorted | 0.65 / 0.71 W | 1 / 0.82 W | no | ☆: "can't stop" |
+| R110 (100 Ω, 1 W) | 0.28 / 0.31 W | 1 / 0.82 W | no | not |
+
+None is overloaded, none needs to open, and **no fuse has to end it.** If one of the two 30 Ω opens, the other's heat stays the same. **To be judged on the routed board:** YAGEO's sheet names no copper as a condition for its ratings (as wl-xarcade
+read it), but the heat has to go somewhere, and C101 and C111 stand 1 to 3 mm from R103 and R104.
+
+**Each capacitor, open and short, side by side:**
+
+| Capacitor | Cracked open | Cracked short |
+|---|---|---|
+| C101 or C111; C201 or C211 | nothing: the other holds the plug-in at 5.5 V | the half is dead and its port gone, at once; 0.93 W in each of two resistors |
+| C102 to C105; C202 to C204, C210 | nothing, or an unsteady chip | the same, through the chip's regulator |
+| C106 | nothing | nothing; 0.28 W in R110 |
+| C205 | 5.8 V at the converter at the next plug-in (6.0 allowed) | "blind" in 5 s; 0.93 W in R206 |
+| C206 to C209 | the converter gives too little, or bad check sums | "blind" in 5 s; the converter's own limit, 80 mA |
+
+A second capacitor beside the first doubles the chance of a short. That is accepted: a short is noticed at once and heats nothing past its rating; an open one isn't noticed, and may kill the chip later.
 
 The measure is 2 W for good in one small part. **One part is over it: D101, in a clamp that has failed to a leak between 0.4 and 1.0 A.** A dead short trips the fuse, and in the sound state the clamp
 carries nothing. Nobody would notice the heat: the light goes on. The smaller fuse is no remedy here, because this half draws up to 115 mA and that fuse holds 0.12 A at 40 °C.

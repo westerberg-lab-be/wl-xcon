@@ -176,6 +176,8 @@ def fault_heat(vport: float = 5.25) -> dict:
     return {"D101 at the fuse's hold": round(vport * FUSE["STOP"][0], 2), "D101 just under its trip": round(vport * FUSE["STOP"][1], 2),
             "D201 at the fuse's hold": round(vport * FUSE["STAT"][0], 2), "D201 just under its trip": round(vport * FUSE["STAT"][1], 2),
             "C101 to C105, C111, C201 to C204, C210, C211": behind(15), "C205 to C209": behind(30), "C106": behind(100),
+            **{f"{name}, port {v} V": round(v**2 / (0.99 * r), 2) for v in (5.25, 5.5)
+               for name, r in (("R103, R104, R203, R204 each, a dead short behind", 30), ("R206, a dead short behind", 30), ("R109, LED and transistor shorted", 43))},
             "R110, C106 a dead short": round(vport**2 / 99, 2), "R110, the same at a port of 5.5 V": round(5.5**2 / 99, 2)}
 
 
