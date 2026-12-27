@@ -82,16 +82,18 @@ read for them, so the last column says how much it may take. Most = value × 1.1
 
 | Pin | At | Capacitors | Least before bias / most | The sheet asks | Bias may take |
 |---|---|---|---|---|---|
-| CP2105 REGIN, both halves | up to 5.25 V | C101; C201: 1 µF | 0.77 / 1.1 µF | 1 µF in Figure 8 (CP2105 Rev. 1.2, as wl-xarcade recorded it). Minimum or only the value drawn: **open** | nothing, if it is a minimum |
-| CP2105 VDD, the regulator's output, stop | 3.3 to 3.6 V | C102, C103: 2 × 1 µF; C104, C105: 2 × 0.1 µF | 1.53 / 2.4 µF (least without the 0.1 µF) | 1 to 5 µF, and 0.1 µF (Figure 8, same source) | 35 % |
+| CP2105 REGIN, both halves | up to 5.25 V | C101; C201: 1 µF | 0.77 / 1.1 µF | as drawn, no minimum given; read by wl-xarcade, 2026-12-27: 1 µF (CP2105 Rev. 1.2, Figure 8, p. 18) | no limit given |
+| CP2105 VDD, the regulator's output, stop | 3.3 to 3.6 V | C102, C103: 2 × 1 µF; C104, C105: 2 × 0.1 µF | 1.53 / 2.4 µF (least without the 0.1 µF) | as drawn, no minimum given; the same source: 1 to 5 µF, and 0.1 µF | 35 %, to stay in the drawn range |
 | CP2105 VDD, status | the same | C202, C203; C204, C210 | the same | the same | 35 % |
 | TPS60241 input | 3.7 to 5.3 V | C205: 1 µF | 0.77 / 1.1 µF | nominal only, no minimum given: 1 µF (TI SLVS372C, 6.3) | no limit given |
 | TPS60241 flying | up to 5 V | C206, C207: 1 µF each | 0.77 / 1.1 µF | nominal only, no minimum given: 1 µF | no limit given |
 | TPS60241 output | 5 V | C208: 1 µF, C209: 0.1 µF | 0.77 / 1.2 µF | nominal only, no minimum given: 1 µF | no limit given |
 
-TI's own table of recommended parts names a 1 µF, 10 %, X7R capacitor for all four places, the same class as ours (SLVS372C, Table 2). **REGIN is the open one:** a second 1 µF beside C101 would
-leave 1.53 µF, and the stop half's plug would then carry 9.9 µF, just under USB's 10. The place is wl-xarcade's C36 too. It was asked on
-2026-12-27 whether 1 µF is a minimum, and for the curve at 5.25 and 3.3 V; this board does what it does. Until then there is one capacitor, with room for a second beside it on both halves.
+TI's own table of recommended parts names a 1 µF, 10 %, X7R capacitor for all four places, the same class as ours (SLVS372C, Table 2). The CP2105's Table 5 and section 10 state
+no capacitance, tolerance or ESR (wl-xarcade, the same reading), so C101 and C201 stay one 1 µF each.
+
+**VDD is the place to watch.** wl-xarcade works out what its C37 and C38 keep at 3.45 V and may choose another type on the same land; C102, C103, C202 and C203 then become the same.
+The board isn't frozen before that.
 
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 and C107 lie along the nearest one. The board has no screws, and
 the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thumb are 10 mm (Murata's, passed on to us) and 5 mm at least (Vishay's, the same); neither was read at its source.
@@ -246,7 +248,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 
 1. The fault table (section 5), above all the silent "can't stop" and the light that doesn't go dark.
 2. That the status half can't send light, and that the halves share nothing.
-3. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
+3. wl-xarcade's last change and its soft-ended capacitors, those at VDD above all, when its commit is on `main`.
 4. The light's room of 1.2 dB with one coupling, once the real path is known.
 
 This board is not in the list of welfare-critical code in `docs/design/architecture.md`; whether hardware belongs there is the PI's to say.

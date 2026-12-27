@@ -66,7 +66,6 @@ def usb(h: str, n: int, dx: float, k: dict[str, str]) -> list[Part]:
         two(r(3), "30 2W", F, C5, (x(8.4), 21.5, 0), k["RS1"], R2512),
         two(r(4), "30 2W", F, C5, (x(8.4), 25.7, 0), k["RS2"], R2512),
         Part(f"U{n}01", "pump-link:CP2105", "CP2105-F01-GM", QFN, cp, (x(19.5), 22.0, 270), "CP2105-F01-GM", "Silicon Labs", k["U"]),
-        # Room is kept for a second 1 uF at x = 13.45: whether REGIN needs it is open (design document, section 4).
         two(c(1), "1uF soft", C5, G, (x(15.0), 24.6, 90), k["C5"]),
         two(c(2), "1uF soft", V3, G, (x(15.9), 17.4, 90), k["C3a"]),
         two(c(3), "1uF soft", V3, G, (x(14.3), 17.4, 90), k["C3b"]),
