@@ -9,7 +9,7 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 |---|---|---|
 | STOP, USB | USB-C | the task computer, its own socket, StarTech A-to-C cable |
 | STATUS, USB | USB-C | another socket of the same computer, not the same hub |
-| STOP, light | ST port with the **magenta** mark | the pump's stop port, magenta sleeve at both ends |
+| STOP, light | ST port with the **magenta** mark | the pump's stop port, magenta sleeve with the word STOP at both ends |
 | STATUS, light | ST port | the pump's second status port |
 
 - Only 50/125 µm fiber (OM2 to OM4), **never 62.5/125**. Only A-to-C USB cables, **never C-to-C**.

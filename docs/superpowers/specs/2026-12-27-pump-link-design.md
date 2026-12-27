@@ -130,83 +130,153 @@ the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thum
 
 ## 5. One fault at a time
 
-"Seen" says who notices, and when at the latest. **HELLO** is the watcher's question to the pump, at every session start, at each opening and every 10 minutes. **Daily** is its 0.3 s of
-real light, which passes only when the pump reported the stop and was ready again afterwards. "Blind" pauses the chair until lines are back or a named person goes on; "can't stop" lets
-rewards go on with a standing alert.
+Held against wl-xreward's interface at `55e3295` ("IF" below) and the watcher's design of 2026-12-27.
+
+**Juice without limit needs two faults here: the stop gone, and a sender that runs wild.** No fault of this board asks for juice. So the column "Stop" says whether a wild sender would
+still be stopped. If not, juice goes on, up to about 60 mL a minute, until a person switches the pump off at its box.
+
+**What the console says.** "Can't stop": "The pump can't be stopped from here. If too much juice comes, switch it off at the box"; rewards go on (the owner's rule). "Blind": rewards pause until lines
+are back or a named person goes on; the watcher counts on by the sender's own total, and its stop still works. "Stuck": "The stop light seems stuck on …", which names this board.
+
+**When a lost stop is noticed.** `HELLO` runs at each session's start, after each opening of the port and every 10 minutes. The daily trial is 0.3 s of real light before the first trial.
+
+- **☆ = the stop is gone and nobody knows until the next `HELLO`, 10 minutes at most.**
+- **★ = `HELLO` may still count while a stop fails: nobody knows until the next daily trial.**
 
 ### The computer's states
 
-| State | Stop light | Bench step |
-|---|---|---|
-| No power, cable out | dark: nothing can light it | B1 |
-| Plugging in; the chip starting or in reset | dark: the sleep output is held low by R107, the gate by R108 | B2 |
-| Computer off with USB power on, or asleep | dark: the chip is suspended and closes the gate | B3 |
-| Restarting | dark: as asleep, then as starting | B4 |
-| On, no program has the port open | dark: TXD rests high | B5 |
-| A program opens or closes the port, sets another speed | dark, unless it sends. Bytes at 9600 give at most 0.94 ms of light each, far below 50 ms | B6 |
-| The program dies while the light is on | **the break may stay until the port is closed or opened again.** The pump locks after 2 s: the safe side. The watcher ends a break at each opening | B7 |
-| The computer hangs while the light is on | it stays lit, the pump locks | – |
+| State | The pump sees | Watcher, console | Stop | Bench step |
+|---|---|---|---|---|
+| No power, cable out | dark | port gone: "can't stop" | no | B1 |
+| Plugging in; the chip starting or in reset | dark: R107 holds the sleep output low, R108 the gate | port gone, then a new `HELLO` | no, for that moment | B2 |
+| Off with USB power on, or asleep | dark: the chip is suspended and closes the gate | nobody runs; the sender is gone too | no | B3 |
+| Restarting | dark | the same | no | B4 |
+| On, no program has the port open | dark: TXD rests high | "dead" | no | B5 |
+| A program opens or closes the port, sets another speed | dark, unless it sends; one byte is at most 0.94 ms of light, no stop (50 ms) and no request (2.9 ms) | – | yes | B6 |
+| The program dies while the light is on | light, perhaps until the port is opened again: locks after 2 s, the safe side | "dead"; the watcher ends a break when it opens the port | yes | B7 |
+| Falls asleep during a stop | light ends: after 2 s the lock stands; before, only a pause of about 5 s | after waking the line says which | – | B3 |
 
 ### Cables, fibers and the wrong port
 
-| Fault | The pump | Seen |
-|---|---|---|
-| Stop half's USB cable out, its fuse open, its supply shorted | runs; can't be stopped from here | at once: the port is gone, "can't stop" |
-| Status half's USB cable out, fuse open, supply shorted | runs; **the stop still works** | at once: the port is gone, "blind" |
-| One cable's ground open | only that half ends | at once: its port is gone |
-| **The two USB cables swapped** at the board or the computer | nothing changes: the serial number goes with the half | nothing to see |
-| A program opens the status half to send a stop | no light: there is no sender, and its receiving port refuses a break (Linux driver `cp210x`, read 2026-12-27) | HELLO isn't counted |
-| Computer's 5 V low, 4.4 V | works, 51 mA | – |
-| Both halves' 5 V off together (the computer's hub) | runs; no stop, no status | at once: both ports gone |
-| Stop fiber out, broken, dirty | can't be stopped | HELLO, 10 minutes at most |
-| Status fiber out, broken, dirty | the stop works | 5 s: "blind" |
-| **The two plugs swapped** at our end or the pump's | no stop, no status; nothing moves | at once: "blind"; HELLO |
-| **Stop plug in the pump's reward port** | a HELLO may ask for a dose; a stop doesn't stop | HELLO isn't counted. Prevented by the magenta sleeve and label |
-| Fiber of 62.5/125 µm | up to 4 dB too much light may blind the pump's receiver (UNVERIFIED) | HELLO, perhaps. Prevented by the parts list |
+| Fault | The pump sees | Watcher, console | Stop | Noticed |
+|---|---|---|---|---|
+| Stop half's USB cable out or broken; its 5 V gone | dark | port gone: "can't stop" | **no** | at once |
+| Status half's USB cable out or broken; its 5 V gone | no change | port gone: "blind" | yes | at once |
+| Both 5 V gone (the computer's hub) | dark | both ports gone: "blind" and "can't stop" | **no** | at once |
+| One cable's ground open | that half is dead, the other isn't touched | that port gone | as above | at once |
+| **The two USB cables swapped,** at either end | no change: the serial number goes with the half | nothing | yes | nothing to notice |
+| A program opens the status half to send a stop | dark: it has no light, and its port refuses a break (Linux driver `cp210x`, read 2026-12-27) | `HELLO` not counted: "can't stop" | **no** | at opening |
+| Stop fiber out, broken, or too dirty | dark | "can't stop" | **no** | ☆ |
+| Status fiber out, broken, or too dirty | no change | "blind" | yes | 5 s |
+| **Our two fibers swapped at one end** | dark at the stop port; our stop light meets the pump's own sender | "blind", and "can't stop" once `HELLO` is tried | **no** | 5 s |
+| Swapped at both ends | no change: the cords are alike, only the magenta sleeve is wrong | nothing | yes | by eye |
+| **Stop fiber in the reward port, reward fiber in the stop port** | requests and `HELLO` do nothing; **a stop of 3 s gives one dose,** three within 10 minutes lock with `stuck` (IF 8.6) | "can't stop"; no rewards arrive | **no** | at the session's `HELLO` |
+| Status fiber in the pump's first status port | the same line | nothing; wl-sync's box has none | yes | at wl-sync's box |
+| Another sender's fiber in the pump's stop port, stuck on | locks after 2 s, `why=stop` | "stopped, but not from here" | **no** | at once |
+| Fiber of 62.5/125 µm | up to about 4 dB too much light (UNVERIFIED); may miss a `HELLO` or a stop | "can't stop", or nothing | **unsure** | ☆ or ★ |
+| A light near the pump's limit (dirt, a bent cord, an old LED) | some light is read, some not | `HELLO` may count now and fail later | **unsure** | ☆ or ★ |
 
-### The stop half's parts (kiosk's reference)
+### The stop half's parts (the kiosk's reference)
 
-| Fault | The stop light | Seen |
-|---|---|---|
-| D101 (D16), C106 (C39), C107 (C40) or the socket's 5 V shorted; F101 (F3) open | can't light | at once: port gone |
-| C101 (C36) shorted; R103 and R104 then carry 0.93 W each and stay whole | can't light | at once: port gone |
-| U101 dead, U102 shorted, a data line open; C102 to C105 or U103's supply shorted | can't light | at once: port gone |
-| **Light stuck on:** Q101 (Q5) shorted drain to source; U103 (U21) output stuck high or bridged to its supply; U101's TXD stuck low | lit while the computer is on. The pump stops after 50 ms and locks after 2 s; no unlock gets through | at once, `why=stop`. The watcher's own message names this board, so nobody swaps a healthy pump |
-| **Silent, can't stop:** R109 (R72) open; the LED open, shorted or dim; Q101 open or its gate to ground; U103 dead, pin 1, 2, 4 or 5 open, bridged 1–2 or 5–6; U101 pin 5, 13 or 17 open; R106, R107 or R108 (R74, R76, R73) shorted | no light at the pump | HELLO, 10 minutes at most |
-| **Silent, may not go dark:** U103 pin 3 or 6 open, Q101's gate open | may light at rest or stay lit after a stop | daily, which asks for dark again; or at once if it lights |
-| R109 shorted | dark at rest; the first light drives the LED far past 100 mA until it opens | HELLO |
-| R103 or R104 (R75, R77) open | works | **not noticed.** Harmless alone. First unit and yearly check |
-| R106, R107 or R108 (R74, R76, R73) open | works; dark no longer sure while the chip starts: a flash, not 2 s | **not noticed.** Harmless alone. First unit and yearly check |
-| R103 or R104 shorted | works; the next plug-in may ring the chip's supply to 6.6 V and kill it | then: port gone |
-| R101 or R102 open | with an A-to-C cable the port works | not noticed, harmless |
+"Pin by pin" is wl-xarcade's review of the same circuit (its `hardware/carrier/review.md`, section 10, at `2af4c84`); the numbers here are this board's.
+
+| Part | Fault | The pump sees | Watcher, console | Stop | Noticed |
+|---|---|---|---|---|---|
+| J101 (J14) | 5 V, ground or a data pin open; 5 V shorted | dark | port gone | **no** | at once |
+| | one of the paired 5 V or ground pins open; shield open; CC pin open | no change with an A-to-C cable | nothing | yes | not, harmless |
+| D101 (D16) | shorted | dark | port gone; the computer may cut its port | **no** | at once |
+| | open or missing | no change; a static shock may later kill the chip | nothing | yes | not |
+| | soft short | no change | nothing | yes | not: heat, below |
+| F101 (F3) | open or tripped | dark | port gone | **no** | at once |
+| | shorted | no change; a later short is limited by the computer's port alone | nothing | yes | not |
+| U102 (U20) | shorted | dark | port gone | **no** | at once |
+| | open or missing | no change; a static shock may later kill the chip | nothing | yes | not |
+| R101, R102 (R66, R67) | open | no change with an A-to-C cable | nothing | yes | not, harmless |
+| | shorted | the same | nothing | yes | not, harmless |
+| R103, R104 (R75, R77) | one open | no change | nothing | yes | first unit, yearly |
+| | both open | dark | port gone | **no** | at once |
+| | one shorted | no change; the next plug-in may ring the chip's supply to 8.9 V and kill it | nothing, then port gone | yes, then **no** | at that plug-in |
+| C101 (C36) | shorted; R103, R104 then carry 0.93 W each and stay whole | dark | port gone | **no** | at once |
+| C102 to C105 (C37, C38, C34, C41) | shorted | dark | port gone | **no** | at once |
+| any of these five | open or missing | no change, or the chip is unsteady | nothing, or the port comes and goes | yes, or not steadily | not, or at once |
+| C106, C107 (C39, C40) | shorted | dark | port gone when F101 trips or the port cuts off | **no** | at once |
+| | open or missing | no change (simulated) | nothing | yes | not, harmless |
+| | soft short | no change | nothing | yes | not: heat, below |
+| R105 (R63) | open | no change; a disturbance may reset the chip | port comes and goes | yes | not |
+| | shorted | no change | nothing | yes | not |
+| U101 (U19) | dead; data, 5 V, 3.45 V or reset pin open or to ground | dark | port gone | **no** | at once |
+| | VIO, TXD or sleep pin open; sleep pin to ground; TXD stuck high | dark | "can't stop" | **no** | ☆ |
+| | TXD stuck low, or bridged to the center pad | **light for good:** locks | "stuck" | locked | at once |
+| R106 (R74) | open | no change; a flash possible while the chip starts | nothing | yes | first unit, yearly |
+| | shorted (TXD held high) | dark | "can't stop" | **no** | ☆ |
+| R107 (R76) | open | no change; a flash possible while the chip starts | nothing | yes | first unit, yearly |
+| | shorted (sleep output to ground) | dark | "can't stop" | **no** | ☆ |
+| U103 (U21) | dead; pin 4 or 5 open; bridge 1–2 or 5–6 | dark | "can't stop" | **no** | ☆ |
+| | **pin 1 or 2 open:** the gate's sleep input or its ground floats | works or not, and may change | `HELLO` may count | **unsure** | **★** |
+| | pin 3 open | a stop works; may light or flicker at rest | "stuck" if it lights | yes | daily, or at once if it lights |
+| | pin 6 open: TXD doesn't arrive | dark, or light at rest | "can't stop", or "stuck" | **no** | ☆ |
+| | output stuck high, bridge 4–5 | **light for good:** locks | "stuck" | locked | at once |
+| R108 (R73) | open | no change; a flash possible while the chip starts | nothing | yes | first unit, yearly |
+| | shorted (gate to ground) | dark | "can't stop" | **no** | ☆ |
+| Q101 (Q5) | source or drain open; gate to ground; burnt open | dark | "can't stop" | **no** | ☆ |
+| | gate pin open: the gate floats | dark, dim or light, whatever is sent | "can't stop", or "stuck" | **no** | ☆ |
+| | shorted drain to source | **light for good,** as soon as the cable is in | "stuck" | locked | at once |
+| | shorted drain to gate | dim or half lit | "can't stop", or "stuck" | **no** | ☆ |
+| R109 (R72) | open | dark | "can't stop" | **no** | ☆ |
+| | shorted | right at rest; the first `HELLO` or stop drives the LED far past 100 mA until it or F101 opens | "can't stop", or port gone | **no,** from then on | ☆ |
+| U104 (U22) | LED open, shorted, or dim; pin 3 open; bridge 2–3 | dark or too dim | "can't stop" | **no** | ☆ |
+| | one anode pin open | no change: two others carry it | nothing | yes | not, harmless |
+| **R109, Q101, U104** | **a joint that opens only when warm** | the light comes, then fails | `HELLO` counts; **the daily 0.3 s may pass too** | **unsure:** a pause, perhaps no lock | the real stop: no `why=stop` with a lock number, the loudest alert. Before: only a 3 s light, first unit and yearly (B9) |
+| **The computer's driver** | an update that no longer holds a break | bytes arrive, a stop doesn't | `HELLO` counts | **no** | **★** |
 
 ### The status half's parts
 
-None of these can light the stop, or reach the stop half.
+**None of these can light the stop, or reach the stop half:** the stop works in every row, except when both halves lose the computer.
 
-| Fault | The status | Seen |
-|---|---|---|
-| D201, C201 to C204 or C210 shorted; F201 open; U201 or U202 dead | none | at once: port gone |
-| R206 open; C205, C206, C207 or C208 shorted; U203 dead, off or a pin open; C209 shorted | none: the receiver has no supply | 5 s: "blind" |
-| U204, U205 or R207 open or dead; `STAT_DATA` or `STAT_RXD` shorted | none | 5 s: "blind" |
-| U203 gives too much or too little, or C208 or C209 is open | bytes may break; every line has a check sum | "blind" if lines fail; else not noticed, and harmless |
-| R203 or R204 open | works | not noticed. First unit and yearly check |
+| Part | Fault | Watcher, console | Noticed |
+|---|---|---|---|
+| J201, F201, U201, U202, D201, C201 to C204, C210 | the same faults as on the stop half that take the supply or the USB data | port gone: "blind" | at once |
+| D201, F201, U202, R201, R202, R203 or R204, R205, any capacitor open | the same harmless faults as on the stop half | nothing | not, or first unit and yearly |
+| U201 | pin 20 (its receiving pin) open or stuck; pin 5 open | no lines: "blind" | 5 s |
+| R206 | open | no 5 V for the receiver: "blind" | 5 s |
+| | shorted | nothing; **the next plug-in may ring the converter's input to 9.3 V (6.0 allowed) and kill it** | not, then "blind" |
+| U203 | dead, or a pin open or bridged | "blind", or lines with wrong check sums | 5 s |
+| C205, C206, C207, C208 | shorted | "blind" | 5 s |
+| C206 or C207 | open | the converter gives too little: "blind" | 5 s |
+| C205, C208, C209 | open | nothing, or lines with wrong check sums | not, or 5 s |
+| C209 | shorted | the converter is short-circuited (80 mA): "blind" | 5 s |
+| U204 | dead, its supply, ground or data pin open | "blind" | 5 s |
+| R207 | open or shorted | "blind" | 5 s |
+| U205 | dead, a pin open or bridged | "blind" | 5 s |
 
-### Cracked capacitors: a soft short that heats for good
+### A cracked ceramic or a leaking clamp on the raw 5 V: heat for good
 
-The fuse holds 0.50 A for good and need not trip below 1.00 A (Bourns MF-MSMF, 23 °C). The computer's port may allow as much. Without the fuse's own resistance, at 5.25 V:
+A soft short draws less than what ends it. The computer's port promises 0.5 A (USB 2) or 0.9 A (USB 3); where it cuts off isn't known (UNVERIFIED), and it may be several amperes. The fuse
+MF-MSMF050/24X holds 0.50 A for good and must trip from 1.00 A (Bourns, 23 °C). Heat at 5.25 V in one part:
 
-| Capacitor | Most heat for good | What is done |
-|---|---|---|
-| **C106, C107** on the 5 V behind the fuse | **2.6 W at the hold current; under 5.3 W just below the trip.** wl-xarcade counts 3.7 W for C39, C40 | soft-ended; no other limit |
-| C101, C201 behind 15 Ω; C102 to C105, C202 to C204, C210 behind the chip's regulator too | 0.46 W | soft-ended. At the most heat the chip has half its supply and the port is gone; a weaker short may go unnoticed at a little less heat |
-| C205 behind 30 Ω; C206 to C209 behind the converter too | 0.23 W | soft-ended |
-| Before the fuse | no capacitor stands there | – |
+| Part | Stands | Most heat for good | What ends it |
+|---|---|---|---|
+| **D101, D201,** the clamps (the kiosk's D16) | **before the fuse,** with the socket only | **2.6 W at 0.5 A, 4.7 W at 0.9 A, more if the port gives more** | only the computer's port |
+| **C106, C107** (C39, C40), stop half | behind the fuse | **2.6 W at the hold current, under 5.3 W just below the trip;** wl-xarcade counts 3.7 W | the fuse from 1.0 A, or the port |
+| C101 to C105, C201 to C204, C210 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W | nothing needs to; at the most heat the chip has half its supply and the port is gone |
+| C205 to C209 | behind 30 Ω, and mostly behind the converter | 0.23 W | nothing needs to |
 
-**Before the fuse stands D101/D201, the clamp** (the kiosk's D16 likewise). If it fails to a soft short, only the computer's port limits the current. It is a semiconductor, not a
-ceramic that cracks, and a full short makes the port vanish. It stands before the fuse in the reviewed circuit; this board does the same.
+No ceramic stands before a fuse, and the status half has none on its raw 5 V. All ceramics are soft-ended. **Nobody notices such heat:** the light and the lines go on. The measure for a remedy is
+2 W for good in one small part. The clamps and C106 with C107 are over it; the rest is far under.
 
-**The worst that is left:** a silent "can't stop" for up to 10 minutes between two HELLO, and a light that doesn't go dark, seen at the daily test. Both were accepted in the watcher's design.
+**Remedies, weighed; none is drawn yet, because the block is the kiosk's too:**
+
+| Half | Remedy | What is left | What it costs |
+|---|---|---|---|
+| Status | **D201 behind the fuse, and the fuse one size smaller:** MF-MSMF014 (0.14 A hold, 0.34 A trip), the same land | 0.7 W at the hold, 1.8 W just below the trip: **under the measure** | the half draws 42 mA; its 5 V falls to 4.1 V at a 4.4 V port, the converter still gets 3.5 (3.0 needed). A static shock then passes the fuse first |
+| Stop | **C106 and C107 left out** | no ceramic on the raw 5 V | in simulation nothing: the light is full at once, and the plug-in no longer rings (5.25 instead of 8.9 V), since there is nothing left to ring with |
+| Stop | or C106 as two in series at right angles, C107 left out | one crack is harmless | one more part; about half the capacitance, which is enough (simulated down to 1.5 µF). An idea from wl-xgaze, not confirmed by wl-xreward |
+| Stop | D101 behind the fuse | 2.6 W at the hold, under 5.3 W: bounded by the fuse, **still over the measure** | as on the status half |
+
+The smaller fuse doesn't fit the stop half: it draws up to 115 mA, and the fuse holds only 0.12 A at 40 °C and takes light with its resistance.
+
+**The worst that is left of all this:** a stop lost for up to 10 minutes (☆); a floating pin at U103 or a changed driver, up to a day (★); and a joint that fails only when warm.
+Each matters only if a sender runs wild in that time. The first two were accepted in the watcher's design; **the third is new, and a daily trial of 0.3 s doesn't show it.**
 
 ## 6. The light
 
@@ -227,6 +297,38 @@ at the cord's own two end plugs is already in the makers' figures. The most ligh
 
 **No more current:** 39 Ω would give 0.4 dB more, but up to 104 mA at 5.5 V, over the LED's 100 mA. **Fiber: 50/125 µm (OM2 to OM4) with ST plugs, never 62.5/125.**
 
+### The pump's interface, row by row
+
+wl-xreward's `fast-interface.md`, commit `55e3295`, sections 4, 8.4 and 8.6. "Fits" means on paper.
+
+| The interface | This board | |
+|---|---|---|
+| Stop: 9600 8N1, dark is idle, light is a 0 bit | The enhanced port of the stop half's CP2105; light when TXD is low and the chip is awake | fits |
+| At the stop receiver at least −22.5 dBm wanted; window −24 to −10 | −20.5 at least into the fiber; at the pump −21.3 with one coupling at worst, −22.1 with two; at most −10.8 | fits, 1.2 or 0.4 dB to spare |
+| One unbroken 50/125 µm cord; a coupling only where a wall makes it necessary, never more than two; reckoned at 3 m | about 20 m, one coupling at the wall | fits; **longer than the 3 m written there** |
+| Measured before the first animal at 51 mA, with 4.4 V at the USB port, with the real cord | B10 and B11 | planned |
+| The LED's current, 51 to 94 mA | the same circuit | fits; **the text names it for the kiosk only** |
+| Wavelength | HFBR-1414TZ and HFBR-2412TZ, 850 nm, the family on both ends. The interface states no wavelength | fits |
+| Sleep or no USB: dark, no stop possible | the same, by the same gate | fits |
+| Light 50 ms to 2 s: a pause, `why=stop lock=0` | 0.3 s as a break in the daily trial. The break is switched by USB commands; how exact it is hasn't been measured | fits; B9 |
+| Light of 2 s: locked. Each stop at least 3 s, 1 to 3 s of dark between | a break lasts until it is ended; no limit in the board | fits |
+| Messages `HELLO`, `UNLOCK`: at least 20 ms of dark before, all within 500 ms | 9600 baud: about 1 ms a byte, so an `UNLOCK` of 60 bytes takes 63 ms | fits |
+| One byte's light at most 0.94 ms, too short for a request (2.9 ms) if the plugs are swapped | 9 bits at 9600 = 0.94 ms; the gate and transistor add under 1 µs (simulated) | fits |
+| Magenta sleeve with the word STOP at both ends | section 8; **the word, too, not only the color** | to do at the cord |
+| Two status ports, the same line on both; port 2 straight to the experiment computer | the status half reads port 2 | fits |
+| Status: HFBR-1414TZ at the pump, 62 to 86 mA | −19.8 at least into the fiber; here −20.6 with one coupling, −21.4 with two | fits, 1.9 or 1.1 dB to −22.5 |
+| 115200 8N1, dark when idle | light pulls the receiver's output low = 0 bit; dark = 1 | fits |
+| The longest line, 500 bytes, 43 ms; buffer 512 | the board stores nothing; the chip passes bytes on. That none is lost at full length isn't measured | B12, with 500-byte lines |
+| A line at least every 1.0 s (1.1 at most), every 250 ms during a run | nothing here depends on the pace | fits |
+| Silence over 2.5 s is a fault | the board can't tell silence from its own fault, except when its port is gone | the watcher's: it calls itself blind after 5 s, its own setting |
+| Dark spells of about 5 s (`wait`; every 10 minutes with `sensor` or `phase`) | that is the pump's **ready light, which this board doesn't see.** On the status fiber the line goes on, with `armed=0 why=wait` | nothing to do here |
+| "Ready but dark": the ready light dark for 3 s while lines say `armed=1` | **the board can't show it:** it has no input for the ready light | wl-sync's box supplies it at the chair rig, as the interface says |
+| No supply at the pump's fiber ports: the line goes on, `warn=ports` | passes through as text | the watcher's |
+
+**Where they differ, or the interface could say more.** Nothing the interface asks of the stop or the status is beyond the board. For wl-xreward's text: (1) section 8.6 describes a sender for the kiosk
+only; the chair rig has the same one now, on this board, with its own USB cable. (2) The cord is reckoned at 3 m; here it is about 20 m, which costs 0.07 dB. (3) No wavelength is stated. (4) The
+ready light doesn't come to this board.
+
 ## 7. Which port is which
 
 Two CP2105 on one board, perhaps a kiosk's board on the same computer: only the serial number tells them apart. The stop half uses interface 00, the only one whose driver can hold a break;
@@ -245,7 +347,7 @@ kiosk's own rule matches without a serial number, so it must never be installed 
 - **Box:** Hammond 1455J801, an aluminum extrusion that takes a 75 mm wide board in its slots; the board is 75 × 79 mm. Copper stays 3 mm from the slotted edges. The ST ports' nuts hold the
   board at the front. The two cut-outs for the USB sockets leave metal at least 1 mm away from both shells, so that the panel never joins the grounds; a plastic panel is as good.
 - **USB:** two StarTech A-to-C cables (USB31AC1M, 1 m), never C-to-C: a C port may give 5.5 V, over the chip's 5.25 V. Both go into sockets of the computer itself, not one hub.
-- **Fiber:** the stop cord wears a **magenta sleeve, `#C9187B`,** at our end as at the pump's. The box says STOP with a magenta mark and STATUS, at the ST ports and at the USB sockets. An
+- **Fiber:** the stop cord wears a **magenta sleeve, `#C9187B`, with the word STOP,** at our end as at the pump's. The box says STOP with a magenta mark and STATUS, at the ST ports and at the USB sockets. An
   opaque cap covers the receiver's port when no cord is in.
 
 ## 9. Parts and price
@@ -264,10 +366,10 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B6 | Open and close the port 100 times, at 9600 and 115200 | no light |
 | B7 | Kill the program during a break | what happens is written down; dark after the next opening |
 | B8 | Read both serial numbers and interface numbers; swap the cables; restart | different; the names stay with the halves |
-| B9 | Break of 3 s, then end it | lit, **and dark again** |
+| B9 | Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one |
 | B10 | LED current with the port at 4.4 V and at 5.25 V | 51 to 94 mA |
 | B11 | Light at the far end of the real path | −22.5 to −10 dBm |
-| B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour | 4.75 to 5.25 V; no check sum fails |
+| B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour, with lines of 500 bytes | 4.75 to 5.25 V; no check sum fails |
 | B13 | Unplug the status cable during a break, and the stop cable during status | the other half goes on |
 | B14 | Resistances without power: R106, R107, R108; R103 ‖ R104, R203 ‖ R204 = 15 Ω | within 2 % where no chip is in parallel; else as the first good board |
 | B15 | Then with the pump: HELLO, 0.3 s of light, a lock, an unlock, with and without water | as the interface says |
