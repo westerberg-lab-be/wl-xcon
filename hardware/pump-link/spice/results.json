@@ -1,11 +1,11 @@
 {
-  "run_py_sha256": "f5e3c06bdc651333603ee3251af851ba9cd5a189fe18be8822c03af88790a55e",
+  "run_py_sha256": "1cdeb242299f9b75408d90d8f133b7a84855d962635c3451f7839a848fb04926",
   "heat_w": {
     "D101 at the fuse's hold": 2.62,
     "D101 just under its trip": 5.25,
     "D201 at the fuse's hold": 0.74,
     "D201 just under its trip": 1.79,
-    "C101 to C105, C201 to C204, C210": 0.46,
+    "C101 to C105, C111, C201 to C204, C210, C211": 0.46,
     "C205 to C209": 0.23,
     "C106": 0.07,
     "R110, C106 a dead short": 0.28,
@@ -53,6 +53,54 @@
       "v_5v": 9.53,
       "v_chip": 6.71,
       "v_c106": 9.53
+    }
+  },
+  "plug_one_open": {
+    "stop, one gone, port 5.25 V": {
+      "v_5v": 5.4,
+      "v_chip": 5.25
+    },
+    "stop, one gone, port 5.5 V": {
+      "v_5v": 5.66,
+      "v_chip": 5.5
+    },
+    "stop, both gone, port 5.25 V": {
+      "v_5v": 8.77,
+      "v_chip": 8.77
+    },
+    "stop, both gone, port 5.5 V": {
+      "v_5v": 8.9,
+      "v_chip": 8.9
+    },
+    "status, one gone, port 5.25 V": {
+      "v_5v": 5.43,
+      "v_chip": 5.25,
+      "v_converter": 5.19
+    },
+    "status, one gone, port 5.5 V": {
+      "v_5v": 5.69,
+      "v_chip": 5.5,
+      "v_converter": 5.44
+    },
+    "status, both gone, port 5.25 V": {
+      "v_5v": 6.95,
+      "v_chip": 6.95,
+      "v_converter": 5.19
+    },
+    "status, both gone, port 5.5 V": {
+      "v_5v": 7.28,
+      "v_chip": 7.28,
+      "v_converter": 5.44
+    },
+    "status, converter gone, port 5.25 V": {
+      "v_5v": 5.55,
+      "v_chip": 5.19,
+      "v_converter": 5.55
+    },
+    "status, converter gone, port 5.5 V": {
+      "v_5v": 5.81,
+      "v_chip": 5.44,
+      "v_converter": 5.81
     }
   },
   "converter": {

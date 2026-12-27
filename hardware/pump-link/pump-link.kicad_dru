@@ -26,3 +26,11 @@
 (rule "POWER width"
   (condition "A.Type == 'Track' && A.NetClass == 'POWER'")
   (constraint track_width (min 0.5mm)))
+(rule "POWER width between the USB sockets' pads"
+  (condition "A.Type == 'Track' && A.NetClass == 'POWER' && (A.intersectsCourtyard('J101') || A.intersectsCourtyard('J201'))")
+  (constraint track_width (min 0.3mm)))
+
+# The clamps sit whole in the ground area, beside their own two vias.
+(rule "the clamps' ground"
+  (condition "A.Type == 'Pad' && (A.Reference == 'D101' || A.Reference == 'D201')")
+  (constraint zone_connection solid))

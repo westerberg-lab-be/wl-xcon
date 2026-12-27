@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import itertools
 import json
 import re
 import subprocess
@@ -145,6 +146,30 @@ SILK = [("STOP: USB", 29.2, 4.0, 1.2), ("STATUS: USB", DX + 28.8, 4.0, 1.0), ("p
         *((text, x, y + 2.0, 0.8) for (_, _, x, y), text in zip(PADS, ("GND", "5V", "3.45V", "GND", "5V", "RX 5V", "3.45V"), strict=True))]
 
 
+def lay_supply(b: kp.Board) -> None:
+    """The way of a static strike, laid by hand: socket, fuse, clamp, ground, short and off the data lines. The link between the socket's
+    two pairs of 5 V contacts runs on the back under the socket, where no data line leaves it."""
+    def track(net, layer, w, *pts):
+        for (x0, y0), (x1, y1) in itertools.pairwise(pts):
+            b.zones_text.append(f'\t(segment\n\t\t(start {x0:g} {y0:g})\n\t\t(end {x1:g} {y1:g})\n\t\t(width {w})\n\t\t(layer "{layer}")\n\t\t(net {b.net_code(net)})\n\t\t(uuid "{kp.uid()}")\n\t)')
+
+    def via(net, x, y):
+        b.zones_text.append(f'\t(via\n\t\t(at {x:g} {y:g})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n\t\t(net {b.net_code(net)})\n\t\t(uuid "{kp.uid()}")\n\t)')
+
+    for h, dx in (("STOP", 0.0), ("STAT", DX)):
+        bus, five, gnd = f"{h}_VBUS", f"{h}_5V", f"{h}_GND"
+        for sx in (-1, 1):
+            c = dx + 18
+            track(bus, "F.Cu", 0.35, (c + sx * 2.4, 6.5), (c + sx * 2.13, 6.0), (c + sx * 2.13, 5.2), (c + sx * 2.05, 4.9))
+            via(bus, c + sx * 2.05, 4.9)
+        track(bus, "B.Cu", 0.5, (dx + 15.95, 4.9), (dx + 20.05, 4.9))
+        track(bus, "F.Cu", 0.6, (dx + 15.6, 6.9), (dx + 15.6, 8.2), (dx + 11.4, 8.2), (dx + 10.6, 7.4))
+        track(five, "F.Cu", 1.0, (dx + 8.45, 11.5), (dx + 8.45, 13.6))
+        for y in (13.2, 14.2):
+            track(gnd, "F.Cu", 0.5, (dx + 10.55, 13.7), (dx + 11.5, y))
+            via(gnd, dx + 11.5, y)
+
+
 def placed(netlist: dict[str, dict[str, str]], ids: dict[str, str]) -> str:
     kp.seed_uuids("wl-xcon/pump-link")
     b = kp.Board(project=NAME, width=W, height=H, sch_filename=f"{NAME}.kicad_sch", copper_layers=2, silk_stroke_min=0.15)
@@ -164,6 +189,7 @@ def placed(netlist: dict[str, dict[str, str]], ids: dict[str, str]) -> str:
     for h, x0, x1 in (("STOP", SIDE, GAP[0]), ("STAT", GAP[1], W - SIDE)):
         for layer in ("F.Cu", "B.Cu"):
             b.zones_text.append(zone(f"{h}_GND", b.net_code(f"{h}_GND"), layer, (x0, 0.6, x1, H - 0.6), f"{h}_GND_{layer[0]}"))
+    lay_supply(b)
     for name, x0, x1 in (("BETWEEN_HALVES", *GAP), ("SLOT_LEFT", 0, SIDE), ("SLOT_RIGHT", W - SIDE, W)):
         b.keepout_rect(x0, 0, x1, H, name)
     b.drawing_line(sum(GAP) / 2, 10, sum(GAP) / 2, H - 1.0, "F.SilkS", 0.2)
@@ -214,6 +240,14 @@ RULES = """(version 1)
 (rule "POWER width"
   (condition "A.Type == 'Track' && A.NetClass == 'POWER'")
   (constraint track_width (min 0.5mm)))
+(rule "POWER width between the USB sockets' pads"
+  (condition "A.Type == 'Track' && A.NetClass == 'POWER' && (A.intersectsCourtyard('J101') || A.intersectsCourtyard('J201'))")
+  (constraint track_width (min 0.3mm)))
+
+# The clamps sit whole in the ground area, beside their own two vias.
+(rule "the clamps' ground"
+  (condition "A.Type == 'Pad' && (A.Reference == 'D101' || A.Reference == 'D201')")
+  (constraint zone_connection solid))
 """
 
 # The project names KiCad's own libraries too: kicad-cli without a user's global tables then checks every part against them.

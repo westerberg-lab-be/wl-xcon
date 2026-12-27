@@ -93,7 +93,7 @@ def not_soft(parts: list[circuit.Part]) -> list[str]:
 
 def test_every_capacitor_is_soft_ended():
     assert not_soft(circuit.PARTS) == []
-    assert sum(p.ref[0] == "C" for p in circuit.PARTS) == 16
+    assert sum(p.ref[0] == "C" for p in circuit.PARTS) == 18
     assert not_soft([circuit.Part("C1", "Device:C", "1uF", "", {}, (0, 0, 0), "", "")]) == ["C1"]
 
 
@@ -104,8 +104,8 @@ def microfarads(parts: list[circuit.Part], h: str) -> float:
 
 
 def test_each_plug_stays_under_usbs_ten_microfarads():
-    assert microfarads(circuit.PARTS, "STOP") == pytest.approx(8.69)
-    assert microfarads(circuit.PARTS, "STAT") == pytest.approx(8.03)
+    assert microfarads(circuit.PARTS, "STOP") == pytest.approx(9.79)
+    assert microfarads(circuit.PARTS, "STAT") == pytest.approx(9.13)
     more = [circuit.two("C106", "4.7uF soft", "a", "b", (0, 0, 0))]
     assert microfarads([*circuit.PARTS, *more], "STOP") > 10
 
@@ -219,6 +219,19 @@ def test_the_plug_in_spares_the_chip():
     assert max(cases["port 5.25 V"]["v_chip"], cases["port 5.5 V"]["v_chip"]) <= 5.5
     assert max(cases["port 5.25 V"]["v_5v"], cases["port 5.5 V"]["v_5v"]) < 8.0                # D101's standoff
     assert cases["port 5.25 V, without R110"]["v_chip"] > 5.8
+
+
+def test_one_open_capacitor_spares_the_chip():
+    """C111 and C211 are there for this: with the chip's only capacitor cracked open, the next plug-in would kill it."""
+    cases = sim()["plug_one_open"]
+    for case, v in cases.items():
+        assert (v["v_chip"] > 5.8) if "both gone" in case else (v["v_chip"] <= 5.55), case
+        assert v.get("v_converter", 0) < 6.0, case                 # the TPS60241's absolute maximum
+    n = netlist()
+    for a, b in (("C101", "C111"), ("C201", "C211")):
+        assert set(n[a].values()) == set(n[b].values())
+        turn = [next(p.at[2] for p in circuit.PARTS if p.ref == ref) for ref in (a, b)]
+        assert (turn[0] - turn[1]) % 180 == 90                     # one bend doesn't crack both
 
 
 def test_the_converter_never_sees_the_ring():

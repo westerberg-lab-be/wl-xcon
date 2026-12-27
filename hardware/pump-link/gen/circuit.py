@@ -61,7 +61,7 @@ def usb(h: str, n: int, dx: float, k: dict[str, str], fuse: str) -> list[Part]:
     c = lambda i: f"C{n}{i:02d}"  # noqa: E731
     return [
         Part(f"J{n}01", "Connector:USB_C_Receptacle_USB2.0_16P", "USB4105-GF-A", USB_FP, conn, (x(18), 3.1, 180), "USB4105-GF-A", "GCT", k["J"]),
-        Part(f"D{n}01", "Device:D_TVS", "CDSOD323-T08C", "Diode_SMD:D_SOD-323", {"1": F, "2": G}, (x(10.2), 15.2, 180), "CDSOD323-T08C", "Bourns", k["D"]),
+        Part(f"D{n}01", "Device:D_TVS", "CDSOD323-T08C", "Diode_SMD:D_SOD-323", {"1": F, "2": G}, (x(9.5), 13.7, 0), "CDSOD323-T08C", "Bourns", k["D"]),
         Part(f"F{n}01", "Device:Polyfuse", fuse, "Fuse:Fuse_1812_4532Metric", {"1": V, "2": F}, (x(9.5), 9.4, 270), f"{fuse}-2", "Bourns", k["F"]),
         Part(f"U{n}02", "Power_Protection:TPD2E2U06DRL", "TPD2E2U06DRLR", "Package_TO_SOT_SMD:SOT-553", {"1": None, "2": None, "3": DP, "4": G, "5": DM}, (x(18), 11.0, 270), "TPD2E2U06DRLR", "Texas Instruments", k["ESD"]),
         two(r(1), "5.1k", f"{h}_CC1", G, (x(21.4), 11.2, 270), k["RD1"]),
@@ -69,7 +69,9 @@ def usb(h: str, n: int, dx: float, k: dict[str, str], fuse: str) -> list[Part]:
         two(r(3), "30 2W", F, C5, (x(8.4), 21.5, 0), k["RS1"], R2512),
         two(r(4), "30 2W", F, C5, (x(8.4), 25.7, 0), k["RS2"], R2512),
         Part(f"U{n}01", "pump-link:CP2105", "CP2105-F01-GM", QFN, cp, (x(19.5), 22.0, 270), "CP2105-F01-GM", "Silicon Labs", k["U"]),
+        # two, turned 90 degrees to each other: one crack doesn't open both, and with neither the cable rings the chip past its 5.8 V
         two(c(1), "1uF soft", C5, G, (x(15.0), 24.6, 90), k["C5"]),
+        two(c(11), "1uF soft", C5, G, (x(14.4), 20.6, 180)),
         two(c(2), "1uF soft", V3, G, (x(15.9), 17.4, 90), k["C3a"]),
         two(c(3), "1uF soft", V3, G, (x(14.3), 17.4, 90), k["C3b"]),
         two(c(4), "100nF soft", V3, G, (x(17.5), 17.4, 90), k["C3c"]),

@@ -113,6 +113,22 @@ def plug_stop(vport: float, r110: float) -> dict:
     return dict(zip(("v_5v", "v_chip", "v_c106"), (round(v, 2) for v in top), strict=True))
 
 
+def plug_with_one_open(half: str, vport: float, gone: str) -> dict:
+    """Plugged into a live port with supply capacitors missing: "one" of the chip's two, "both" (as with a single one that cracked open), or
+    the "converter" 's. The clamp is in: 8.5 V at 1 mA, 13.4 V at 1 A (Bourns CDSOD323-T08C). Highest at the raw 5 V, chip, converter."""
+    top = [0.0, 0.0, 0.0]
+    for uh, ohm in ((0.8, 0.15), (0.8, 0.3), (1.6, 0.15), (3.0, 0.1)):
+        for left in (0.3, 0.54, 1.1):
+            for stray in (0.1, 2.0):
+                chip = {"one": f"{left}u", "both": "20p"}.get(gone, f"{2 * left}u")
+                far = "RB P5 X 100\nCB X 0 2u" if half == "stop" else f"RB P5 X 30\nCB X 0 {'20p' if gone == 'converter' else f'{left}u'}"
+                rows = ngspice(f"VP PORT 0 PWL(0 0 10n {vport})\nLC PORT A {uh}u\nRL A P5 {ohm}\nCS P5 0 {stray}n\nRCH P5 CHIP 15\nCCH CHIP 0 {chip}\n{far}\n"
+                               "DZ 0 P5 DZ\n.model DZ D(BV=8.5 IBV=1m RS=4)", "tran 1n 40u 0 2n uic", "v(P5) v(CHIP) v(X)")
+                top = [max(a, *(row[i + 1] for row in rows)) for i, a in enumerate(top)]
+    out = dict(zip(("v_5v", "v_chip", "v_converter"), (round(v, 2) for v in top), strict=True))
+    return out if half == "status" else {k: out[k] for k in ("v_5v", "v_chip")}
+
+
 def converter_at_plug_in(vport: float, r206: float) -> dict:
     """The status half plugged into a live port: the highest voltage on its raw 5 V, at the CP2105 and at the TPS60241's input, over
     0.8 to 3 uH of cable, 0.3 to 1.1 uF left of each 1 uF, and 0.1 to 2 nF of stray on the raw 5 V."""
@@ -159,7 +175,7 @@ def fault_heat(vport: float = 5.25) -> dict:
     behind = lambda r: round(vport**2 / (4 * 0.99 * r), 2)  # noqa: E731
     return {"D101 at the fuse's hold": round(vport * FUSE["STOP"][0], 2), "D101 just under its trip": round(vport * FUSE["STOP"][1], 2),
             "D201 at the fuse's hold": round(vport * FUSE["STAT"][0], 2), "D201 just under its trip": round(vport * FUSE["STAT"][1], 2),
-            "C101 to C105, C201 to C204, C210": behind(15), "C205 to C209": behind(30), "C106": behind(100),
+            "C101 to C105, C111, C201 to C204, C210, C211": behind(15), "C205 to C209": behind(30), "C106": behind(100),
             "R110, C106 a dead short": round(vport**2 / 99, 2), "R110, the same at a port of 5.5 V": round(5.5**2 / 99, 2)}
 
 
@@ -169,6 +185,8 @@ def results() -> dict:
               "most": light(5.5, 1.48, lo, 0.05, 3.6, 0.65), "weak transistor": light(4.4, 2.09, hi, 1.3, 3.0, 1.45)}
     return {"run_py_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "heat_w": fault_heat(), "light": lights, "film_kohm": film(5.5),
             "plug_stop": {"port 5.25 V": plug_stop(5.25, 100), "port 5.5 V": plug_stop(5.5, 100), "port 5.25 V, without R110": plug_stop(5.25, 0.001)},
+            "plug_one_open": {f"{h}, {g} gone, port {v} V": plug_with_one_open(h, v, g) for h, g in
+                              (("stop", "one"), ("stop", "both"), ("status", "one"), ("status", "both"), ("status", "converter")) for v in (5.25, 5.5)},
             "converter": {"port 5.25 V": converter_at_plug_in(5.25, 30), "port 5.5 V": converter_at_plug_in(5.5, 30),
                           "port 5.25 V, without R206": converter_at_plug_in(5.25, 0.001)},
             "light_on": {f"{v} V, {c} uF, {l} uH, {o} ohm": light_on(v, vf, r, l, o + f, c)

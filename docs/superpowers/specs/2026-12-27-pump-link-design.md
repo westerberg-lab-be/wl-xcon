@@ -48,7 +48,7 @@ the drawing keeps 4 mm. `tests/test_pump_link.py` fails if a net or a part is sh
 - **Every capacitor is soft-ended** (flexible termination), the lab's standard for new boards since 2026-12-27. All are X7R, 10 %, wl-xarcade's choice of 2026-12-27, **not yet
   seen by its second reviewer**: KEMET C0603X104K5RACTU (100 nF, 50 V), Murata GCJ188R71E105KA01D (1 µF, 25 V; sheet read by wl-xarcade, not by this repository), KEMET
   C0805X475K3RACTU (4.7 µF, 25 V).
-- **USB allows 10 µF behind one plug, and asks for 1.0.** Every capacitor counted at 10 % over its value, the converter's flying ones too: 8.7 µF on the stop half, 8.0 µF on the status
+- **USB allows 10 µF behind one plug, and asks for 1.0.** Every capacitor counted at 10 % over its value, the converter's flying ones too: 9.8 µF on the stop half, 9.1 µF on the status
   half. So C106 never becomes 10 µF. The least is in section 4.
 - **Never program the CP2105's one-time memory.** It can turn the sleep output's sense round, and the light would then be on at sleep.
 
@@ -59,12 +59,17 @@ Each row that it takes over goes from here.
 
 | Here | On the kiosk's board | Why |
 |---|---|---|
-| D101, D201 **behind** the fuse | D16 before F3 | before the fuse, only the computer's port ends a leaking clamp's heat. The cost: a static shock passes the fuse before it meets the clamp |
+| D101, D201 **behind** the fuse | D16 before F3 | before the fuse, only the computer's port ends a leaking clamp's heat. The cost: a static shock passes the fuse before it meets the clamp, below |
 | C106 behind its own resistor, **R110, 100 Ω, 1 W** (RC2512FK-07100RL) | C39 straight on the 5 V | a crack makes 0.3 W at most, in a resistor made for it. It also ends the ringing at plug-in: 5.4 instead of 9.5 V |
+| **Two** 1 µF at the CP2105's 5 V pins: C101 with C111, C201 with C211, turned 90° to each other | one, C36 | with the only one cracked open, the next plug-in brings the chip to 8.9 V (7.3 on the status half); its limit is 5.8. One crack no longer does that |
 | No C107 | C40, 0.1 µF | nothing needs it, and a part that isn't there can't fail |
 | Status half: **fuse MF-MSMF014** (0.14 A), same land | no such half | the half draws 42 mA; the smaller fuse holds a leaking D201 under 2 W |
 | Status half: a converter, U203, behind R206 | the kiosk's receiver has a regulator of its own | this half has only USB's 5 V, which may be too low or too high for the receiver |
 | Two halves with two sockets | one | section 2 |
+
+**The way of a static shock** is laid by script, not by the router: socket, 6 mm of track, fuse, 2 mm, clamp, and two ground vias of the clamp's own 1 mm from its pad. It keeps off the data and CC lines; the
+link between the socket's two pairs of 5 V contacts runs on the back, under the socket, where no data line leaves. wl-xarcade's reviewer estimates a few hundred volts on the socket's side for about a
+nanosecond before the fuse passes the strike on. Bourns' sheet gives the fuse one line: "ESD Classification: Class 6 (per AEC-Q200-2, HBM)"; what voltage that means wasn't read at its source.
 
 TI's sheet for the TPS60241 gives no land pattern; the board uses KiCad's stock VSSOP-8 (3 × 3 mm, 0.65 mm pitch).
 
@@ -113,7 +118,7 @@ From Bourns' sheet (MF-MSMF Rev. BE, 09/26; read 2026-12-27). The half's highest
 | Holds, 23 / 40 / 60 / 70 / 85 °C | 0.14 / 0.12 / 0.09 / 0.08 / 0.06 A | more than the half draws, even at 85 °C |
 | Trips at 23 °C | from 0.34 A | the sheet gives no trip current for other temperatures; it falls as the hold does |
 | Warmest inside the box | about 70 °C reckoned | a 30 to 35 °C room, 5 K from the board's own 0.8 W, and 30 K if D101 heats at its worst (0.17 W/K from the box's surface: an estimate) |
-| Plug-in | about 0.5 A for some 20 µs, into C201 and C205 through 10 Ω | the sheet's 0.15 s at 1.5 A is some 60 000 times as much heat: it doesn't trip |
+| Plug-in | about 0.5 A for some 30 µs, into C201, C211 and C205 through 10 Ω | the sheet's 0.15 s at 1.5 A is some 40 000 times as much heat: it doesn't trip |
 | Resistance, 6.5 Ω at most one hour after a trip | at a 4.4 V port: 4.13 V behind it, 3.79 V at the chip, 3.51 V at the converter | the converter needs 3.0 V, the chip's regulator 3.0 V |
 
 With one of R203 and R204 open as well, the chip gets 3.46 V and its 3.45 V supply may sag a little: still over 3.0.
@@ -126,9 +131,9 @@ maker's curve has been read, so the last column says how much it may take. Most 
 
 | Pin | At | Capacitors | Least before bias / most | The sheet asks | Bias may take |
 |---|---|---|---|---|---|
-| **USB's own 5 V, stop half** | 5.25 V | C101: 1 µF behind 15 Ω; C106: 4.7 µF behind 100 Ω | **about 2.5 µF, bias counted** / 6.3 µF | 1.0 to 10 µF, see below | counted |
-| **USB's own 5 V, status half** | 5.25 V | C201: 1 µF behind 15 Ω; C205: 1 µF behind 30 Ω | **about 1.08 µF, bias estimated** / 2.2 µF | 1.0 to 10 µF, see below | 35 % |
-| CP2105 REGIN, both halves | up to 5.25 V | C101; C201: 1 µF | 0.77 / 1.1 µF | as drawn, no minimum given; read by wl-xarcade, 2026-12-27: 1 µF (CP2105 Rev. 1.2, Figure 8, p. 18) | no limit given |
+| **USB's own 5 V, stop half** | 5.25 V | C101, C111: 2 × 1 µF behind 15 Ω; C106: 4.7 µF behind 100 Ω | **about 3.1 µF, bias counted** / 7.4 µF | 1.0 to 10 µF, see below | counted |
+| **USB's own 5 V, status half** | 5.25 V | C201, C211: 2 × 1 µF behind 15 Ω; C205: 1 µF behind 30 Ω | **about 1.6 µF, bias estimated** / 3.3 µF | 1.0 to 10 µF, see below | 56 % |
+| CP2105 REGIN, both halves | up to 5.25 V | C101, C111; C201, C211: 2 × 1 µF | 1.53 / 2.2 µF; 0.77 with one cracked open | as drawn, no minimum given; read by wl-xarcade, 2026-12-27: 1 µF (CP2105 Rev. 1.2, Figure 8, p. 18) | no limit given |
 | CP2105 VDD, the regulator's output, stop | 3.3 to 3.6 V | C102, C103: 2 × 1 µF; C104, C105: 2 × 0.1 µF | 1.53 / 2.4 µF (least without the 0.1 µF) | as drawn, no minimum given; the same source: 1 to 5 µF, and 0.1 µF | 35 %, to stay in the drawn range |
 | CP2105 VDD, status | the same | C202, C203; C204, C210 | the same | the same | 35 % |
 | TPS60241 input | 3.7 to 5.3 V | C205: 1 µF | 0.77 / 1.1 µF | nominal only, no minimum given: 1 µF (TI SLVS372C, 6.3) | no limit given |
@@ -140,7 +145,7 @@ maker's curve has been read, so the last column says how much it may take. Most 
 | LED driver Q101 and HFBR-1414TZ; TPD2E2U06; CDSOD323-T08C | | none of their own | | no smallest value found: Q101 is a bare transistor; TI SLLSEG9C names none; the LED's and the clamp's sheets weren't read for this | – |
 
 TI's own table of recommended parts names a 1 µF, 10 %, X7R capacitor for all four places, the same class as ours (SLVS372C, Table 2). The CP2105's Table 5 and section 10 state
-no capacitance, tolerance or ESR (wl-xarcade, the same reading), so C101 and C201 stay one 1 µF each.
+no capacitance, tolerance or ESR (wl-xarcade, the same reading). The second one at REGIN is ours, for a crack (section 5).
 
 **The four 0.1 µF bypasses stay as they are** (C104, C105, C209, C210; decided 2026-12-27). No sheet calls the value a minimum, and larger ones use up the room under USB's 10 µF.
 At 5 V 75.5 nF are left at worst. If wl-xarcade decides otherwise for its C35, C209 follows, on the same land.
@@ -148,8 +153,8 @@ At 5 V 75.5 nF are left at worst. If wl-xarcade decides otherwise for its C35, C
 **USB's minimum.** USB 2.0, Table 7-7, asks 1.0 to 10.0 µF on a device's 5 V, and a later change notice ("Device Capacitance") asks for the minimum over the whole range from 0 to 5.25 V.
 **UNVERIFIED:** seen through a web search on 2026-12-27, by wl-xarcade and by us, not in usb.org's own document; a person reads it before the order. **Nobody found a word on whether
 capacitance behind a resistor counts,** and all of ours is. At its worst (tolerance, temperature, voltage, age) a 1 µF keeps 0.54 µF at 5 V by wl-xarcade's estimate from another maker's
-curve, and C106 keeps 2.1 µF, 2.0 at 5.25 V (KEMET's simulator, second check pending). So the stop half has room, and **the status half passes by a hair, on an estimate:** a point for the reviewer. If it
-fails, C205 becomes the 4.7 µF type behind the same R206: 10 % over, the half then counts 12.1 µF, over the limit unless the flying capacitors, which don't stand on the 5 V, are left out of the count.
+curve, and C106 keeps 2.1 µF, 2.0 at 5.25 V (KEMET's simulator, second check pending). So the stop half keeps about 3.1 µF and the status half 1.6: both over 1.0, the second on an estimate. With one capacitor
+cracked open the status half has 1.1.
 
 **VDD, settled 2026-12-27:** C102, C103, C202 and C203 are the same GCJ188R71E105KA01D as wl-xarcade's C37 and C38. In its table the CP2105's VDD keeps 1.43 µF at worst, its other capacitors
 counted (the loss under voltage is the same estimate). Its commit `b16abb5` isn't on its `main` yet.
@@ -168,6 +173,17 @@ Simulated over 0.8 to 3 µH of cable, 0.3 to 1.1 µF left of each 1 µF and 1.8 
 **Seen a second time, independently:** wl-xarcade's own model of its board (passed on 2026-12-27), with C39 straight on the 5 V, gives up to 6.21 V at the chip with 3 µH and 0.15 Ω in the loop, 5.68 V with
 0.3 Ω, and 6.97 V with 5 µH. With C39 behind 100 Ω the chip never sees more than 0.01 V over the port, up to 5 µH.
 
+**With a supply capacitor cracked open,** the clamp counted, at a port of 5.25 / 5.5 V:
+
+| Open | Highest | Permitted |
+|---|---|---|
+| One of C101 and C111, or of C201 and C211 | 5.25 / 5.5 V at the chip | 5.8 V |
+| Both, or if there were only one: stop half | **8.8 / 8.9 V** at the chip | 5.8 V: it may die |
+| The same, status half | **7.0 / 7.3 V** at the chip | 5.8 V: it may die |
+| C205, the converter's | 5.6 / 5.8 V at the converter | 6.0 V absolute, 5.5 recommended |
+
+So the chips have two each. C205 stays single: open, it stays under the absolute limit, and the receiver is no part of the stop.
+
 Neither half rings, because no capacitor hangs on the raw 5 V: every one stands behind 15, 30 or 100 Ω. The data clamps U102 and U202 aren't on the 5 V. A test holds R110 and R206.
 
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 lies along the nearest one. R110, which may get warm for good, is
@@ -178,15 +194,16 @@ the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thum
 
 Held against wl-xreward's interface at `55e3295` ("IF" below) and the watcher's design of 2026-12-27.
 
-**Juice without limit needs two faults here: the stop gone, and a sender that runs wild.** No fault of this board asks for juice. So the column "Stop" says whether a wild sender would
-still be stopped. If not, juice goes on, up to about 60 mL a minute, until a person switches the pump off at its box.
+**No fault of this board asks for juice. But one wild sender is enough for too much of it:** requests with short pauses give 1.7 to 2.7 L an hour (calculated by wl-xreward), as long as they stay below 50 mL in a
+minute, where the pump itself steps in. Below that we only warn, by the owner's rule, and a person or the watcher has to stop it. So this board's stop matters after **one** fault elsewhere. The column "Stop"
+says whether a wild sender would still be stopped. If not, juice goes on until a person switches the pump off at its box.
 
 **What the console says.** "Can't stop": "The pump can't be stopped from here. If too much juice comes, switch it off at the box"; rewards go on (the owner's rule). "Blind": rewards pause until lines
 are back or a named person goes on; the watcher counts on by the sender's own total, and its stop still works. "Stuck": "The stop light seems stuck on …", which names this board.
 
 **When a lost stop is noticed.** `HELLO` runs at each session's start, after each opening of the port and every 10 minutes. The daily trial is 0.3 s of real light before the first trial.
 
-- **☆ = the stop is gone and nobody knows until the next `HELLO`, 10 minutes at most.**
+- **☆ = the stop is gone and nobody knows until the next `HELLO`, 10 minutes at most, or as long as the watcher is "blind":** without status lines no `HELLO` can be judged.
 - **★ = `HELLO` may still count while a stop fails: nobody knows until the next daily trial.**
 
 ### The computer's states
@@ -198,8 +215,9 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | Off with USB power on, or asleep | dark: the chip is suspended and closes the gate | nobody runs; the sender is gone too | no | B3 |
 | Restarting | dark | the same | no | B4 |
 | On, no program has the port open | dark: TXD rests high | "dead" | no | B5 |
-| A program opens or closes the port, sets another speed | dark, unless it sends; one byte is at most 0.94 ms of light, no stop (50 ms) and no request (2.9 ms) | – | yes | B6 |
+| A program opens or closes the port, sets another speed | dark, unless it sends; at 9600 baud one byte is at most 0.94 ms of light, no stop (50 ms) and no request (2.9 ms). At a lower speed it is longer: 7.5 ms at 1200, 30 ms at 300 | – | yes | B6 |
 | The program dies while the light is on | light, perhaps until the port is opened again: locks after 2 s, the safe side | "dead"; the watcher ends a break when it opens the port | yes | B7 |
+| The program hangs with the light off | dark; the board can't tell | "dead", if the console still runs; nothing if the whole computer hangs | no, until it is started again | – |
 | Falls asleep during a stop | light ends: after 2 s the lock stands; before, only a pause of about 5 s | after waking the line says which | – | B3 |
 
 ### Cables, fibers and the wrong port
@@ -212,14 +230,17 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | One cable's ground open | that half is dead, the other isn't touched | that port gone | as above | at once |
 | **The two USB cables swapped,** at either end | no change: the serial number goes with the half | nothing | yes | nothing to notice |
 | A program opens the status half to send a stop | dark: it has no light, and its port refuses a break (Linux driver `cp210x`, read 2026-12-27) | `HELLO` not counted: "can't stop" | **no** | at opening |
-| Stop fiber out, broken, or too dirty | dark | "can't stop" | **no** | ☆ |
+| Stop fiber out at our end, broken, or too dirty | dark | "can't stop" | **no** | ☆ |
+| **Stop fiber out at the pump** | **not surely dark:** the room's lamps shine into the open port and may pause or lock the pump. Put the cap on | "can't stop"; perhaps "stopped, but not from here" | **no** | ☆, or at once |
+| **Two rigs' stop fibers crossed** | our stop locks the **other** rig's pump, and ours goes on | the other rig's `HELLO` may look like ours, so perhaps nothing | **no,** and the wrong pump stops | the daily trial, if one rig does it at a time |
+| **Two rigs' status fibers crossed** | no change | the watcher counts the wrong pump: its totals, its alerts | yes, but judged by the wrong pump | only by the pump's number |
 | Status fiber out, broken, or too dirty | no change | "blind" | yes | 5 s |
 | **Our two fibers swapped at one end** | dark at the stop port; our stop light meets the pump's own sender | "blind", and "can't stop" once `HELLO` is tried | **no** | 5 s |
 | Swapped at both ends | no change: the cords are alike, only the magenta sleeve is wrong | nothing | yes | by eye |
 | **Stop fiber in the reward port, reward fiber in the stop port** | requests and `HELLO` do nothing; **a stop of 3 s gives one dose,** three within 10 minutes lock with `stuck` (IF 8.6) | "can't stop"; no rewards arrive | **no** | at the session's `HELLO` |
 | Status fiber in the pump's first status port | the same line | nothing; wl-sync's box has none | yes | at wl-sync's box |
 | Another sender's fiber in the pump's stop port, stuck on | locks after 2 s, `why=stop` | "stopped, but not from here" | **no** | at once |
-| Fiber of 62.5/125 µm | up to about 4 dB too much light (UNVERIFIED); may miss a `HELLO` or a stop | "can't stop", or nothing | **unsure** | ☆ or ★ |
+| Fiber of 62.5/125 µm | up to 3 dB too much light by the maker's sheet (read by wl-xreward); may miss a `HELLO` or a stop | "can't stop", or nothing | **unsure** | ☆ or ★ |
 | A light near the pump's limit (dirt, a bent cord, an old LED) | some light is read, some not | `HELLO` may count now and fail later | **unsure** | ☆ or ★ |
 
 ### The stop half's parts (the kiosk's reference)
@@ -231,7 +252,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | J101 (J14) | 5 V, ground or a data pin open; 5 V shorted | dark | port gone | **no** | at once |
 | | one of the paired 5 V or ground pins open; shield open; CC pin open | no change with an A-to-C cable | nothing | yes | not, harmless |
 | D101 (D16, **elsewhere**) | shorted | dark | port gone; F101 trips | **no** | at once |
-| | open or missing | no change; a static shock may later kill the chip | nothing | yes | not |
+| | open or missing | no change. **Then nothing takes a static shock:** C106 stands behind its resistor. By wl-xarcade's rough model a strike brings the chip to 7.0 V (5.5 with the clamp; limit 5.8) and may kill it | nothing; after a strike port gone | yes; after a strike **no** | not |
 | | soft short | no change | nothing | yes | not: heat, below |
 | F101 (F3) | open or tripped | dark | port gone | **no** | at once |
 | | shorted | no change; a later short is limited by the computer's port alone | nothing | yes | not |
@@ -242,9 +263,11 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | R103, R104 (R75, R77) | one open | no change | nothing | yes | first unit, yearly |
 | | both open | dark | port gone | **no** | at once |
 | | one shorted | no change; the next plug-in may ring the chip's supply to 9.3 V and kill it | nothing, then port gone | yes, then **no** | at that plug-in |
-| C101 (C36) | shorted; R103, R104 then carry 0.93 W each and stay whole | dark | port gone | **no** | at once |
+| C101 (C36), C111 (not there) | shorted; R103, R104 then carry 0.93 W each and stay whole | dark | port gone | **no** | at once |
 | C102 to C105 (C37, C38, C34, C41) | shorted | dark | port gone | **no** | at once |
-| any of these five | open or missing | no change, or the chip is unsteady | nothing, or the port comes and goes | yes, or not steadily | not, or at once |
+| C101 or C111 | open: the likelier fault of a soft-ended type | no change, at the next plug-in neither | nothing | yes | not, harmless |
+| | both open | no change; **the next plug-in brings the chip to 8.9 V** and may kill it | nothing, then port gone | yes, then **no** | at that plug-in |
+| C102 to C105 | open or missing | no change, or the chip is unsteady | nothing, or the port comes and goes | yes, or not steadily | not, or at once |
 | C106 (C39, **elsewhere**) | shorted, soft or dead | no change | nothing | yes | not: R110 takes 0.3 W at most, and is made for 1 W |
 | | open or missing | no change (simulated) | nothing | yes | not, harmless |
 | R110 (not there) | open | as C106 missing | nothing | yes | not, harmless |
@@ -282,8 +305,10 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 
 | Part | Fault | Watcher, console | Noticed |
 |---|---|---|---|
-| J201, F201, U201, U202, D201, C201 to C204, C210 | the same faults as on the stop half that take the supply or the USB data | port gone: "blind" | at once |
-| D201, F201, U202, R201, R202, R203 or R204, R205, any capacitor open | the same harmless faults as on the stop half | nothing | not, or first unit and yearly |
+| J201, F201, U201, U202, D201, C201 to C204, C210, C211 | the same faults as on the stop half that take the supply or the USB data | port gone: "blind" | at once |
+| F201, U202, R201, R202, R203 or R204, R205, any one capacitor open | the same harmless faults as on the stop half | nothing | not, or first unit and yearly |
+| D201 | open or missing: nothing takes a static shock, as on the stop half | nothing; after a strike "blind" | not |
+| C201 and C211 | both open: the next plug-in brings the chip to 7.3 V | nothing, then "blind" | at that plug-in |
 | U201 | pin 20 (its receiving pin) open or stuck; pin 5 open | no lines: "blind" | 5 s |
 | R206 | open | no 5 V for the receiver: "blind" | 5 s |
 | | shorted | nothing; **the next plug-in may ring the converter's input to 9.3 V (6.0 allowed) and kill it** | not, then "blind" |
@@ -307,17 +332,20 @@ but the socket stands before a fuse. The fuses hold 0.50 A (F101) and 0.14 A (F2
 | **D101,** the stop half's clamp | behind F101 | **2.6 W at the hold, under 5.3 W just below the trip** | F101 from 1.0 A, or the USB cable out |
 | D201, the status half's clamp | behind F201 | 0.7 W at the hold, under 1.8 W just below the trip | F201 from 0.34 A, or the cable out |
 | C106 | behind 100 Ω | 0.07 W in itself; 0.28 W in R110 when it is a dead short, 0.31 W at a port of 5.5 V | nothing needs to: R110 bears 1 W up to 70 °C and 0.8 W at 85 °C (YAGEO's sheet, as wl-xarcade read it) |
-| C101 to C105, C201 to C204, C210 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W | nothing needs to; at the most heat the chip has half its supply and the port is gone |
+| C101 to C105, C111, C201 to C204, C210, C211 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W | nothing needs to; at the most heat the chip has half its supply and the port is gone |
 | C205 to C209 | behind 30 Ω, and mostly behind the converter | 0.23 W | nothing needs to |
 
 The measure is 2 W for good in one small part. **One part is over it: D101, in a clamp that has failed to a leak between 0.4 and 1.0 A.** A dead short trips the fuse, and in the sound state the clamp
 carries nothing. Nobody would notice the heat: the light goes on. The smaller fuse is no remedy here, because this half draws up to 115 mA and that fuse holds 0.12 A at 40 °C.
 **Accepted for now; an open judgment for the independent reviewer** (section 11). The guide says which part to look at when the stop half gets warm.
 
-Weighed and not taken: C106 as two in series at right angles (one crack would be harmless, but nobody would notice it, and the second would be as bad as before; R110 bears any number); C106 left out altogether, which
+Weighed and not taken: C106 as two in series at right angles (one crack would be harmless, but nobody would notice it, and the second would be as bad as before; wl-xreward's simulation spoke against it too, where a capacitor also takes up surges); C106 left out altogether, which
 the light would allow, but USB's minimum doesn't.
 
-**The worst that is left of all this:** a stop lost for up to 10 minutes (☆); a floating pin at U103 or a changed driver, up to a day (★); and a joint that fails only when warm.
+**Crossed fibers of two rigs** can't be seen by the board. The cure is in software: each rig has its pump's number entered, and the daily trial runs at one rig at a time (the backlog's XC-1044, the
+coordinating session's). On our side: **the rig's name stands on both ends of every fiber** (section 8).
+
+**The worst that is left of all this:** a stop lost for up to 10 minutes, or for as long as the watcher is blind (☆); a floating pin at U103 or a changed driver, up to a day (★); and a joint that fails only when warm.
 Each matters only if a sender runs wild in that time. The first two were accepted in the watcher's design; **the third is new, and a daily trial of 0.3 s doesn't show it.**
 
 **The remedy for the third: a light of 3 s, at the first unit and once a year (B9).** Over 2 s of light **locks the pump.** So with the pump connected, a person must stand at it, look at it, and unlock it
@@ -337,8 +365,19 @@ The pump's receiver takes −24 to −10 dBm; the interface wants at least −22
 | One coupling at the wall, typical 0.3 / worst 0.75 | 1.6 / **1.2** | 2.3 / 1.9 |
 | Two couplings, typical / worst | 1.3 / **0.4** | 2.0 / 1.1 |
 
-**The real path fits at its worst:** from the computer's rack outside the room to the pump at the booth, about 20 m, with one coupling at the wall; even two fit. A third would not. A loss
-at the cord's own two end plugs is already in the makers' figures. The most light, −10.8 dBm without any loss, stays under −10.
+**The real path has at most one coupling,** counted from end to end:
+
+| Place | Coupling |
+|---|---|
+| Our box | none: the port on the board is the port in the panel, and the cord plugs straight into it. The makers' figures count that plug |
+| The wall between the rack and the booth | one, or none if the cord goes through whole |
+| The pump | none: its receiver, too, is the port in its case |
+
+So **1.2 dB are left at the worst for the stop and 1.9 dB for the status,** over the 1 dB we ask; 1.9 and 2.6 with a cord that goes through whole. Two couplings leave 0.4 dB for the stop: **not allowed.**
+**No part changes.** The cheapest gain is a hole wide enough for an ST plug, so that no coupling is needed; use one if the wall allows it.
+
+**Held against wl-xreward's sum, line by line** (2026-12-27): the same. Both start from −19.8 dBm at 60 mA, less 0.7 dB for 51 mA = −20.5; both ask −22.5, which holds a margin already; both take 0.07 dB for
+20 m and 0.75 for a coupling at its worst: 1.9, 1.2 and 0.4 dB. The 2.0 dB in this table is the room **before** the cord, not what is left after it. The LED's −19.8 dBm already covers −40 to 85 °C. The most light, −10.8 dBm without any loss, stays under −10.
 
 **No more current:** 39 Ω would give 0.4 dB more, but up to 104 mA at 5.5 V, over the LED's 100 mA. **Fiber: 50/125 µm (OM2 to OM4) with ST plugs, never 62.5/125.**
 
@@ -353,12 +392,12 @@ wl-xreward's `fast-interface.md`, commit `55e3295`, sections 4, 8.4 and 8.6. "Fi
 | One unbroken 50/125 µm cord; a coupling only where a wall makes it necessary, never more than two; reckoned at 3 m | about 20 m, one coupling at the wall | fits; **longer than the 3 m written there** |
 | Measured before the first animal at 51 mA, with 4.4 V at the USB port, with the real cord | B10 and B11 | planned |
 | The LED's current, 51 to 94 mA | the same circuit | fits; **the text names it for the kiosk only** |
-| Wavelength | HFBR-1414TZ and HFBR-2412TZ, 850 nm, the family on both ends. The interface states no wavelength | fits |
+| Wavelength | HFBR-1414TZ, 820 nm, 792 to 865 (the maker's sheet, read by wl-xreward), the same family on both ends. The interface states none | fits |
 | Sleep or no USB: dark, no stop possible | the same, by the same gate | fits |
 | Light 50 ms to 2 s: a pause, `why=stop lock=0` | 0.3 s as a break in the daily trial. The break is switched by USB commands; how exact it is hasn't been measured | fits; B9 |
 | Light of 2 s: locked. Each stop at least 3 s, 1 to 3 s of dark between | a break lasts until it is ended; no limit in the board | fits |
 | Messages `HELLO`, `UNLOCK`: at least 20 ms of dark before, all within 500 ms | 9600 baud: about 1 ms a byte, so an `UNLOCK` of 60 bytes takes 63 ms | fits |
-| One byte's light at most 0.94 ms, too short for a request (2.9 ms) if the plugs are swapped | 9 bits at 9600 = 0.94 ms; the gate and transistor add under 1 µs (simulated) | fits |
+| One byte's light at most 0.94 ms, too short for a request (2.9 ms) if the plugs are swapped | at 9600 baud only: 9 bits at 9600 = 0.94 ms; the gate and transistor add under 1 µs (simulated) | fits |
 | Magenta sleeve with the word STOP at both ends | section 8; **the word, too, not only the color** | to do at the cord |
 | Two status ports, the same line on both; port 2 straight to the experiment computer | the status half reads port 2 | fits |
 | Status: HFBR-1414TZ at the pump, 62 to 86 mA | −19.8 at least into the fiber; here −20.6 with one coupling, −21.4 with two | fits, 1.9 or 1.1 dB to −22.5 |
@@ -392,8 +431,9 @@ kiosk's own rule matches without a serial number, so it must never be installed 
 - **Box:** Hammond 1455J801, an aluminum extrusion that takes a 75 mm wide board in its slots; the board is 75 × 79 mm. Copper stays 3 mm from the slotted edges. The ST ports' nuts hold the
   board at the front. The two cut-outs for the USB sockets leave metal at least 1 mm away from both shells, so that the panel never joins the grounds; a plastic panel is as good.
 - **USB:** two StarTech A-to-C cables (USB31AC1M, 1 m), at most 3 m long (section 4), never C-to-C: a C port may give 5.5 V, over the chip's 5.25 V. Both go into sockets of the computer itself, not one hub.
+- **Every fiber bears the rig's name at both ends,** beside the words STOP or STATUS: crossed between two rigs, they lock or count the wrong pump, and nothing on the board shows it.
 - **Fiber:** the stop cord wears a **magenta sleeve, `#C9187B`, with the word STOP,** at our end as at the pump's. The box says STOP with a magenta mark and STATUS, at the ST ports and at the USB sockets. An
-  opaque cap covers the receiver's port when no cord is in.
+  opaque cap covers the receiver's port when no cord is in. The same cap goes on the pump's stop port whenever its cord is out: the room's light can lock the pump.
 
 ## 9. Parts and price
 
@@ -403,7 +443,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 
 ## 10. The bench
 
-**First unit, before any pump is connected.** Light is judged with a power meter for 850 nm or a second board's receiver, and an oscilloscope across R109.
+**First unit, before any pump is connected.** Light is judged with a power meter set to 820 nm or a second board's receiver, and an oscilloscope across R109.
 
 | | Step | Pass |
 |---|---|---|
@@ -413,7 +453,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B8 | Read both serial numbers and interface numbers; swap the cables; restart | different; the names stay with the halves |
 | B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one |
 | B10 | LED current with the port at 4.4 V and at 5.25 V | 51 to 94 mA |
-| B11 | Light at the far end of the real path | −22.5 to −10 dBm |
+| B11 | **Before the first animal:** light at the pump's end of the real cord, its coupling in, with 51 mA in the LED (the port at 4.4 V) | −22.5 to −10 dBm |
 | B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour, with lines of 500 bytes | 4.75 to 5.25 V; no check sum fails |
 | B13 | Unplug the status cable during a break, and the stop cable during status | the other half goes on |
 | B14 | Resistances without power: R106, R107, R108; R103 ‖ R104, R203 ‖ R204 = 15 Ω; R110 = 100 Ω, R206 = 30 Ω | within 2 % where no chip is in parallel; else as the first good board |
@@ -426,7 +466,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 1. The fault table (section 5), above all the silent "can't stop" and the light that doesn't go dark.
 2. That the status half can't send light, and that the halves share nothing.
 3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good (section 5). Accepted for now.
-4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count, and whether the status half's 1.08 µF, an estimate, is enough (section 4).
+4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count (section 4).
 5. The named differences from the kiosk's block (section 3).
 6. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
 7. The light's room of 1.2 dB with one coupling, once the real path is known.
@@ -435,7 +475,8 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 
 - The clamp D101 on the stop half could make about 3 to 5 W and get very hot (well over 100 °C by its size; not measured) after one rare fault, when it fails to a leak instead of a dead short. The fuse F101 ends it
   above 1 A; below that, only pulling the STOP half's USB cable does. The stop goes on working meanwhile, so nobody is told. The box is metal and closed.
-- A stop lost to a broken part is noticed within 10 minutes; a few faults only by the daily trial (section 5).
+- A stop lost to a broken part is noticed within 10 minutes while status lines come, later while they don't; a few faults only by the daily trial (section 5).
+- One wild sender can give 1.7 to 2.7 L an hour (calculated) without the pump stepping in; then only the warning and this stop, or a person, end it.
 - Once a year a person tries a stop of 3 s at the pump and unlocks it, outside any session.
 
 This board is not in the list of welfare-critical code in `docs/design/architecture.md`; whether hardware belongs there is the PI's to say.
