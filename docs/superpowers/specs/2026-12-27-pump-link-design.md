@@ -88,9 +88,16 @@ read for them, so the last column says how much it may take. Most = value × 1.1
 | TPS60241 input | 3.7 to 5.3 V | C205: 1 µF | 0.77 / 1.1 µF | nominal only, no minimum given: 1 µF (TI SLVS372C, 6.3) | no limit given |
 | TPS60241 flying | up to 5 V | C206, C207: 1 µF each | 0.77 / 1.1 µF | nominal only, no minimum given: 1 µF | no limit given |
 | TPS60241 output | 5 V | C208: 1 µF, C209: 0.1 µF | 0.77 / 1.2 µF | nominal only, no minimum given: 1 µF | no limit given |
+| **HFBR-2412TZ supply** | 5 V | C209: 0.1 µF (C208's 1 µF is on the same net, 25 mm away) | 0.077 / 0.11 µF | nominal, no minimum given: "It is essential that a bypass capacitor (100 nF ceramic) be connected from Pin 2 (VCC) to Pin 3 (circuit common)" (AV02-0176EN p. 25, as wl-xmultitap's parts paper quotes it) | no limit given |
+| SN74LVC1G97 supply | 3.45 V | C105: 0.1 µF | 0.077 / 0.11 µF | recommended, no minimum given: 0.1 µF (TI SCES416O) | no limit given |
+| SN74LVC1G17 supply | 3.45 V | C210: 0.1 µF | 0.077 / 0.11 µF | recommended, no minimum given: 0.1 µF (TI SCES351Y) | no limit given |
+| LED driver Q101 and HFBR-1414TZ; TPD2E2U06; CDSOD323-T08C | | C106, C107 at R109 | | no smallest value found: Q101 is a bare transistor; TI SLLSEG9C names none; the LED's and the clamp's sheets weren't read for this | – |
 
 TI's own table of recommended parts names a 1 µF, 10 %, X7R capacitor for all four places, the same class as ours (SLVS372C, Table 2). The CP2105's Table 5 and section 10 state
 no capacitance, tolerance or ESR (wl-xarcade, the same reading), so C101 and C201 stay one 1 µF each.
+
+**The four 0.1 µF bypasses stay as they are** (C104, C105, C209, C210; decided 2026-12-27). No sheet calls the value a minimum, and larger ones use up the room under USB's 10 µF.
+What they lose to voltage is UNVERIFIED like the rest. If wl-xarcade decides otherwise for its C35, C209 follows, on the same land.
 
 **VDD is the place to watch.** wl-xarcade works out what its C37 and C38 keep at 3.45 V and may choose another type on the same land; C102, C103, C202 and C203 then become the same.
 The board isn't frozen before that.
