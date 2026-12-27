@@ -1351,6 +1351,15 @@ def test_a_click_from_before_makes_no_permission(rig, how):
     assert not tracker.permission.lets("open", dict(LIT))
 
 
+def test_a_wire_that_does_not_say_how_it_carries_or_renews_fails_out_loud():
+    """The two things each wire must bring itself. One left out would lose an `off` and say nothing."""
+    bare = type("Bare", (eyelamp.Wire,), {})()
+    with pytest.raises(NotImplementedError):
+        bare.ask("lamp", {"w_m2": 0}, None, threading.Event())
+    with pytest.raises(NotImplementedError):
+        bare.renew()
+
+
 def test_every_wire_has_the_one_door():
     with pytest.raises(TypeError, match="says only how it carries"):
         type("Mine", (eyelamp.Wire,), {"ask": lambda self, *a: {}})
