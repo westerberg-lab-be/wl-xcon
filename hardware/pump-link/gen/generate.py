@@ -173,7 +173,7 @@ def placed(netlist: dict[str, dict[str, str]], ids: dict[str, str]) -> str:
 
 
 def project() -> str:
-    base = {"name": "Default", "clearance": 0.15, "track_width": 0.25, "via_diameter": 0.6, "via_drill": 0.3, "microvia_diameter": 0.3,
+    base = {"name": "Default", "clearance": 0.15, "track_width": 0.2, "via_diameter": 0.6, "via_drill": 0.3, "microvia_diameter": 0.3,
             "microvia_drill": 0.1, "diff_pair_width": 0.25, "diff_pair_gap": 0.2, "diff_pair_via_gap": 0.25, "bus_width": 12, "wire_width": 6,
             "line_style": 0, "priority": 2147483647, "pcb_color": "rgba(0, 0, 0, 0.000)", "schematic_color": "rgba(0, 0, 0, 0.000)"}
     return json.dumps({
@@ -181,7 +181,7 @@ def project() -> str:
             "min_clearance": 0.15, "min_track_width": 0.2, "min_copper_edge_clearance": 0.5, "min_via_diameter": 0.5, "min_through_hole_diameter": 0.3,
             "min_via_annular_width": 0.15, "min_hole_clearance": 0.25, "min_hole_to_hole": 0.25, "min_text_height": 0.8, "min_text_thickness": 0.08}}},
         "meta": {"filename": f"{NAME}.kicad_pro", "version": 3},
-        "net_settings": {"classes": [base, {**base, "name": "POWER", "track_width": 0.8, "priority": 0}], "meta": {"version": 4},
+        "net_settings": {"classes": [base, {**base, "name": "POWER", "track_width": 0.5, "priority": 0}], "meta": {"version": 4},
                          "netclass_patterns": [{"netclass": "POWER", "pattern": n} for n in POWER]},
         "schematic": {}}, indent=2, sort_keys=True) + "\n"
 
@@ -204,6 +204,11 @@ RULES = """(version 1)
 (rule "the USB sockets' own holes"
   (condition "(A.Reference == 'J101' && B.Reference == 'J101') || (A.Reference == 'J201' && B.Reference == 'J201')")
   (constraint hole_clearance (min 0.15mm)))
+
+# The USB sockets' small ground pads sit whole in the ground area: between their neighbors only one spoke would fit.
+(rule "the USB sockets' ground pads"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'SMD' && (A.Reference == 'J101' || A.Reference == 'J201')")
+  (constraint zone_connection solid))
 
 # The light's current: no track narrower than 0.5 mm.
 (rule "POWER width"

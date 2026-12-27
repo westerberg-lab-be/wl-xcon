@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate import GAP, H, KICAD_CLI, NAME, ROOT, SIDE, W, build, seeded  # noqa: E402
 
-ARGS = ["--nets", "*", "--escalation", "off", "--no-fix-drc-settings", "--same-net-pad-clearance", "0.1"]
+ARGS = ["--nets", "*", "--grid-step", "0.05", "--escalation", "off", "--no-fix-drc-settings", "--same-net-pad-clearance", "0.1"]
 PITCH, KEEP = 6.0, 0.55            # ground vias on a grid, their centers this far or more from other nets' copper
 
 
@@ -88,6 +88,7 @@ def ground_vias(text: str) -> str:
                 x, y = x0 + 1.5 + i * PITCH, 1.8 + j * PITCH
                 if x < x1 - 1 and y < H - 1 and not near(x, y):
                     out.append(f'\t(via\n\t\t(at {x:g} {y:g})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n\t\t(net {net})\n\t\t(uuid "{uid()}")\n\t)\n')
+    assert len(copper) > 200, "pads or tracks not read"
     end = text.rstrip().rindex(")")
     return text[:end] + "".join(out) + text[end:]
 
@@ -117,6 +118,7 @@ def main() -> int:
             return 1
         for p, t in files.items():      # the router may rewrite the project files
             (out / p.name).write_text(t)
+        drc(done, "--refill-zones", "--save-board")          # KiCad writes the file anew: ground_vias reads its format only
         done.write_text(ground_vias(done.read_text()))
         print(f"took out {prune(done)} loose ends")
         found = drc(done, "--refill-zones", "--save-board", "--schematic-parity")

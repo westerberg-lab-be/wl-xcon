@@ -39,7 +39,8 @@ def light(vbus: float, vf60: float, r_led: float, fuse: float, vio: float, vth: 
     beta = 1 / (0.048 * (2.5 - vth))                 # 48 mOhm at VGS 2.5 V (AO3400A)
     cards = f"""VB PORT 0 {vbus}
 RF PORT P5 {fuse}
-CB P5 0 4.8u
+RB P5 RES 100
+CB RES 0 2.1u
 RL P5 A {r_led}
 {led('1', 'A', 'K', vf60)}
 M1 K G 0 0 SW L=1u W=1u
@@ -59,14 +60,16 @@ RQ K 0 1e8"""
             "us_on_delay": round((first - 100e-6) * 1e6, 3), "us_off_delay": round((last - 204.17e-6) * 1e6, 3)}
 
 
-def light_on(vbus: float, vf60: float, r_led: float, uh: float, ohm: float, reserve: float) -> dict:
-    """The stop light coming on for good, 5 ms, behind a cable of `uh` and `ohm` (fuse included), `reserve` uF at C106 and C107.
-    The chip draws its most, 18.7 mA, behind 15 ohm with 0.77 uF. Is the light at its level at once, and does the chip's supply dip?"""
+def light_on(vbus: float, vf60: float, r_led: float, uh: float, ohm: float, c106: float) -> dict:
+    """The stop light coming on for good, 5 ms, and going off again, behind a cable of `uh` and `ohm` (fuse included), with `c106` uF
+    behind R110 (0 = none). The chip draws its most, 18.7 mA, behind 15 ohm with 0.77 uF. The 5 V has 0.1 nF of stray."""
     beta = 1 / (0.048 * (2.5 - 1.45))
     cards = f"""VB PORT 0 {vbus}
 LC PORT A1 {uh}u
 RC A1 P5 {ohm}
-CB P5 0 {reserve}u
+CS P5 0 0.1n
+RB P5 RES {100 if c106 else 1e9}
+CB RES 0 {c106 or 1e-6}u
 RCH P5 CHIP 15.15
 CCH CHIP 0 0.77u
 ICH CHIP 0 18.7m
@@ -79,13 +82,15 @@ RG G 0 4.7k
 VT T 0 PULSE(0 3.3 100u 5n 5n 5m 1)
 RT T G 37
 RQ K 0 1e8"""
-    rows = ngspice(cards, "tran 50n 5.2m 0 50n", "v(P5) v(CHIP) v(A)")
+    rows = ngspice(cards, "tran 20n 5.2m 0 20n", "v(P5) v(CHIP) v(A)")
     ma = [(t, (p5 - a) / r_led * 1e3) for t, p5, _, a in rows]
     final = next(i for t, i in ma if t > 5.0e-3)
     lit = [(t, p5, chip, i) for (t, p5, chip, _), (_, i) in zip(rows, ma, strict=True) if 101e-6 < t < 5.0e-3]
+    dark = [(p5, chip) for t, p5, chip, _ in rows if t < 95e-6 and t > 50e-6]
     return {"ma_final": round(final, 2), "ma_least_after_1us": round(min(v[3] for v in lit), 2), "ma_most": round(max(v[3] for v in lit), 2),
-            "v_5v_least": round(min(v[1] for v in lit), 3), "v_chip_before": round(next(r[2] for r in rows if r[0] > 90e-6), 3),
-            "v_chip_least": round(min(v[2] for v in lit), 3)}
+            "v_5v_dark": round(min(v[0] for v in dark), 3), "v_5v_least": round(min(r[1] for r in rows if r[0] > 50e-6), 3), "v_chip_dark": round(min(v[1] for v in dark), 3),
+            "v_chip_least": round(min(r[2] for r in rows if r[0] > 50e-6), 3), "v_light_least": round(min(r[3] for r in rows if 101e-6 < r[0] < 5.0e-3), 3),
+            "v_5v_most_going_off": round(max(r[1] for r in rows if r[0] > 5.1e-3), 3)}
 
 
 def film(vbus: float) -> float:
@@ -95,18 +100,17 @@ def film(vbus: float) -> float:
     return round(max(r for r, v in rows if v >= 0.65) / 1e3, 1)
 
 
-def plug(half: str, cable_uh: float, loop: float, small: float, reserve: float = 4.8, vport: float = 5.25) -> dict:
-    """The cable plugged into a live port of `vport`: the highest voltage at each supply pin. `small`: what is left of each 1 uF;
-    `reserve`: of C106 and C107."""
-    c = f"{small}u"
-    cards = f"VP PORT 0 PWL(0 0 10n {vport})\nLC PORT A {cable_uh}u\nRL A P5 {loop}\nRCH P5 CHIP 15\nCCH CHIP 0 {c}\n"
-    if half == "stop":
-        cards += f"CB P5 0 {reserve}u\n"
-        rows = ngspice(cards, "tran 10n 150u 0 10n uic", "v(P5) v(CHIP)")
-        return {"v_5v": round(max(r[1] for r in rows), 2), "v_chip": round(max(r[2] for r in rows), 2)}
-    cards += f"CB P5 0 100p\nRPU P5 PUMP 30\nCPU PUMP 0 {c}\n"
-    rows = ngspice(cards, "tran 10n 150u 0 10n uic", "v(P5) v(CHIP) v(PUMP)")
-    return {"v_5v": round(max(r[1] for r in rows), 2), "v_chip": round(max(r[2] for r in rows), 2), "v_pump": round(max(r[3] for r in rows), 2)}
+def plug_stop(vport: float, r110: float) -> dict:
+    """The stop half plugged into a live port: the highest voltage on its raw 5 V, at the CP2105 and at C106, over 0.8 to 3 uH of cable,
+    0.3 to 1.1 uF left of C101, 1.8 to 5.2 uF of C106, and 0.1 to 2 nF of stray on the raw 5 V."""
+    top = [0.0, 0.0, 0.0]
+    for uh, ohm in ((0.8, 0.3), (0.8, 0.15), (1.6, 0.15), (3.0, 0.1)):
+        for left, big in ((0.3, 1.8), (0.77, 2.1), (1.1, 5.2)):
+            for stray in (0.1, 2.0):
+                rows = ngspice(f"VP PORT 0 PWL(0 0 10n {vport})\nLC PORT A {uh}u\nRL A P5 {ohm}\nCS P5 0 {stray}n\nRCH P5 CHIP 15\nCCH CHIP 0 {left}u\n"
+                               f"RB P5 RES {r110}\nCB RES 0 {big}u", "tran 2n 60u 0 5n uic", "v(P5) v(CHIP) v(RES)")
+                top = [max(a, *(row[i + 1] for row in rows)) for i, a in enumerate(top)]
+    return dict(zip(("v_5v", "v_chip", "v_c106"), (round(v, 2) for v in top), strict=True))
 
 
 def converter_at_plug_in(vport: float, r206: float) -> dict:
@@ -134,37 +138,41 @@ def receiver(v3: float, r_up: float, leak_ua: float, vol: float) -> dict:
     return {"v_lit": round(max(lit), 3), "v_dark": round(min(dark), 3), "ns_to_dark": round(up * 1e9, 1)}
 
 
+FUSE = {"STOP": (0.50, 1.00, 1.3), "STAT": (0.14, 0.34, 6.5)}       # hold A, trip A, greatest ohm; Bourns MF-MSMF Rev. BE, 23 C
+
+
 def supplies(vport: float, one_open: bool = False) -> dict:
-    """The least voltages behind each half's resistors, everything lit. Chip 18.7 mA; the converter draws twice what it gives
-    (doubling) and 0.4 mA; the receiver 10 mA (AV02-0176EN p.26)."""
+    """The least voltages behind each half's fuse and resistors, everything lit. Chip 18.7 mA; the converter draws twice what it
+    gives (doubling) and 0.4 mA; the receiver 10 mA (AV02-0176EN p.26)."""
     chip, conv, r = 18.7e-3, 2 * 10e-3 + 0.4e-3, 1.01 * (30 if one_open else 15)
     v3 = 3.6 / 1485 + 3.6 / 4653                     # R207 lit, RST's pull-up
-    stop5 = vport - 1.3 * (0.051 + chip + 2e-3)
-    stat5 = vport - 1.3 * (chip + v3 + conv)
-    return {"v_stop_chip": round(stop5 - r * (chip + 2e-3), 2), "v_stat_chip": round(stat5 - r * (chip + v3), 2), "v_stat_pump": round(stat5 - 30.3 * conv, 2)}
+    stop5 = vport - FUSE["STOP"][2] * (0.051 + chip + 2e-3)
+    stat5 = vport - FUSE["STAT"][2] * (chip + v3 + conv)
+    return {"v_stop_chip": round(stop5 - r * (chip + 2e-3), 2), "v_stat_5v": round(stat5, 2), "v_stat_chip": round(stat5 - r * (chip + v3), 2),
+            "v_stat_pump": round(stat5 - 30.3 * conv, 2), "ma_stat": round((chip + v3 + conv) * 1e3, 1)}
 
 
-def soft_shorts(vport: float = 5.25) -> dict:
-    """The most heat, in W, that a cracked capacitor can make for good. On the 5 V itself the fuse is all that limits it: it holds
-    0.50 A and need not trip below 1.00 A (Bourns MF-MSMF050/24X, 23 C); its own resistance is left out. Behind a resistor R the
-    most is V^2/4R, with the capacitor at half the voltage. A regulator or the converter in between can only take from that."""
+def fault_heat(vport: float = 5.25) -> dict:
+    """The most heat, in W, that one faulty part can make for good at 23 C. On the 5 V itself the fuse is all that limits it: its hold and
+    trip current, its own resistance left out. Behind a resistor R a soft short makes at most V^2/4R, at half the voltage; a dead
+    one makes none, and the resistor V^2/R. A regulator or the converter in between can only take from that."""
     behind = lambda r: round(vport**2 / (4 * 0.99 * r), 2)  # noqa: E731
-    return {"C106, C107 at the fuse's hold": round(vport * 0.5, 2), "C106, C107 just under its trip": round(vport * 1.0, 2),
-            "C101 to C105, C201 to C204, C210": behind(15), "C205 to C209": behind(30)}
+    return {"D101 at the fuse's hold": round(vport * FUSE["STOP"][0], 2), "D101 just under its trip": round(vport * FUSE["STOP"][1], 2),
+            "D201 at the fuse's hold": round(vport * FUSE["STAT"][0], 2), "D201 just under its trip": round(vport * FUSE["STAT"][1], 2),
+            "C101 to C105, C201 to C204, C210": behind(15), "C205 to C209": behind(30), "C106": behind(100),
+            "R110, C106 a dead short": round(vport**2 / 99, 2), "R110, the same at a port of 5.5 V": round(5.5**2 / 99, 2)}
 
 
 def results() -> dict:
     lo, hi = 43 * 0.99, 43 * 1.01
     lights = {"least": light(4.4, 2.09, hi, 1.3, 3.3, 1.45), "typical": light(5.0, 1.70, 43, 0.5, 3.45, 1.0),
               "most": light(5.5, 1.48, lo, 0.05, 3.6, 0.65), "weak transistor": light(4.4, 2.09, hi, 1.3, 3.0, 1.45)}
-    return {"run_py_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "soft_short_w": soft_shorts(), "light": lights, "film_kohm": film(5.5),
-            "plug": {h: {f"{l} uH, {r} ohm, {c} uF": plug(h, l, r, c) for l, r, c in ((0.8, 0.3, 1.0), (1.6, 0.15, 0.7), (0.8, 0.15, 0.7))} for h in ("stop", "status")},
-            "plug_stop_2uF": {f"{l} uH, {r} ohm": plug("stop", l, r, 0.7, 2.0) for l, r in ((0.8, 0.3), (0.8, 0.15), (1.6, 0.15))},
+    return {"run_py_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "heat_w": fault_heat(), "light": lights, "film_kohm": film(5.5),
+            "plug_stop": {"port 5.25 V": plug_stop(5.25, 100), "port 5.5 V": plug_stop(5.5, 100), "port 5.25 V, without R110": plug_stop(5.25, 0.001)},
             "converter": {"port 5.25 V": converter_at_plug_in(5.25, 30), "port 5.5 V": converter_at_plug_in(5.5, 30),
                           "port 5.25 V, without R206": converter_at_plug_in(5.25, 0.001)},
-            "plug_stop_5.5V": plug("stop", 1.6, 0.15, 0.7, 2.0, 5.5),
-            "light_on": {f"{v} V, {c} uF, {l} uH": light_on(v, vf, r, l, o, c)
-                         for v, vf, r, o in ((4.4, 2.09, hi, 1.45), (5.25, 1.48, lo, 0.2)) for c in (4.8, 2.0) for l in (0.8, 1.6)},
+            "light_on": {f"{v} V, {c} uF, {l} uH, {o} ohm": light_on(v, vf, r, l, o + f, c)
+                         for v, vf, r, f in ((4.4, 2.09, hi, 1.3), (5.25, 1.48, lo, 0.05)) for c in (0, 2.1, 5.2) for l, o in ((0.8, 0.15), (3.0, 0.5))},
             "receiver": {"least supply": receiver(3.3, 1515, 260, 0.5), "most supply": receiver(3.6, 1485, 0, 0.5), "typical": receiver(3.45, 1500, 5, 0.3)},
             "supplies": {"port 4.4 V": supplies(4.4), "port 4.4 V, one 30 ohm open": supplies(4.4, True)}}
 

@@ -44,7 +44,7 @@
 <text x="800.0" y="405.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Light receiver</text>
 <text x="800.0" y="425.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">850 nm</text>
 <rect x="270" y="485" width="150" height="50" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
-<text x="345.0" y="505.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Fuse 0.5 A</text>
+<text x="345.0" y="505.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Fuse 0.14 A</text>
 <text x="345.0" y="525.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">5 V from USB</text>
 <rect x="500" y="485" width="150" height="50" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
 <text x="575.0" y="505.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">5 V converter</text>

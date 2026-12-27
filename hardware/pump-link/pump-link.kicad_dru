@@ -17,6 +17,11 @@
   (condition "(A.Reference == 'J101' && B.Reference == 'J101') || (A.Reference == 'J201' && B.Reference == 'J201')")
   (constraint hole_clearance (min 0.15mm)))
 
+# The USB sockets' small ground pads sit whole in the ground area: between their neighbors only one spoke would fit.
+(rule "the USB sockets' ground pads"
+  (condition "A.Type == 'Pad' && A.Pad_Type == 'SMD' && (A.Reference == 'J101' || A.Reference == 'J201')")
+  (constraint zone_connection solid))
+
 # The light's current: no track narrower than 0.5 mm.
 (rule "POWER width"
   (condition "A.Type == 'Track' && A.NetClass == 'POWER'")

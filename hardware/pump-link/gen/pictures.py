@@ -43,7 +43,7 @@ def kicad(*args: str) -> None:
 
 
 # label, where it points on the board in mm (as seen from the top), side of the picture
-TOP = [("USB for the stop half", 18, 2.5, "L"), ("Fuse F101", 9.5, 13.8, "L"), ("USB chip U101", 19.5, 22, "L"),
+TOP = [("USB for the stop half", 18, 2.5, "L"), ("Fuse F101", 9.5, 9.4, "L"), ("Clamp D101", 10.2, 15.2, "L"), ("USB chip U101", 19.5, 22, "L"),
        ("Gate: dark unless awake, U103", 19, 50, "L"), ("LED's resistor R109", 8.6, 53.4, "L"), ("Transistor Q101", 17.6, 58.6, "L"),
        ("STOP light, magenta plug", 18, 76, "L"),
        ("USB for the status half", 57, 2.5, "R"), ("USB chip U201", 58.5, 22, "R"), ("Receiver's own 5 V, U203", 57, 40, "R"),
@@ -140,7 +140,7 @@ def diagram() -> str:
     box(270, 380, 150, 60, ["USB chip", "own 3.45 V"])
     box(500, 380, 150, 60, ["Schmitt trigger"])
     box(730, 380, 140, 60, ["Light receiver", "850 nm"])
-    box(270, 485, 150, 50, ["Fuse 0.5 A", "5 V from USB"])
+    box(270, 485, 150, 50, ["Fuse 0.14 A", "5 V from USB"])
     box(500, 485, 150, 50, ["5 V converter", "4.875 to 5.125 V"])
     arrow(270, 410, 150, 410, INK, "USB data")
     arrow(500, 410, 420, 410, INK, "status")
