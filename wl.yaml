@@ -226,3 +226,23 @@ tools:
       nothing of the internet: IBM Plex Sans, Sans Condensed and Mono, and
       Newsreader. The publishers' own files, unmodified (ADR-0004); wl-xgaze
       copies them for its mock-ups.
+
+  - name: kicad-sch
+    at: hardware/pump-link/gen/kicad_sch.py
+    topics: [kicad, pcb]
+    what: >-
+      Generates KiCad .kicad_sch files from Python. Unchanged copy.
+    forked_from:
+      package: wl-pcbr
+      at: wl_pcbr/kicad_sch.py
+      commit: b0f0358299b1ce3a0d82fba6322158a0babc8257
+
+  - name: kicad-pcb
+    at: hardware/pump-link/gen/kicad_pcb.py
+    topics: [kicad, pcb]
+    what: >-
+      Generates KiCad .kicad_pcb files from Python. Unchanged copy.
+    forked_from:
+      package: wl-pcbr
+      at: wl_pcbr/kicad_pcb.py
+      commit: b0f0358299b1ce3a0d82fba6322158a0babc8257

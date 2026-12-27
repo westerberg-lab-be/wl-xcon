@@ -4164,7 +4164,7 @@
 			(at 443.23 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 443.23 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -4176,11 +4176,11 @@
 			(at 439.42 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 439.42 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 439.42 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -4231,7 +4231,7 @@
 			(at 473.71 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 473.71 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -4243,11 +4243,11 @@
 			(at 469.9 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 469.9 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 469.9 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -4298,7 +4298,7 @@
 			(at 506.73 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 506.73 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -4310,11 +4310,11 @@
 			(at 502.92 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 502.92 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 502.92 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -4365,7 +4365,7 @@
 			(at 537.21 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "100nF"
+		(property "Value" "100nF soft"
 			(at 537.21 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -4377,11 +4377,11 @@
 			(at 533.4 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 533.4 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "KEMET"
 			(at 533.4 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -4610,7 +4610,7 @@
 			(at 135.89 118.11 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "100nF"
+		(property "Value" "100nF soft"
 			(at 135.89 120.396 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -4622,11 +4622,11 @@
 			(at 132.08 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 132.08 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "KEMET"
 			(at 132.08 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -5035,11 +5035,11 @@
 			(at 358.14 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "OPEN"
+		(property "MPN" "C0805X475K3RACTU"
 			(at 358.14 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "OPEN"
+		(property "Manufacturer" "KEMET"
 			(at 358.14 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -5102,11 +5102,11 @@
 			(at 391.16 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "OPEN"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 391.16 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "OPEN"
+		(property "Manufacturer" "KEMET"
 			(at 391.16 119.38 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -6421,7 +6421,7 @@
 			(at 443.23 227.33 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 443.23 229.616 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -6433,11 +6433,11 @@
 			(at 439.42 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 439.42 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 439.42 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -6488,7 +6488,7 @@
 			(at 473.71 227.33 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 473.71 229.616 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -6500,11 +6500,11 @@
 			(at 469.9 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 469.9 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 469.9 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -6555,7 +6555,7 @@
 			(at 506.73 227.33 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 506.73 229.616 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -6567,11 +6567,11 @@
 			(at 502.92 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 502.92 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 502.92 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -6622,7 +6622,7 @@
 			(at 537.21 227.33 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "100nF"
+		(property "Value" "100nF soft"
 			(at 537.21 229.616 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -6634,11 +6634,11 @@
 			(at 533.4 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 533.4 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "KEMET"
 			(at 533.4 228.6 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -6960,11 +6960,11 @@
 			(at 165.1 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "OPEN"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 165.1 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "OPEN"
+		(property "Manufacturer" "Murata"
 			(at 165.1 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -7011,7 +7011,7 @@
 			(at 201.93 295.91 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 201.93 298.196 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -7023,11 +7023,11 @@
 			(at 198.12 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 198.12 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 198.12 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -7074,7 +7074,7 @@
 			(at 232.41 295.91 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "1uF"
+		(property "Value" "1uF soft"
 			(at 232.41 298.196 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -7086,11 +7086,11 @@
 			(at 228.6 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "C0603C105K3RACTU"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 228.6 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "KEMET"
+		(property "Manufacturer" "Murata"
 			(at 228.6 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -7149,11 +7149,11 @@
 			(at 259.08 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "OPEN"
+		(property "MPN" "GCJ188R71E105KA01D"
 			(at 259.08 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "OPEN"
+		(property "Manufacturer" "Murata"
 			(at 259.08 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -7309,7 +7309,7 @@
 			(at 372.11 295.91 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "100nF"
+		(property "Value" "100nF soft"
 			(at 372.11 298.196 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -7321,11 +7321,11 @@
 			(at 368.3 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 368.3 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "KEMET"
 			(at 368.3 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -7537,7 +7537,7 @@
 			(at 504.19 295.91 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "100nF"
+		(property "Value" "100nF soft"
 			(at 504.19 298.196 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -7549,11 +7549,11 @@
 			(at 500.38 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "CC0603KRX7R9BB104"
+		(property "MPN" "C0603X104K5RACTU"
 			(at 500.38 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "Manufacturer" "YAGEO"
+		(property "Manufacturer" "KEMET"
 			(at 500.38 297.18 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)

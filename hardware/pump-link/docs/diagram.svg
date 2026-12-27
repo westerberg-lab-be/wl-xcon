@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-label="The pump link: two halves between the task computer and the pump">
+<rect width="1200" height="640" fill="#FAF8F3"/>
+<rect x="20" y="60" width="130" height="500" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="85.0" y="305.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Task computer</text>
+<text x="85.0" y="325.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">juice watcher</text>
+<rect x="1050" y="60" width="130" height="500" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="1115.0" y="315.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Juice pump</text>
+<rect x="250" y="60" width="640" height="230" rx="10" fill="none" stroke="#8894A6" stroke-width="2"/><text x="266" y="86" font-family="Helvetica, Arial, sans-serif" font-size="17" font-weight="bold" fill="#16202E">STOP half</text>
+<rect x="250" y="330" width="640" height="230" rx="10" fill="none" stroke="#8894A6" stroke-width="2"/><text x="266" y="356" font-family="Helvetica, Arial, sans-serif" font-size="17" font-weight="bold" fill="#16202E">STATUS half</text>
+<text x="570" y="315" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#55606F">Nothing in common: no part, no supply, no ground</text>
+<rect x="270" y="110" width="150" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="345.0" y="135.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">USB chip</text>
+<text x="345.0" y="155.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">own 3.45 V</text>
+<rect x="500" y="110" width="150" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="575.0" y="135.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Gate</text>
+<text x="575.0" y="155.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">dark unless awake</text>
+<rect x="730" y="110" width="140" height="60" rx="6" fill="#FFFFFF" stroke="#C9187B" stroke-width="2"/>
+<text x="800.0" y="135.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Transistor, LED</text>
+<text x="800.0" y="155.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">850 nm</text>
+<rect x="270" y="215" width="150" height="50" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="345.0" y="235.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Fuse 0.5 A</text>
+<text x="345.0" y="255.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">5 V from USB</text>
+<path d="M150 140 L261 140" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M270 140 l-11 -6 v12 z" fill="#16202E"/>
+<text x="210.0" y="131" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">USB data</text>
+<path d="M420 128 L491 128" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M500 128 l-11 -6 v12 z" fill="#16202E"/>
+<text x="460.0" y="119" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">stop</text>
+<path d="M420 154 L491 154" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M500 154 l-11 -6 v12 z" fill="#16202E"/>
+<text x="460.0" y="171" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">awake</text>
+<path d="M650 140 L721 140" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M730 140 l-11 -6 v12 z" fill="#16202E"/>
+<path d="M870 140 L1041 140" stroke="#C9187B" stroke-width="2.5" fill="none" /><path d="M1050 140 l-11 -6 v12 z" fill="#C9187B"/>
+<text x="960.0" y="131" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#C9187B">stop light</text>
+<path d="M150 240 L261 240" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M270 240 l-11 -6 v12 z" fill="#0A6E6B"/>
+<text x="210.0" y="231" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">USB 5 V</text>
+<path d="M345 215 L345 179" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M345 170 l-6 11 h12 z" fill="#0A6E6B"/>
+<text x="355" y="198" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">15 Ω</text>
+<path d="M420 240 H800 V181" stroke="#0A6E6B" stroke-width="2.5" fill="none"/><path d="M800 170 l-6 11 h12 z" fill="#0A6E6B"/>
+<text x="610" y="231" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">43 Ω, 51 to 94 mA</text>
+<rect x="270" y="380" width="150" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="345.0" y="405.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">USB chip</text>
+<text x="345.0" y="425.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">own 3.45 V</text>
+<rect x="500" y="380" width="150" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="575.0" y="415.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Schmitt trigger</text>
+<rect x="730" y="380" width="140" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="800.0" y="405.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Light receiver</text>
+<text x="800.0" y="425.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">850 nm</text>
+<rect x="270" y="485" width="150" height="50" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="345.0" y="505.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">Fuse 0.5 A</text>
+<text x="345.0" y="525.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">5 V from USB</text>
+<rect x="500" y="485" width="150" height="50" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
+<text x="575.0" y="505.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="bold" fill="#16202E">5 V converter</text>
+<text x="575.0" y="525.0" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="normal" fill="#55606F">4.875 to 5.125 V</text>
+<path d="M270 410 L159 410" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M150 410 l11 -6 v12 z" fill="#16202E"/>
+<text x="210.0" y="401" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">USB data</text>
+<path d="M500 410 L429 410" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M420 410 l11 -6 v12 z" fill="#16202E"/>
+<text x="460.0" y="401" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">status</text>
+<path d="M730 410 L659 410" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M650 410 l11 -6 v12 z" fill="#16202E"/>
+<path d="M1050 410 L879 410" stroke="#16202E" stroke-width="2.5" fill="none" /><path d="M870 410 l11 -6 v12 z" fill="#16202E"/>
+<text x="960.0" y="401" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#16202E">status light</text>
+<path d="M150 510 L261 510" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M270 510 l-11 -6 v12 z" fill="#0A6E6B"/>
+<text x="210.0" y="501" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">USB 5 V</text>
+<path d="M345 485 L345 449" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M345 440 l-6 11 h12 z" fill="#0A6E6B"/>
+<text x="355" y="468" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">15 Ω</text>
+<path d="M420 510 L491 510" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M500 510 l-11 -6 v12 z" fill="#0A6E6B"/>
+<text x="460.0" y="501" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">30 Ω</text>
+<path d="M650 510 H800 V451" stroke="#0A6E6B" stroke-width="2.5" fill="none"/><path d="M800 440 l-6 11 h12 z" fill="#0A6E6B"/>
+<text x="20" y="610" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#55606F">Teal: supply. Magenta: the stop light and its marked plug. Black: signals. Currents are calculated, not measured.</text></svg>

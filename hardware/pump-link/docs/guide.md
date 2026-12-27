@@ -1,0 +1,42 @@
+# Using, building and first powering the pump link
+
+Designed, not built: nothing here has been tried on a real board. Why it is made this way, and what each fault does, is in the
+[design document](../../../docs/superpowers/specs/2026-12-27-pump-link-design.md).
+
+## Use
+
+| Connection | At the box | Goes to |
+|---|---|---|
+| STOP, USB | USB-C | the task computer, its own socket, StarTech A-to-C cable |
+| STATUS, USB | USB-C | another socket of the same computer, not the same hub |
+| STOP, light | ST port with the **magenta** mark | the pump's stop port, magenta sleeve at both ends |
+| STATUS, light | ST port | the pump's second status port |
+
+- Only 50/125 µm fiber (OM2 to OM4), **never 62.5/125**. Only A-to-C USB cables, **never C-to-C**.
+- The two light plugs fit each other's ports, and the pump's reward port. Go by the magenta mark.
+- The two USB cables may be swapped: the computer knows each half by its serial number.
+
+| The computer says | Look at |
+|---|---|
+| Blind (no status) | the STATUS half: its USB cable, then its fiber. The stop still works |
+| Can't stop | the STOP half: its USB cable, then the magenta fiber. If too much juice comes, switch the pump off at its box |
+| The pump locks though nothing stopped it, and won't unlock | this board's stop light may be stuck on. Unplug the STOP half's USB cable; if the pump then unlocks, change this board, not the pump |
+
+## Build
+
+1. Board and parts: [`bom.csv`](../bom.csv). Order files don't exist yet: they are made after the review.
+2. Solder the two fiber ports last, flat on the board, by hand: they have pins, and their faces must meet the front panel together. Sender (HFBR-1414TZ) at STOP, receiver (HFBR-2412TZ) at STATUS. **They look alike: read the print.**
+3. Slide the board into the slots of a Hammond 1455J801. In the rear panel, cut one opening for each USB socket, with at least 1 mm of air around each shell: **the panel must not join the two shells.** In the front panel, two holes for the ports; their nuts hold the board.
+4. Mark the panels STOP and STATUS at both ends, STOP with a magenta mark (`#C9187B`). Put the opaque cap on the receiver's port.
+5. **Never program the USB chips' one-time memory.** It can turn the light on while the computer sleeps.
+
+## First power-up, without a pump
+
+Have a meter, an oscilloscope and a way to see 850 nm light (power meter, or a phone camera that shows it). **Don't look into the port.**
+
+1. Without power: 5 V to ground isn't shorted on either half (TP102 to TP101, TP202 to TP201), and the two grounds aren't connected (TP101 to TP201).
+2. Plug in the STOP half alone. 3.45 V at TP103. The light is dark, and stays dark while you unplug and plug in ten times.
+3. Plug in the STATUS half alone. 3.45 V at TP204, 4.75 to 5.25 V at TP203.
+4. Read each chip's serial number and enter both in the port rule (design document, section 7).
+5. Send a break of 3 s on the stop port: light, **and dark again after it**. The voltage across R109 divided by 43 Ω is 51 to 94 mA.
+6. Then the whole bench list, B1 to B15, in the design document, section 10. No pump and no animal before it is passed.

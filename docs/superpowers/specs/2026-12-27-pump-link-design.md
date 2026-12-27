@@ -1,7 +1,7 @@
 # The pump link: the chair rig's board for the pump's stop light and second status port
 
 **Status, 2026-12-27: drawn, not frozen, not ordered.** The stop half copies wl-xarcade's kiosk circuit (its branch `board-rev-2` at `2af4c84`). One place there awaits its
-second review, and the soft-ended capacitors' part numbers (section 3) come with the same commit. Until that commit is on wl-xarcade's `main`, no fabrication files are made.
+second review, and so do its soft-ended capacitors, which this board uses too (section 3). Until that commit is on wl-xarcade's `main`, no fabrication files are made.
 wl-xreward reads the fault table (section 5) before anything is ordered. This board carries the pump's stop: a person in the lab reviews it (section 11).
 
 Every current, voltage, light level and time here is **calculated or simulated from data sheets, not measured**, unless it says otherwise.
@@ -45,8 +45,11 @@ the drawing keeps 4 mm. `tests/test_pump_link.py` fails if a net or a part is sh
   through 43 Ω. Three resistors hold it dark while nothing drives: R106, R107, R108.
 - **Status:** the receiver is stated for 4.75 to 5.25 V only, and USB may give less. A TPS60241 makes 4.875 to 5.125 V for it from 3.0 to 5.5 V (TI SLVS372C). Its data reach the
   chip through a Schmitt trigger. This half has no light source, and nothing is connected to its chip's outputs.
-- **Soft-ended capacitors:** C106 and C107 straight across the stop half's 5 V, as wl-xarcade decided for C39 and C40, and C205 and C208 at the converter's input and output. Values and
-  sizes are fixed. **The part numbers are open** until wl-xarcade's commit, and `bom.csv` says `OPEN`. The status half has no capacitor straight across its 5 V.
+- **Every capacitor is soft-ended** (flexible termination), the lab's standard for new boards since 2026-12-27. It matters most for C106 and C107, straight across the stop half's
+  5 V (wl-xarcade's C39 and C40). All are X7R, 10 %, wl-xarcade's choice of 2026-12-27, **not yet seen by its second reviewer**: KEMET C0603X104K5RACTU (100 nF, 50 V), Murata
+  GCJ188R71E105KA01D (1 µF, 25 V; sheet read by wl-xarcade, not by this repository), KEMET C0805X475K3RACTU (4.7 µF, 25 V).
+- **USB allows 10 µF behind one plug.** Every capacitor counted at 10 % over its value, the converter's flying ones too: 8.8 µF on the stop half, 8.0 µF on the status half. So C106
+  never becomes 10 µF.
 - **Never program the CP2105's one-time memory.** It can turn the sleep output's sense round, and the light would then be on at sleep.
 
 TI's sheet for the TPS60241 gives no land pattern; the board uses KiCad's stock VSSOP-8 (3 × 3 mm, 0.65 mm pitch).
@@ -142,9 +145,9 @@ The fuse holds 0.50 A for good and need not trip below 1.00 A (Bourns MF-MSMF, 2
 
 | Capacitor | Most heat for good | What is done |
 |---|---|---|
-| **C106, C107** on the 5 V behind the fuse | **2.6 W at the hold current; under 5.3 W just below the trip.** wl-xarcade counts 3.7 W for C39, C40 | soft-ended |
-| C101, C201 behind 15 Ω; C102 to C105, C202 to C204, C210 behind the chip's regulator too | 0.46 W | nothing: at the most heat the chip has half its supply and the port is gone; a weaker short may go unnoticed at a little less heat |
-| C205 behind 30 Ω; C206 to C209 behind the converter too | 0.23 W | C205, C208 soft-ended all the same |
+| **C106, C107** on the 5 V behind the fuse | **2.6 W at the hold current; under 5.3 W just below the trip.** wl-xarcade counts 3.7 W for C39, C40 | soft-ended; no other limit |
+| C101, C201 behind 15 Ω; C102 to C105, C202 to C204, C210 behind the chip's regulator too | 0.46 W | soft-ended. At the most heat the chip has half its supply and the port is gone; a weaker short may go unnoticed at a little less heat |
+| C205 behind 30 Ω; C206 to C209 behind the converter too | 0.23 W | soft-ended |
 | Before the fuse | no capacitor stands there | – |
 
 **Before the fuse stands D101/D201, the clamp** (the kiosk's D16 likewise). If it fails to a soft short, only the computer's port limits the current. It is a semiconductor, not a
@@ -222,7 +225,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 
 1. The fault table (section 5), above all the silent "can't stop" and the light that doesn't go dark.
 2. That the status half can't send light, and that the halves share nothing.
-3. The soft-ended capacitors' numbers, and wl-xarcade's last change, when its commit is on `main`.
+3. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
 4. The light's room of 1.2 dB with one coupling, once the real path is known.
 
 This board is not in the list of welfare-critical code in `docs/design/architecture.md`; whether hardware belongs there is the PI's to say.

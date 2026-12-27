@@ -55,10 +55,6 @@ def faults(n: Net) -> list[str]:
     for ref, ends in {"R106": {"STOP_3V45", "STOP_TXD"}, "R107": {"STOP_AWAKE", "STOP_GND"}, "R108": {"STOP_GATE", "STOP_GND"}}.items():
         if set(n[ref].values()) != ends:
             bad.append(f"{ref} does not hold the light dark")
-    # a cracked capacitor straight across the USB supply can heat for good below the fuse's trip
-    for ref, pads in n.items():
-        if ref[0] == "C" and set(pads.values()) & {"STOP_5V", "STAT_5V", "STOP_VBUS", "STAT_VBUS"} and "soft" not in circuit_value(ref):
-            bad.append(f"{ref} on the USB supply is not soft-ended")
     return bad
 
 
@@ -73,7 +69,7 @@ def test_the_netlist_is_sound():
 @pytest.mark.parametrize(("ref", "pad", "net", "words"), [
     ("C201", "2", "STOP_GND", "C201.2 is on STOP_GND"), ("J201", "SH", "STOP_GND", "J201.SH"), ("U201", "13", "STAT_RXD", "status chip drives"),
     ("U103", "1", "STOP_3V45", "U103.1 is not on STOP_AWAKE"), ("R107", "2", "STOP_3V45", "R107 does not hold"),
-    ("R108", "2", "STOP_5V", "R108 does not hold"), ("C105", "1", "STOP_5V", "C105 on the USB supply"), ("U204", "6", "STAT_RX5", "U204.6")])
+    ("R108", "2", "STOP_5V", "R108 does not hold"), ("U204", "6", "STAT_RX5", "U204.6")])
 def test_a_broken_netlist_is_noticed(ref, pad, net, words):
     n = netlist()
     n[ref][pad] = net
@@ -88,6 +84,30 @@ def test_the_files_are_this_circuits():
     rows = list(csv.DictReader((ROOT / "bom.csv").open()))
     assert sorted(r for row in rows for r in row["References"].split()) == sorted(p.ref for p in circuit.PARTS)
     assert all(row["MPN"] for row in rows)
+
+
+def not_soft(parts: list[circuit.Part]) -> list[str]:
+    """Capacitors that are not soft-ended: a cracked ordinary one can heat for good below the fuse's trip."""
+    return [p.ref for p in parts if p.ref[0] == "C" and not p.value.endswith(" soft")]
+
+
+def test_every_capacitor_is_soft_ended():
+    assert not_soft(circuit.PARTS) == []
+    assert sum(p.ref[0] == "C" for p in circuit.PARTS) == 17
+    assert not_soft([circuit.Part("C1", "Device:C", "1uF", "", {}, (0, 0, 0), "", "")]) == ["C1"]
+
+
+def microfarads(parts: list[circuit.Part], h: str) -> float:
+    """All capacitors behind one plug, 10 % over their value, the converter's flying ones too."""
+    size = {"100nF": 0.1, "1uF": 1.0, "4.7uF": 4.7, "10uF": 10.0}
+    return 1.1 * sum(size[p.value.split()[0]] for p in parts if p.ref[0] == "C" and half(p.ref) == h)
+
+
+def test_each_plug_stays_under_usbs_ten_microfarads():
+    assert microfarads(circuit.PARTS, "STOP") == pytest.approx(8.8)
+    assert microfarads(circuit.PARTS, "STAT") == pytest.approx(8.03)
+    more = [circuit.two("C106", "4.7uF soft", "a", "b", (0, 0, 0))]
+    assert microfarads([*circuit.PARTS, *more], "STOP") > 10
 
 
 def copper(board: str) -> list[tuple[str, float, float]]:
