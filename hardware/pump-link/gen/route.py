@@ -106,6 +106,13 @@ def main() -> int:
                 (d / p.name).write_text(t)
             shutil.copytree(ROOT / "lib", d / "lib")
         (src / f"{NAME}.kicad_pcb").write_text(board)
+        # Without the 3 mm between the halves: the router takes it as the clearance of every net to every other, and boxes all pads in
+        # (seen 2026-12-27). The strip without copper keeps the halves apart here, and KiCad judges the result with the rule in.
+        rules = src / f"{NAME}.kicad_dru"
+        full = rules.read_text()
+        cut = re.sub(r'^\(rule "between the halves".*?\n\n', "", full, flags=re.M | re.S)
+        assert 'between the halves' in full and 'between the halves' not in cut
+        rules.write_text(cut)
         done = out / f"{NAME}.kicad_pcb"
         env = {**os.environ, "OMP_NUM_THREADS": "1", "RAYON_NUM_THREADS": "1", "PYTHONHASHSEED": "0"}
         run = subprocess.run([str(krt / ".venv/bin/python"), str(krt / "py_router/route.py"), str(src / done.name), str(done), *ARGS],

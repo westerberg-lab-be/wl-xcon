@@ -225,6 +225,17 @@ def test_the_plug_in_spares_the_chip():
     assert cases["port 5.25 V, without R110"]["v_chip"] > 5.8
 
 
+def test_a_current_that_stops_at_once_is_as_the_document_says():
+    short, out = sim()["short_lets_go"], sim()["cable_out"]
+    for h in ("stop", "status"):
+        assert short[f"{h}, 0.35 A, 1 whole"]["chip"][1] < 5.8              # a short behind the resistors
+        assert short[f"{h}, 2 A, 2 whole"]["chip"][1] < 5.8 < short[f"{h}, 5 A, 2 whole"]["chip"][1]      # the open case, for the reviewer
+    assert max(v["q101"][1] for c, v in short.items() if c.startswith("stop")) < 30
+    assert max(v["converter"][1] for c, v in short.items() if c.startswith("status") and "15 A" not in c) < 6.0
+    for v in out.values():
+        assert min(v["chip"][0], v["5v"][0]) >= 0 and v["chip"][1] < 5.8
+
+
 def test_one_open_capacitor_spares_the_chip():
     """C111 and C211 are there for this: with the chip's only capacitor cracked open, the next plug-in would kill it."""
     cases = sim()["plug_one_open"]

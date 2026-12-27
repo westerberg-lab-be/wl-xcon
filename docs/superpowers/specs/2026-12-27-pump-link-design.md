@@ -186,6 +186,26 @@ So the chips have two each. C205 stays single: open, it stays under the absolute
 
 Neither half rings, because no capacitor hangs on the raw 5 V: every one stands behind 15, 30 or 100 Ω. The data clamps U102 and U202 aren't on the 5 V. A test holds R110 and R206.
 
+### When a current stops at once
+
+3 µH of cable (3 m), the clamp at its **highest** voltage (13.4 V at 1 A; 18.5 V at 17 A, a typical value; Bourns), each 1 µF at the 0.54 µF it keeps at worst. Bourns' "C" means two-way: the clamp holds a swing below
+ground only at the same voltages. The CP2105 bears 5.8 V, the converter 6.0 V and −0.3 V, Q101 30 V.
+
+| What happens | On our side |
+|---|---|
+| The computer's port or a hub cuts off a short, and the short stays | nothing: the 5 V is held at the short, within about ±0.3 V at 5 A; the cable's current dies away on the port's side |
+| A short behind 15 or 30 Ω | nothing: at most 0.35 A, which no port cuts off. If it lets go: 5.3 V at the chip and the converter |
+| The cable pulled out with the stop light on, at 5.25 / 5.5 V | nothing: no voltage rises, none goes below ground; the light goes dark |
+| The fuse opening | nothing: it takes milliseconds or more, so 3 µH make millivolts |
+| **A dead short on the raw 5 V itself lets go while amperes still flow,** both chip capacitors whole | the raw 5 V jumps to 13 to 18 V. Chip: 5.5 V at 2 A, **6.0 V at 5 A, 7.3 V at 15 A**. Converter: 5.5, 5.95, **7.0 V**. Q101: 16 V at most |
+| The same, one of the chip's two open | chip: **5.85 V at 2 A, 6.7 V at 5 A, 8.8 V at 15 A** (status half 5.8, 6.6, 8.4) |
+| The same, at the moment the cable's current rings backward (−1.5 A) | the raw 5 V swings to −11 V for less than 1 µs; the chip to −0.2 V, −0.4 with one capacitor open |
+| The LED in these last three | reverse voltage up to 9 V, 11 V in the last; its limit is 1.8 V as we remember it (UNVERIFIED). R109 holds the current to 0.2 A, for less than 1 µs |
+
+**So one case can kill a chip or the LED:** a metal sliver, a probe or a cracked part that shorts the raw 5 V and lets go again within microseconds, at more than about 4 A, or 2 A with a capacitor already open. No single part of ours does it by
+its usual fault: a clamp that fails short stays short. A dead chip means that its port is gone, at once; a dead LED on the stop half means "can't stop" within 10 minutes (☆). **Accepted, no part changes.** The one cheap gain would be
+the one-way clamp, CDSOD323-T08: it ends the swing below ground and most of the LED's reverse voltage, but not the jump upward, and soldered the wrong way round it is a short. For the reviewer.
+
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 lies along the nearest one. R110, which may get warm for good, is
 4 mm from C106 and more than 25 mm from the fiber parts. The board has no screws, and
 the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thumb are 10 mm (Murata's, passed on to us) and 5 mm at least (Vishay's, the same); neither was read at its source.
@@ -492,8 +512,9 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good (section 5). Accepted for now.
 4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count (section 4).
 5. The named differences from the kiosk's block (section 3).
-6. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
-7. The light's room of 1.2 dB with one coupling, once the real path is known.
+6. A short on the raw 5 V that lets go at more than 4 A (section 4, "When a current stops at once"): accepted; is the one-way clamp worth it?
+7. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
+8. The light's room of 1.2 dB with one coupling, once the real path is known.
 
 **What the owner should hear with the order:**
 

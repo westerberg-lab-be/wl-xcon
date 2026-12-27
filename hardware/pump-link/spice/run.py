@@ -129,6 +129,57 @@ def plug_with_one_open(half: str, vport: float, gone: str) -> dict:
     return out if half == "status" else {k: out[k] for k in ("v_5v", "v_chip")}
 
 
+# D101, D201 at their highest: 13.4 V at 1 A at most, 18.5 V at 17 A typical (Bourns CDSOD323-T08C), the same in both directions
+CLAMP = "BC P5 0 I=pwl(V(P5),-32,-50,-18.5,-17,-13.4,-1,-8.5,-1m,-8,0,8,0,8.5,1m,13.4,1,18.5,17,32,50)"
+
+
+def short_lets_go(half: str, amps: float, caps: int) -> dict:
+    """A dead short on the raw 5 V opens while `amps` still flow in 3 uH of cable (negative: ringing back), the port alive or already cut off
+    with 0.1 uF left on it, the board's capacitors full or empty, the light on or off. `caps`: how many of the chip's two are whole, 0.54 uF
+    each. Least and greatest voltage at each part, and the greatest reverse voltage at the LED."""
+    low, high = {}, {}
+    for v0 in (0, 5.2):
+        for port in ("VP PORT 0 5.25", "CP PORT 0 0.1u IC=0\nDP 0 PORT DS\n.model DS D(IS=1e-9 N=1.2 RS=0.02)"):
+            for q101 in (0.05, 1e8) if half == "stop" else (1e8,):
+                fuse = 0.15 if half == "stop" else 0.4                        # the least of each
+                cards = f"LC PORT A 3u IC={amps}\nRL A P5 {0.1 + fuse}\nCS P5 0 0.1n IC=0\nRCH P5 CHIP 15\nCCH CHIP 0 {caps * 0.54}u IC={v0}\n{port}\n{CLAMP}\n"
+                if half == "stop":
+                    cards += (f"RB P5 X 100\nCB X 0 2u IC={v0}\nR109 P5 AN 43\n{led('1', 'AN', 'K', 1.7)}\nCJ AN K 55p IC=0\nDB 0 K DB\n.model DB D(IS=1e-12 RS=0.05)\n"
+                              f"CQ K 0 75p IC=0\nRQ K 0 {q101}")
+                else:
+                    cards += f"RB P5 X 30\nCB X 0 0.54u IC={v0}\nRK K 0 1\nRA AN 0 1"
+                rows = ngspice(cards, "tran 2n 40u 0 2n uic", "v(P5) v(CHIP) v(X) v(K) v(AN)")
+                seen = {"5v": [r[1] for r in rows], "chip": [r[2] for r in rows]}
+                seen |= {"q101": [r[4] for r in rows], "led_reverse": [r[4] - r[5] for r in rows]} if half == "stop" else {"converter": [r[3] for r in rows]}
+                for k, v in seen.items():
+                    low[k], high[k] = min(low.get(k, 0), *v), max(high.get(k, 0), *v)
+    return {k: [round(low[k], 2), round(high[k], 2)] for k in high}
+
+
+def cable_out(vport: float) -> dict:
+    """The plug pulled at the computer's end while the light is on, 3 uH of cable still on the board: the break takes 0.1 us."""
+    cards = f"""VB SRC 0 {vport}
+SW SRC PORT C 0 BR
+.model BR SW(VT=0.5 VH=0.4 RON=0.01 ROFF=1e7)
+VC C 0 PULSE(1 0 100u 0.1u 0.1u 1 2)
+CP PORT 0 50p
+LC PORT A 3u
+RL A P5 0.25
+CS P5 0 0.1n
+RCH P5 CHIP 15
+CCH CHIP 0 0.54u
+ICH CHIP 0 PULSE(18.7m 0 110u 1u 1u 1 2)
+RB P5 X 100
+CB X 0 2u
+R109 P5 AN 43
+{led('1', 'AN', 'K', 1.7)}
+CJ AN K 55p
+RQ K 0 0.05
+{CLAMP}"""
+    rows = [r for r in ngspice(cards, "tran 5n 200u 0 5n", "v(P5) v(CHIP) v(AN)") if r[0] > 90e-6]
+    return {k: [round(min(r[i] for r in rows), 2), round(max(r[i] for r in rows), 2)] for i, k in ((1, "5v"), (2, "chip"), (3, "led_anode"))}
+
+
 def converter_at_plug_in(vport: float, r206: float) -> dict:
     """The status half plugged into a live port: the highest voltage on its raw 5 V, at the CP2105 and at the TPS60241's input, over
     0.8 to 3 uH of cable, 0.3 to 1.1 uF left of each 1 uF, and 0.1 to 2 nF of stray on the raw 5 V."""
@@ -189,6 +240,8 @@ def results() -> dict:
             "plug_stop": {"port 5.25 V": plug_stop(5.25, 100), "port 5.5 V": plug_stop(5.5, 100), "port 5.25 V, without R110": plug_stop(5.25, 0.001)},
             "plug_one_open": {f"{h}, {g} gone, port {v} V": plug_with_one_open(h, v, g) for h, g in
                               (("stop", "one"), ("stop", "both"), ("status", "one"), ("status", "both"), ("status", "converter")) for v in (5.25, 5.5)},
+            "short_lets_go": {f"{h}, {a} A, {n} whole": short_lets_go(h, a, n) for h in ("stop", "status") for n in (2, 1) for a in (0.35, 1.5, 2, 5, 15, -1.5)},
+            "cable_out": {"port 5.25 V": cable_out(5.25), "port 5.5 V": cable_out(5.5)},
             "converter": {"port 5.25 V": converter_at_plug_in(5.25, 30), "port 5.5 V": converter_at_plug_in(5.5, 30),
                           "port 5.25 V, without R206": converter_at_plug_in(5.25, 0.001)},
             "light_on": {f"{v} V, {c} uF, {l} uH, {o} ohm": light_on(v, vf, r, l, o + f, c)
