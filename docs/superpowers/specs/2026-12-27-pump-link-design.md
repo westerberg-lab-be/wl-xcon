@@ -512,7 +512,8 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good (section 5). Accepted for now.
 4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count (section 4).
 5. The named differences from the kiosk's block (section 3).
-6. A short on the raw 5 V that lets go at more than 4 A (section 4, "When a current stops at once"): accepted; is the one-way clamp worth it?
+6. A short on the raw 5 V that lets go at more than 4 A (section 4, "When a current stops at once"): accepted by the coordinating session on
+   2026-12-27, because it takes something foreign on the board, what breaks shows at once or at the next `HELLO`, and no juice comes from it. The clamp stays two-way. The reviewer judges.
 7. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
 8. The light's room of 1.2 dB with one coupling, once the real path is known.
 

@@ -13,6 +13,7 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 | STATUS, light | ST port | the pump's second status port |
 
 - Only 50/125 µm fiber (OM2 to OM4), **never 62.5/125**. Only A-to-C USB cables, at most 3 m, **never C-to-C**.
+- **Never touch the open board with a probe or a tool while it's plugged in; the lid stays on in use.** A short that slips off again can kill the USB chip.
 - **The rig's name stands on both ends of every fiber.** Crossed between two rigs, our stop locks the other rig's pump and ours goes on. After any change of fibers, try the stop at one rig at a time.
 - **When the stop fiber is out at the pump, put the cap on the pump's stop port.** The room's light can pause or lock the pump.
 - The two light plugs fit each other's ports, and the pump's reward port. Go by the magenta mark.
@@ -36,6 +37,7 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 ## First power-up, without a pump
 
 Have a meter, an oscilloscope and a way to see 820 nm light (a power meter set to 820 nm, or a phone camera that shows it). **Don't look into the port.**
+**For each measurement: unplug, clip the leads to the test pads, then plug in. Never move a lead while the board is plugged in.**
 
 1. Without power: 5 V to ground isn't shorted on either half (TP102 to TP101, TP202 to TP201), and the two grounds aren't connected (TP101 to TP201).
    A meter shows the capacitors filling first; wait a second.
