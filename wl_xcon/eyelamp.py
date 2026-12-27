@@ -101,6 +101,8 @@ NO_START_S = 10.0
 #: How often what goes on darkening after that is seen to: new numbers stored, its thread running
 #: (`Gate.goes_on`); and how long until a try that broke is begun again (`service._go_dark`).
 DARK_AGAIN_S = 5.0
+#: How long a start that is told "off" waits at most for its word to reach the disk (`Gate.kept`).
+KEPT_S = 5.0
 #: How many numbers are kept for what darkens, with each one that is stored (`Orders.dark`).
 SPARE = 1000
 
@@ -644,6 +646,21 @@ class NoAnswer(Exception):
         self.why = why
 
 
+def _says(answer: dict, words: str) -> bool:
+    return any(isinstance(said, str) and words in said.lower() for said in (answer.get("refused"), answer.get("why")))
+
+
+def none_open(answer: dict) -> bool:
+    """**Whether a refused `close` says that no session is open**: then it is closed, though an earlier `close`
+    was refused (the tracker's own words, 2026-12-27; it names no word for them)."""
+    return refused_word(answer) is not None and _says(answer, "no session is open")
+
+
+def being_closed(answer: dict) -> bool:
+    """Whether a refused `close` says that the session is being closed already."""
+    return answer.get("refused") == "closing" or _says(answer, "being closed already")
+
+
 def refused_word(answer: dict) -> str | None:
     """The word a refused answer names, or `None` for one that is no refusal."""
     word = answer.get("refused")
@@ -654,7 +671,9 @@ def taken(command: str, answer: dict | None) -> bool | None:
     """**What the answer to `close`, or to a "free", says** (7.3 points 2 and 3): done, `True`; not done, so
     it is sent again, `False`; or `None`, a "free" that was taken while the tracker cannot know whether the
     lamps are dark, which is not sent again and is never read as dark. **Only `lamps_dark` true is a word
-    that they are.**"""
+    that they are.** A `close` refused because no session is open is done."""
+    if command == "close" and answer is not None and none_open(answer):
+        return True
     if answer is None or refused_word(answer) is not None:
         return False
     if command != "head" or answer.get("session_is", "open") != "open":
@@ -1115,9 +1134,18 @@ class Gate:
         return self._confirmed()
 
     def _confirmed(self) -> bool:
-        """Whether "free" was seen to be done. **Not by a lamp that is off alone**: while the tracker still
-        has the head fixed, a box that comes back lights it again."""
-        return not self.permission.unproved or not self.keeper.busy and self.eye_word() == "off"
+        """Whether "free" was seen to be done (`_proves`). **Not by a lamp that is off alone**: while the
+        tracker still has the head fixed, a box that comes back lights it again."""
+        return not self.permission.unproved
+
+    def kept(self, stop: Callable[[], bool]) -> bool:
+        """**Whether the disk has the last word, confirmed or not**: waited for `KEPT_S` at most, since a
+        program that ends before leaves the word of before, and the next start and every other reader go by
+        that."""
+        until = time.monotonic() + KEPT_S
+        while self.permission.owed and self.beside.alive and time.monotonic() < until and not stop():
+            time.sleep(0.01)
+        return not self.permission.owed
 
     def goes_on(self, stop: Callable[[], bool]) -> bool:
         """**"Free" after a `no_start` that was not confirmed, until it is**, or until `stop` says so;

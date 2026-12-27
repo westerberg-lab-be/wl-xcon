@@ -4528,6 +4528,8 @@ UNCONFIRMED = 4
 
 #: What a person at the terminal reads while the eye tracker has not confirmed; and how to go on.
 _LAMP_OWED = "The eye lamp may still be on, and the eye tracker does not confirm that it is off."
+_NOT_KEPT = ("But the disk has not taken that yet: if it never does, the next start asks about the lamp, or tells "
+             "the eye tracker again.")
 _PULL = "If the lamp is on: pull the eye box's plug. To work without the eye tracker:"
 _GO_ON = f"{_PULL} press Ctrl-C, then start without --eye-tracker."
 
@@ -4637,9 +4639,11 @@ def _go_dark(args, how: str = "has not started yet", failed: BaseException | Non
                     off = tracker.goes_on(stop)
                 if off:
                     start.owed = False
-                    _tell("the eye tracker has confirmed it now. The eye lamp is off." if late else
-                          f"wlx taskd {how}, so the eye tracker was told that the head is free. "
-                          f"The eye lamp is off.")
+                    said = ("the eye tracker has confirmed it now. The eye lamp is off." if late else
+                            f"wlx taskd {how}, so the eye tracker was told that the head is free. "
+                            f"The eye lamp is off.")
+                    # Said with the word that says so on the disk: what ends then leaves nothing in doubt.
+                    _tell(said if tracker.kept(stop) or stop() else f"{said} {_NOT_KEPT}")
                 return
             except (_eyelamp.TrackerTaken, _xgaze.Unwired):
                 return

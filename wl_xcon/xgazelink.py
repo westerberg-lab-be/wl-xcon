@@ -82,6 +82,8 @@ class Listener:
     def close(self) -> None:
         """Its thread ended and its socket freed: ending the context wakes it."""
         self.tracker.release_port = 0
+        if not self._thread.is_alive():
+            self._socket.close()  # Its thread did not: with one open, the context would never end.
         self._context.term()
         self._thread.join()
 

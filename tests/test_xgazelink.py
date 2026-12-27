@@ -4,10 +4,12 @@ told when nobody answers there."""
 
 from __future__ import annotations
 
+import threading
 import time
 
 import pytest
 
+from _bounds import bounded  # noqa: F401 -- holds for every test here
 from _frames import frame, idle, tracker
 from test_xgaze import KIT, LEE, ONE
 from wl_xcon import eyelamp, link, serve, xgaze, xgazelink
@@ -90,6 +92,34 @@ def test_a_release_with_no_listener_says_that_the_lamps_may_be_on(rig, served):
         code, answer = served.dispatch(TrackerCommand(by=LEE, act="released"))
         assert answer["status"] != "sent" and answer["said"].endswith(xgaze.PULL_PLUG)
     assert rig.sim.eye_lamp
+
+
+@pytest.mark.parametrize("what", ["opening asked", "open"])
+def test_free_goes_past_the_trial_but_where_it_answers_the_question_that_opens(rig, what):
+    """There it is an answer, which the rig reads as a command, and no release that would end the asking."""
+    if what == "opening asked":
+        rig.ending(ONE, KIT)
+        until(lambda: (rig.turn(), rig.visit.phase == "choose")[1])
+    ends = rig.permission.ends
+    listener = xgazelink.Listener(rig, "tcp://127.0.0.1:1")
+    releases = xgazelink.Releases("tcp://127.0.0.1:1")
+    try:
+        answer = releases.tell(TrackerCommand(by=LEE, act="free"), listener.port)
+    finally:
+        releases.close()
+        listener.close()
+    assert releases._context.closed
+    assert answer["taken"] is (what == "open") and rig.permission.ends == ends + (what == "open")
+
+
+def test_a_listener_whose_thread_never_listened_still_closes(rig, monkeypatch):
+    monkeypatch.setattr(xgazelink.Listener, "_listen", lambda self: None)
+    listener = xgazelink.Listener(rig, "tcp://127.0.0.1:1")
+    listener._thread.join(5)
+    closing = threading.Thread(target=listener.close, daemon=True)
+    closing.start()
+    closing.join(5)
+    assert not closing.is_alive()
 
 
 def test_the_listener_ends_with_its_thread(rig):

@@ -135,6 +135,12 @@ def test_no_poll_waits_long_nor_takes_a_flood(wire):
     assert source.poll(0.0) is None and time.monotonic() - began < 1
 
 
+def test_a_source_that_is_closed_lets_go_of_its_port():
+    source = LiveSource(0)
+    source.close()
+    LiveSource(source.port).close()
+
+
 def test_no_session_reads_them_by_name_yet():
     with pytest.raises(eye.BadSource, match="XC-971"):
         eye.named("xgaze:47001")

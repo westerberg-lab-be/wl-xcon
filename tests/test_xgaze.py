@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from _bounds import bounded  # noqa: F401 -- holds for every test here
 from _eyes import killed
 from wl_xcon import eyelamp, xgaze
 from wl_xcon.actor import Box
@@ -307,6 +308,112 @@ def test_an_end_turns_the_eye_lamp_off_first_whatever_becomes_of_the_close(rig, 
     assert not rig.sim.eye_lamp
     first = next((name, f.get("head"), f.get("who")) for name, f in rig.sim.asked if name in ("head", "close"))
     assert first == ("head", FREE, "wl-xcon")
+
+
+def test_a_pass_waits_for_an_answer_or_for_its_time(rig, monkeypatch):
+    assert 0 <= rig.tracker.within(0.5) <= 0.5
+    monkeypatch.setattr(rig.tracker, "within", lambda most: most)
+    rig.tracker._heard.clear()
+    began = time.monotonic()
+    rig.tracker.wait(0.05)
+    assert 0.04 < time.monotonic() - began < 5
+    rig.tracker._heard.set()
+    began = time.monotonic()
+    rig.tracker.wait(20)
+    assert time.monotonic() - began < 5 and not rig.tracker._heard.is_set()
+
+
+def test_the_stand_in_started_again_starts_both_eyes(rig):
+    rig.sim.pulses = dict.fromkeys(xgaze.EYES, "known")
+    rig.tracker.restart(KIT)
+    until_asked = time.monotonic() + 5
+    while not rig.sim.names("restart") and time.monotonic() < until_asked:
+        time.sleep(0.005)
+    assert rig.sim.pulses == dict.fromkeys(xgaze.EYES, "starting")
+
+
+NONE_OPEN = {"refused": "bad_request", "why": "No session is open."}
+
+
+@pytest.mark.parametrize("first", ["being closed", "at once"])
+@pytest.mark.parametrize("state", ["answers", "silent"])
+def test_a_close_answered_that_no_session_is_open_is_done(rig, monkeypatch, first, state):
+    """The tracker refused the `close` and closed the session all the same, its recording ended; or
+    `xgaze-run` answers, with no tracker behind it, and `state` may then be silent."""
+    rig.open(FIXED)
+    real, answers = rig.sim.take, [
+        {"refused": "odd_file", "why": ODD},
+        *([{"refused": "closing", "why": "The session is being closed already."}] * (first == "being closed"))]
+
+    def take(command, fields):
+        if command != "close":
+            return real(command, fields)
+        rig.sim.held, rig.sim.eye_lamp = None, False
+        return answers.pop(0) if answers else dict(NONE_OPEN)
+
+    monkeypatch.setattr(rig.sim, "take", take)
+    if state == "silent":
+        rig.sim.deaf.add("state")
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(6)
+    said = [text for _, _, text in rig.tracker.heard()]
+    count = len(rig.sim.names("close"))
+    assert count <= 2 + (first == "being closed") and not rig.tracker.ended
+    assert any("does not hold session" in text for text in said) and NONE_OPEN["why"] not in said
+    assert rig.sim.names("head"), "the lamp first, as ever"
+    rig.settle(5)
+    assert len(rig.sim.names("close")) == count and rig.tracker.frame()["close_refused"] == ""
+    assert rig.tracker.may_open == (state == "answers")
+    assert (rig.tracker.eye_word() == "off") == (state == "answers"), "it says nothing of the lamp"
+
+
+def test_a_session_not_recorded_since_a_restart_stays_open_until_it_is_closed_without_over(rig):
+    refused_at_the_end(rig)
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(8)
+    assert rig.sim.held is not None and ONE in rig.tracker.ended and not rig.tracker.may_open
+    assert rig.tracker.close_unfinished(KIT) is None
+    rig.settle(2)
+    assert rig.sim.held is None and not rig.tracker.ended and rig.tracker.may_open
+
+
+def test_a_close_said_to_be_under_way_already_offers_nothing_and_is_asked_again(rig):
+    rig.open(FIXED)
+    rig.sim.refuse["close"] = ["closing", "closing"]
+    rig.tracker.close(ONE, rig.folder())
+    for _ in range(8):
+        rig.settle(0.1)
+        assert rig.tracker.frame()["close_refused"] == ""
+    rig.settle(3)
+    assert rig.sim.held is None and len(rig.sim.names("close")) == 3
+
+
+def test_a_session_closed_by_a_person_at_the_tracker_is_over_here_too(rig):
+    rig.open(FIXED)
+    rig.sim.deaf.add("close")
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(2)
+    assert rig.tracker.ended and rig.tracker.frame()["standing"]
+    rig.sim.held = None
+    rig.settle(2)
+    assert not rig.tracker.ended and rig.tracker.frame()["standing"] == () and rig.tracker.may_open
+    assert any(f"does not hold session {ONE} any more" in text for _, _, text in rig.tracker.heard())
+
+
+@pytest.mark.parametrize(("modes", "found"), [
+    ({"/run/lock": 0o1777, "/Users/Shared": 0o1777}, "/run/lock"), ({"/Users/Shared": 0o1777}, "/Users/Shared"),
+    ({"/run/lock": 0o755, "/Users/Shared": 0o1777}, "/Users/Shared"), ({"/run/lock": 0o755}, "/var/tmp"), ({}, "/var/tmp")])
+def test_the_locks_are_where_every_account_may_write(monkeypatch, modes, found):
+    import types
+
+    def stat(folder):
+        if folder not in modes:
+            raise FileNotFoundError(folder)
+        return types.SimpleNamespace(st_mode=modes[folder])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(xgaze.os, "stat", stat)
+        assert xgaze._locks() == Path(found)
 
 
 @pytest.mark.parametrize("kind", ["refused", "lost", "unheard"])

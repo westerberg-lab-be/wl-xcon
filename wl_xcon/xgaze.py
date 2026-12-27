@@ -1277,7 +1277,8 @@ class Tracker(Gate):
         self._looked_at = -math.inf  # The next `state` is asked now, and is from after it.
         visit, one = self.visit, self.ended.get(session)
         ours = visit is not None and visit.session == session
-        refused = None if answer is None else refusal(answer)
+        gone = command == "close" and answer is not None and eyelamp.none_open(answer)
+        refused = None if answer is None or gone else refusal(answer)
         came = taken(command, answer)
         done, unread = came is not False, came is False and answer is not None and refused is None
         if unread:
@@ -1288,7 +1289,7 @@ class Tracker(Gate):
             if done:
                 self.close_refused.pop(session, None)
                 self.not_over.discard(session)
-            elif refused is not None:
+            elif refused is not None and not eyelamp.being_closed(answer):
                 self.close_refused[session] = refused[1], with_over
         named = command, session, recording
         again = named in self._told
@@ -1315,6 +1316,11 @@ class Tracker(Gate):
             return
         if ours and command == "head":
             visit.free_due, visit.look_again = False, True
+        if gone and one is not None:
+            del self.ended[session]
+            self._say("note", f"the eye tracker does not hold session {session} any more")
+        if gone:
+            return
         text = why if came is None else answer.get("why")
         if isinstance(text, str) and text.strip():
             self._say("warning", text)

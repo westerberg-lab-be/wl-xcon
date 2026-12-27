@@ -12,6 +12,7 @@ import time
 import pytest
 
 import test_service
+from _bounds import bounded  # noqa: F401 -- holds for every test here
 from _eyes import killed
 from _sync import number
 from test_service import (
@@ -413,8 +414,10 @@ def test_a_restart_of_ours_joins_and_an_ended_one_is_closed(tmp_path):
     until(again, lambda f: (folders[2] / ONE / "xcon" / "DONE").exists(), commands=[_end()])
     sim.deaf.clear()
     assert sim.eye_lamp
+    before = len(sim.names("close"))
     third = _made(folders, eye_tracker=sim)
-    until(third, lambda f: not sim.eye_lamp)
+    until(third, lambda f: sim.held is None and not sim.eye_lamp)
+    assert {sent["over"] for sent in sim.names("close")[before:]} == {True}, "it knows that this one has ended"
 
 
 def test_a_session_nobody_closed_stands_on_every_frame_with_its_animal_and_since_when(tmp_path):
@@ -1461,6 +1464,50 @@ def test_whenever_the_eye_tracker_answers_again_it_is_confirmed_and_said(silent,
         assert ended and not sim.eye_lamp and said[-1].endswith("The eye lamp is off."), (at, said)
         assert len(said) <= 2 and json.loads(path.read_text())["dark"] is True, (at, said, path.read_text())
         assert sim.held["head"] == "free", at
+
+
+@pytest.mark.parametrize("disk", ["slow", "never"])
+def test_off_is_said_once_the_disk_has_the_word_that_says_so(silent, monkeypatch, disk):
+    """A disk that stood still for longer than a program is given to end left the word "fixed" there, although
+    "off" had been said: the next start then asked about a lamp that was off."""
+    import types
+
+    from wl_xcon import service as module
+
+    folders, sim = silent
+    sim.deaf.clear()
+    said, whole = [], eyelamp._whole
+    (path,) = xgaze.ORDER_FILE.parent.glob("*.word")
+    monkeypatch.setattr(eyelamp, "KEPT_S", 10.0 if disk == "slow" else 0.1)
+
+    def stands_still(where, word):
+        if disk == "never":
+            raise OSError("no room")
+        time.sleep(0.3)  # Far above `REPEAT_S` here.
+        whole(where, word)
+
+    monkeypatch.setattr(eyelamp, "_whole", stands_still)
+    monkeypatch.setattr(module, "_tell", lambda one: said.append((one, json.loads(path.read_text()))))
+    module._go_dark(types.SimpleNamespace(eye_tracker="simulated", start=module._Start()))
+    ((text, word),) = said
+    assert "The eye lamp is off." in text and not sim.eye_lamp
+    assert (word.get("dark") is True) == (disk == "slow") == (module._NOT_KEPT not in text)
+
+
+def test_what_the_eye_tracker_says_in_a_run_is_on_the_feed_in_that_run(tmp_path, monkeypatch):
+    link = _Script({})
+    service, sim = opened(tmp_path, link=link)
+    turn, told = service.tracker.trial_over, []
+
+    def over():
+        turn()
+        if not told:
+            told.append(service.tracker._say("note", "said after the first trial"))
+
+    monkeypatch.setattr(service.tracker, "trial_over", over)
+    until(service, lambda f: f.phase == "between_runs" and f.trials, commands=[_start(trials=3)])
+    assert any(row.said == "said after the first trial" for f in link.published
+               if isinstance(f, Telemetry) and f.phase == "running" for row in f.controls)
 
 
 def test_an_eye_tracker_that_answers_in_the_first_wait_is_said_once(silent, monkeypatch, told):

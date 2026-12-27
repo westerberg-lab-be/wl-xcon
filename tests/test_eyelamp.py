@@ -25,6 +25,7 @@ import time
 
 import pytest
 
+from _bounds import bounded  # noqa: F401 -- holds for every test here
 from _eyes import killed
 from wl_xcon import eyelamp
 from wl_xcon.actor import Box

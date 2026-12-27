@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import pytest
 
+from _bounds import bounded  # noqa: F401 -- holds for every test here
 from _frames import frame, idle, tracker, view
 from test_service import BY, _end, _open, _step
 from test_xgaze_service import opened, quick, until  # noqa: F401 -- `quick` is a fixture
