@@ -33,7 +33,7 @@ SECTIONS = [
 #: a field is whatever lies between two ` — `, so a field holding one is a line
 #: with too many fields, and says so.
 SEPARATOR = " — "
-ITEM = re.compile(r"^- \*\*(?P<id>XC-\d{3})\*\* (?P<rest>.*)$")
+ITEM = re.compile(r"^- \*\*(?P<id>XC-\d{3,4})\*\* (?P<rest>.*)$")
 #: Whatever sits in the bold, well-formed or not, so a malformed ID is reported as one.
 ANY_ID = re.compile(r"^- \*\*(?P<id>[^*]+)\*\* ")
 #: The origin *starts* with the date it arose. Anywhere would do for a reader, but a
@@ -42,7 +42,7 @@ ANY_ID = re.compile(r"^- \*\*(?P<id>[^*]+)\*\* ")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}, ")
 LINK = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
 WAITS = "waits on: "
-NEXT_FREE = re.compile(r"\*\*Next free ID: XC-(\d{3})\.\*\*")
+NEXT_FREE = re.compile(r"\*\*Next free ID: XC-(\d{3,4})\.\*\*")
 
 PREAMBLE_LIMIT = 25
 
@@ -137,7 +137,7 @@ def test_ids_are_well_formed_and_unique():
     """An ID is how a commit closes an item and how another item waits on it, so two
     items with one ID make both of those ambiguous."""
     ids = [m["id"] for _, line in _items() if (m := ANY_ID.match(line))]
-    malformed = [i for i in ids if not re.fullmatch(r"XC-\d{3}", i)]
+    malformed = [i for i in ids if not re.fullmatch(r"XC-(\d{3}|[1-9]\d{3})", i)]
     assert malformed == [], f"IDs not of the form XC-NNN: {malformed}"
     duplicated = sorted({i for i in ids if ids.count(i) > 1})
     assert duplicated == [], f"IDs used twice: {duplicated}"

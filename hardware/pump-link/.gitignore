@@ -1,0 +1,4 @@
+# KiCad's own local files; the lock names the user and the computer
+*.lck
+*.kicad_prl
+fp-info-cache

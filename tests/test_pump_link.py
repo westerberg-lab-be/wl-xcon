@@ -1,0 +1,143 @@
+"""The pump link's committed files: two halves with nothing in common, a dark light at rest, the stop circuit as reviewed.
+
+Reads the generated files as text, so no KiCad or ngspice is needed. KiCad's own checks are hardware/pump-link/gen/check.py.
+Each check on the netlist is run on a broken copy too, to show that it notices.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1] / "hardware" / "pump-link"
+sys.path.insert(0, str(ROOT / "gen"))
+import circuit  # noqa: E402
+
+Net = dict[str, dict[str, str]]
+
+
+def netlist() -> Net:
+    out: Net = {}
+    for line in (ROOT / "netlist.txt").read_text().splitlines():
+        ref, pad, net = line.split(" ", 2)
+        out.setdefault(ref, {})[pad] = net
+    return out
+
+
+def half(ref: str) -> str:
+    return {"1": "STOP", "2": "STAT"}[re.search(r"\d", ref).group(0)]
+
+
+def open_pin(net: str) -> bool:
+    return net.startswith("unconnected-")
+
+
+def faults(n: Net) -> list[str]:
+    """What is wrong with this netlist, in words; empty when nothing is."""
+    bad = [f"{ref}.{pad} is on {net}" for ref, pads in n.items() for pad, net in pads.items()
+           if not open_pin(net) and not net.startswith(half(ref) + "_")]
+    # the light: only from the stop half, and only through the gate that sleep closes
+    if any(half(r) == "STAT" for r in n if circuit_value(r) == "HFBR-1414TZ"):
+        bad.append("the status half has a light source")
+    for pin in ("10", "11", "13", "14", "16", "17", "18", "19", "21", "22", "23", "24"):
+        if not open_pin(n["U201"][pin]):
+            bad.append(f"the status chip drives {n['U201'][pin]}")
+    want = {("U101", "13"): "STOP_TXD", ("U101", "17"): "STOP_AWAKE", ("U103", "6"): "STOP_TXD", ("U103", "1"): "STOP_AWAKE",
+            ("U103", "3"): "STOP_GND", ("U103", "4"): "STOP_GATE", ("U103", "5"): "STOP_3V45", ("Q101", "1"): "STOP_GATE",
+            ("Q101", "2"): "STOP_GND", ("Q101", "3"): "STOP_LED_K", ("U104", "2"): "STOP_LED_A", ("U104", "3"): "STOP_LED_K",
+            ("U201", "20"): "STAT_RXD", ("U204", "6"): "STAT_DATA", ("U204", "2"): "STAT_RX5", ("U203", "1"): "STAT_RX5"}
+    bad += [f"{ref}.{pad} is not on {net}" for (ref, pad), net in want.items() if n[ref][pad] != net]
+    for ref, ends in {"R106": {"STOP_3V45", "STOP_TXD"}, "R107": {"STOP_AWAKE", "STOP_GND"}, "R108": {"STOP_GATE", "STOP_GND"}}.items():
+        if set(n[ref].values()) != ends:
+            bad.append(f"{ref} does not hold the light dark")
+    # a cracked capacitor straight across the USB supply can heat for good below the fuse's trip
+    for ref, pads in n.items():
+        if ref[0] == "C" and set(pads.values()) & {"STOP_5V", "STAT_5V", "STOP_VBUS", "STAT_VBUS"} and "soft" not in circuit_value(ref):
+            bad.append(f"{ref} on the USB supply is not soft-ended")
+    return bad
+
+
+def circuit_value(ref: str) -> str:
+    return next((p.value for p in circuit.PARTS if p.ref == ref), "")
+
+
+def test_the_netlist_is_sound():
+    assert faults(netlist()) == []
+
+
+@pytest.mark.parametrize(("ref", "pad", "net", "words"), [
+    ("C201", "2", "STOP_GND", "C201.2 is on STOP_GND"), ("J201", "SH", "STOP_GND", "J201.SH"), ("U201", "13", "STAT_RXD", "status chip drives"),
+    ("U103", "1", "STOP_3V45", "U103.1 is not on STOP_AWAKE"), ("R107", "2", "STOP_3V45", "R107 does not hold"),
+    ("R108", "2", "STOP_5V", "R108 does not hold"), ("C105", "1", "STOP_5V", "C105 on the USB supply"), ("U204", "6", "STAT_RX5", "U204.6")])
+def test_a_broken_netlist_is_noticed(ref, pad, net, words):
+    n = netlist()
+    n[ref][pad] = net
+    assert any(words in f for f in faults(n)), faults(n)
+
+
+def test_the_files_are_this_circuits():
+    n = netlist()
+    for p in circuit.PARTS:
+        for pad, net in p.nets.items():
+            assert open_pin(n[p.ref][pad]) if net is None else n[p.ref][pad] == net, (p.ref, pad)
+    rows = list(csv.DictReader((ROOT / "bom.csv").open()))
+    assert sorted(r for row in rows for r in row["References"].split()) == sorted(p.ref for p in circuit.PARTS)
+    assert all(row["MPN"] for row in rows)
+
+
+def copper(board: str) -> list[tuple[str, float, float]]:
+    """(net, least x, greatest x) of every track and via."""
+    out = []
+    for m in re.finditer(r"^\t\((segment|via)\b.*?^\t\)", board, re.M | re.S):
+        t = m.group(0)
+        xs = [float(x) for x in re.findall(r"\((?:start|end|at) ([-\d.]+) ", t)]
+        w = float(re.search(r"\((?:width|size) ([\d.]+)\)", t).group(1)) / 2
+        name = re.search(r'\(net (?:\d+ )?"([^"]+)"\)', t)
+        net = name.group(1) if name else re.search(rf'^\t\(net {re.search(r"[(]net ([0-9]+)[)]", t).group(1)} "([^"]*)"\)', board, re.M).group(1)
+        out.append((net, min(xs) - w, max(xs) + w))
+    return out
+
+
+def crossings(items: list[tuple[str, float, float]]) -> list[str]:
+    return [net for net, a, b in items if (b > 35.5 if net.startswith("STOP_") else a < 39.5)]
+
+
+def test_the_two_halves_keep_their_distance():
+    items = copper((ROOT / "pump-link.kicad_pcb").read_text())
+    assert {n.split("_")[0] for n, _, _ in items} == {"STOP", "STAT"}
+    assert crossings(items) == []
+    assert crossings([("STOP_5V", 30.0, 36.0)]) and crossings([("STAT_5V", 39.0, 45.0)])
+
+
+def sim() -> dict:
+    return json.loads((ROOT / "spice" / "results.json").read_text())
+
+
+def test_the_simulation_is_this_scripts():
+    assert sim()["run_py_sha256"] == hashlib.sha256((ROOT / "spice" / "run.py").read_bytes()).hexdigest()
+
+
+def test_the_light_is_within_its_limits():
+    for name, r in sim()["light"].items():
+        assert 51 <= r["ma_lit"] <= 100, name             # the budget starts from 51 mA; the LED's limit is 100 mA
+        assert r["ua_dark"] < 1, name
+        assert max(r["us_on_delay"], r["us_off_delay"]) < 5, name      # of a 104 us bit
+
+
+def test_the_supplies_and_the_receiver_are_within_theirs():
+    r = sim()
+    for port, v in r["supplies"].items():
+        assert v["v_stat_pump"] >= 3.0, port              # the converter's least for 25 mA
+        assert min(v["v_stop_chip"], v["v_stat_chip"]) >= 3.6, port
+    for name, v in r["receiver"].items():
+        assert v["v_lit"] < 0.8, name
+        assert v["v_dark"] > 2.74, name                   # U205's highest rising threshold
+        assert v["ns_to_dark"] < 868, name                # a tenth of an 8.68 us bit
+    for h, cases in r["plug"].items():
+        for case, v in cases.items():
+            assert max(v["v_chip"], v.get("v_pump", 0)) < 5.8, (h, case)      # the CP2105's absolute maximum

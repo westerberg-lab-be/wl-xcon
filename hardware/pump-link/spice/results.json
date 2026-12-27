@@ -1,0 +1,98 @@
+{
+  "run_py_sha256": "6dd165c3688cf9d6f33b3ba52cc9d54933bdc4be102647eb682cdcf647417afe",
+  "soft_short_w": {
+    "C106, C107 at the fuse's hold": 2.62,
+    "C106, C107 just under its trip": 5.25,
+    "C101 to C105, C201 to C204, C210": 0.46,
+    "C205 to C209": 0.23
+  },
+  "light": {
+    "least": {
+      "ma_lit": 52.35,
+      "ua_dark": 0.032,
+      "us_on_delay": 0.021,
+      "us_off_delay": 0.831
+    },
+    "typical": {
+      "ma_lit": 74.42,
+      "ua_dark": 0.042,
+      "us_on_delay": 0.013,
+      "us_off_delay": 0.831
+    },
+    "most": {
+      "ma_lit": 91.23,
+      "ua_dark": 0.049,
+      "us_on_delay": 0.009,
+      "us_off_delay": 0.831
+    },
+    "weak transistor": {
+      "ma_lit": 52.35,
+      "ua_dark": 0.032,
+      "us_on_delay": 0.021,
+      "us_off_delay": 0.831
+    }
+  },
+  "film_kohm": 37.8,
+  "plug": {
+    "stop": {
+      "0.8 uH, 0.3 ohm, 1.0 uF": {
+        "v_5v": 6.61,
+        "v_chip": 5.25
+      },
+      "1.6 uH, 0.15 ohm, 0.7 uF": {
+        "v_5v": 8.52,
+        "v_chip": 5.3
+      },
+      "0.8 uH, 0.15 ohm, 0.7 uF": {
+        "v_5v": 8.01,
+        "v_chip": 5.25
+      }
+    },
+    "status": {
+      "0.8 uH, 0.3 ohm, 1.0 uF": {
+        "v_5v": 5.25,
+        "v_chip": 5.25,
+        "v_pump": 5.21
+      },
+      "1.6 uH, 0.15 ohm, 0.7 uF": {
+        "v_5v": 5.25,
+        "v_chip": 5.25,
+        "v_pump": 5.25
+      },
+      "0.8 uH, 0.15 ohm, 0.7 uF": {
+        "v_5v": 5.25,
+        "v_chip": 5.25,
+        "v_pump": 5.25
+      }
+    }
+  },
+  "receiver": {
+    "least supply": {
+      "v_lit": 0.115,
+      "v_dark": 2.906,
+      "ns_to_dark": 90.3
+    },
+    "most supply": {
+      "v_lit": 0.145,
+      "v_dark": 3.6,
+      "ns_to_dark": 45.3
+    },
+    "typical": {
+      "v_lit": 0.084,
+      "v_dark": 3.442,
+      "ns_to_dark": 53.1
+    }
+  },
+  "supplies": {
+    "port 4.4 V": {
+      "v_stop_chip": 3.99,
+      "v_stat_chip": 4.01,
+      "v_stat_pump": 3.73
+    },
+    "port 4.4 V, one 30 ohm open": {
+      "v_stop_chip": 3.68,
+      "v_stat_chip": 3.68,
+      "v_stat_pump": 3.73
+    }
+  }
+}
