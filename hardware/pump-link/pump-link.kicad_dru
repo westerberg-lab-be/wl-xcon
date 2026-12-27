@@ -35,7 +35,7 @@
   (condition "A.Type == 'Pad' && (A.Reference == 'D101' || A.Reference == 'D201')")
   (constraint zone_connection solid))
 
-# C211's ground pad has one spoke, and a track of its own to a via beside it.
-(rule "C211's ground"
-  (condition "A.Type == 'Pad' && A.Reference == 'C211'")
+# C208's ground pad has one spoke, straight to a via of its own.
+(rule "C208's ground"
+  (condition "A.Type == 'Pad' && A.Reference == 'C208'")
   (constraint min_resolved_spokes 1))

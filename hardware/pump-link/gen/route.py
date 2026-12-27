@@ -95,7 +95,7 @@ def ground_vias(text: str) -> str:
 
 
 # Copper at the 30 ohm resistors' pads, which may carry 1 W each for good: (net, box on the front of the stop half's side of the board)
-HEAT = [("5V", 0.0, (3.2, 17.0, 7.2, 30.0)), ("CHIP5", 0.0, (10.0, 18.8, 12.4, 30.0)), ("5V", DX, (3.2, 31.0, 7.4, 39.5)), ("PUMP5", DX, (10.3, 32.0, 14.0, 38.0))]
+HEAT = [("5V", 0.0, (3.2, 17.0, 7.2, 30.0)), ("CHIP5", 0.0, (10.0, 18.8, 13.3, 30.0)), ("5V", DX, (3.2, 31.0, 7.4, 39.5)), ("PUMP5", DX, (10.3, 32.0, 12.9, 40.3))]
 
 
 def heat_areas(text: str) -> str:
@@ -114,12 +114,6 @@ def heat_areas(text: str) -> str:
             z = re.sub(r"\(pts.*?\n\t\t\t\)", f"(pts\n\t\t\t\t(xy {dx + x0:g} {y0:g}) (xy {dx + x1:g} {y0:g}) (xy {dx + x1:g} {y1:g}) (xy {dx + x0:g} {y1:g})\n\t\t\t)", z, count=1, flags=re.S)
             made.append(z)
     assert len(made) == 6
-    # the areas cut two pieces off the status half's ground on the front: each gets its own way to the back
-    if not re.search(rf"\(at {DX + 13.2:g} 22.8\)", text):
-        x0, y0 = DX + 14.025, 20.6                                          # C211's ground pad
-        made.append(f'\t(segment\n\t\t(start {x0:g} {y0:g})\n\t\t(end {DX + 12.95:g} {y0:g})\n\t\t(width 0.3)\n\t\t(layer "F.Cu")\n\t\t(net "STAT_GND")\n\t\t(uuid "{uid()}")\n\t)\n')
-        for x, y in ((DX + 12.95, y0), (DX + 13.2, 22.8)):
-            made.append(f'\t(via\n\t\t(at {x:g} {y:g})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n\t\t(net "STAT_GND")\n\t\t(uuid "{uid()}")\n\t)\n')
     end = text.rstrip().rindex(")")
     return text[:end] + "".join(made) + text[end:]
 

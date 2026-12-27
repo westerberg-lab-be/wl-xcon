@@ -168,6 +168,17 @@ def lay_supply(b: kp.Board) -> None:
         for y in (13.2, 14.2):
             track(gnd, "F.Cu", 0.5, (dx + 10.55, 13.7), (dx + 11.5, y))
             via(gnd, dx + 11.5, y)
+        # ground vias at the parts that switch: the chip's pad, C111, C101
+        for x, y in ((20.3, 21.2), (20.3, 22.0), (20.3, 22.8), (14.5, 19.5), (15.6, 24.5)):
+            via(gnd, dx + x, y)
+    via("STOP_GND", 17.0, 31.95)                                              # C106
+    # the converter: its input capacitor straight across pins 2 and 4, its flying one across 7 and 5
+    for net, y0, y1, cx in (("STAT_PUMP5", 39.67, 39.55, 14.0), ("STAT_GND", 40.98, 41.1, 14.0)):
+        track(net, "F.Cu", 0.3, (DX + 15.89, y0), (DX + cx, y1))
+    for net, y0, y1 in (("STAT_C1P", 39.67, 39.55), ("STAT_C1N", 40.98, 41.1)):
+        track(net, "F.Cu", 0.3, (DX + 20.11, y0), (DX + 22.0, y1))
+    for x, y in ((14.0, 42.15), (15.6, 41.95), (13.5, 36.6)):                 # C205, U203, C208
+        via("STAT_GND", DX + x, y)
 
 
 def placed(netlist: dict[str, dict[str, str]], ids: dict[str, str]) -> str:
@@ -249,9 +260,9 @@ RULES = """(version 1)
   (condition "A.Type == 'Pad' && (A.Reference == 'D101' || A.Reference == 'D201')")
   (constraint zone_connection solid))
 
-# C211's ground pad has one spoke, and a track of its own to a via beside it.
-(rule "C211's ground"
-  (condition "A.Type == 'Pad' && A.Reference == 'C211'")
+# C208's ground pad has one spoke, straight to a via of its own.
+(rule "C208's ground"
+  (condition "A.Type == 'Pad' && A.Reference == 'C208'")
   (constraint min_resolved_spokes 1))
 """
 
