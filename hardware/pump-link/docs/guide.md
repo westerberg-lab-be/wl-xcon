@@ -45,4 +45,4 @@ Have a meter, an oscilloscope and a way to see 820 nm light (a power meter set t
 3. Plug in the STATUS half alone. 3.45 V at TP204, 4.75 to 5.25 V at TP203.
 4. Read each chip's serial number and enter both in the port rule (design document, section 7).
 5. No pump connected yet: 3 s of light would lock it, and a person would have to unlock it there. Send a break of 3 s on the stop port: light, **and dark again after it**. The voltage across R109 divided by 43 Ω is 51 to 94 mA.
-6. Then the whole bench list, B1 to B15, in the design document, section 10. No pump and no animal before it is passed.
+6. Then the whole bench list, B1 to B16, in the design document, section 10. No pump and no animal before it is passed.

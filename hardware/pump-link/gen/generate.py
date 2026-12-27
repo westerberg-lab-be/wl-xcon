@@ -248,6 +248,11 @@ RULES = """(version 1)
 (rule "the clamps' ground"
   (condition "A.Type == 'Pad' && (A.Reference == 'D101' || A.Reference == 'D201')")
   (constraint zone_connection solid))
+
+# C211's ground pad has one spoke, and a track of its own to a via beside it.
+(rule "C211's ground"
+  (condition "A.Type == 'Pad' && A.Reference == 'C211'")
+  (constraint min_resolved_spokes 1))
 """
 
 # The project names KiCad's own libraries too: kicad-cli without a user's global tables then checks every part against them.

@@ -1,5 +1,5 @@
 {
-  "run_py_sha256": "932e9087cc009ef1d710d7c3115719e626ac6047946f51c97e21ccdebffa569e",
+  "run_py_sha256": "8130a8bfbf570568e81da0a44bdc805b30d1c1445a7f8038e7f2d425861ae382",
   "heat_w": {
     "D101 at the fuse's hold": 2.62,
     "D101 just under its trip": 5.25,
@@ -492,6 +492,404 @@
       "converter": [
         -0.18,
         5.22
+      ]
+    }
+  },
+  "doubled": {
+    "plug-in, stop, port 5.25 V": {
+      "v_5v": 5.54,
+      "v_chip": 5.25,
+      "v_c106": 1.49
+    },
+    "plug-in, status, port 5.25 V": {
+      "v_5v": 5.6,
+      "v_chip": 5.25,
+      "v_converter": 5.24
+    },
+    "plug-in, stop, port 5.5 V": {
+      "v_5v": 5.81,
+      "v_chip": 5.5,
+      "v_c106": 1.56
+    },
+    "plug-in, status, port 5.5 V": {
+      "v_5v": 5.87,
+      "v_chip": 5.5,
+      "v_converter": 5.49
+    },
+    "plug-in, stop, one open, port 5.25 V": {
+      "v_5v": 5.54,
+      "v_chip": 5.25
+    },
+    "plug-in, status, one open, port 5.25 V": {
+      "v_5v": 5.6,
+      "v_chip": 5.25,
+      "v_converter": 5.19
+    },
+    "plug-in, status, converter open, port 5.25 V": {
+      "v_5v": 5.41,
+      "v_chip": 5.2,
+      "v_converter": 5.41
+    },
+    "plug-in, stop, one open, port 5.5 V": {
+      "v_5v": 5.81,
+      "v_chip": 5.5
+    },
+    "plug-in, status, one open, port 5.5 V": {
+      "v_5v": 5.87,
+      "v_chip": 5.5,
+      "v_converter": 5.44
+    },
+    "plug-in, status, converter open, port 5.5 V": {
+      "v_5v": 5.67,
+      "v_chip": 5.44,
+      "v_converter": 5.67
+    },
+    "cable out, port 5.25 V": {
+      "5v": [
+        2.42,
+        5.22
+      ],
+      "chip": [
+        2.46,
+        4.94
+      ],
+      "led_anode": [
+        1.52,
+        1.79
+      ]
+    },
+    "cable out, port 5.5 V": {
+      "5v": [
+        2.49,
+        5.47
+      ],
+      "chip": [
+        2.53,
+        5.19
+      ],
+      "led_anode": [
+        1.52,
+        1.81
+      ]
+    },
+    "short lets go, stop, 2 whole, 0.7 A": {
+      "5v": [
+        -0.29,
+        10.04
+      ],
+      "chip": [
+        0,
+        5.44
+      ],
+      "q101": [
+        -0.0,
+        8.75
+      ],
+      "led_reverse": [
+        -2.14,
+        3.84
+      ]
+    },
+    "short lets go, stop, 2 whole, 4 A": {
+      "5v": [
+        -0.03,
+        14.21
+      ],
+      "chip": [
+        0,
+        6.43
+      ],
+      "q101": [
+        -0.0,
+        12.92
+      ],
+      "led_reverse": [
+        -2.5,
+        6.92
+      ]
+    },
+    "short lets go, stop, 2 whole, 10 A": {
+      "5v": [
+        0,
+        16.27
+      ],
+      "chip": [
+        0,
+        7.85
+      ],
+      "q101": [
+        -0.0,
+        14.77
+      ],
+      "led_reverse": [
+        -2.64,
+        7.74
+      ]
+    },
+    "short lets go, stop, 2 whole, 30 A": {
+      "5v": [
+        0,
+        23.23
+      ],
+      "chip": [
+        0,
+        11.01
+      ],
+      "q101": [
+        0,
+        21.95
+      ],
+      "led_reverse": [
+        -3.2,
+        11.26
+      ]
+    },
+    "short lets go, stop, 2 whole, -3.0 A": {
+      "5v": [
+        -13.69,
+        9.74
+      ],
+      "chip": [
+        -0.66,
+        5.2
+      ],
+      "q101": [
+        -0.7,
+        9.4
+      ],
+      "led_reverse": [
+        -2.13,
+        13.69
+      ]
+    },
+    "short lets go, stop, 1 whole, 0.7 A": {
+      "5v": [
+        -0.26,
+        10.04
+      ],
+      "chip": [
+        0,
+        5.65
+      ],
+      "q101": [
+        -0.0,
+        8.75
+      ],
+      "led_reverse": [
+        -2.14,
+        3.82
+      ]
+    },
+    "short lets go, stop, 1 whole, 4 A": {
+      "5v": [
+        0,
+        14.21
+      ],
+      "chip": [
+        0,
+        7.41
+      ],
+      "q101": [
+        -0.0,
+        12.92
+      ],
+      "led_reverse": [
+        -2.5,
+        6.78
+      ]
+    },
+    "short lets go, stop, 1 whole, 10 A": {
+      "5v": [
+        0,
+        16.27
+      ],
+      "chip": [
+        0,
+        9.61
+      ],
+      "q101": [
+        -0.0,
+        14.77
+      ],
+      "led_reverse": [
+        -2.64,
+        7.46
+      ]
+    },
+    "short lets go, stop, 1 whole, 30 A": {
+      "5v": [
+        0,
+        23.23
+      ],
+      "chip": [
+        0,
+        13.49
+      ],
+      "q101": [
+        0,
+        21.95
+      ],
+      "led_reverse": [
+        -3.2,
+        10.79
+      ]
+    },
+    "short lets go, stop, 1 whole, -3.0 A": {
+      "5v": [
+        -13.69,
+        9.67
+      ],
+      "chip": [
+        -1.29,
+        5.23
+      ],
+      "q101": [
+        -0.7,
+        9.37
+      ],
+      "led_reverse": [
+        -2.12,
+        13.69
+      ]
+    },
+    "short lets go, status, 2 whole, 0.7 A": {
+      "5v": [
+        -0.23,
+        9.76
+      ],
+      "chip": [
+        0,
+        5.43
+      ],
+      "converter": [
+        0,
+        5.43
+      ]
+    },
+    "short lets go, status, 2 whole, 4 A": {
+      "5v": [
+        0,
+        14.4
+      ],
+      "chip": [
+        0,
+        6.36
+      ],
+      "converter": [
+        0,
+        6.36
+      ]
+    },
+    "short lets go, status, 2 whole, 10 A": {
+      "5v": [
+        0,
+        16.46
+      ],
+      "chip": [
+        0,
+        7.63
+      ],
+      "converter": [
+        0,
+        7.63
+      ]
+    },
+    "short lets go, status, 2 whole, 30 A": {
+      "5v": [
+        0,
+        23.09
+      ],
+      "chip": [
+        0,
+        10.32
+      ],
+      "converter": [
+        0,
+        10.32
+      ]
+    },
+    "short lets go, status, 2 whole, -3.0 A": {
+      "5v": [
+        -13.62,
+        9.55
+      ],
+      "chip": [
+        -0.63,
+        5.2
+      ],
+      "converter": [
+        -0.63,
+        5.2
+      ]
+    },
+    "short lets go, status, 1 whole, 0.7 A": {
+      "5v": [
+        -0.2,
+        9.76
+      ],
+      "chip": [
+        0,
+        5.63
+      ],
+      "converter": [
+        0,
+        5.43
+      ]
+    },
+    "short lets go, status, 1 whole, 4 A": {
+      "5v": [
+        0,
+        14.4
+      ],
+      "chip": [
+        0,
+        7.28
+      ],
+      "converter": [
+        0,
+        6.38
+      ]
+    },
+    "short lets go, status, 1 whole, 10 A": {
+      "5v": [
+        0,
+        16.46
+      ],
+      "chip": [
+        0,
+        9.27
+      ],
+      "converter": [
+        0,
+        7.66
+      ]
+    },
+    "short lets go, status, 1 whole, 30 A": {
+      "5v": [
+        0,
+        23.09
+      ],
+      "chip": [
+        0,
+        12.8
+      ],
+      "converter": [
+        0,
+        10.35
+      ]
+    },
+    "short lets go, status, 1 whole, -3.0 A": {
+      "5v": [
+        -13.62,
+        9.48
+      ],
+      "chip": [
+        -1.21,
+        5.23
+      ],
+      "converter": [
+        -0.63,
+        5.2
       ]
     }
   },

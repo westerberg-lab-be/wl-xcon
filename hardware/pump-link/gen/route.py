@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from circuit import DX  # noqa: E402
 from generate import GAP, H, KICAD_CLI, NAME, ROOT, SIDE, W, build, seeded  # noqa: E402
 
 ARGS = ["--nets", "*", "--grid-step", "0.05", "--escalation", "off", "--no-fix-drc-settings", "--same-net-pad-clearance", "0.1"]
@@ -93,10 +94,56 @@ def ground_vias(text: str) -> str:
     return text[:end] + "".join(out) + text[end:]
 
 
+# Copper at the 30 ohm resistors' pads, which may carry 1 W each for good: (net, box on the front of the stop half's side of the board)
+HEAT = [("5V", 0.0, (3.2, 17.0, 7.2, 30.0)), ("CHIP5", 0.0, (10.0, 18.8, 12.4, 30.0)), ("5V", DX, (3.2, 31.0, 7.4, 39.5)), ("PUMP5", DX, (10.3, 32.0, 14.0, 38.0))]
+
+
+def heat_areas(text: str) -> str:
+    """Lay copper areas around the resistors' pads, over the ground area and filled around everything else; joined whole to the pads."""
+    uid = seeded("heat-area")
+    made = []
+    for h, dx in (("STOP", 0.0), ("STAT", DX)):
+        like = next(z for z in re.findall(r"^\t\(zone\n.*?^\t\)\n", text, re.M | re.S) if f'(name "{h}_GND_F")' in z)
+        like = re.sub(r"^\t\t\(filled_polygon.*?^\t\t\)\n", "", like, flags=re.M | re.S)
+        for net, side, (x0, y0, x1, y1) in HEAT:
+            if side not in (0.0, dx) or (net == "PUMP5" and h == "STOP") or (side == DX and h == "STOP"):
+                continue
+            z = like.replace(f'(net "{h}_GND")', f'(net "{h}_{net}")').replace(f'(name "{h}_GND_F")', f'(name "{h}_{net}_HEAT_{y0:g}")')
+            z = re.sub(r'\(uuid "[^"]+"\)', f'(uuid "{uid()}")', z, count=1).replace("(hatch edge 0.5)\n", "(hatch edge 0.5)\n\t\t(priority 1)\n", 1)
+            z = z.replace("(connect_pads\n", "(connect_pads yes\n", 1)
+            z = re.sub(r"\(pts.*?\n\t\t\t\)", f"(pts\n\t\t\t\t(xy {dx + x0:g} {y0:g}) (xy {dx + x1:g} {y0:g}) (xy {dx + x1:g} {y1:g}) (xy {dx + x0:g} {y1:g})\n\t\t\t)", z, count=1, flags=re.S)
+            made.append(z)
+    assert len(made) == 6
+    # the areas cut two pieces off the status half's ground on the front: each gets its own way to the back
+    if not re.search(rf"\(at {DX + 13.2:g} 22.8\)", text):
+        x0, y0 = DX + 14.025, 20.6                                          # C211's ground pad
+        made.append(f'\t(segment\n\t\t(start {x0:g} {y0:g})\n\t\t(end {DX + 12.95:g} {y0:g})\n\t\t(width 0.3)\n\t\t(layer "F.Cu")\n\t\t(net "STAT_GND")\n\t\t(uuid "{uid()}")\n\t)\n')
+        for x, y in ((DX + 12.95, y0), (DX + 13.2, 22.8)):
+            made.append(f'\t(via\n\t\t(at {x:g} {y:g})\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n\t\t(net "STAT_GND")\n\t\t(uuid "{uid()}")\n\t)\n')
+    end = text.rstrip().rindex(")")
+    return text[:end] + "".join(made) + text[end:]
+
+
+def areas_only() -> int:
+    board = ROOT / f"{NAME}.kicad_pcb"
+    text = re.sub(r'^\t\(zone\n(?:(?!^\t\)).*\n)*?\t\t\(name "[^"]*_HEAT_[^"]*"\)\n(?:(?!^\t\)).*\n)*^\t\)\n', "", board.read_text(), flags=re.M)
+    assert "_HEAT_" not in text
+    board.write_text(heat_areas(text))
+    found = drc(board, "--refill-zones", "--save-board", "--schematic-parity")
+    board.with_suffix(".json").unlink()
+    for v in found["violations"] + found["unconnected_items"] + found.get("schematic_parity", []):
+        print(v["severity"], v["type"], v["description"][:90], [i["description"][:60] for i in v["items"]][:2])
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--krt", type=Path, required=True)
-    krt = ap.parse_args().krt.resolve()
+    ap.add_argument("--krt", type=Path)
+    ap.add_argument("--areas", action="store_true", help="only lay the resistors' copper areas anew on the committed board")
+    args = ap.parse_args()
+    if args.areas:
+        return areas_only()
+    krt = args.krt.resolve()
     files, board = build()
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp) / "in", Path(tmp) / "out"
@@ -126,7 +173,7 @@ def main() -> int:
         for p, t in files.items():      # the router may rewrite the project files
             (out / p.name).write_text(t)
         drc(done, "--refill-zones", "--save-board")          # KiCad writes the file anew: ground_vias reads its format only
-        done.write_text(ground_vias(done.read_text()))
+        done.write_text(heat_areas(ground_vias(done.read_text())))
         print(f"took out {prune(done)} loose ends")
         found = drc(done, "--refill-zones", "--save-board", "--schematic-parity")
         for v in found["violations"] + found["unconnected_items"] + found.get("schematic_parity", []):

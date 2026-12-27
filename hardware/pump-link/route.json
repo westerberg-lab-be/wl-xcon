@@ -1,0 +1,16 @@
+{
+  "router": "KiCadRoutingTools py_router/route.py",
+  "router_commit": "3235ba66e5a87117a2ccc71f77dc459be3fe98ff",
+  "router_args": [
+    "--nets",
+    "*",
+    "--grid-step",
+    "0.05",
+    "--escalation",
+    "off",
+    "--no-fix-drc-settings",
+    "--same-net-pad-clearance",
+    "0.1"
+  ],
+  "placed_sha256": "0d41e2422c8609938a34612753f9379c1fe36186dabf82ba5c2163d6b5478c75"
+}

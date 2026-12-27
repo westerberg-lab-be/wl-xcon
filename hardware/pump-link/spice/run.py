@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -208,6 +209,20 @@ def receiver(v3: float, r_up: float, leak_ua: float, vol: float) -> dict:
 FUSE = {"STOP": (0.50, 1.00, 1.3), "STAT": (0.14, 0.34, 6.5)}       # hold A, trip A, greatest ohm; Bourns MF-MSMF Rev. BE, 23 C
 
 
+def doubled(case, *args):
+    """`case` once more with twice the inductance of every cable, for the lab's common measure of voltage peaks."""
+    global ngspice
+    plain = ngspice
+
+    def twice(cards, control, vectors):
+        return plain(re.sub(r"^(LC \S+ \S+ )([\d.]+)u", lambda m: f"{m[1]}{2 * float(m[2])}u", cards, flags=re.M), control, vectors)
+    ngspice = twice
+    try:
+        return case(*args)
+    finally:
+        ngspice = plain
+
+
 def supplies(vport: float, one_open: bool = False) -> dict:
     """The least voltages behind each half's fuse and resistors, everything lit. Chip 18.7 mA; the converter draws twice what it
     gives (doubling) and 0.4 mA; the receiver 10 mA (AV02-0176EN p.26)."""
@@ -241,6 +256,11 @@ def results() -> dict:
             "plug_one_open": {f"{h}, {g} gone, port {v} V": plug_with_one_open(h, v, g) for h, g in
                               (("stop", "one"), ("stop", "both"), ("status", "one"), ("status", "both"), ("status", "converter")) for v in (5.25, 5.5)},
             "short_lets_go": {f"{h}, {a} A, {n} whole": short_lets_go(h, a, n) for h in ("stop", "status") for n in (2, 1) for a in (0.35, 1.5, 2, 5, 15, -1.5)},
+            "doubled": {**{f"plug-in, {h}, port {v} V": doubled(f, v, r) for v in (5.25, 5.5) for h, f, r in (("stop", plug_stop, 100), ("status", converter_at_plug_in, 30))},
+                        **{f"plug-in, {h}, {g} open, port {v} V": doubled(plug_with_one_open, h, v, g) for v in (5.25, 5.5)
+                           for h, g in (("stop", "one"), ("status", "one"), ("status", "converter"))},
+                        **{f"cable out, port {v} V": doubled(cable_out, v) for v in (5.25, 5.5)},
+                        **{f"short lets go, {h}, {n} whole, {2 * a} A": doubled(short_lets_go, h, 2 * a, n) for h in ("stop", "status") for n in (2, 1) for a in (0.35, 2, 5, 15, -1.5)}},
             "cable_out": {"port 5.25 V": cable_out(5.25), "port 5.5 V": cable_out(5.5)},
             "converter": {"port 5.25 V": converter_at_plug_in(5.25, 30), "port 5.5 V": converter_at_plug_in(5.5, 30),
                           "port 5.25 V, without R206": converter_at_plug_in(5.25, 0.001)},

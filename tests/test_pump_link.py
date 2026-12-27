@@ -147,7 +147,7 @@ def test_the_ceramics_stand_away_from_the_edges():
 
 
 def copper(board: str) -> list[tuple[str, float, float]]:
-    """(net, least x, greatest x) of every track and via."""
+    """(net, least x, greatest x) of every track, via and filled area."""
     out = []
     for m in re.finditer(r"^\t\((segment|via)\b.*?^\t\)", board, re.M | re.S):
         t = m.group(0)
@@ -156,6 +156,10 @@ def copper(board: str) -> list[tuple[str, float, float]]:
         name = re.search(r'\(net (?:\d+ )?"([^"]+)"\)', t)
         net = name.group(1) if name else re.search(rf'^\t\(net {re.search(r"[(]net ([0-9]+)[)]", t).group(1)} "([^"]*)"\)', board, re.M).group(1)
         out.append((net, min(xs) - w, max(xs) + w))
+    for zone in re.findall(r"^\t\(zone\n.*?^\t\)", board, re.M | re.S):
+        for fill in re.findall(r"^\t\t\(filled_polygon.*?^\t\t\)", zone, re.M | re.S):
+            xs = [float(x) for x in re.findall(r"\(xy ([-\d.]+) ", fill)]
+            out.append((re.search(r'\(net "([^"]+)"\)', zone).group(1), min(xs), max(xs)))
     return out
 
 
@@ -164,7 +168,10 @@ def crossings(items: list[tuple[str, float, float]]) -> list[str]:
 
 
 def test_the_two_halves_keep_their_distance():
-    items = copper((ROOT / "pump-link.kicad_pcb").read_text())
+    board = (ROOT / "pump-link.kicad_pcb").read_text()
+    items = copper(board)
+    assert board.count("(filled_polygon") >= 10                 # four ground areas and six at the resistors
+    assert crossings(copper(board.replace("(xy 39.5 ", "(xy 38 ")))          # KiCad's check refills areas, so it would not see this
     assert {n.split("_")[0] for n, _, _ in items} == {"STOP", "STAT"}
     assert crossings(items) == []
     assert crossings([("STOP_5V", 30.0, 36.0)]) and crossings([("STAT_5V", 39.0, 45.0)])
@@ -234,6 +241,19 @@ def test_a_current_that_stops_at_once_is_as_the_document_says():
     assert max(v["converter"][1] for c, v in short.items() if c.startswith("status") and "15 A" not in c) < 6.0
     for v in out.values():
         assert min(v["chip"][0], v["5v"][0]) >= 0 and v["chip"][1] < 5.8
+
+
+def test_the_peaks_at_twice_the_inductance_are_as_the_document_says():
+    twice = sim()["doubled"]
+    ordinary = {c: v for c, v in twice.items() if not c.startswith("short lets go")}
+    assert len(ordinary) == 12
+    for case, v in ordinary.items():
+        chip = v["chip"] if "chip" in v else [0, v["v_chip"]]
+        assert chip[0] >= 0 and chip[1] <= 5.5 and v.get("v_converter", 0) < 6.0, case
+    for h in ("stop", "status"):
+        assert twice[f"short lets go, {h}, 1 whole, 0.7 A"]["chip"][1] < 5.8         # behind the resistors
+        assert twice[f"short lets go, {h}, 2 whole, 4 A"]["chip"][1] > 5.8           # the accepted case
+    assert twice["short lets go, stop, 2 whole, 30 A"]["q101"][1] < 0.85 * 30
 
 
 def test_one_open_capacitor_spares_the_chip():

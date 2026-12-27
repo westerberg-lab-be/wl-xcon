@@ -202,9 +202,30 @@ ground only at the same voltages. The CP2105 bears 5.8 V, the converter 6.0 V an
 | The same, at the moment the cable's current rings backward (−1.5 A) | the raw 5 V swings to −11 V for less than 1 µs; the chip to −0.2 V, −0.4 with one capacitor open |
 | The LED in these last three | reverse voltage up to 9 V, 11 V in the last; its limit is 1.8 V as we remember it (UNVERIFIED). R109 holds the current to 0.2 A, for less than 1 µs |
 
+**Seen a second time, independently:** wl-xarcade's own model gives 5.59, 6.04 and 7.29 V at 2, 5 and 15 A, and 5.90, 6.75 and 8.87 V with one capacitor open (its simulation, passed on by the coordinating session). It also shows that the table is
+the bound for a short that **chatters,** with the chip's capacitors still charged. One short that starts in normal running first drains them: then the chip sees at most 5.35 V with both (1.6 to 5 µH, 0.3 Ω or more in
+the loop); with one open 5.7 V at 3 µH, and 8.0 V at 5 µH, a cable longer than we allow. Its reviewer agrees with accepting the case.
+
 **So one case can kill a chip or the LED:** a metal sliver, a probe or a cracked part that shorts the raw 5 V and lets go again within microseconds, at more than about 4 A, or 2 A with a capacitor already open. No single part of ours does it by
 its usual fault: a clamp that fails short stays short. A dead chip means that its port is gone, at once; a dead LED on the stop half means "can't stop" within 10 minutes (☆). **Accepted, no part changes.** The one cheap gain would be
 the one-way clamp, CDSOD323-T08: it ends the swing below ground and most of the LED's reverse voltage, but not the jump upward, and soldered the wrong way round it is a short. For the reviewer.
+
+### Held against the lab's measure for voltage peaks
+
+The measure (provisional, 2026-12-27) asks that a peak stays 15 % under the absolute maximum, below ground too, and shows each figure once more at twice the assumed current and inductance.
+
+| Part, absolute maximum, less 15 % | Case, port 5.25 / 5.5 V | Peak | At twice the current and inductance | |
+|---|---|---|---|---|
+| **CP2105,** 5.8 V, 4.93 V | plug-in, also with one capacitor open | 5.25 / 5.5 V | the same | short of 15 %, **nothing to cure:** it is the port's own voltage, which USB lets rise to 5.5 V; the switching adds nothing |
+| | a short behind 15 Ω lets go | 5.3 V | 5.4 V; 5.7 with one open | the same |
+| **Converter,** 6.0 V, 5.1 V | plug-in | 5.24 / 5.49 V | the same | short of 15 %, for the same reason |
+| | plug-in, its capacitor C205 open | 5.55 / 5.81 V | 5.4 / 5.7 V | short of 15 %; needs a crack first |
+| Q101, 30 V, 25.5 V | the worst short on the raw 5 V, 15 A | 16 V | 22 V at 30 A | holds |
+| C106 behind R110, 25 V, 21 V | any | under 6 V | under 6 V | holds |
+| CP2105 and converter below ground, −0.3 V assumed for both, −0.26 V | cable out, plug-in, a short behind the resistors | 0 V | 0 V | holds |
+| | **a dead short on the raw 5 V lets go** | above | CP2105 **6.4 V at 4 A, 7.9 V at 10 A;** with one open **7.4 and 9.6 V.** Ringing back at −3 A: −0.7 V, −1.3 with one open | over; accepted as above |
+
+The CP2105's limit below ground isn't in the figures we have (Silicon Labs' site refused us), so the converter's is used for it.
 
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 lies along the nearest one. R110, which may get warm for good, is
 4 mm from C106 and more than 25 mm from the fiber parts. The board has no screws, and
@@ -364,8 +385,17 @@ but the socket stands before a fuse. The fuses hold 0.50 A (F101) and 0.14 A (F2
 | R109 (43 Ω, 1 W), the LED and Q101 both shorted | 0.65 / 0.71 W | 1 / 0.82 W | no | ☆: "can't stop" |
 | R110 (100 Ω, 1 W) | 0.28 / 0.31 W | 1 / 0.82 W | no | not |
 
-None is overloaded, none needs to open, and **no fuse has to end it.** If one of the two 30 Ω opens, the other's heat stays the same. **To be judged on the routed board:** YAGEO's sheet names no copper as a condition for its ratings (as wl-xarcade
-read it), but the heat has to go somewhere, and C101 and C111 stand 1 to 3 mm from R103 and R104.
+None is overloaded, none needs to open, and **no fuse has to end it.** If one of the two 30 Ω opens, the other's heat stays the same. YAGEO's sheet names no copper as a condition for its ratings (as wl-xarcade
+read it), but the heat has to go somewhere, so the routed board gives these resistors copper areas of their own, 35 µm thick, joined whole to the pads, with the ground on the back under them:
+
+| Resistors | Copper on the 5 V side | Copper on the far side | Nearest part (pad to pad) |
+|---|---|---|---|
+| R103 with R104 | 52 mm² | 25 mm² | C111, 1.2 mm; C103, 2.2 mm; C101, 2.6 mm |
+| R203 with R204 | 52 mm² | 27 mm² | C211, 1.2 mm; C203, 2.2 mm; C201, 2.6 mm |
+| R206 | 36 mm² | 21 mm² | C208, 2.5 mm; U203, 3.3 mm |
+
+R109 and R110 have only their tracks: at most 0.71 and 0.31 W of 1 W. **How hot it gets is not known** until bench step B16: no temperature is calculated or measured, and the capacitors beside the pads may pass their 125 °C while such a short lasts. That is
+accepted, because the port is already gone then, or the pump's status, and those capacitors all sit behind the same resistors, never on the raw 5 V. **For the reviewer to judge.**
 
 **Each capacitor, open and short, side by side:**
 
@@ -502,6 +532,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B13 | Unplug the status cable during a break, and the stop cable during status | the other half goes on |
 | B14 | Resistances without power: R106, R107, R108; R103 ‖ R104, R203 ‖ R204 = 15 Ω; R110 = 100 Ω, R206 = 30 Ω | within 2 % where no chip is in parallel; else as the first good board |
 | B15 | Then with the pump: HELLO, 0.3 s of light, a lock, an unlock, with and without water | as the interface says |
+| B16 | On the spare board, no pump: unplugged, bridge C111 with a soldered wire, plug in for 15 minutes, and read the temperature of R103, C111 and C101; the same with C211, and with C205 for R206 | written down; no part or board turns brown. It settles what section 5 leaves open |
 
 **Once a year,** and after any repair: B9, B11 and B14, by a person at the pump and outside any session.
 
@@ -516,6 +547,8 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
    2026-12-27, because it takes something foreign on the board, what breaks shows at once or at the next `HELLO`, and no juice comes from it. The clamp stays two-way. The reviewer judges.
 7. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
 8. The light's room of 1.2 dB with one coupling, once the real path is known.
+9. The heat beside the 2 W resistors while a short lasts (section 5): copper areas are drawn, no temperature is known before B16.
+10. The peaks closer than 15 % to a limit (section 4, the lab's measure): judged as nothing to cure.
 
 **What the owner should hear with the order:**
 
