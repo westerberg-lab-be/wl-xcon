@@ -59,6 +59,35 @@ RQ K 0 1e8"""
             "us_on_delay": round((first - 100e-6) * 1e6, 3), "us_off_delay": round((last - 204.17e-6) * 1e6, 3)}
 
 
+def light_on(vbus: float, vf60: float, r_led: float, uh: float, ohm: float, reserve: float) -> dict:
+    """The stop light coming on for good, 5 ms, behind a cable of `uh` and `ohm` (fuse included), `reserve` uF at C106 and C107.
+    The chip draws its most, 18.7 mA, behind 15 ohm with 0.77 uF. Is the light at its level at once, and does the chip's supply dip?"""
+    beta = 1 / (0.048 * (2.5 - 1.45))
+    cards = f"""VB PORT 0 {vbus}
+LC PORT A1 {uh}u
+RC A1 P5 {ohm}
+CB P5 0 {reserve}u
+RCH P5 CHIP 15.15
+CCH CHIP 0 0.77u
+ICH CHIP 0 18.7m
+RL P5 A {r_led}
+{led('1', 'A', 'K', vf60)}
+M1 K G 0 0 SW L=1u W=1u
+.model SW NMOS(LEVEL=1 VTO=1.45 KP={beta:.5g} CGSO=0 CGDO=0)
+CG G 0 630p
+RG G 0 4.7k
+VT T 0 PULSE(0 3.3 100u 5n 5n 5m 1)
+RT T G 37
+RQ K 0 1e8"""
+    rows = ngspice(cards, "tran 50n 5.2m 0 50n", "v(P5) v(CHIP) v(A)")
+    ma = [(t, (p5 - a) / r_led * 1e3) for t, p5, _, a in rows]
+    final = next(i for t, i in ma if t > 5.0e-3)
+    lit = [(t, p5, chip, i) for (t, p5, chip, _), (_, i) in zip(rows, ma, strict=True) if 101e-6 < t < 5.0e-3]
+    return {"ma_final": round(final, 2), "ma_least_after_1us": round(min(v[3] for v in lit), 2), "ma_most": round(max(v[3] for v in lit), 2),
+            "v_5v_least": round(min(v[1] for v in lit), 3), "v_chip_before": round(next(r[2] for r in rows if r[0] > 90e-6), 3),
+            "v_chip_least": round(min(v[2] for v in lit), 3)}
+
+
 def film(vbus: float) -> float:
     """The largest resistance of a wet film from 5 V to Q101's gate that lifts it to its least threshold, 0.65 V, in kohm.
     Leakage: U103 without supply 10 uA, the gate 0.1 uA."""
@@ -66,12 +95,13 @@ def film(vbus: float) -> float:
     return round(max(r for r, v in rows if v >= 0.65) / 1e3, 1)
 
 
-def plug(half: str, cable_uh: float, loop: float, small: float) -> dict:
-    """The cable plugged into a live port of 5.25 V: the highest voltage at each supply pin. `small`: what is left of each 1 uF."""
+def plug(half: str, cable_uh: float, loop: float, small: float, reserve: float = 4.8) -> dict:
+    """The cable plugged into a live port of 5.25 V: the highest voltage at each supply pin. `small`: what is left of each 1 uF;
+    `reserve`: of C106 and C107."""
     c = f"{small}u"
     cards = f"VP PORT 0 PWL(0 0 10n 5.25)\nLC PORT A {cable_uh}u\nRL A P5 {loop}\nRCH P5 CHIP 15\nCCH CHIP 0 {c}\n"
     if half == "stop":
-        cards += "CB P5 0 4.8u\n"
+        cards += f"CB P5 0 {reserve}u\n"
         rows = ngspice(cards, "tran 10n 150u 0 10n uic", "v(P5) v(CHIP)")
         return {"v_5v": round(max(r[1] for r in rows), 2), "v_chip": round(max(r[2] for r in rows), 2)}
     cards += f"CB P5 0 100p\nRPU P5 PUMP 30\nCPU PUMP 0 {c}\n"
@@ -116,6 +146,9 @@ def results() -> dict:
               "most": light(5.5, 1.48, lo, 0.05, 3.6, 0.65), "weak transistor": light(4.4, 2.09, hi, 1.3, 3.0, 1.45)}
     return {"run_py_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "soft_short_w": soft_shorts(), "light": lights, "film_kohm": film(5.5),
             "plug": {h: {f"{l} uH, {r} ohm, {c} uF": plug(h, l, r, c) for l, r, c in ((0.8, 0.3, 1.0), (1.6, 0.15, 0.7), (0.8, 0.15, 0.7))} for h in ("stop", "status")},
+            "plug_stop_2uF": {f"{l} uH, {r} ohm": plug("stop", l, r, 0.7, 2.0) for l, r in ((0.8, 0.3), (0.8, 0.15), (1.6, 0.15))},
+            "light_on": {f"{v} V, {c} uF, {l} uH": light_on(v, vf, r, l, o, c)
+                         for v, vf, r, o in ((4.4, 2.09, hi, 1.45), (5.25, 1.48, lo, 0.2)) for c in (4.8, 2.0) for l in (0.8, 1.6)},
             "receiver": {"least supply": receiver(3.3, 1515, 260, 0.5), "most supply": receiver(3.6, 1485, 0, 0.5), "typical": receiver(3.45, 1500, 5, 0.3)},
             "supplies": {"port 4.4 V": supplies(4.4), "port 4.4 V, one 30 ohm open": supplies(4.4, True)}}
 

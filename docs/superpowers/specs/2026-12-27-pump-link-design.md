@@ -70,15 +70,16 @@ TPS60150 is no substitute: 4.8 to 5.2 V plus its ripple can pass the receiver's 
 | Receiver's rise to dark | | 53 ns | 90 ns | of an 8.7 µs bit |
 | Converter's input at 4.4 V | 3.73 V | | | 3.0 V |
 | CP2105's supply at 4.4 V, and with one 30 Ω open | 3.99 V, 3.68 V | | | 3.0 V |
-| Plug-in: the 5 V behind the fuse / at the chip | | 6.6 / 5.25 V | 8.5 / 5.3 V | – / 5.8 V |
+| Plug-in: the 5 V behind the fuse / at the chip | | 6.6 / 5.25 V | 8.9 / 5.3 V | 25 / 5.8 V |
 
 By hand, with the LED's least and greatest voltage at 60 mA held for every current, the light is 51 to 94 mA, a little wider than simulated; the light budget uses 51. The plug-in ring is on the light's own 5 V
 (R109, C106, C107), whose parts bear 25 V or are resistors.
 
 ### Capacitance left at the supply pins
 
-Least = value × 0.90 (tolerance) × 0.85 (X7R from −55 to 125 °C), **before** the loss to the voltage across it. That loss is **UNVERIFIED** for all three capacitors: no maker's curve has been
-read for them, so the last column says how much it may take. Most = value × 1.10.
+Least = value × 0.90 (tolerance) × 0.85 (X7R from −55 to 125 °C), **before** the loss to the voltage across it. That loss is **UNVERIFIED** for the 1 µF type: no
+maker's curve has been read, so the last column says how much it may take. Most = value × 1.10. For the two KEMET types it was read from the maker's simulator by wl-sync's session
+(as wl-xarcade passed it on 2026-12-27, **not yet second-checked**): 0.1 µF keeps 98.7 nF typical and 75.5 nF at worst at 5 V; the 4.7 µF keeps 2.8 and 2.1 µF at 5 V.
 
 | Pin | At | Capacitors | Least before bias / most | The sheet asks | Bias may take |
 |---|---|---|---|---|---|
@@ -97,7 +98,11 @@ TI's own table of recommended parts names a 1 µF, 10 %, X7R capacitor for all f
 no capacitance, tolerance or ESR (wl-xarcade, the same reading), so C101 and C201 stay one 1 µF each.
 
 **The four 0.1 µF bypasses stay as they are** (C104, C105, C209, C210; decided 2026-12-27). No sheet calls the value a minimum, and larger ones use up the room under USB's 10 µF.
-What they lose to voltage is UNVERIFIED like the rest. If wl-xarcade decides otherwise for its C35, C209 follows, on the same land.
+At 5 V 75.5 nF are left at worst. If wl-xarcade decides otherwise for its C35, C209 follows, on the same land.
+
+**C106 is the stop light's own reserve,** which no sheet asks for. Simulated with 2.0 µF left, 0.8 and 1.6 µH of cable, a steady light coming on, at the port's 4.4 and 5.25 V: the light
+is within 2 % of its level from the first microsecond (at least 51.6 and 84.3 mA), and the chip's supply stays at 4.0 V or more, where its regulator takes 3.0: no reset. Plugging in rings to 8.9 V
+on that 5 V, whose parts bear 25 V or more, and to 5.25 V at the chip. The supply comes from the cable; the reserve only smooths the first moment.
 
 **VDD is the place to watch.** wl-xarcade works out what its C37 and C38 keep at 3.45 V and may choose another type on the same land; C102, C103, C202 and C203 then become the same.
 The board isn't frozen before that.

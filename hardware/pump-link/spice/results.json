@@ -1,5 +1,5 @@
 {
-  "run_py_sha256": "6dd165c3688cf9d6f33b3ba52cc9d54933bdc4be102647eb682cdcf647417afe",
+  "run_py_sha256": "663ca90028facfe2e632d88271ef879bb42362d916b6cc26901a85d725e3faa2",
   "soft_short_w": {
     "C106, C107 at the fuse's hold": 2.62,
     "C106, C107 just under its trip": 5.25,
@@ -64,6 +64,86 @@
         "v_chip": 5.25,
         "v_pump": 5.25
       }
+    }
+  },
+  "plug_stop_2uF": {
+    "0.8 uH, 0.3 ohm": {
+      "v_5v": 7.43,
+      "v_chip": 5.25
+    },
+    "0.8 uH, 0.15 ohm": {
+      "v_5v": 8.59,
+      "v_chip": 5.25
+    },
+    "1.6 uH, 0.15 ohm": {
+      "v_5v": 8.92,
+      "v_chip": 5.25
+    }
+  },
+  "light_on": {
+    "4.4 V, 4.8 uF, 0.8 uH": {
+      "ma_final": 51.64,
+      "ma_least_after_1us": 51.64,
+      "ma_most": 52.98,
+      "v_5v_least": 4.298,
+      "v_chip_before": 4.09,
+      "v_chip_least": 4.015
+    },
+    "4.4 V, 4.8 uF, 1.6 uH": {
+      "ma_final": 51.64,
+      "ma_least_after_1us": 51.64,
+      "ma_most": 52.98,
+      "v_5v_least": 4.298,
+      "v_chip_before": 4.09,
+      "v_chip_least": 4.015
+    },
+    "4.4 V, 2.0 uF, 0.8 uH": {
+      "ma_final": 51.64,
+      "ma_least_after_1us": 51.64,
+      "ma_most": 52.69,
+      "v_5v_least": 4.298,
+      "v_chip_before": 4.09,
+      "v_chip_least": 4.015
+    },
+    "4.4 V, 2.0 uF, 1.6 uH": {
+      "ma_final": 51.64,
+      "ma_least_after_1us": 51.64,
+      "ma_most": 52.68,
+      "v_5v_least": 4.298,
+      "v_chip_before": 4.09,
+      "v_chip_least": 4.015
+    },
+    "5.25 V, 4.8 uF, 0.8 uH": {
+      "ma_final": 85.53,
+      "ma_least_after_1us": 85.08,
+      "ma_most": 85.72,
+      "v_5v_least": 5.208,
+      "v_chip_before": 4.963,
+      "v_chip_least": 4.946
+    },
+    "5.25 V, 4.8 uF, 1.6 uH": {
+      "ma_final": 85.53,
+      "ma_least_after_1us": 84.79,
+      "ma_most": 85.92,
+      "v_5v_least": 5.195,
+      "v_chip_before": 4.963,
+      "v_chip_least": 4.942
+    },
+    "5.25 V, 2.0 uF, 0.8 uH": {
+      "ma_final": 85.53,
+      "ma_least_after_1us": 84.7,
+      "ma_most": 85.99,
+      "v_5v_least": 5.19,
+      "v_chip_before": 4.963,
+      "v_chip_least": 4.946
+    },
+    "5.25 V, 2.0 uF, 1.6 uH": {
+      "ma_final": 85.53,
+      "ma_least_after_1us": 84.26,
+      "ma_most": 86.31,
+      "v_5v_least": 5.17,
+      "v_chip_before": 4.963,
+      "v_chip_least": 4.942
     }
   },
   "receiver": {

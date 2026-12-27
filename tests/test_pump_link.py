@@ -171,3 +171,28 @@ def test_the_supplies_and_the_receiver_are_within_theirs():
     for h, cases in r["plug"].items():
         for case, v in cases.items():
             assert max(v["v_chip"], v.get("v_pump", 0)) < 5.8, (h, case)      # the CP2105's absolute maximum
+
+
+def weak_light(r: dict) -> list[str]:
+    """What is wrong with a stop light that comes on for good: not at its level within 1 us, too bright, or a dip at the chip."""
+    bad = []
+    if r["ma_least_after_1us"] < max(51, 0.98 * r["ma_final"]):
+        bad.append("dim")
+    if r["ma_most"] > 100:
+        bad.append("too bright")
+    if r["v_chip_least"] < 3.6:                    # its regulator takes 3.0; it needs a little over 3.45 to hold 3.45 V
+        bad.append("dip")
+    return bad
+
+
+def test_the_light_is_full_at_once_with_little_left_of_c106():
+    cases = sim()["light_on"]
+    assert any("2.0 uF" in c for c in cases)       # C0805X475K3RACTU keeps 2.1 uF at worst at 5 V
+    assert {c: weak_light(r) for c, r in cases.items() if weak_light(r)} == {}
+    assert weak_light({"ma_final": 52, "ma_least_after_1us": 30, "ma_most": 101, "v_chip_least": 2.9}) == ["dim", "too bright", "dip"]
+
+
+def test_the_plug_in_spares_the_chip_with_little_left_of_c106():
+    for case, v in sim()["plug_stop_2uF"].items():
+        assert v["v_chip"] < 5.8, case             # the CP2105's absolute maximum
+        assert v["v_5v"] < 25, case                # C106's and C107's rating; Q101 bears 30 V
