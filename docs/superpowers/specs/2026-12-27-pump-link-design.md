@@ -107,6 +107,24 @@ on that 5 V, whose parts bear 25 V or more, and to 5.25 V at the chip. The suppl
 **VDD is the place to watch.** wl-xarcade works out what its C37 and C38 keep at 3.45 V and may choose another type on the same land; C102, C103, C202 and C203 then become the same.
 The board isn't frozen before that.
 
+### What each part sees at plug-in
+
+Simulated over 0.8 to 3 µH of cable and 0.3 to 1.1 µF left of each 1 µF. The highest voltage, against the highest permitted:
+
+| Part | Port 5.25 V | Port 5.5 V | Permitted |
+|---|---|---|---|
+| **TPS60241 input,** behind R206 (30 Ω) | 5.24 V | 5.49 V | 6.0 V absolute, 5.5 V recommended (TI SLVS372C, 6.1, 6.3). **Without R206 it would be 9.3 V** |
+| CP2105, behind 15 Ω, both halves | 5.3 V | 5.5 V | 5.8 V absolute; 5.25 V recommended, so A-to-C cables only |
+| **Status half, raw 5 V** (F201, D201, R203, R204, R206) | 5.4 V | 5.7 V | below D201's 8.0 V standoff: it doesn't conduct |
+| **Stop half, raw 5 V,** 2.0 µF left at C106 | 8.9 V | 9.3 V | as below |
+| – C106, C107 | | | 25 V, 50 V |
+| – F101 | | | 24 V |
+| – Q101, through the dark LED | | | 30 V |
+| – D101, the clamp | | | stands off 8.0 V, conducts from 8.5 V: it takes the tip of the ring, as it is meant to (13.4 V at most at 1 A, Bourns). Left out of the simulation, so the real tip is lower |
+
+The status half's raw 5 V hardly rings, because no capacitor hangs on it directly: every one stands behind 15 or 30 Ω. The data clamps U102 and U202 aren't on the 5 V. **No remedy is needed;
+R206 is the remedy, and a test holds it.** The stop half's ring is the kiosk's too.
+
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 and C107 lie along the nearest one. The board has no screws, and
 the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thumb are 10 mm (Murata's, passed on to us) and 5 mm at least (Vishay's, the same); neither was read at its source.
 

@@ -95,11 +95,11 @@ def film(vbus: float) -> float:
     return round(max(r for r, v in rows if v >= 0.65) / 1e3, 1)
 
 
-def plug(half: str, cable_uh: float, loop: float, small: float, reserve: float = 4.8) -> dict:
-    """The cable plugged into a live port of 5.25 V: the highest voltage at each supply pin. `small`: what is left of each 1 uF;
+def plug(half: str, cable_uh: float, loop: float, small: float, reserve: float = 4.8, vport: float = 5.25) -> dict:
+    """The cable plugged into a live port of `vport`: the highest voltage at each supply pin. `small`: what is left of each 1 uF;
     `reserve`: of C106 and C107."""
     c = f"{small}u"
-    cards = f"VP PORT 0 PWL(0 0 10n 5.25)\nLC PORT A {cable_uh}u\nRL A P5 {loop}\nRCH P5 CHIP 15\nCCH CHIP 0 {c}\n"
+    cards = f"VP PORT 0 PWL(0 0 10n {vport})\nLC PORT A {cable_uh}u\nRL A P5 {loop}\nRCH P5 CHIP 15\nCCH CHIP 0 {c}\n"
     if half == "stop":
         cards += f"CB P5 0 {reserve}u\n"
         rows = ngspice(cards, "tran 10n 150u 0 10n uic", "v(P5) v(CHIP)")
@@ -107,6 +107,19 @@ def plug(half: str, cable_uh: float, loop: float, small: float, reserve: float =
     cards += f"CB P5 0 100p\nRPU P5 PUMP 30\nCPU PUMP 0 {c}\n"
     rows = ngspice(cards, "tran 10n 150u 0 10n uic", "v(P5) v(CHIP) v(PUMP)")
     return {"v_5v": round(max(r[1] for r in rows), 2), "v_chip": round(max(r[2] for r in rows), 2), "v_pump": round(max(r[3] for r in rows), 2)}
+
+
+def converter_at_plug_in(vport: float, r206: float) -> dict:
+    """The status half plugged into a live port: the highest voltage on its raw 5 V, at the CP2105 and at the TPS60241's input, over
+    0.8 to 3 uH of cable, 0.3 to 1.1 uF left of each 1 uF, and 0.1 to 2 nF of stray on the raw 5 V."""
+    top = [0.0, 0.0, 0.0]
+    for uh, ohm in ((0.8, 0.3), (1.6, 0.15), (3.0, 0.1)):
+        for left in (0.3, 0.77, 1.1):
+            for stray in (0.1, 2.0):
+                rows = ngspice(f"VP PORT 0 PWL(0 0 10n {vport})\nLC PORT A {uh}u\nRL A P5 {ohm}\nCB P5 0 {stray}n\nRCH P5 CHIP 15\nCCH CHIP 0 {left}u\n"
+                               f"RPU P5 PUMP {r206}\nCPU PUMP 0 {left}u", "tran 2n 60u 0 5n uic", "v(P5) v(CHIP) v(PUMP)")
+                top = [max(a, *(row[i + 1] for row in rows)) for i, a in enumerate(top)]
+    return dict(zip(("v_5v", "v_chip", "v_converter"), (round(v, 2) for v in top), strict=True))
 
 
 def receiver(v3: float, r_up: float, leak_ua: float, vol: float) -> dict:
@@ -147,6 +160,9 @@ def results() -> dict:
     return {"run_py_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "soft_short_w": soft_shorts(), "light": lights, "film_kohm": film(5.5),
             "plug": {h: {f"{l} uH, {r} ohm, {c} uF": plug(h, l, r, c) for l, r, c in ((0.8, 0.3, 1.0), (1.6, 0.15, 0.7), (0.8, 0.15, 0.7))} for h in ("stop", "status")},
             "plug_stop_2uF": {f"{l} uH, {r} ohm": plug("stop", l, r, 0.7, 2.0) for l, r in ((0.8, 0.3), (0.8, 0.15), (1.6, 0.15))},
+            "converter": {"port 5.25 V": converter_at_plug_in(5.25, 30), "port 5.5 V": converter_at_plug_in(5.5, 30),
+                          "port 5.25 V, without R206": converter_at_plug_in(5.25, 0.001)},
+            "plug_stop_5.5V": plug("stop", 1.6, 0.15, 0.7, 2.0, 5.5),
             "light_on": {f"{v} V, {c} uF, {l} uH": light_on(v, vf, r, l, o, c)
                          for v, vf, r, o in ((4.4, 2.09, hi, 1.45), (5.25, 1.48, lo, 0.2)) for c in (4.8, 2.0) for l in (0.8, 1.6)},
             "receiver": {"least supply": receiver(3.3, 1515, 260, 0.5), "most supply": receiver(3.6, 1485, 0, 0.5), "typical": receiver(3.45, 1500, 5, 0.3)},

@@ -196,3 +196,13 @@ def test_the_plug_in_spares_the_chip_with_little_left_of_c106():
     for case, v in sim()["plug_stop_2uF"].items():
         assert v["v_chip"] < 5.8, case             # the CP2105's absolute maximum
         assert v["v_5v"] < 25, case                # C106's and C107's rating; Q101 bears 30 V
+
+
+def test_the_converter_never_sees_the_ring():
+    """TPS60241: 6.0 V absolute maximum, 5.5 V recommended (SLVS372C, 6.1 and 6.3). R206 is what keeps it there."""
+    cases = sim()["converter"]
+    assert max(cases["port 5.25 V"]["v_converter"], cases["port 5.5 V"]["v_converter"]) <= 5.5
+    assert cases["port 5.25 V, without R206"]["v_converter"] > 6.0
+    n = netlist()
+    assert set(n["R206"].values()) == {"STAT_5V", "STAT_PUMP5"}
+    assert {r for r, pads in n.items() if "STAT_5V" in pads.values()} == {"F201", "R203", "R204", "R206", "TP202"}
