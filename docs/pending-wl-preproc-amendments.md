@@ -2298,7 +2298,7 @@ hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `
   the record. Your `config.json` check reads past it.
 - **`rig` is `""` until a rig is named** in its rig file (our XC-741), which your lag correction reads as no rig.
   **`stimulus_calibration_id` is null** for a session on the sRGB standard, which nobody measured.
-- **`xeyes` is never listed** until your `SYSTEMS` has it.
+- **`xgaze` (`xeyes` before) is never listed** until your `SYSTEMS` has it.
 - **A demo** writes both, `expected_systems` empty, and `config.json`'s `demo` key still marks it. **Its own ID,
   `demo-YYYYMMDD-HHMMSS`, is no session number, so you quarantine such a folder as `manifest_invalid`.** A demo meant for
   you is numbered `YYYY-MM-DD_00`, which the sync box never gives. Say if you would rather take `demo-` IDs.
@@ -2705,3 +2705,76 @@ the object can be published as written.
   is of that commit.
 - **A record from before this build has no `software`**: not known. Every such record is a simulated one, and those from before
   XC-952 (above) count a break on a catch trial the old way; every record with `software` counts it the new way.
+
+# PROPOSED 2026-12-25: the eye tracker's session in the record, `xcon/eye_tracker.jsonl` (XC-958)
+
+> **Proposed, and not on `main`**: wl-xsavefile sees this before the merge of `gaze-session`, and may ask for other
+> names. Nothing existing is renamed or removed. Written only in a session with an eye tracker; every such record is a
+> simulated one until wl-xgaze's commands are built.
+
+**One new file, `xcon/eye_tracker.jsonl`**, one JSON object a line, listed in `xcon/DONE`; nothing is added
+to it after. **Every row has** `what`; `by` (who did it, as in `controls.jsonl`, or null for what no person did); `at` (the
+wall clock, seconds, as a control row's); and `run`, `trial` and `during`: **`during` true: it happened during that trial**,
+between its first and last frame; **false: before that trial**. After a run's last trial that is an index no trial has.
+`run` and `trial` are null, and `during` false, between runs.
+
+**These four say when the thing happened, not when its row was written:**
+
+- **Between trials**, the session's own thread writes each row as it happens.
+- **A release or an End pressed during a trial** goes at once, by threads the trial does not wait for. Its `eye_lamp` row
+  (`may_be_lit` false) is written **during the trial**, beside the sending, which does not wait for it. If the disk does not
+  take it, it is tried again every second; a crash meanwhile loses it.
+- **The rest of it is written once the trial is over**, by the session's own thread, in this order: `head` (a release; an End
+  has none), then `asked` and `answered`. `head` has the `at`, `run`, `trial` and `during` of the press, as `eye_lamp` has;
+  `asked` those of the sending, and `answered` those of the answer.
+- **`lamps`, `pulses`, `warnings`, `eyes`, `paused` and `mismatch` are never `during` a trial**: their `at` is when the
+  session's own thread took them in. After a release in a trial, `answered` "yes" says when the tracker took it; `lamps`
+  follows after the trial.
+- **So the lines are not in the order of `at`: sort by it.** If wl-xcon was killed in that trial, `eye_lamp` alone is there.
+
+**Meant for the published file: `eyes`, `lamps` and `head` alone.** `pulses` is a check; the others are for the lab. **Of
+`by`, publish the kind only; `where` not at all.** A person's name is in `by` and nowhere else in what wl-xcon writes. The
+sentences in `why` (but that of `eyes`), `said` of `eyes`, and `warnings` can be the eye tracker's own, which wl-xcon does
+not read for names: never publish them.
+
+**Every row has all of its kind's fields**, null where there is nothing to say.
+
+| `what` | Its own fields | It says |
+|---|---|---|
+| `head` | `head` "fixed" or "free"; `how` "form", "form, not sent: asked again", "chosen again", "the head was asked for", "still fixed, after a restart" (of wl-xcon), "released" or "said to be free"; `where`, the page or the other computer it came from, "" where that is not said | What a person said of the head, and when. Never written by a program |
+| `eye_lamp` | `may_be_lit` true or false; when true, `session` and `opening` (its how-manieth opening with the head fixed); when false, `why`; `where` | **Whether the lamp at the eye might be lit from here on, and by whose word**: written before the message that lights it, or as the one that darkens it goes. After a restart of wl-xcon (`joining`) none holds until a new row says true, though the lamp may be on. `why` "not said again": nobody said within the time set (10 minutes unless the rig sets another, or none) after such a restart that the head was still fixed. It is no word that the lamp was lit: `lamps` says that |
+| `asked` | `command` ("open", "head", "close", "start_eye", "go_on_unmatched", "restart"); `head`, `confirmed`, `without_eyes`, `eye`, `over` | A command that left for the eye tracker; `by` is the person whose press it carries, null where wl-xcon sent it by itself |
+| `answered` | `command`; `answer` "yes", "refused" or "none"; `refused` (the fixed word); `why`, a sentence; `recording`; `session_is`; `starting` | What came of it. "none": no answer, so whether it was done is not known. `apply`, sent after every trial, has a row only where it was refused, unanswered, or named an eye |
+| `eyes` | `looked_for` true or false; `why`, **one of four words**: "looked_for", "head_free" (the head is not fixed), "without_eyes" (a person went on without eye tracking), "box_memory" (the eye box could not store the confirmation); `said`, a sentence beside it; `chosen`, true on the row of a person's choice to go on without eyes; `where` | **From this row on, whether the eyes were looked for.** False: read no eye position, and expect none |
+| `lamps` | `eye_lamp_on`, `behavior_lamps_lit`, `behavior_video_recording`: true, false or **null**; `lamp_w_m2`; `head` as the tracker says it; `answered`; `not_before` | The lamps, a row at each change. **Null is "not known", never "off"**. After a restart of the eye box the behavior lamps come back by themselves, `head` still "unknown": that is no word on the head |
+| `pulses` | `left`, `right`: "known", "unmatched", "starting", "off", another word, or null; `not_before` | Whether each eye's pictures can be matched to their pulses, a row at each change. "unmatched": a person went on with that eye's time uncertain by one or more pulses |
+| `warnings` | `warnings`, `warning_codes`: two lists of one length, "" where a warning has no code | What the tracker warned of, a row at each change |
+| `check` | `result` "passed", "failed" or "stopped" (a person stopped waiting: counts as failed); `why`; `waited_s` | The count check of the eye cameras before the session |
+| `paused` | `why` | The rig paused for the eye tracker. The pause itself is in `controls.jsonl` |
+| `joining` | `head`, `without_eyes`: as last sent, by this file | The session was taken up again after a restart of wl-xcon |
+| `mismatch` | `said`, `without_eyes`: the head, and whether without eyes, as last sent; `held`, `held_without_eyes`: as the tracker held them | The tracker held the head as another than was sent, so the session is closed there and a person chooses again |
+
+- **When a lamp, or a pulse's word, changed**: at some time after `not_before` and up to `at`. `at` is when wl-xcon heard of
+  the new value; `not_before` is when it asked for the last answer that still said the former one (where the former is null
+  for want of an answer, when it last asked in vain), null where the file has none before it. **A trial, or a part of one,
+  between the two is uncertain.**
+- **A line a crash cut short is left as it is**, and the next row starts on a line of its own: skip a line that is not JSON.
+- **In `controls.jsonl`**, a pause made for the eyes has `by` `{"kind": "system", "name": "eye tracker"}`, a system name you
+  have not seen before.
+- **The release our own record marks at a run's or a session's end is not in this file**, and is never told to the eye
+  tracker: only a person's *The head is released* is.
+- **A trial whose eye samples may be mistimed has `eyes_in_doubt` on its line in `trials.jsonl`** (XC-971): a list of
+  "left" and "right", each an eye of which at least one sample from the trial's start to its end was used though the eye
+  tracker marked its pulse as in doubt (`pulse_mark` 2). The trial went on and was scored; that eye's positions are good
+  and their times may be off by one or more pulses. **The key is absent where there was none.** No session has it yet: the
+  live samples are not connected. Until they are, join the `pulses` rows to the trials.
+
+**The session's folders and markers** (agreed between wl-xgaze, you and us on 2026-12-25; its part 7.7):
+
+- The eye tracker writes in the session folder's own `xgaze/` (`xeyes/` before version 2 of its files), which `open` names
+  from the disk's root on; wl-xcon writes nothing there.
+- **`open` is refused for a session that has its `DONE`** (`already_done`): its files are complete and may have been taken
+  over, so nothing is added.
+- `close` always ends with the tracker's `VIDEO_DONE`, which also says when there is no video.
+- **The rig's folder is cleared by a person**, by the list you give, and only after `VIDEO_DONE`. No program of ours clears
+  it.

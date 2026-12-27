@@ -188,6 +188,13 @@ RETURNS: dict[str, str] = {
     # XC-460: the sync box client. Its tests run a stub box and, under WLX_REQUIRE_PREPROC, wl-sync's
     # own endpoint, both on 127.0.0.1.
     "syncbox": "None",
+    # The eye tracker's session (XC-958) and its stand-in: `None` is "nothing refused", the unsafe
+    # answer of most of what decides here.
+    "eyelamp": "None",
+    "xgaze": "None",
+    "xgazelink": "None",
+    "xgazelive": "None",
+    "xgazesim": "None",
     # The kiosk plan's Task 1: who is at the kiosk's screen (`Simulated`, `Keys`, `Absent`,
     # `Asserted`, `Group`, `confirmed`). Its tests need nothing outside the process.
     "identity": "None",

@@ -919,6 +919,31 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
     ]
 
 
+def with_eye_tracker(tracker, task: Task | None, items: list) -> list:
+    """`items` (`unmeasured`'s) with the eye tracker's judged by `tracker` (`xgaze.Tracker`) where the
+    session is told to one: **fail**, which no one can acknowledge away, while a person has a choice to
+    make, or for a task that reads the eyes where nobody looks for them. Else its item stays the
+    unknown it is, saying where the gaze comes from, since no sample of this tracker is read yet
+    (XC-971). A task that did not load is judged as one that reads them."""
+    if tracker is None:
+        return items
+    from wl_xcon import calblock
+    from wl_xcon.taskd import _reads_gaze
+
+    reads = task is None or calblock.is_block(task) or _reads_gaze(task)
+    why = tracker.run_refused(reads)
+    if why is None:
+        off = tracker.not_looked_for()
+        why = (f"the eyes are not looked for, and this task does not read them: {off}" if off
+               else "the eye tracker has the session open, with the head as it was last said")
+        status, more = UNKNOWN, "; "
+    else:
+        status, more = FAIL, None
+    return [PreflightItem(EYE_TRACKER, status, _link.cut(
+                why if more is None else why + more + item.said, _link.NOTE_LIMIT))
+            if item.name == EYE_TRACKER else item for item in items]
+
+
 def demo_inputs(task: Task | None, animals: "tuple[str, ...]" = ()) -> PreflightItem:
     """**A demo's keys** (demo mode §3.4): **fail** for a task one of whose trial structures waits
     on more inputs than a demo has number keys (`pointer.KEYS`), naming those past them

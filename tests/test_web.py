@@ -1361,7 +1361,7 @@ def test_a_lost_stream_greys_the_page_as_a_stale_one_does():
     body = handler.group(1)
     assert 'body.classList.add("stale");' in body
     assert body.index("lost = true;") < body.index('body.classList.add("stale");')
-    assert 'say("stream lost", "crit");' in body
+    assert 'say("stream lost" + litSaid(), "crit");' in body
 
 
 def test_the_stream_banner_and_the_disconnect_dialog_start_hidden():
@@ -3127,7 +3127,7 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
         '"not sent: a deployment must be chosen"; return; }'
     ) in send, "WEL-06: no open goes out without a deployment (XC-355)"
     assert send.index("must be chosen") < send.index("post(")
-    assert 'el("dn-deployment").value = "";' in settle, "the next session's starts with none chosen"
+    assert "emptyHead();" in settle, "the next session's starts with none chosen"
     assert "if (pendingOpen === null) { return; }" in settle
     assert (
         "var shown = el(\"end-actions\").querySelector('[data-cmd=\"end\"][data-session]');"
@@ -3209,7 +3209,7 @@ def test_the_session_forms_are_opened_from_the_buttons_the_panes_render():
     command = re.search(r"function command\(cmd\) \{(.*?)\n  \}", _SCRIPT, re.S).group(1)
 
     for line in (
-        'else if (cmd === "new") { openNew(); }',
+        'else if (cmd === "new") { openNew(); checkEyes(); }',
         'else if (cmd === "check") { takePreflight(true); }',
         'else if (cmd === "start") { startRun(); }',
         'else if (cmd === "end") { askEnd(); }',
@@ -7192,3 +7192,16 @@ def test_the_kiosk_open_asks_every_warning_but_the_chaired_sessions_head_free_on
     alone = replace(idle(), kiosk_host=True, warnings=(head_free,))
     assert (web.kiosk_fragments(alone, view())["k-openwarn"]
             == '<span class="nm">no warnings to accept</span>')
+
+
+def test_the_sign_that_a_session_is_open():
+    """In the bar at the top of the page (XC-958; the PI, 2026-12-25): none on a rig with no eye tracker,
+    and, before the first frame, that it is not known."""
+    from _frames import tracker
+
+    assert web.NOT_HEARD in fragments(None, view())["standing"]
+    assert fragments(frame(), view())["standing"] == fragments(idle(), view())["standing"] == ""
+    told = tracker(standing=("Session <A> is open.", "The eye tracker holds session B."))
+    for one in (frame(tracker=told), idle(tracker=told)):
+        shown = fragments(one, view())["standing"]
+        assert shown.count('class="banner') == 2 and "Session &lt;A&gt; is open." in shown

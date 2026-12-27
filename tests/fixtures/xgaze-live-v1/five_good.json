@@ -1,0 +1,301 @@
+{
+ "format": 1,
+ "tracker": 1,
+ "version": [
+  0,
+  1,
+  2
+ ],
+ "setup": 3,
+ "settings": 41,
+ "run": 439041101,
+ "rate_hz": 1000,
+ "um_per_px": [
+  30.0,
+  30.5
+ ],
+ "optical_setup": 0,
+ "sent_ns": 987656789012,
+ "samples": [
+  {
+   "pulse": 120456,
+   "mid_ns": 987654321000,
+   "error_ns": 20000,
+   "gap": 0,
+   "barcode": 0,
+   "flags": 3,
+   "left": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -12.375,
+     4.25
+    ],
+    "coarse": [
+     18.5,
+     -7.125
+    ],
+    "fine_confidence": 0.9375,
+    "coarse_confidence": 0.875,
+    "pupil_mm": 3.5,
+    "lid_upper_mm": 2.75,
+    "lid_lower_mm": -3.25,
+    "torsion_deg": null,
+    "p1": [
+     401.625,
+     298.75
+    ]
+   },
+   "right": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -11.0625,
+     5.5
+    ],
+    "coarse": [
+     16.25,
+     -6.375
+    ],
+    "fine_confidence": 0.96875,
+    "coarse_confidence": 0.8125,
+    "pupil_mm": 3.625,
+    "lid_upper_mm": 2.5,
+    "lid_lower_mm": -3.125,
+    "torsion_deg": null,
+    "p1": [
+     389.5,
+     305.1875
+    ]
+   }
+  },
+  {
+   "pulse": 120455,
+   "mid_ns": 987653321000,
+   "error_ns": 20000,
+   "gap": 0,
+   "barcode": 0,
+   "flags": 3,
+   "left": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -12.3125,
+     4.1875
+    ],
+    "coarse": [
+     18.5,
+     -7.125
+    ],
+    "fine_confidence": 0.9375,
+    "coarse_confidence": 0.875,
+    "pupil_mm": 3.5,
+    "lid_upper_mm": 2.75,
+    "lid_lower_mm": -3.25,
+    "torsion_deg": null,
+    "p1": [
+     401.625,
+     298.75
+    ]
+   },
+   "right": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -11.0,
+     5.4375
+    ],
+    "coarse": [
+     16.25,
+     -6.375
+    ],
+    "fine_confidence": 0.96875,
+    "coarse_confidence": 0.8125,
+    "pupil_mm": 3.625,
+    "lid_upper_mm": 2.5,
+    "lid_lower_mm": -3.125,
+    "torsion_deg": null,
+    "p1": [
+     389.5,
+     305.1875
+    ]
+   }
+  },
+  {
+   "pulse": 120454,
+   "mid_ns": 987652321000,
+   "error_ns": 20000,
+   "gap": 0,
+   "barcode": 1,
+   "flags": 3,
+   "left": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -12.25,
+     4.125
+    ],
+    "coarse": [
+     18.5,
+     -7.125
+    ],
+    "fine_confidence": 0.9375,
+    "coarse_confidence": 0.875,
+    "pupil_mm": 3.5,
+    "lid_upper_mm": 2.75,
+    "lid_lower_mm": -3.25,
+    "torsion_deg": null,
+    "p1": [
+     401.625,
+     298.75
+    ]
+   },
+   "right": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -10.9375,
+     5.375
+    ],
+    "coarse": [
+     16.25,
+     -6.375
+    ],
+    "fine_confidence": 0.96875,
+    "coarse_confidence": 0.8125,
+    "pupil_mm": 3.625,
+    "lid_upper_mm": 2.5,
+    "lid_lower_mm": -3.125,
+    "torsion_deg": null,
+    "p1": [
+     389.5,
+     305.1875
+    ]
+   }
+  },
+  {
+   "pulse": 120453,
+   "mid_ns": 987651321000,
+   "error_ns": 20000,
+   "gap": 0,
+   "barcode": 1,
+   "flags": 3,
+   "left": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -12.1875,
+     4.0625
+    ],
+    "coarse": [
+     18.5,
+     -7.125
+    ],
+    "fine_confidence": 0.9375,
+    "coarse_confidence": 0.875,
+    "pupil_mm": 3.5,
+    "lid_upper_mm": 2.75,
+    "lid_lower_mm": -3.25,
+    "torsion_deg": null,
+    "p1": [
+     401.625,
+     298.75
+    ]
+   },
+   "right": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -10.875,
+     5.3125
+    ],
+    "coarse": [
+     16.25,
+     -6.375
+    ],
+    "fine_confidence": 0.96875,
+    "coarse_confidence": 0.8125,
+    "pupil_mm": 3.625,
+    "lid_upper_mm": 2.5,
+    "lid_lower_mm": -3.125,
+    "torsion_deg": null,
+    "p1": [
+     389.5,
+     305.1875
+    ]
+   }
+  },
+  {
+   "pulse": 120452,
+   "mid_ns": 987650321000,
+   "error_ns": 20000,
+   "gap": 0,
+   "barcode": 0,
+   "flags": 3,
+   "left": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -12.125,
+     4.0
+    ],
+    "coarse": [
+     18.5,
+     -7.125
+    ],
+    "fine_confidence": 0.9375,
+    "coarse_confidence": 0.875,
+    "pupil_mm": 3.5,
+    "lid_upper_mm": 2.75,
+    "lid_lower_mm": -3.25,
+    "torsion_deg": null,
+    "p1": [
+     401.625,
+     298.75
+    ]
+   },
+   "right": {
+    "fine_mark": 0,
+    "coarse_mark": 0,
+    "said_by": 1,
+    "lamp": 1,
+    "fine": [
+     -10.8125,
+     5.25
+    ],
+    "coarse": [
+     16.25,
+     -6.375
+    ],
+    "fine_confidence": 0.96875,
+    "coarse_confidence": 0.8125,
+    "pupil_mm": 3.625,
+    "lid_upper_mm": 2.5,
+    "lid_lower_mm": -3.125,
+    "torsion_deg": null,
+    "p1": [
+     389.5,
+     305.1875
+    ]
+   }
+  }
+ ]
+}

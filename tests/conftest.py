@@ -107,6 +107,10 @@ def zmq_cleanup():
 #: each process a test starts, names its own.
 os.environ.setdefault(
     "WLX_RIG_LOCK", str(Path(tempfile.mkdtemp(prefix="wlx-suite-")) / "wlx-taskd.lock"))
+# The eye tracker's request numbers (`xgaze.ORDER_FILE`), never the computer's own.
+os.environ.setdefault("WLX_EYE_ORDER", str(Path(tempfile.mkdtemp(prefix="wlx-suite-")) / "order"))
+# And the lock of the one program for each eye tracker (`xgaze.LOCKS`): each worker's own.
+os.environ["WLX_EYE_LOCKS"] = tempfile.mkdtemp(prefix="wlx-suite-")
 
 
 #: **The host clock the suite's subprocesses read** (lab-time spec §3.4): none, so every `wlx` a

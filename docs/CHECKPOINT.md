@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-25**, after the merge of `after-calibration` (`c637719f`), by `notes-cleanup`, at the
+**Last updated 2026-12-26**, at the
 commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -23,6 +23,21 @@ NI quotes 8 to 9 weeks for the task card, the PCIe-6353, so no rig can run a tas
 bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and online saccades, no hardware. Frame on
 screen: built (build E), its 120 Hz proof on the lab's workstation, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
+
+## The session with the eye tracker (on `main` since 2026-12-26)
+**wl-xcon's half of the contract with wl-xgaze, part 7, by its text at wl-xgaze's `2419076`** (XC-958, XC-185):
+`wl_xcon/eyelamp.py`, all of the rule on when the eye lamp may be lit and all that leaves for the tracker, `xgaze.py`,
+its stand-in `xgazesim.py`, `xgazelink.py` (a release or an End past the trial), `xgazelive.py` (the live samples, given
+to no session yet), the calls in `service.py` and `taskd.py`, the console's lamps, questions and standing sign,
+`link.SCHEMA` 34, and the record `xcon/eye_tracker.jsonl`. architecture.md's rows of those names say how it works.
+`wlx taskd --eye-tracker simulated` runs it; an address is refused, for wl-xgaze's program has none of part 7's commands
+yet (XC-971). No welfare-listed function changed.
+**The PI's welfare review approved it as built on 2026-12-26** (`docs/design/welfare-list-proposal-eye-lamp.md`, the record):
+the lamp's rules; no time limit on the pause without eyes; after a restart of `wlx taskd` with nobody answering, the lamp goes
+off after 10 minutes, and each rig can set another (`--eye-lamp-limit`); any named person confirms the head, from any console;
+and none of it joins the protected list. **All of it has run against the stand-in only: a real eye tracker and lamp must be
+tried before the first animal (XC-1000).** Left: XC-971, XC-972, XC-974, XC-975, XC-976, and wl-xsavefile's answer on the
+record's rows (`docs/pending-wl-preproc-amendments.md`, its last section).
 
 ## Which program made a record, and small follow-ups (on `main` since 2026-12-25)
 **`after-calibration`**: `software` (name, version, commit, clean) in `config.json`, on every run's start row and on a

@@ -49,7 +49,7 @@ import time
 import weakref
 import re
 import struct
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
@@ -57,6 +57,7 @@ from wl_xcon import handoff
 from wl_xcon import screen as screens
 from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
+from wl_xcon.eyelamp import PageShown
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
@@ -411,7 +412,13 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (the design's §10): `EyeFrame`'s `current`, `kind_*`, `affine_*`, `second_*`, `start_*`,
 #: `per_dot_*`, `choices`, `settings`, `calibrated_at` and `log` (`EyeLogRow`), and a fourth shape,
 #: `GazeNow` (`phase` `gaze`), where the eyes are now, sent beside the frames and never recorded.
-SCHEMA = 33
+#: 34 (the eye tracker's session, 2026-12-25; XC-958): `Telemetry.tracker` and `Idle.tracker`, **the
+#: eye tracker as its `state` last said it, and what it asks of a person** (`TrackerFrame`), or `None`
+#: where the service names none or the session is not told to it; and a `tracker` command
+#: (`TrackerCommand`), a person's act on it; and `lamp_left`, the warning of an eye lamp left on by an
+#: eye tracker that this service does not use. Nothing else changed meaning. A reader of 33 refuses 34
+#: and 34 refuses 33, by name, for all shapes.
+SCHEMA = 34
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1224,6 +1231,70 @@ class EyeDot:
     right: int
     need: int
     closed: str
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerFrame:
+    """**The eye tracker, for the console** (schema 34; `xgaze.Tracker.frame`): what its `state` last
+    said, **each lamp `on`, `off` or `not known`** -- not known whenever it does not answer -- and what
+    a person is asked."""
+
+    #: Which tracker: `simulated`, or its address.
+    name: str
+    #: Whether its last `state` was answered, and why not.
+    answers: bool
+    silent_why: str
+    #: The session it holds, "" for none or not known; and how far ours is (`xgaze.Visit.phase`).
+    session: str
+    phase: str
+    #: `fixed`, `free`, `unknown`, `no animal`, or `not known`.
+    head: str
+    eye_lamp: str
+    level_w_m2: float | None
+    behavior_lamps: str
+    behavior_video: str
+    #: A lamp's state is not known, or it is lit with no permission to be (`eyelamp`); and a release
+    #: has gone unproved for so long that the box's plug is to be pulled.
+    may_be_on: bool
+    pull_plug: bool
+    #: The port on the rig where a release and an End go without waiting for a trial
+    #: (`xgazelink.Listener`), 0 for none; and the count a "fixed" gives back
+    #: (`TrackerCommand.confirmed`).
+    release_port: int
+    changes: int
+    #: **Each session that nobody has closed**, with its animal and since when, a sentence each: a sign that
+    #: stands for as long as it is so (`xgaze.Tracker.standing`; the PI, 2026-12-25).
+    standing: tuple[str, ...]
+    #: A `close` that the tracker refused, in its own words, "" for none; and whether a person may close
+    #: that session without marking it finished (`xgaze.Tracker.close_unfinished`).
+    close_refused: str
+    may_close_unfinished: bool
+    #: The refusal or the question, in words; and which: "" for none, `choose` the head's state again
+    #: after a refused opening, `head`, how it is in the open session, or `still`, whether it is still
+    #: fixed, after a restart of `wlx taskd`; and in how many seconds the eye lamp is told to go dark
+    #: because nobody has said (`eyelamp.Permission.unasked_s`), `None` where that is not so.
+    said: str
+    question: str
+    dark_in_s: float | None
+    #: What is wrong on the console's own side of it, a sentence each: the page shows them as alerts.
+    faults: tuple[str, ...]
+    may_fix: bool
+    may_free: bool
+    may_go_without: bool
+    may_release: bool
+    eyes_back: bool
+    #: The count check must pass before the head can be chosen again.
+    must_check: bool
+    #: The count check: "", `running`, `passed`, `failed` or `stopped`, why, and for how long.
+    check: str
+    check_why: str
+    check_s: float | None
+    #: How long a trial has waited for an eye, and the eyes a person may start again or go on with.
+    waited_s: float | None
+    doubted: tuple[str, ...]
+    not_looked_for: str
+    warnings: tuple[str, ...]
+    warning_codes: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -2046,6 +2117,11 @@ class Idle:
     #: **The offered task files' declared names and titles** (schema 32; the paradigms build's
     #: Task 7): as `Telemetry.offered_titles`, beside `offered_tasks`. `()` by default.
     offered_titles: tuple = ()
+    #: The eye tracker with no session open (schema 34; `TrackerFrame`), `None` where none is named.
+    tracker: "TrackerFrame | None" = None
+    #: **An eye lamp that this computer may have left on, with an eye tracker this service does not use**
+    #: (schema 34; `xgaze.LEFT_LIT`): the warning, "" for none.
+    lamp_left: str = ""
 
     @classmethod
     def of(
@@ -2072,6 +2148,8 @@ class Idle:
         systems=(),
         systems_ticked=(),
         offered_titles=(),
+        tracker: "TrackerFrame | None" = None,
+        lamp_left: str = "",
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -2103,6 +2181,8 @@ class Idle:
             systems=tuple(systems),
             systems_ticked=tuple(systems_ticked),
             offered_titles=tuple(tuple(row) for row in offered_titles),
+            tracker=tracker,
+            lamp_left=lamp_left,
         )
 
 
@@ -2511,6 +2591,10 @@ class Telemetry:
     #: `session.eye_frame` (schema 33; the eye-calibration block's Task 8): the eye maps and the
     #: calibration block, an `EyeFrame`, or `None` in a session without gaze.
     eye: "EyeFrame | None" = None
+    #: `session.tracker_frame` (schema 34): the eye tracker of this session, or `None`.
+    tracker: "TrackerFrame | None" = None
+    #: As `Idle.lamp_left`.
+    lamp_left: str = ""
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
@@ -2790,6 +2874,8 @@ class Telemetry:
             tokens=tokens,
             # The eye-calibration block's Task 8 (schema 33): the session's own, read here.
             eye=session.eye_frame,
+            tracker=session.tracker_frame,
+            lamp_left=session.lamp_left,
         )
 
 
@@ -3206,6 +3292,8 @@ def encode(telemetry: "Telemetry | Idle | Drawn | GazeNow") -> bytes:
                 "systems_ticked": list(telemetry.systems_ticked),
                 # The offered task files' names and titles (schema 32).
                 "offered_titles": [list(row) for row in telemetry.offered_titles],
+                "tracker": _tracker_out(telemetry.tracker),
+                "lamp_left": telemetry.lamp_left,
             },
             use_bin_type=True,
         )
@@ -3462,7 +3550,35 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                          "debt_trials": telemetry.tokens.debt_trials}),
         # The eye maps and the calibration block (schema 33; the eye-calibration block's Task 8).
         "eye": _eye_out(telemetry.eye),
+        "tracker": _tracker_out(telemetry.tracker),
+        "lamp_left": telemetry.lamp_left,
     }
+
+
+def _tracker_out(frame: "TrackerFrame | None") -> dict | None:
+    """The eye tracker's frame on the wire (schema 34): its fields by name, a tuple as a list."""
+    if frame is None:
+        return None
+    return {name: list(value) if isinstance(value, tuple) else value
+            for name in TrackerFrame.__dataclass_fields__
+            for value in (getattr(frame, name),)}
+
+
+def _tracker_in(data: object) -> "TrackerFrame | None":
+    """The eye tracker's frame off the wire, each field by its declared kind; one of another kind is
+    a malformed frame (`TypeError`), never shown as a lamp that is off."""
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise TypeError(f"the eye tracker's frame is a map, not {data!r}")
+    read = {"str": _word_of, "bool": _flag, "float | None": _instant_or_none,
+            "tuple[str, ...]": _words_of, "int": _whole}
+    frame = TrackerFrame(**{name: read[made.type](data[name])
+                            for name, made in TrackerFrame.__dataclass_fields__.items()})
+    for lamp in (frame.eye_lamp, frame.behavior_lamps, frame.behavior_video):
+        if lamp not in ("on", "off", "not known"):
+            raise TypeError(f"a lamp is on, off or not known, not {lamp!r}")
+    return frame
 
 
 def _eye_out(eye: "EyeFrame | None") -> dict | None:
@@ -3721,6 +3837,8 @@ def _idle_from(data: dict) -> Idle:
         systems=_words_of(data["systems"]),
         systems_ticked=_words_of(data["systems_ticked"]),
         offered_titles=_titles_in(data["offered_titles"]),
+        tracker=_tracker_in(data["tracker"]),
+        lamp_left=_word_of(data["lamp_left"]),
     )
 
 
@@ -4310,6 +4428,8 @@ def _telemetry_from(data: dict) -> Telemetry:
                                    else _whole(data["task_amounts_changed_from"])),
         tokens=_tokens_in(data["tokens"]),
         eye=_eye_in(data["eye"]),
+        tracker=_tracker_in(data["tracker"]),
+        lamp_left=_word_of(data["lamp_left"]),
     )
 
 
@@ -4676,6 +4796,11 @@ class OpenSession:
     #: from a sender that names none, is the rig's own ticks (`service.Service._systems_ticked`). A
     #: demo's and a kiosk's are not read.
     systems: tuple[str, ...] | None = None
+    #: Where it came from (schema 34; `came_from`), which goes into the record with the head it says.
+    where: str = ""
+    #: `TrackerFrame.changes` as the page had it at the person's click (schema 34): the form's
+    #: head-fixed goes to the eye tracker only if nothing has changed since (`xgaze.Tracker.open`).
+    confirmed: PageShown | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -4892,6 +5017,35 @@ class EyeCommand:
     choice: str | None = None
     name: str | None = None
     value: object = None
+
+
+#: **What a person may do of the eye tracker** (`TrackerCommand.act`; schema 34): the count check
+#: begun, or no longer waited for; the head said fixed or free, where the console asks; *the head is
+#: released*; go on without eye tracking; an eye started again, or gone on with though its pictures
+#: cannot be matched; the tracker started again; a session closed there without marking it finished,
+#: where the tracker refused to close it as finished.
+TRACKER_ACTS = ("check", "stop_check", "fixed", "free", "released", "without_eyes", "start_eye",
+                "go_on_unmatched", "restart", "said_off", "close_unfinished")
+#: Those that name an eye.
+TRACKER_EYES = ("start_eye", "go_on_unmatched")
+
+
+@dataclass(frozen=True, slots=True)
+class TrackerCommand:
+    """**A person's act on the eye tracker** (schema 34; `xgaze.Tracker`), one of `TRACKER_ACTS`,
+    taken by `wlx taskd` alone, between trials. **"fixed" may light the lamp at the animal's eye**, so
+    it is a person's press and carries who made it, **what they were shown as they confirmed it**
+    (`confirmed`, `TrackerFrame.changes` as their page had it; without it no "fixed" is taken) **and
+    where it came from** (`where`; `came_from`). The tracker's client decides whether it may go. "taken
+    between trials": but *released* and an End go another way first (`xgazelink`)."""
+
+    KIND: ClassVar[str] = "tracker"
+
+    by: Actor
+    act: str
+    eye: str | None = None
+    confirmed: PageShown | None = None
+    where: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -5248,6 +5402,7 @@ Command = (
     | ScheduleStop
     | CancelScheduledStop
     | ManualReward
+    | TrackerCommand
     | AddSize
     | HandTokens
     | PayOut
@@ -5434,6 +5589,9 @@ def _encode_command(command: Command) -> bytes:
                    "dot": None if command.dot is None else list(command.dot),
                    "eye": command.eye, "model": command.kind, "choice": command.choice,
                    "name": command.name, "value": command.value}
+    elif isinstance(command, TrackerCommand):
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "act": command.act,
+                   "eye": command.eye, "confirmed": command.confirmed, "where": command.where}
     elif isinstance(command, Mark):
         payload = {
             "kind": "mark",
@@ -5473,6 +5631,8 @@ def _encode_command(command: Command) -> bytes:
             },
             # XC-356: the systems ticked, or none said.
             "systems": None if command.systems is None else list(command.systems),
+            # Schema 34: where the open, and the head it says, came from.
+            "confirmed": command.confirmed, "where": command.where,
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -5930,6 +6090,58 @@ def _listed(data: dict, key: str, name: str, by: Actor) -> tuple[float, ...]:
     return tuple(checked)
 
 
+def _tracker_command(data: dict) -> TrackerCommand:
+    """**A `tracker` command from its fields** (schema 34): an act of `TRACKER_ACTS`, and an eye,
+    `left` or `right`, for those that name one and for no other."""
+    kind = TrackerCommand.KIND
+    by = _actor(data.get("by"), kind)
+    act, eye = data.get("act"), data.get("eye")
+    if act not in TRACKER_ACTS:
+        raise CommandRefused(kind, by, f"a 'tracker' command's act is one of "
+                                       f"{', '.join(TRACKER_ACTS)}, and {_quoted(act)} is not, so "
+                                       f"it is refused")
+    if eye not in (("left", "right") if act in TRACKER_EYES else (None,)):
+        raise CommandRefused(kind, by, f"a 'tracker' command to {act} names "
+                                       f"{'the left or the right eye' if act in TRACKER_EYES else 'no eye'}"
+                                       f", and {_quoted(eye)} is not that, so it is refused")
+    confirmed = _confirmed(data, kind, by)
+    if confirmed is not None and act != "fixed":
+        raise CommandRefused(kind, by, f"only a 'tracker' command to say that the head is fixed is "
+                                       f"confirmed, and {act} is not that, so it is refused")
+    return TrackerCommand(by=by, act=act, eye=eye, confirmed=confirmed, where=_where(data, kind, by))
+
+
+def _confirmed(data: dict, kind: str, by: Actor) -> PageShown | None:
+    """What the page showed as a person said that the head is fixed (`TrackerFrame.changes`): **the one
+    place where a `PageShown` is made**."""
+    confirmed = data.get("confirmed")
+    if confirmed is not None and (isinstance(confirmed, bool) or not isinstance(confirmed, int)):
+        raise CommandRefused(kind, by, f"a head said to be fixed is confirmed by a count, and "
+                                       f"{_quoted(confirmed)} is not that, so it is refused")
+    return None if confirmed is None else PageShown(confirmed)
+
+
+def _where(data: dict, kind: str, by: Actor) -> str:
+    """Where a command says that it came from, "" where it says nothing."""
+    where = data.get("where", "")
+    if not isinstance(where, str) or len(where) > TEXT_LIMIT:
+        raise CommandRefused(kind, by, f"where a command came from is a text of at most {TEXT_LIMIT} "
+                                       f"characters, so it is refused")
+    return where
+
+
+def came_from(said: str, frame) -> str:
+    """**Where a command came from**, for the record: what its sender says, and, where it came over the
+    network, the address the socket itself saw, which no sender can choose. `frame`: the message as
+    `zmq` gave it."""
+    try:
+        peer = frame.get("Peer-Address")
+        here = ipaddress.ip_address(peer).is_loopback
+    except Exception:  # noqa: BLE001 -- a transport with no address is this machine's own
+        return said
+    return said if here else f"another computer, {peer}" + (f", which says: {said}" if said else "")
+
+
 def _eye_command(data: dict) -> EyeCommand:
     """**An `eye` command from its fields** (schema 33), each checked before the command exists:
     an act of `EYE_ACTS` and the fields it takes, a dot two finite numbers, an eye `left` or
@@ -6109,6 +6321,8 @@ def _command_from(data: dict) -> Command:
         return Decline(suggestion=_suggestion(data, kind, by), by=by)
     if kind == EyeCommand.KIND:
         return _eye_command(data)
+    if kind == TrackerCommand.KIND:
+        return _tracker_command(data)
     if kind == "mark":
         return _mark(data)
     if kind == "schedule":
@@ -6270,6 +6484,8 @@ def _command_from(data: dict) -> Command:
             accepted=tuple((code, detail) for code, detail in accepted),
             demo=demo,
             systems=None if systems is None else handoff.ordered(systems),
+            where=_where(data, "open", by),
+            confirmed=_confirmed(data, "open", by),
         )
     if kind in ("check", "start"):
         by = _actor(data.get("by"), kind)
@@ -6961,6 +7177,7 @@ _COMMAND_EXPOSURE = {
     "edit_assignment": ("taskd", "propose a new version of an animal's standing kiosk assignment, a reward among its settings"),
     "approve_assignment": ("taskd", "approve an animal's standing kiosk assignment, acknowledging its pre-flight items"),
     "acknowledge_restart": ("taskd", "acknowledge a kiosk's restart, so the lab host is no longer told of it"),
+    "tracker": ("taskd", "say that the animal's head is fixed, which lights the lamp at its eye, or that it is released, go on without eye tracking, and check or restart the eye tracker"),
     "define_color": ("taskd", "write a new color as a color set's proposed file, in the stimuli folder beside its tasks folder"),
 }
 
@@ -7487,12 +7704,16 @@ class ZmqLink:
             )
             self.mark_malformed = 0
         while self._rep.poll(timeout=0, flags=zmq.POLLIN):
-            raw = self._rep.recv()
+            came = self._rep.recv(copy=False)
             self._rep.send(b"received")
             # Only when a command came: what `close`'s grace counts from (XC-429).
             self._replied_at = time.monotonic()
             try:
-                commands.append(_decode_command(raw))
+                command = _decode_command(came.bytes)
+                if isinstance(command, (TrackerCommand, OpenSession)):
+                    # Both may say that a head is fixed, so where they came from is recorded.
+                    command = replace(command, where=came_from(command.where, came))
+                commands.append(command)
             except CommandRefused as refused:
                 # M8: a command that decoded and is malformed, named by what it
                 # said of itself -- which setting, and who sent it.

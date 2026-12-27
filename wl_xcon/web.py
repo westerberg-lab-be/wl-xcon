@@ -57,6 +57,7 @@ from pathlib import PurePath
 from wl_xcon import animals as _names
 from wl_xcon import handoff
 from wl_xcon import health as _health
+from wl_xcon.xgaze import LEFT_DO, MAYBE_ON, PULL_PLUG
 from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
@@ -155,7 +156,12 @@ FRAGMENT_IDS = (
     "head-id",
     "presence",
     "strip",
+    "standing",
     "banners",
+    "tracker",
+    "tracker-wait",
+    "dn-tracker",
+    "dn-tracker-wait",
     "task-sel",
     "plan-sel",
     "config-sel",
@@ -4717,6 +4723,206 @@ def _question_banner(question: Question, view: View) -> str:
     )
 
 
+#: **The eye tracker's own words on the page** (XC-958; `xgaze`): each lamp's tone by its word -- a
+#: lamp whose state is not known is never drawn as one that is off.
+_LAMP_TONES = {"on": "warn", "off": "neutral", "not known": "crit"}
+#: The button that may light the eye lamp: what a person states, having looked.
+HEAD_IS_FIXED = "The head is fixed: I have looked"
+STILL_FIXED = "The head is still fixed: I have looked"
+#: What the head was said to be, as staff say it.
+_HEAD_SAID = {"fixed": "head-fixed", "free": "head free", "unknown": "not known: a person must say",
+              "no animal": "no animal in the booth", "not known": "not known"}
+HEAD_ASKED_AGAIN = ("the head choice in the form is not sent with this answer: once the session is open, "
+                    "look at the head, and say how it is")
+
+
+def _tracker_button(act: str, words: str, view: View, *, eye: str = "", tone: str = "",
+                    confirmed: int | None = None) -> str:
+    """`confirmed`: what a "fixed" gives back of what its page showed (`link.TrackerFrame.changes`)."""
+    which = f' data-eye="{eye}"' if eye else ""
+    if confirmed is not None:
+        which += f' data-confirmed="{confirmed}"'
+    return (f'<button type="button" class="btn small{tone}" data-cmd="tracker" data-act="{act}"'
+            f'{which}{_gate(view)}>{_e(words)}</button>')
+
+
+#: Beside each control that turns the lamps off, in a session with both kinds (wl-xgaze's part 7.3).
+ALL_LAMPS_OFF = "This turns off all lamps in this session. To light them again, confirm the head."
+#: What stands where the page has heard nothing of the rig yet, so it can name no session.
+NOT_HEARD = ("This page has not heard from the rig yet, or cannot read what it says, so it does not know "
+             "whether a session is still open. If one is, the lamps in the booth can be on.")
+
+
+def _standing(frame, tone: str, view: View) -> str:
+    """**The sign that a session is open**, with its animal and since when, in the bar that stays at the
+    top (`link.TrackerFrame.standing`; the PI, 2026-12-25). **And a lamp that this
+    computer may have left on, with an eye tracker it does not use now** (`Idle.lamp_left`), until a person
+    says that it is off, and what to do if it is on."""
+    left = "" if not frame.lamp_left else _banner("crit", "Eye lamp", (
+        f'{_e(frame.lamp_left)} Look at it. <span class="acts">'
+        f'{_tracker_button("said_off", "The lamp is off", view)}'
+        f'<span>If it is on: {_e(LEFT_DO[0].lower() + LEFT_DO[1:])}</span></span>'))
+    t = frame.tracker
+    return left + ("" if t is None else "".join(_banner(tone, "Open", _e(said)) for said in t.standing))
+
+
+def _held_there(t) -> bool:
+    """Whether the eye tracker holds a session, or may."""
+    return bool(t.session or t.phase in ("opening", "looking", "open", "closing"))
+
+
+def _all_off(t) -> str:
+    """`ALL_LAMPS_OFF`, where both kinds of lamps are on, or may be."""
+    both = t is not None and _held_there(t) and "off" not in (t.eye_lamp, t.behavior_lamps)
+    return f' <span class="alloff">{_e(ALL_LAMPS_OFF)}</span>' if both else ""
+
+
+def _tracker(t, view: View) -> str:
+    """**The eye tracker's lamps, what it says and what it asks** (`link.TrackerFrame`; XC-958), above
+    everything a run shows: each kind of lamp on, off or not known by itself; *The head is released*
+    while its session may be open; and a question's answers, none of them chosen beforehand. Empty on
+    a rig that names no tracker. `data-lit` is what the page says of the lamps once it has lost the
+    rig. How long a wait has lasted is `_tracker_wait`'s, so no button is redrawn by a clock."""
+    if t is None:
+        return ""
+    lamps = (t.eye_lamp, t.behavior_lamps)
+    held, off = _held_there(t), _all_off(t)
+    lit = "on" if "on" in lamps else "maybe" if held and "not known" in lamps else ""
+
+    def lamp(name: str, word: str, more: str = "") -> str:
+        return (f'<span class="one"><span class="k">{name}</span><span class="pill '
+                f'{_LAMP_TONES[word]}">{word}</span>{more}</span>')
+
+    level = ("" if t.eye_lamp != "on" else
+             f'<span class="nm">level {"not known" if t.level_w_m2 is None else f"{t.level_w_m2:g} W/m²"}'
+             "</span>")
+    fixed = _tracker_button("fixed", HEAD_IS_FIXED, view, confirmed=t.changes)
+    release = (_tracker_button("released", "The head is released", view, tone=" danger")
+               if t.may_release else "")
+    out = [
+        f'<div class="lamps" data-lit="{lit}">'
+        + lamp("Eye lamp", t.eye_lamp, level)
+        + f'<span class="one"><span class="k">Head</span><b>{_e(_HEAD_SAID.get(t.head, t.head))}</b></span>'
+        + lamp("Behavior lamps", t.behavior_lamps)
+        + lamp("Behavior video", t.behavior_video)
+        + (f'<span class="one turnoff">{off}{release}</span>' if release else "") + "</div>"
+    ]
+    if t.may_be_on:
+        out.append(_banner("crit", "Lamps", _e(PULL_PLUG if t.pull_plug else MAYBE_ON)))
+    if not t.answers:
+        out.append(_banner("crit" if t.phase else "warn", "Eye tracker", _e(
+            f"the eye tracker does not answer: {t.silent_why}") + " "
+            + _tracker_button("restart", "Start the tracker again", view)))
+    out += [_banner("crit", "Eye lamp", _e(said)) for said in t.faults]
+    if t.close_refused:
+        out.append(_banner("crit", "Not closed", _e(t.close_refused) + (
+            ' <span class="acts">' + _tracker_button(
+                "close_unfinished", "Close it without marking it finished", view) + "</span>"
+            if t.may_close_unfinished else "")))
+    if t.question == "still":
+        out.append(_banner("crit", "Head", _e(
+            f"{t.said} Is the head still fixed? No trial that reads the eyes starts until you say.")
+            + ' <span class="acts">'
+            + _tracker_button("fixed", STILL_FIXED, view, confirmed=t.changes)
+            + _tracker_button("free", "The head is free", view) + off + "</span>"))
+    elif t.question == "choose":
+        acts = ""
+        if t.must_check and t.check != "running":
+            acts += _tracker_button("check", "Check the eye cameras", view)
+        if t.may_fix:
+            acts += fixed
+        if t.may_free:
+            acts += _tracker_button("free", "The head is free", view)
+        if t.may_go_without:
+            acts += _tracker_button("without_eyes", "Go on without eye tracking", view)
+        if t.answers:
+            acts += _tracker_button("restart", "Start the tracker again", view)
+        out.append(_banner("crit", "Not opened", f"{_e(t.said)} No run starts until you choose. "
+                                                 f'<span class="acts">{acts}{off}</span>'))
+    elif t.question == "head":
+        acts = ""
+        if t.may_fix:
+            acts += fixed
+        if t.may_free:
+            acts += _tracker_button("free", "The head is free", view)
+        if t.may_go_without:
+            acts += _tracker_button("without_eyes", "Go on without eye tracking", view)
+        out.append(_banner("crit", "Head", f"{_e(t.said)} No trial starts until you choose. "
+                                           f'<span class="acts">{acts}{off}</span>'))
+    elif t.eyes_back:
+        out.append(_banner("info", "Head", _e(
+            "the eye box can store a confirmation again. To look for the eyes again, look at the head "
+            "and say how it is.") + '<span class="acts">'
+            + fixed
+            + _tracker_button("free", "The head is free", view) + off + "</span>"))
+    elif t.said:
+        out.append(_banner("warn" if t.phase in ("", "without", "open") else "info", "Eye tracker",
+                           _e(t.said)))
+    if t.answers and t.phase == "open" and not t.not_looked_for:
+        for eye in t.doubted:
+            out.append(_banner("warn", "Eye", _e(
+                f"the {eye} eye's pictures cannot be matched to their pulses yet, so no trial that uses "
+                f"it starts") + '<span class="acts">'
+                + _tracker_button("start_eye", f"Start the {eye} eye again", view, eye=eye)
+                + _tracker_button("go_on_unmatched", f"Go on with the {eye} eye unmatched", view,
+                                  eye=eye)
+                + "</span>"))
+    if t.not_looked_for:
+        out.append(_banner("info", "Eyes", _e(f"not looked for: {t.not_looked_for}")))
+    if t.question == "choose" and t.check in ("failed", "stopped") and t.check_why not in t.said:
+        out.append(_banner("warn", "Check", _e(t.check_why)))
+    out += [_banner("warn", "Eye tracker", _e(text)) for text in t.warnings]
+    return "".join(out)
+
+
+def _tracker_wait(t) -> str:
+    """How long a trial has waited for an eye, or the cameras' count check for its answer (7.4,
+    points 4 and 6)."""
+    if t is None:
+        return ""
+    left = "" if t.dark_in_s is None else _banner("warn", "Eye lamp", _e(
+        f"the eye tracker is told that the head is free in {_clock(t.dark_in_s)}, unless somebody says "
+        f"that it is still fixed"))
+    if t.check == "running":
+        return left + _banner("info", "Check", _e(_check_waited(t)) + " " + _STOP_CHECK_NOTE)
+    if t.waited_s is not None:
+        return left + _banner("info", "Waiting", _e(
+            f"for the eye tracker, for {_clock(t.waited_s)}; no trial starts meanwhile"))
+    return left
+
+
+_STOP_CHECK_NOTE = "No run starts before its answer."
+
+
+def _check_waited(t) -> str:
+    return f"the eye cameras are being checked, for {_clock(t.check_s or 0.0)} so far."
+
+
+def _dn_tracker(t, view: View) -> str:
+    """**The eye cameras' count check in the New session dialog** (7.4, point 6): begun as the dialog
+    opens, waited for as long as the tracker answers, with *Stop waiting*, which counts as a failed
+    check. `data-check` is what the script reads."""
+    if t is None:
+        return ""
+    said, acts = {
+        "": ("not checked yet", _tracker_button("check", "Check", view)),
+        "running": ("being checked", _tracker_button("stop_check", "Stop waiting", view)),
+        "passed": ("checked: their counts match", ""),
+        "failed": (f"the check failed: {t.check_why} The session can open; you then choose how to go "
+                   f"on.", _tracker_button("check", "Check again", view)),
+        "stopped": (f"{t.check_why} The session can open; you then choose how to go on.",
+                    _tracker_button("check", "Check again", view)),
+    }[t.check]
+    maybe = ('<div class="banner crit"><span class="tag">Lamps</span><span>' + _e(MAYBE_ON) + "</span></div>" if t.may_be_on or "on" in (t.eye_lamp, t.behavior_lamps) else "")
+    return (f'<div class="dn-check" data-check="{t.check}" data-changes="{t.changes}"><span class="sub">eye cameras</span>'
+            f"<span>{_e(said)} {acts}</span></div>{maybe}")
+
+
+def _dn_tracker_wait(t) -> str:
+    return "" if t is None or t.check != "running" else (
+        f'<div class="sub">{_e(_check_waited(t))} Stopping counts as a failed check.</div>')
+
+
 def _new_session_button(view: View, why: str | None = None) -> str:
     """*new session* (the mockup's `a-new`): opens the page's *New session* dialog."""
     off = _gate(view, "" if why is None else f' disabled title="{_e(why)}"')
@@ -4788,10 +4994,15 @@ def _idle_banners(frame: Idle, view: View) -> str:
                 f"{resume}"
                 f'<button type="button" class="btn small danger" '
                 f'data-return="{_e(found.session_id)}"{_gate(view)}>end session…</button>'
+                + (_all_off(frame.tracker) if frame.tracker is not None
+                   and frame.tracker.session == found.session_id else "")
             )
         out.append(_banner("crit", "Stranded", text))
     if frame.question is not None:
         out.append(_question_banner(frame.question, view))
+        if frame.tracker is not None and frame.question.mark == "departure":
+            # The answer re-sends the open, and the form's head may be hours old by then.
+            out.append(_banner("warn", "Head", _e(HEAD_ASKED_AGAIN)))
     if not _blocking(frame):
         out.append(_banner("info", "Idle", f"no session open {_new_session_button(view)}"))
     return "".join(out)
@@ -4832,6 +5043,7 @@ def _end_actions(frame: Telemetry | Idle | None, view: View) -> str:
         return (
             '<span class="pill neutral">open</span><button type="button" class="btn small '
             f'danger" data-cmd="end" data-session="{session}"{_gate(view)}>end session</button>'
+            + _all_off(frame.tracker)
         )
     if frame.phase == "awaiting_return":
         return (
@@ -5044,7 +5256,11 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-tag"] = _demo_tag(frame)
     panes["state"] = '<span class="pill neutral" data-state="idle">no session open</span>'
     panes["head-id"] = '<span class="nm">no session open</span>'
+    panes["standing"] = _standing(frame, "warn", view)
     panes["banners"] = _idle_banners(frame, view)
+    panes["tracker"] = _tracker(frame.tracker, view)
+    panes["dn-tracker"] = _dn_tracker(frame.tracker, view)
+    panes["dn-tracker-wait"] = _dn_tracker_wait(frame.tracker)
     panes["controls"] = (
         '<span class="nm">controls · no session open</span>' + _session_refused(frame.refusals)
     )
@@ -5390,7 +5606,13 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "head-id": _head(frame),
         "presence": _presence(view),
         "strip": _strip(frame, view),
+        "standing": _banner("info", "Rig", _e(NOT_HEARD)) if frame is None
+        else _standing(frame, "info", view),
         "banners": _banners(frame, view),
+        "tracker": "" if frame is None else _tracker(frame.tracker, view),
+        "tracker-wait": "" if frame is None else _tracker_wait(frame.tracker),
+        "dn-tracker": "",
+        "dn-tracker-wait": "",
         "task-sel": _task_options(frame),
         "plan-sel": _plans(frame),
         "config-sel": _configs(frame),
@@ -6883,7 +7105,7 @@ button.pill { border: 0; cursor: pointer; }
 #amend-to, #ret-at { width: 13em; }
 #end-return { width: 32ch; }
 #amend-why { width: min(28em, 50vw); }
-body.stale .strip, body.stale .panels { filter: grayscale(1); opacity: 0.55; }
+body.stale .strip, body.stale .panels, body.stale .tracker .lamps { filter: grayscale(1); opacity: 0.55; }
 .pill.demo { background: var(--mock); color: var(--bg); }
 .demo-screen { position: relative; border: 1px solid var(--edge); border-radius: 5px; background: var(--screen); min-height: 120px; overflow: hidden; cursor: crosshair; }
 .demo-drawing svg { display: block; width: 100%; height: auto; }
@@ -7003,6 +7225,18 @@ body.demo-full { overflow: hidden; }
 .cmp th { text-align: left; font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 4px 14px 5px 0; }
 .cmp td, .cmp tbody th { padding: 6px 14px 6px 0; border-top: 1px solid var(--rule); }
 .drift-strip:empty { display: none; }
+/* The eye tracker's lamps and questions (XC-958): each lamp's name and word stay together, and a line
+   that is full wraps between them, never through one. */
+.tracker { display: grid; gap: 6px; }
+.tracker:empty { display: none; }
+.tracker .lamps { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 6px 12px; font-size: 13.5px; }
+.tracker .one { display: inline-flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.tracker .turnoff { margin-left: auto; justify-content: flex-end; }
+.alloff { font-size: 12.5px; color: var(--muted); }
+#standing:empty { display: none; }
+.tracker .acts { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 6px; vertical-align: middle; }
+.dn-check { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: baseline; font-size: 13.5px; }
+.dn-check > span { min-width: 0; overflow-wrap: anywhere; }
 .driftline { display: flex; flex-wrap: wrap; gap: 10px 28px; align-items: center; padding: 8px 14px; }
 .driftline > div { display: grid; gap: 4px; align-content: center; min-width: 0; }
 .driftline .lab { font-family: var(--cond); font-weight: 700; font-size: 11.5px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
@@ -7714,6 +7948,14 @@ _PAGE_SCRIPT = """
     banner.className = "banner " + (tone || "");
     banner.hidden = !text;
   }
+  // **The lamps, once this page has lost the rig** (wl-xgaze's part 7.3, point 8): they stay as
+  // they were until a person closes the session, so the page says so.
+  function litSaid() {
+    var lamps = document.querySelector("#tracker [data-lit]");
+    var lit = lamps ? lamps.getAttribute("data-lit") : "";
+    return !lit ? "" : " · The session is still open and the lamps " +
+      (lit === "on" ? "are on." : "may still be on.");
+  }
   function check() {
     if (closed || lost) { return; }
     if (!live || baseline === null) {
@@ -7724,7 +7966,8 @@ _PAGE_SCRIPT = """
     var held = performance.now() - baseline;
     if (held >= staleMs) {
       body.classList.add("stale");
-      say("stream stale · last frame " + Math.floor(held / 1000) + " s ago", "warn");
+      say("stream stale · last frame " + Math.floor(held / 1000) + " s ago" + litSaid(),
+          litSaid() ? "crit" : "warn");
     } else {
       body.classList.remove("stale");
       say("");
@@ -9811,6 +10054,17 @@ _PAGE_SCRIPT = """
       if (focus) { radio.focus(); }
     });
   }
+  // **How the head is and the setup are chosen anew for every open** (XC-185; wl-xgaze's part 7.1,
+  // point 2: "no default and is remembered from nowhere"), since the head's choice may light the
+  // lamp at the eye: empty once an open is sent, whatever comes of it, and once the dialog closes.
+  function emptyHead() {
+    el("dn-deployment").value = "";
+    el("dn-view").value = "";
+  }
+  function closeNew() {
+    emptyHead();
+    el("dlg-new").hidden = true;
+  }
   function settleOpen() {
     // The b3a-2 final review, I1: once the page shows the session it sent open -- the
     // Summary's *end session* names it -- the New session dialog forgets what was typed
@@ -9825,7 +10079,7 @@ _PAGE_SCRIPT = """
     el("dn-given").value = "";
     // Each animal as it was served: none chosen on a rig, a demo service's testmonk chosen.
     Array.prototype.forEach.call(animalRadios(), function (radio) { radio.checked = radio.defaultChecked; });
-    el("dn-deployment").value = "";
+    emptyHead();
     el("dn-kind").value = "";
     if (el("dn-accept")) { el("dn-accept").checked = false; }
     demoBoxed = false;
@@ -10369,7 +10623,7 @@ _PAGE_SCRIPT = """
       if (closed) { return; }
       lost = true;
       body.classList.add("stale");
-      say("stream lost", "crit");
+      say("stream lost" + litSaid(), "crit");
       if (source.readyState === EventSource.CLOSED) {
         setTimeout(function () { if (!closed && lost) { open(); } }, 3000);
       }
@@ -10763,10 +11017,20 @@ _PAGE_SCRIPT = """
     // service, the demo box's on a rig.
     if (demoService() || demoTicked()) { fillDemo(); }
     showNumber();
+    emptyHead();
     // The animal chosen, or the first that can be; with none to choose, the deployment.
     var radios = Array.prototype.filter.call(animalRadios(), function (radio) { return !radio.disabled; });
     var first = radios.filter(function (radio) { return radio.checked; })[0] || radios[0];
     (first || el("dn-deployment")).focus();
+  }
+  // The eye cameras' count check, begun as the dialog opens (7.4, point 6).
+  function checkEyes() {
+    var checked = document.querySelector("#dn-tracker [data-check]");
+    if (checked && !demoTicked() && checked.getAttribute("data-check") !== "running") {
+      post({ kind: "tracker", act: "check" }, function (answer) {
+        if (answer.status === "sent") { el("dn-msg").textContent = ""; }
+      });
+    }
   }
   function openSession() {
     var given = el("dn-given").value.trim();
@@ -10795,14 +11059,26 @@ _PAGE_SCRIPT = """
       demo: demo,
       systems: demo ? null : systemsTicked()
     };
+    // What this page showed of the eye tracker as the button was pressed: a release since then is the
+    // later word, and the form's head is then not sent (XC-958).
+    var shown = document.querySelector("#dn-tracker [data-changes]");
+    if (shown && !demo) { request.confirmed = Number(shown.getAttribute("data-changes")); }
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
+    if (!request.view) { el("dn-msg").textContent = "not sent: choose the setup"; return; }
+    var checking = document.querySelector('#dn-tracker [data-check="running"]');
+    if (checking && !demo) {
+      el("dn-msg").textContent = "not sent: the eye cameras are still being checked; wait, or press Stop waiting";
+      return;
+    }
     if (!request.session_kind) { el("dn-msg").textContent = "not sent: choose what this session is for"; return; }
     lastOpen = Object.assign({}, request);
     pendingOpen = request.session_id;
+    emptyHead();
     post(request, function (answer) {
-      el("dn-msg").textContent = answer.said;
-      if (answer.status === "sent") { el("dlg-new").hidden = true; }
+      el("dn-msg").textContent = answer.said + (answer.status === "sent" ? "" :
+        " · choose the deployment and the setup again");
+      if (answer.status === "sent") { closeNew(); }
     });
   }
   function acceptedWarnings() {
@@ -10972,7 +11248,7 @@ _PAGE_SCRIPT = """
     if (cmd === "stop") { el("stop-confirm").hidden = false; }
     else if (cmd === "mark") { mark(); }
     else if (cmd === "reward") { reward(); }
-    else if (cmd === "new") { openNew(); }
+    else if (cmd === "new") { openNew(); checkEyes(); }
     else if (cmd === "check") { takePreflight(true); }
     else if (cmd === "start") { startRun(); }
     else if (cmd === "end") { askEnd(); }
@@ -11080,6 +11356,16 @@ _PAGE_SCRIPT = """
         if (!clearAllowed(e.detail, "eye/" + [asked.act, asked.choice, asked.eye, asked.model,
                                                asked.name].join("/"))) { return; }
         post(asked);
+        return;
+      }
+      // The eye tracker (XC-958): a double click is one press.
+      if (cmd === "tracker") {
+        var told = { kind: "tracker", act: button.getAttribute("data-act") };
+        if (button.hasAttribute("data-eye")) { told.eye = button.getAttribute("data-eye"); }
+        if (button.hasAttribute("data-confirmed")) { told.confirmed = Number(button.getAttribute("data-confirmed")); }
+        // A release goes at every press; anything else, once for a double click.
+        if (told.act !== "released" && !clearAllowed(e.detail, "tracker/" + told.act + "/" + told.eye)) { return; }
+        post(told);
         return;
       }
       if (cmd === "by_hand") { byHand(); return; }
@@ -11475,9 +11761,9 @@ _PAGE_SCRIPT = """
     post(request);
   });
   el("dn-ok").addEventListener("click", openSession);
-  el("dn-cancel").addEventListener("click", function () { el("dlg-new").hidden = true; });
+  el("dn-cancel").addEventListener("click", closeNew);
   el("dlg-new").addEventListener("keydown", function (e) {
-    if (e.key === "Escape") { el("dlg-new").hidden = true; }
+    if (e.key === "Escape") { closeNew(); }
   });
   el("end-yes").addEventListener("click", function () {
     var button = el("end-actions").querySelector('[data-cmd="end"]');
@@ -12030,6 +12316,7 @@ def page(
       <button class="btn small" id="session-btn" type="button" aria-controls="session" aria-expanded="false" title="{_e(SESSION_SAID)}">session ▾</button>
       <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
     </div>
+    <div class="banners" id="standing" role="status">{p['standing']}</div>
     <div class="banner" id="stream" role="status" hidden></div>
     <div class="inline crit" id="stop-confirm" role="alertdialog" aria-label="confirm stop" hidden><span>stop at a trial boundary, after any commands already sent?</span><button class="btn danger" id="stop-yes" type="button">stop</button><button class="btn" id="stop-no" type="button">cancel</button></div>
     <div class="inline info" id="mark-form" role="dialog" aria-label="mark note" hidden><span>mark sent · note</span><input id="mark-note" maxlength="500" autocomplete="off" placeholder="Enter attaches it · Esc leaves the mark bare" aria-label="mark note"></div>
@@ -12054,6 +12341,8 @@ def page(
     </div>
   </section>{off_line}
   <div class="banners" id="banners">{p['banners']}</div>
+  <section class="tracker" id="tracker" aria-label="the eye tracker and its lamps">{p['tracker']}</section>
+  <div class="tracker" id="tracker-wait" role="status">{p['tracker-wait']}</div>
   <section class="drift-strip glass" id="drift" aria-label="drift">{p['drift']}</section>
   <div class="inline info" id="amend-form" role="dialog" aria-label="amend the departure" hidden><span>amend the departure · the corrected time</span><input id="amend-to" autocomplete="off" placeholder="HH:MM, or 2027-01-13T22:40" aria-label="the corrected departure"{off}><span>why</span><input id="amend-why" maxlength="500" autocomplete="off" aria-label="why it is amended"{off}><span class="nm">your name is recorded with it</span><button class="btn small primary" id="amend-yes" type="button"{off}>send amendment</button><button class="btn small" id="amend-no" type="button">cancel</button></div>
   <div class="shell">
@@ -12135,7 +12424,7 @@ def page(
     <div class="grid">
       <span class="sub top" id="dn-subject-k">animal</span><div class="picks" id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">{p['dn-subject']}</div>
       <label class="sub" for="dn-deployment">deployment</label><select id="dn-deployment" required{off}><option value="">choose the deployment</option><option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>
-      <label class="sub" for="dn-view">setup</label><select id="dn-view"{off}><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
+      <label class="sub" for="dn-view">setup</label><select id="dn-view" required{off}><option value="">choose the setup</option><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
       <label class="sub" for="dn-kind">for</label><select id="dn-kind"{off}><option value="">choose what this session is for</option><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
       <label class="sub" for="dn-left">←cage at</label><input class="field mono" id="dn-left" autocomplete="off" placeholder="HH:MM, or 2027-01-13T22:40"{off}>
       <span class="sub" id="dn-number-k">session number</span><div id="dn-number">{p['dn-number']}</div>
@@ -12143,6 +12432,7 @@ def page(
       <label class="sub" for="dn-given">given today, mL</label><input class="field mono" id="dn-given" inputmode="decimal" autocomplete="off" placeholder="blank when not known"{off}>
       <span class="sub top" id="dn-systems-k">recorded by</span><div id="dn-systems" role="group" aria-labelledby="dn-systems-k">{p['dn-systems']}</div>
     </div>
+    <div id="dn-tracker">{p['dn-tracker']}</div><div id="dn-tracker-wait" role="status">{p['dn-tracker-wait']}</div>
     <div id="dn-warnings">{p['dn-warnings']}</div>
     <div id="dn-msg" class="sub" role="status"></div>
     <div class="end"><button class="btn" id="dn-cancel" type="button">cancel</button><button class="btn primary" id="dn-ok" type="button"{off}>open session</button></div>
@@ -12928,13 +13218,13 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "BadSource", "Behind", "BibMalformed", "Busy",
+    | {"BadCommand", "BadGaze", "BadMessage", "BadQuery", "BadSource", "Behind", "BibMalformed", "Busy",
        "ClockRefused",
        "CommandRefused", "ComposeRefused", "Exceeded", "Failed", "Fault", "FrameError",
-       "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NotAllocated",
+       "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed", "ManualRefused", "NoAnswer", "NotAllocated",
        "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable", "OtherIssuer",
        "Owed", "PartFailed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch",
-       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent",
+       "StillOpen", "StreamsFull", "TooLarge", "TooManyInputs", "Torn", "TouchAbsent", "TrackerTaken",
        "Unacknowledged", "Unbound", "Uncalibrated", "Undeclared", "Unknown", "Unreadable",
        "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damage", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unknown", "_Unmeasurable", "_Unread", "_Unreal"})

@@ -25,7 +25,7 @@ from wl_xcon.task import (
     After, Disc, Entered, Exited, Hold, On, Outcome, Show, State, Stimulus, Trial, Window,
 )
 
-FACTS = SourceFacts("wl-xeyes", speed_hz=500.0, optical_setup="a")
+FACTS = SourceFacts("wl-xgaze", speed_hz=500.0, optical_setup="a")
 DOTS = tuple((float(x), float(y)) for x in (-8, 0, 8) for y in (-8, 0, 8))
 JAKE = Box("jake")
 CENTER = (0.0, 0.0)

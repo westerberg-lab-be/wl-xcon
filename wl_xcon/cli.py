@@ -647,6 +647,11 @@ def _session_geometry(args, rig: Rig) -> tuple[Geometry, list]:
         raise SystemExit(f"refused: {refused}") from refused
 
 
+def _seconds_or_none(said: str) -> float:
+    """A time in seconds, or `math.inf` for "none", which is no limit (`--eye-lamp-limit`)."""
+    return math.inf if said == "none" else float(said)
+
+
 def _clock(seconds: float) -> str:
     """`seconds` as `H:MM:SS` (or `M:SS` under an hour) -- S9a §4's own chair-time
     example (`1:47 / 4:00`). Formatting, not derivation: every digit comes from
@@ -1938,7 +1943,7 @@ def main(argv: list[str] | None = None) -> int:
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "fourteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "fifteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
         "acknowledging unknown pre-flight items), `add_size` (a reward size the animal's "
@@ -1949,7 +1954,9 @@ def main(argv: list[str] | None = None) -> int:
         "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
         "doses), `edit_assignment` and `approve_assignment` (an animal's standing kiosk "
         "assignment, a reward among its settings), `acknowledge_restart` (a kiosk's restart "
-        "acknowledged, so the lab host is no longer told of it), and `define_color` (write a "
+        "acknowledged, so the lab host is no longer told of it), `tracker` (that the animal's "
+        "head is fixed, which lights the lamp at its eye, or that it is released), and "
+        "`define_color` (write a "
         "new color as a color set's proposed file beside the tasks folder); "
         "any host that can reach the MARK port can put marks on the record. S9a §6 "
         "designs the real thing and it is P4d-3's; this flag does not make a remote "
@@ -2123,6 +2130,30 @@ def main(argv: list[str] | None = None) -> int:
         "A demo's is the mouse, so it refuses this",
     )
     service_parser.add_argument(
+        "--eye-tracker", default=None, metavar="simulated|HOST:PORT",
+        help="the eye tracker whose session opens and closes with ours, and which lights the lamp at "
+        "the animal's eye for a head said to be fixed. simulated is a stand-in with no lamp behind "
+        "it; an address is refused until the tracker's commands are built (XC-971). Omitted, this "
+        "console lights and watches no lamp. Refused beside a demo and a kiosk",
+    )
+    service_parser.add_argument(
+        "--eye-tracker-state-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the eye tracker's word on how it stands (default 2, the "
+        "contract's)",
+    )
+    service_parser.add_argument(
+        "--eye-tracker-reply-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the eye tracker's answer to any other command (default 10, "
+        "an engineering default, unmeasured)",
+    )
+    service_parser.add_argument(
+        "--eye-lamp-limit", type=_seconds_or_none, default=None, metavar="S|none",
+        help="after a restart of wlx taskd in a head-fixed session: the seconds for which the lamp at the "
+        "animal's eye may stay on with nobody saying that the head is still fixed (default 600, a "
+        "proposal); none for no limit, where it stays on until somebody says. A person is asked either "
+        "way, and no trial reads the eyes before the answer",
+    )
+    service_parser.add_argument(
         "--allocation", type=Path, default=None,
         help="the event-code allocation. It must carry HEAD_FIXED, HEAD_RELEASED, "
         "PARAM_CHANGED, RUN_START and RUN_END, which every session here strobes, so the "
@@ -2248,7 +2279,8 @@ def main(argv: list[str] | None = None) -> int:
         "animal is at it, crediting its trials and doses), `edit_assignment` and "
         "`approve_assignment` (an animal's standing kiosk assignment, a reward among its "
         "settings), `acknowledge_restart` (a kiosk's restart acknowledged, so the lab host is no "
-        "longer told of it), and `define_color` (write a new color as a color set's proposed "
+        "longer told of it), `tracker` (that the animal's head is fixed, which lights the lamp at "
+        "its eye, or that it is released), and `define_color` (write a new color as a color set's proposed "
         "file beside the tasks folder), and `wlx run`'s as well: `set` (a reward volume among the "
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
         "reward, also while the animal's return is awaited), `tokens` (also between runs, for "
@@ -2459,11 +2491,6 @@ def main(argv: list[str] | None = None) -> int:
 
         # Which wl-xcon this is, before anything can change under it (XC-340).
         _software.take()
-        # A missing rig or allocation is a sentence here, as in `check` and `run` (XC-145).
-        # `--subjects` and `--tasks` are held to being folders in `service.run`; `--bounds` is
-        # not a flag of this command (its animals' own are loaded by `Service._open`).
-        _require_file(args.rig, "--rig")
-        _require_file(args.allocation, "--allocation")
         return _service.run(args)
 
     if args.command == "run":

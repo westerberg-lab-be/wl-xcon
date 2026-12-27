@@ -1310,6 +1310,7 @@ def test_a_member_opens_a_session_for_a_kind_and_accepts_the_warning_the_dialog_
     page.click('[data-cmd="new"]')
     page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-left", "07:30")
     page.check("#dn-accept")
@@ -1340,6 +1341,7 @@ def _fill_open(page) -> None:
     page.click('[data-cmd="new"]')
     page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-left", "07:30")
 
@@ -1410,6 +1412,7 @@ def test_the_dialogs_animals_are_radios_a_keyboard_chooses_and_a_frame_keeps_the
         page.emulate_media(color_scheme=scheme)
         assert page.evaluate(_UNACCENTED) == [], scheme
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-left", "07:30")
     page.click("#dn-ok")
@@ -1472,6 +1475,7 @@ def test_the_new_session_dialog_has_no_number_field_on_a_rig(rig):
 
     page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-left", "07:30")
     page.click("#dn-ok")
@@ -1502,6 +1506,7 @@ def test_the_new_session_dialog_says_when_no_box_is_named(rig):
     assert page.is_disabled("#dn-ok")
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.click("#dn-ok")
     rig.wait_for(lambda: _opens(rig))
@@ -3405,6 +3410,7 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     left = page.input_value("#dn-left")
     assert left in {time.strftime("%H:%M", time.localtime(at)) for at in (before, time.time())}
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.click("#dn-ok")
     demo_box.wait_for(lambda: _opens(demo_box))
@@ -3432,6 +3438,7 @@ def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_
     assert page.input_value("#dn-id") == "" and page.input_value("#dn-left") == ""
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "direct")
     page.select_option("#dn-kind", "training")
     page.click("#dn-ok")
     demo_box.wait_for(lambda: _opens(demo_box))
@@ -13067,3 +13074,295 @@ def test_the_starting_values_show_labels_not_names(rig):
     assert typed == {**STANDARD_VALUES, "fix_hold": 0.55, "target_x": 12}
     assert percent == "5"
     assert _checks(rig)[-1].values == {"fix_hold": 0.25, "fade_in_step": 0.05}
+
+
+# --- the eye tracker's lamps, its questions and the form's choices (XC-958, XC-185) ---------------
+
+from _frames import tracker  # noqa: E402
+from wl_xcon.link import Stranded, TrackerCommand  # noqa: E402
+from wl_xcon.xgaze import (  # noqa: E402
+    NO_KEEPER, NOT_KEPT, PULL_PLUG, STILL_ASKED, unasked_said)
+
+#: Whether any two of these cross, or one is cut: each lamp, button and banner line of the panel.
+_TRACKER_CROSSED = """() => {
+  const parts = Array.from(document.querySelectorAll(
+    '#tracker .one, #tracker .alloff, #tracker button, #tracker .banner > .tag, #tracker .pill, #tracker b'));
+  const found = [];
+  const box = (n) => n.getBoundingClientRect();
+  parts.forEach((a, i) => {
+    if (a.scrollWidth > a.clientWidth + 1 && a.clientWidth) { found.push(a.textContent + ' (cut)'); }
+    parts.slice(i + 1).forEach((b) => {
+      if (a.contains(b) || b.contains(a)) { return; }
+      const p = box(a), q = box(b);
+      if (p.left < q.right - 0.5 && q.left < p.right - 0.5 && p.top < q.bottom - 0.5 && q.top < p.bottom - 0.5) {
+        found.push(a.textContent + ' / ' + b.textContent);
+      }
+    });
+  });
+  return found;
+}"""
+
+
+def _told(rig) -> list:
+    return [(s.act, s.eye) for s in rig.dispatch.seen if isinstance(s, TrackerCommand)]
+
+
+def _choices(page) -> list:
+    return [page.input_value("#dn-deployment"), page.input_value("#dn-view")]
+
+
+def _choose(page) -> None:
+    page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-view", "stereoscope")
+
+
+def _ready(rig, **over):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(idle(**over))
+    page.wait_for_selector('#dn-warnings [data-warn="default calibration"]', state="attached")
+    return page
+
+
+def test_the_head_and_the_setup_start_empty_and_both_are_asked_for(rig):
+    page = _ready(rig)
+    page.click('[data-cmd="new"]')
+    assert _choices(page) == ["", ""]
+    page.click("#dn-cancel")
+    _fill_open(page)
+    page.select_option("#dn-view", "")
+    page.click("#dn-ok")
+    page.locator("#dn-msg", has_text="choose the setup").wait_for(state="attached")
+    time.sleep(0.3)
+    assert _opens(rig) == []
+
+
+def test_the_head_and_the_setup_are_empty_after_a_sent_open(rig):
+    page = _ready(rig)
+    _fill_open(page)
+    _choose(page)
+    page.click("#dn-ok")
+    page.wait_for_selector("#dlg-new", state="hidden")
+    assert (_opens(rig)[0].deployment, _opens(rig)[0].view) == ("rig_fixed", "stereoscope")
+    assert _choices(page) == ["", ""], "whatever comes of it: the rig may refuse it yet"
+    page.click('[data-cmd="new"]')
+    assert _choices(page) == ["", ""]
+
+
+def test_the_head_and_the_setup_are_empty_after_a_refused_open(rig):
+    page = _ready(rig)
+    rig.dispatch.answers = (409, {"status": "refused", "said": "refused: no box answers"})
+    _fill_open(page)
+    _choose(page)
+    page.click("#dn-ok")
+    page.locator("#dn-msg", has_text="no box answers").wait_for()
+    assert page.is_visible("#dlg-new") and _choices(page) == ["", ""]
+    assert "choose the deployment and the setup again" in page.inner_text("#dn-msg")
+    page.click("#dn-ok")
+    page.locator("#dn-msg", has_text="a deployment must be chosen").wait_for()
+    assert len(_opens(rig)) == 1, "the old choice is never sent again"
+
+
+@pytest.mark.parametrize("how", ["cancel", "escape"])
+def test_the_head_and_the_setup_are_empty_after_a_cancel(rig, how):
+    page = _ready(rig)
+    _fill_open(page)
+    _choose(page)
+    if how == "cancel":
+        page.click("#dn-cancel")
+    else:
+        page.press("#dn-left", "Escape")
+    page.wait_for_selector("#dlg-new", state="hidden")
+    assert _choices(page) == ["", ""] and _opens(rig) == []
+
+
+def test_the_dialog_checks_the_eye_cameras_and_waits_for_the_answer(rig):
+    closed = dict(session="", phase="", eye_lamp="off", head="not known")
+    page = _ready(rig, tracker=tracker(**closed))
+    page.wait_for_selector('#dn-tracker [data-check=""]', state="attached")
+    page.click('[data-cmd="new"]')
+    rig.wait_for(lambda: _told(rig) == [("check", None)])
+    rig.hub.offer(idle(tracker=tracker(**closed, check="running", check_s=65.0)))
+    page.wait_for_selector('#dn-tracker [data-check="running"]')
+    assert "for 1:05 so far" in page.inner_text("#dn-tracker-wait")
+    page.check(_ANIMAL.format("A"))
+    _choose(page)
+    page.select_option("#dn-kind", "training")
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    page.locator("#dn-msg", has_text="still being checked").wait_for()
+    assert _opens(rig) == []
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_DIALOG_OVERLAPS) == []
+        assert page.evaluate(_NAME_OVERRUNS, [["#dlg-new .dialog"], ["being checked"]]) == []
+    page.click('#dn-tracker [data-act="stop_check"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("stop_check", None))
+    rig.hub.offer(idle(tracker=tracker(**closed, check="stopped", check_why="Somebody stopped it.")))
+    page.wait_for_selector('#dn-tracker [data-check="stopped"]')
+    page.click("#dn-ok")
+    rig.wait_for(lambda: len(_opens(rig)) == 1)
+    assert _opens(rig)[0].confirmed == 3, "what the page showed as it was clicked"
+
+
+def test_the_eye_trackers_choices_are_sent_as_pressed(rig):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=tracker()))
+    page.click('#tracker [data-act="released"]')
+    rig.wait_for(lambda: _told(rig) == [("released", None)])
+    rig.hub.offer(frame(tracker=tracker(
+        phase="choose", question="choose", said="The drive for the video is full.", eye_lamp="off",
+        may_go_without=True, may_release=False)))
+    page.click('#tracker [data-act="without_eyes"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("without_eyes", None))
+    rig.hub.offer(frame(tracker=tracker(doubted=("left", "right"))))
+    page.click('#tracker [data-act="go_on_unmatched"][data-eye="right"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("go_on_unmatched", "right"))
+    page.dblclick('#tracker [data-act="start_eye"][data-eye="left"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("start_eye", "left"))
+    time.sleep(0.3)
+    assert len(_told(rig)) == 4, "a double click is one press"
+    rig.hub.offer(frame(tracker=tracker(phase="open", question="head", head="unknown", changes=7)))
+    page.click('#tracker [data-act="fixed"]')
+    rig.wait_for(lambda: _told(rig)[-1] == ("fixed", None))
+    said = [s for s in rig.dispatch.seen if isinstance(s, TrackerCommand)][-1]
+    assert (said.confirmed, said.where) == (7, "a signed-in page at 127.0.0.1")
+
+
+def test_a_release_not_proved_is_shown_as_a_warning(rig):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=tracker()))
+    rig.dispatch.answers = (200, {"status": "maybe_on", "said": "The release was taken. " + PULL_PLUG})
+    page.click('#tracker [data-act="released"]')
+    page.locator("#sent.crit", has_text="pull the box's plug").wait_for()
+
+
+_SIGN = ("Session 2027-01-14_01 with testmonk, opened on 2027-01-14 at 09:12, is open: nobody has ended it. Its "
+         "behavior lamps can come on by themselves, after a power cut too, until somebody does.")
+
+
+@pytest.mark.parametrize("told", [
+    lambda: frame(tracker=tracker(standing=(_SIGN,), behavior_lamps="on")),
+    lambda: idle(stranded=(Stranded("2027-01-14_01", "testmonk", 1768378320.0, resumable=True),),
+                 tracker=tracker(standing=(_SIGN,), phase="", behavior_lamps="on"))],
+    ids=["session", "after a restart"])
+def test_the_sign_that_a_session_is_open_stands_at_the_top_whatever_the_page_shows(rig, told):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(told())
+    page.locator("#standing", has_text=_SIGN).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+        top, bottom, across = page.evaluate("""() => {
+          const box = document.querySelector('#standing .banner').getBoundingClientRect();
+          const middle = document.elementFromPoint(box.left + 30, (box.top + box.bottom) / 2);
+          return [box.top, box.bottom, !!middle && !!middle.closest('#standing')]; }""")
+        assert 0 <= top < bottom <= LAPTOP_H and across, (width, "in view, and nothing over it")
+        assert page.evaluate(_NAME_OVERRUNS, [["#standing"], ["Session"]]) == [], width
+    for tab in page.query_selector_all('[role="tab"]'):
+        if tab.is_visible():
+            tab.click()
+            assert page.is_visible("#standing .banner")
+
+
+@pytest.mark.parametrize("words, sent", [
+    ("The head is fixed: I have looked", {"act": "fixed", "confirmed": 7}),
+    ("The head is free", {"act": "free", "confirmed": None}),
+    ("The head is released", {"act": "released", "confirmed": None}),
+    ("Go on without eye tracking", {"act": "without_eyes", "confirmed": None})])
+def test_a_press_on_what_a_button_says_sends_that_and_nothing_else(rig, words, sent):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=tracker(question="head", said="Say how the head is.", changes=7,
+                                        may_go_without=True)))
+    page.click(f'#tracker button:text-is("{words}")')
+    rig.wait_for(lambda: rig.dispatch.seen)
+    (told,) = rig.dispatch.seen
+    assert {"act": told.act, "confirmed": told.confirmed} == sent
+
+
+@pytest.mark.parametrize("told", [frame, idle], ids=["session", "no session"])
+def test_a_lamp_left_on_warns_on_every_page_until_somebody_says_it_is_off(rig, told):
+    from wl_xcon.xgaze import LEFT_LIT
+
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(told(lamp_left=LEFT_LIT))
+    page.locator("#standing", has_text=LEFT_LIT).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_NAME_OVERRUNS, [["#standing"], ["Session"]]) == [], width
+        inside = page.evaluate("""() => {
+          const box = document.querySelector('#standing .banner').getBoundingClientRect();
+          const key = document.querySelector('#standing button').getBoundingClientRect();
+          return key.left >= box.left && key.right <= box.right && key.top >= box.top
+                 && key.bottom <= box.bottom; }""")
+        assert inside, width
+    for tab in page.query_selector_all('[role="tab"]'):
+        if tab.is_visible():
+            tab.click()
+            assert page.is_visible("#standing .banner")
+    assert "If it is on: pull the eye box's plug, or start with the eye tracker." in page.inner_text("#standing")
+    page.click('#standing button:has-text("The lamp is off")')
+    rig.wait_for(lambda: rig.dispatch.seen)
+    assert (rig.dispatch.seen[-1].act, rig.dispatch.seen[-1].by.name) == ("said_off", "Jake Westerberg")
+
+
+def test_each_control_that_turns_the_lamps_off_says_so_where_both_kinds_are_on(rig):
+    from wl_xcon.web import ALL_LAMPS_OFF
+
+    page = rig.browser_page()
+    _sign_in(page)
+    both = dict(eye_lamp="on", behavior_lamps="on")
+    rig.hub.offer(frame(tracker=tracker(**both), service=True, phase="between_runs"))
+    page.locator("#tracker .turnoff", has_text=ALL_LAMPS_OFF).wait_for()
+    assert ALL_LAMPS_OFF in page.text_content("#end-actions")
+    for question in ("still", "head", "choose"):
+        rig.hub.offer(frame(tracker=tracker(**both, question=question, said=question, may_go_without=True)))
+        page.locator("#tracker .acts", has_text=ALL_LAMPS_OFF).wait_for()
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_TRACKER_CROSSED) == [], width
+    rig.hub.offer(frame(tracker=tracker(eye_lamp="on", behavior_lamps="off")))
+    page.wait_for_function("() => !document.querySelector('.alloff')")
+    assert ALL_LAMPS_OFF not in page.text_content("body")
+
+
+def test_a_page_that_lost_the_rig_says_the_lamps_are_on(rig):
+    page = rig.browser_page()
+    rig.hub.offer(frame(tracker=tracker()))
+    page.wait_for_selector('#tracker [data-lit="on"]')
+    rig.server.shutdown()
+    rig.server.server_close()
+    for context in rig._contexts:
+        context.set_offline(True)
+    rig.hub.close()
+    page.locator("#stream", has_text="The session is still open and the lamps are on.").wait_for()
+
+
+@pytest.mark.parametrize("said", [tracker(), tracker(
+    answers=False, silent_why="no answer came in 2 s", head="not known", eye_lamp="not known",
+    level_w_m2=None, behavior_lamps="not known", behavior_video="not known", may_be_on=True,
+    phase="choose", question="choose", said="The session's recordings are being copied to the lab's "
+    "storage. Wait until that is done, then try again.", may_go_without=True, must_check=True,
+    check="failed", check_why="The left eye's counts do not match the box's.",
+    not_looked_for="the head is free", pull_plug=True,
+    warnings=("The box restarts in 40 s: " + "say how the head is afterwards " * 4,) * 2,
+    warning_codes=("", "")), tracker(doubted=("left", "right"), waited_s=700.0),
+    tracker(question="still", said=STILL_ASKED, dark_in_s=599.0, faults=(NOT_KEPT, NO_KEEPER, unasked_said(600))),
+    tracker(question="choose", phase="choose", said="A file in gaze_recordings_of_another_version.jsonl is odd. " * 9,
+            close_refused="The eye tracker refused to close session 2027-01-14_01 as finished: "
+            + "a file there is of a version not known here. " * 9, may_close_unfinished=True)],
+    ids=["ordinary", "everything", "doubt", "restarted", "refused"])
+def test_the_eye_trackers_panel_overlaps_and_cuts_nothing(rig, said):
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(frame(tracker=said))
+    page.wait_for_selector("#tracker .lamps")
+    for width in (800, *WIDTHS):
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_TRACKER_CROSSED) == [], width
+        assert page.evaluate(_NAME_OVERRUNS, [["#tracker"], ["Eye lamp"]]) == [], width
