@@ -626,6 +626,11 @@ class Lab:
             self.tracker.visit) + f"\n{vars(self.people)} at {self.at}"
 
 
+#: Seconds for each seed: 200 of them took 62 s in all on a loaded computer.
+SEED_S = 2.0
+
+
+@pytest.mark.bound(SEED_S * (TO - FROM) / 8)
 @pytest.mark.parametrize("part", range(8))
 def test_random_orders_hold_the_rule(tmp_path, part, monkeypatch):
     lit = stray = 0
@@ -879,6 +884,7 @@ def test_where_the_computer_may_have_started_again_no_time_is_left(kept, boot):
     assert kept.again().overdue()
 
 
+@pytest.mark.bound(600)
 def test_the_count_once_begun_never_gets_longer(tmp_path):
     """Whatever starts again, how often, and whatever the clock that can be set says."""
     lasted = []

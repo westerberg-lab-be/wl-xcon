@@ -9,23 +9,27 @@ import threading
 
 import pytest
 
-#: Many times what the slowest of them takes alone, on GitHub's slower computers too.
-BOUND_S = 60.0
+#: At least five times what a test takes on a loaded computer; one that works for longer than about 20 s says its
+#: own, `@pytest.mark.bound`.
+BOUND_S = 120.0
 
 
 @pytest.fixture(autouse=True)
-def bounded():
+def bounded(request):
     """Imported by name into a test module, it holds for each test there. An alarm in the test's own thread, which
     also ends a wait inside a lock or ZeroMQ."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
 
+    own = request.node.get_closest_marker("bound")
+    seconds = BOUND_S if own is None else max(BOUND_S, own.args[0])
+
     def over(_signal, _frame):
-        pytest.fail(f"the test still waits after {BOUND_S:g} s")
+        pytest.fail(f"the test still waits after {seconds:g} s")
 
     before = signal.signal(signal.SIGALRM, over)
-    signal.setitimer(signal.ITIMER_REAL, BOUND_S, 5.0)  # Again while what it left behind is ended.
+    signal.setitimer(signal.ITIMER_REAL, seconds, 5.0)  # Again while what it left behind is ended.
     try:
         yield
     finally:

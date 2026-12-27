@@ -23,7 +23,9 @@ class Simulated(Wire):
 
     - `refuse[command]`: a list of words, one taken for each ask, each a refusal;
     - `odd`: what is said of a file in the session's folder that cannot be read, "" for none: an `open`, and a
-      `close` with `over`, are refused then with a word that the console does not know;
+      `close` with `over`, are refused then; **that `close` closes the session all the same**, but one that is
+      not `recorded` since a restart of the tracker, which stays open;
+    - `running`: whether a tracker runs behind `xgaze-run`, which else answers a `close` by itself;
     - `mute`: the commands that act but whose answer never comes; `deaf`: those that never arrive;
     - `hold[command]`: an `Event` the answer waits for, or the ask's own time, or its being dropped;
     - `box`: whether the eye box answers; `memory`: whether it can store a confirmation; `disk`: whether
@@ -39,6 +41,9 @@ class Simulated(Wire):
         self.asked: list[tuple[str, dict]] = []
         self.refuse: dict[str, list] = {}
         self.odd = ""
+        self.recorded = self.running = True
+        #: The session that a refused `close` closed, whose `over` is not written yet.
+        self._unsaid: tuple | None = None
         self.mute: set[str] = set()
         self.deaf: set[str] = set()
         self.hold: dict[str, threading.Event] = {}
@@ -141,7 +146,7 @@ class Simulated(Wire):
             answer = self._refused(queued.pop(0)) if queued else self.take(command, fields)
         if command in self.mute:
             raise NoAnswer("no answer came")
-        return answer
+        return {"ok": "refused" not in answer} | answer
 
     def renew(self) -> None:
         self.renewed += 1
@@ -195,7 +200,7 @@ class Simulated(Wire):
         if (folder / "DONE").exists():
             return self._refused("already_done")
         if self.odd:
-            return {"refused": "odd_file", "why": self.odd}
+            return {"ok": False, "why": self.odd}
         without = fields.get("without_eyes") is True
         head = "fixed" if fields.get("head") == "fixed" else "free"
         if not without:
@@ -203,7 +208,7 @@ class Simulated(Wire):
                              (self.memory or head == "free", "box_memory")):
                 if not ok:
                     return self._refused(word)
-        self.recordings += 1
+        self.recordings, self.recorded, self._unsaid = self.recordings + 1, True, None
         self.held = {"session": fields["session"], "recording": self.recordings, "head": head,
                      "without_eyes": without, "taken": self.box}
         if not self.box:
@@ -266,10 +271,18 @@ class Simulated(Wire):
         return {"lamps_dark": True}
 
     def _close(self, fields: dict) -> dict:
+        named, refused = (fields.get("session"), fields.get("recording")), self.odd and fields.get("over") is True
         if (known := self._is(fields)) != "open":
-            return {"session_is": known}
-        if self.odd and fields.get("over") is True:
-            return {"refused": "odd_file", "why": self.odd}
+            if not self.running and self.held is None and not refused:
+                return {"ok": False, "why": "no session is open"}
+            if named != self._unsaid:
+                return {"session_is": known}
+            return {"ok": False, "why": self.odd} if refused else {"session_is": "closed", "recording": None}
+        if refused and self.recorded:
+            self.held, self._unsaid = None, named
+            self._light()
+        if refused:
+            return {"ok": False, "why": self.odd}
         self.held = None
         self._light()
         return {"session_is": known} | ({} if self.box else {"why": MAYBE_ON})

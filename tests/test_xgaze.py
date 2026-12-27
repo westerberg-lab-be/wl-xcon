@@ -247,7 +247,7 @@ def test_an_opening_refused_for_a_reason_not_known_here_shows_its_whole_sentence
 
 def refused_at_the_end(rig):
     rig.open(FIXED)
-    rig.sim.odd = ODD
+    rig.sim.odd, rig.sim.recorded = ODD, False
     rig.tracker.ending(ONE, KIT)
 
 
@@ -264,6 +264,7 @@ def test_an_end_whose_close_is_refused_still_turns_the_eye_lamp_off(rig):
 
 def lose(sim, kind):
     """The tracker's answers go wrong in one way; what it is told to darken still arrives unless "deaf"."""
+    sim.recorded = False  # Not since a restart of the tracker: a refused `close` leaves it open.
     if kind == "refused":
         sim.odd = ODD
     elif kind == "lost":
@@ -332,7 +333,7 @@ def test_the_stand_in_started_again_starts_both_eyes(rig):
     assert rig.sim.pulses == dict.fromkeys(xgaze.EYES, "starting")
 
 
-NONE_OPEN = {"refused": "bad_request", "why": "No session is open."}
+NONE_OPEN = {"ok": False, "why": "No session is open."}
 
 
 @pytest.mark.parametrize("first", ["being closed", "at once"])
@@ -342,8 +343,8 @@ def test_a_close_answered_that_no_session_is_open_is_done(rig, monkeypatch, firs
     `xgaze-run` answers, with no tracker behind it, and `state` may then be silent."""
     rig.open(FIXED)
     real, answers = rig.sim.take, [
-        {"refused": "odd_file", "why": ODD},
-        *([{"refused": "closing", "why": "The session is being closed already."}] * (first == "being closed"))]
+        {"ok": False, "why": ODD},
+        *([{"ok": False, "why": "The session is being closed already."}] * (first == "being closed"))]
 
     def take(command, fields):
         if command != "close":
@@ -365,6 +366,80 @@ def test_a_close_answered_that_no_session_is_open_is_done(rig, monkeypatch, firs
     assert len(rig.sim.names("close")) == count and rig.tracker.frame()["close_refused"] == ""
     assert rig.tracker.may_open == (state == "answers")
     assert (rig.tracker.eye_word() == "off") == (state == "answers"), "it says nothing of the lamp"
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize("fixed", [True, False])
+def test_a_refused_close_of_a_recorded_session_has_closed_it(rig, running, fixed):
+    """wl-xgaze's table of 2026-12-27: by the tracker, and by `xgaze-run` where none runs."""
+    rig.open(FIXED)
+    rig.sim.odd, rig.sim.running = ODD, running
+    rig.tracker.ending(ONE, KIT)
+    rig.keep()
+    assert rig.sim.held is None and not rig.sim.eye_lamp and rig.sim.names("head")
+    if fixed:
+        rig.sim.odd = ""
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(5)
+    count, said = len(rig.sim.names("close")), [text for _, _, text in rig.tracker.heard()]
+    assert not rig.tracker.ended and rig.tracker.may_open and rig.tracker.frame()["close_refused"] == ""
+    assert any("not as finished" in text for text in said)
+    rig.settle(5)
+    assert len(rig.sim.names("close")) == count <= 3
+
+
+def test_another_session_open_there_is_named_on_the_page_whatever_state_says(rig):
+    """`state` names it, and it is closed from here; where it does not, the refusal's own sentence does."""
+    rig.checked()
+    rig.sim.refuse["open"] = ["session_open"]
+    real, why = rig.sim._refused, f"Session {TWO} is open already, and is not recorded."
+    rig.sim._refused = lambda word: {**real(word), "why": why}
+    rig.open(FIXED, check=False)
+    frame = rig.tracker.frame()
+    assert frame["question"] == "choose" and why in frame["said"] and frame["may_go_without"]
+    rig.sim._refused = real
+    rig.sim.held = {"session": TWO, "recording": 4, "head": FREE, "without_eyes": False}
+    rig.sim.recorded = False
+    rig.tracker._looked_at = -math.inf
+    rig.tracker.turn()
+    rig.tracker._looks._out.thread.join(5)
+    rig.tracker.turn()
+    assert any(TWO in text for text in rig.tracker.standing())
+    rig.settle(3)
+    assert rig.sim.held is None and rig.sim.names("close")[-1]["session"] == TWO
+
+
+@pytest.mark.parametrize("state", ["answers", "silent"])
+def test_a_close_never_goes_for_a_session_before_the_one_that_is_open(rig, state):
+    """A tracker that goes by no name would end the open one."""
+    rig.open(FIXED)
+    rig.tracker.close(ONE, rig.folder())
+    rig.settle(3)
+    rig.open(FIXED, session=TWO)
+    before, held = len(rig.sim.names("close")), dict(rig.sim.held)
+    if state == "silent":
+        rig.sim.deaf.add("state")
+    rig.tracker.ended[ONE] = xgaze._Ended(rig.folder())
+    rig.tracker.keeper.stir(("close", ONE, 1, None))
+    rig.settle(5)
+    assert len(rig.sim.names("close")) == before and rig.sim.held == held
+
+
+def test_an_open_refused_in_words_alone_may_have_been_taken(rig):
+    rig.checked()
+    rig.sim.mute.add("open")
+    real = rig.sim._carry
+
+    def carried(command, fields, reply_s, dropped):
+        try:
+            return real(command, fields, reply_s, dropped)
+        except xgaze.NoAnswer:
+            return {"ok": False, "why": "The tracker stopped before it answered."}
+
+    rig.sim._carry = carried
+    rig.open(FIXED, check=False)
+    rig.settle(3)
+    assert rig.tracker.visit.phase == "open" and rig.sim.eye_lamp and len(rig.sim.names("open")) == 1
 
 
 def test_a_session_not_recorded_since_a_restart_stays_open_until_it_is_closed_without_over(rig):
@@ -449,7 +524,7 @@ def test_a_free_is_repeated_until_a_state_shows_it_was_taken(rig):
 
 def test_after_a_refused_close_free_and_close_take_turns_until_the_lamp_is_off(rig):
     rig.open(FIXED)
-    rig.sim.odd = ODD
+    rig.sim.odd, rig.sim.recorded = ODD, False
     rig.sim.refuse["head"] = ["busy", "busy"]
     rig.tracker.close(ONE, rig.folder())
     rig.settle(6)

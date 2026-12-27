@@ -646,6 +646,11 @@ class NoAnswer(Exception):
         self.why = why
 
 
+#: The word for a refusal that names none: `ok` false, and only a sentence in `why`. It may have been acted on
+#: all the same (`xgaze-run` says so where a tracker stopped before it answered).
+UNNAMED = "not_named"
+
+
 def _says(answer: dict, words: str) -> bool:
     return any(isinstance(said, str) and words in said.lower() for said in (answer.get("refused"), answer.get("why")))
 
@@ -664,6 +669,8 @@ def being_closed(answer: dict) -> bool:
 def refused_word(answer: dict) -> str | None:
     """The word a refused answer names, or `None` for one that is no refusal."""
     word = answer.get("refused")
+    if word is None and answer.get("ok") is False:
+        return UNNAMED
     return word if word is None or isinstance(word, str) else repr(word)[:80]
 
 
@@ -989,7 +996,9 @@ class Keeper(Worker):
             return 0.0
         if seen.state is None:
             self.watching = False
-            for one in [one for one in pressed if one[0] == "close"]:
+            # **Never one for a session before the one opened since**: a tracker that goes by no name would end
+            # that one. Once `state` answers, it goes only where that still names its session.
+            for one in [one for one in pressed if one[0] == "close" and not tracker.opened_since(one[1])]:
                 self._send(*one)
             self._heard("silent", None, None, None, "", None, "", seen.asked)
             return REPEAT_S
@@ -1183,6 +1192,11 @@ class Gate:
             ours = session not in self.ended and self.waits_here(session) is not None
         return uncovered(state, ours, self.permission.covers(session))
 
+    def opened_since(self, session: str | None) -> bool:
+        """Whether another session than `session` was sent to be opened there, and may be open."""
+        visit = self.visit
+        return visit is not None and visit.session != session and visit.phase in ("opening", "looking", "open")
+
     def expire(self) -> None:
         """**Nobody has said for `Permission.unasked_s` after a restart of ours that the head is still
         fixed**: "free" goes. Asked by the keeper's thread, whatever is open here."""
@@ -1314,7 +1328,7 @@ class Gate:
 
         def heard(ask) -> None:
             refused = None if ask.answer is None else refused_word(ask.answer)
-            if ask.answer is not None and (refused is None or refused != "not_known"):
+            if ask.answer is not None and refused not in ("not_known", UNNAMED):
                 lighting.answered = self.clock()
 
         return heard

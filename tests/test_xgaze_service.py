@@ -391,7 +391,7 @@ def test_an_end_whose_close_goes_wrong_has_the_lamp_off_and_never_says_pull_the_
     if wrong == "silent":
         sim.deaf |= {"close", "state"}
     else:
-        sim.odd = "A file there cannot be read."
+        sim.odd, sim.recorded = "A file there cannot be read.", False
         sim.mute |= {"close"} if wrong == "lost" else set()
     until(service, lambda f: not sim.eye_lamp, commands=[_end()])
     if wrong != "silent":  # With no `state` nothing can confirm it, and the page says so.
@@ -683,7 +683,7 @@ def test_an_end_in_a_trial_has_the_lamp_off_whatever_becomes_of_the_close(
 
     def press():
         try:
-            sim.odd = "A file there cannot be read."
+            sim.odd, sim.recorded = "A file there cannot be read.", False
             sim.mute |= {"close"} if wrong == "lost" else set()
             sim.deaf |= {"state"} if wrong == "silent" else set()
             if wrong == "slow":

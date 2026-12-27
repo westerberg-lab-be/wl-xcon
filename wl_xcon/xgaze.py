@@ -144,11 +144,12 @@ REFUSALS = {
     "busy": "The eye tracker has too much to answer. Try again.",
     "bad_request": "This console sent something the tracker cannot read. This is a fault of the "
                    "programs: call for help.",
+    eyelamp.UNNAMED: "The eye tracker refused, and did not say why.",
     "not_known": "The eye tracker did not answer in time, or stopped before it did. The session may "
                  "be open all the same: the console looks.",
 }
 #: The refusals after which the session may be open all the same, so `state` is asked first.
-UNSETTLED = ("not_known", "session_open")
+UNSETTLED = ("not_known", "session_open", eyelamp.UNNAMED)
 MAYBE_ON = "The lamps may still be on."
 #: What stands on the page until the tracker has confirmed what darkens (`eyelamp.Permission.unproved`).
 UNCONFIRMED = "The eye lamp may still be on: the eye tracker has not confirmed the release."
@@ -900,8 +901,9 @@ class Tracker(Gate):
         `over`; "" where none is."""
         for session, (why, over) in self.close_refused.items():
             offered = over and session not in self.not_over
+            there = self.state is not None and self.state.session == session and not self.state.closing
             return (f"The eye tracker refused to close session {session}{' as finished' if over else ''}: "
-                    f"{why.strip()} The session is still open there, and it is told again." + (
+                    f"{why.strip()} {'The session is still open there, and it' if there else 'It'} is told again." + (
                         " You can close it without marking it finished. Its recordings at the eye tracker are "
                         "then not marked complete." if offered else "")), offered
         return "", False
@@ -1340,7 +1342,9 @@ class Tracker(Gate):
     def _not_held(self, session: str | None) -> None:
         """`state` holds `session`, or none: each ended one it does not hold is over there too."""
         for name in [name for name in self.close_refused if name != session]:
-            del self.close_refused[name]
+            if self.close_refused.pop(name)[1]:
+                self._say("warning", f"the eye tracker has closed session {name}, but not as finished: its "
+                                     f"recordings there are not marked complete")
             self.not_over.discard(name)
         for name in [name for name in self.ended if name != session]:
             if self.ended.pop(name).tried:
@@ -1497,10 +1501,12 @@ class Tracker(Gate):
                 return  # Its `open` may still be taken: asked again once it is too old to be.
             other = s.session is not None
             fresh = visit.phase == "looking" and not visit.resumed
+            # Its own sentence names the session that is open there, where `state` does not.
+            told = visit.why if visit.word in ("session_open", eyelamp.UNNAMED) else ""
             self._not_open("closing" if other else visit.word or "not_known", (
                 f"The eye tracker holds another session, {s.session}; it is being closed there. Wait a "
                 f"moment, look at the head, and choose again." if other else
-                "The eye tracker did not open the session. Look at the head, and choose again."
+                told or "The eye tracker did not open the session. Look at the head, and choose again."
                 if fresh else
                 "The eye tracker does not hold this session any more. Look at the head, and "
                 "choose again."), settled=fresh)

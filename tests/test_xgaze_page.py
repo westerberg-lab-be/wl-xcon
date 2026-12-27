@@ -220,7 +220,7 @@ def test_a_session_the_tracker_will_not_finish_is_closed_from_the_page(tmp_path)
     assert web._e(why) in page(first)
     sim.odd = ""
     until(service, lambda f: sim.eye_lamp, commands=[pressed(page(first), "fixed")])
-    sim.odd = why
+    sim.odd, sim.recorded = why, False
     _step(service, _end())
     refused = until(service, lambda f: f.tracker.may_close_unfinished and not sim.eye_lamp)
     assert isinstance(refused, link.Idle) and web._e(why) in page(refused) and sim.held is not None
