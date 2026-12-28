@@ -31,11 +31,12 @@ Board 75 × 79 mm, two layers, for a Hammond 1455J801 box. **The halves share no
 |---|---|
 | connect, build or first power one | [Guide](docs/guide.md) |
 | know why it is made so, what each fault does, and the bench test | [Design document](../../docs/superpowers/specs/2026-12-27-pump-link-design.md) |
+| send the stop light by hand, or test both halves with one fiber | [Guide, "Send the light"](docs/guide.md#send-the-light) |
 | buy the parts | [`bom.csv`](bom.csv) |
 
 ## How complete it is
 
-As of board commit `6e3cf291`, 2026-12-27:
+As of board commit `0d8637ab`, 2026-12-28:
 
 | | State |
 |---|---|
@@ -44,13 +45,14 @@ As of board commit `6e3cf291`, 2026-12-27:
 | Distance between the halves | **4 mm** on both sides, ground areas and vias included; the rule asks for 3 mm |
 | Part numbers | **every part has one** ([`bom.csv`](bom.csv)); stock and prices are checked again when ordering |
 | 3D bodies | **every part has one**; three are simplified ([which](model/README.md)) |
+| Printed texts | **clear of vias and pads;** TXD, AWAKE and GATE stand at the pads measured on every board |
 | Simulations | **done,** with settled time steps and the board's own tracks; not yet held against a real board |
 | Order files | **not made:** they come after the review, from one commit |
-| Independent review | **open** ([what it must judge](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#11-what-a-person-must-review)) |
+| Independent review | **board commit `94c47172`: no fault in circuit or copper;** its list is worked in here, on the same copper. Still to judge: [what a person must review](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#11-what-a-person-must-review) |
 | Frozen | **no:** it waits for the kiosk board's version of the shared circuit to reach wl-xarcade's `main` |
 | Built and measured | **no** |
 
-Still open, and accepted for now: the clamp D101 can get very hot after one rare fault; a foreign short on the raw 5 V that slips off again can kill a chip; the temperature beside the resistors in a lasting short isn't known (bench step B16).
+Still open, and accepted for now: the clamp D101 can get very hot after one rare fault, and may then make the stop too weak; a foreign short on the raw 5 V that slips off again can kill a chip; the temperature beside the resistors in a lasting short isn't known (bench step B16).
 
 ## Make the files again
 
@@ -62,6 +64,8 @@ Every KiCad file here is generated. Change `gen/circuit.py`, then:
     python3 hardware/pump-link/spice/peaks.py
     python3 hardware/pump-link/gen/check.py
     python3 hardware/pump-link/gen/pictures.py
+
+When only a value or a printed text changed, `route.py --prints` carries it into the routed board and leaves its copper as it is; it refuses if a pad moved.
 
 They need KiCad 10, ngspice, Pillow and rsvg-convert. `tests/test_pump_link.py` needs none of them.
 

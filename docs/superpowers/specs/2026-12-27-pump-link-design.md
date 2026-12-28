@@ -1,6 +1,6 @@
 # The pump link: the chair rig's board for the pump's stop light and second status port
 
-**Status, 2026-12-27: drawn, not frozen, not ordered.** The stop half follows wl-xarcade's kiosk circuit (its branch `board-rev-2` at `2af4c84`), with the differences named in section 3. One place there awaits its
+**Status, 2026-12-28: routed, not frozen, not ordered.** The stop half follows wl-xarcade's kiosk circuit (its branch `board-rev-2` at `2af4c84`), with the differences named in section 3. One place there awaits its
 second review, and so do its soft-ended capacitors, which this board uses too (section 3). Until that commit is on wl-xarcade's `main`, no fabrication files are made.
 wl-xreward reads the fault table (section 5) before anything is ordered. This board carries the pump's stop: a person in the lab reviews it (section 11).
 
@@ -40,7 +40,9 @@ the drawing keeps 4 mm. `tests/test_pump_link.py` fails if a net or a part is sh
 
 `hardware/pump-link/gen/circuit.py` is the source: every part, number and connection, with the kiosk's reference beside each copied part.
 
-- **Both halves:** USB-C socket (USB 2.0), a resettable fuse (0.50 A on the stop half, 0.14 A on the status half), clamps on 5 V and data, 30 Ω ‖ 30 Ω (2 W each) in front of the CP2105, which makes its own 3.45 V.
+- **Both halves:** USB-C socket (USB 2.0), a resettable fuse (0.50 A on the stop half, 0.14 A on the status half), clamps on 5 V and data, two resistors side by side in front of the CP2105 (stop half 47 Ω ‖ 47 Ω, status half 30 Ω ‖ 30 Ω, 2 W each), which makes its own 3.45 V. The status half keeps 30 Ω because
+  its small fuse may have 6.5 Ω. The 47 Ω part is YAGEO RC2512FK-7W47RL, the same series as the 30 Ω one: the sheet has 1 Ω to 1 MΩ, 1 %, at 2 W (RC_L V.14, read 2026-12-28). Active, 4,000 in stock at DigiKey: reported by wl-xarcade,
+  28 December, not seen by us; a person looks on 30 December.
 - **Stop:** the chip's TXD and its sleep output go into one gate (SN74LVC1G97). The light is on only when TXD is low **and** the chip is awake. A transistor then lights the LED
   through 43 Ω. Three resistors hold it dark while nothing drives: R106, R107, R108.
 - **Status:** the receiver is stated for 4.75 to 5.25 V only, and USB may give less. A TPS60241 makes 4.875 to 5.125 V for it from 3.0 to 5.5 V (TI SLVS372C). Its data reach the
@@ -62,6 +64,7 @@ Each row that it takes over goes from here.
 | D101, D201 **behind** the fuse | D16 before F3 | before the fuse, only the computer's port ends a leaking clamp's heat. The cost: a static shock passes the fuse before it meets the clamp, below |
 | C106 behind its own resistor, **R110, 100 Ω, 1 W** (RC2512FK-07100RL) | C39 straight on the 5 V | a crack makes 0.3 W at most, in a resistor made for it. It also ends the ringing at plug-in: 5.4 instead of 9.5 V |
 | **Two** 1 µF at the CP2105's 5 V pins: C101 with C111, C201 with C211, turned 90° to each other | one, C36 | with the only one cracked open, the next plug-in brings the chip to 8.9 V (7.3 on the status half); its limit is 5.8. One crack no longer does that |
+| R103, R104: **47 Ω** | R75, R77: 30 Ω | this half only sends, so its chip needs less. A dead short behind them makes a third less heat, and a foreign short that lets go hits the chip less hard (section 4). The kiosk's chip also receives the status and keeps 30: a wanted difference |
 | No C107 | C40, 0.1 µF | nothing needs it, and a part that isn't there can't fail |
 | Status half: **fuse MF-MSMF014** (0.14 A), same land | no such half | the half draws 42 mA; the smaller fuse holds a leaking D201 under 2 W |
 | Status half: a converter, U203, behind R206 | the kiosk's receiver has a regulator of its own | this half has only USB's 5 V, which may be too low or too high for the receiver |
@@ -88,11 +91,15 @@ TPS60150 is no substitute: 4.8 to 5.2 V plus its ripple can pass the receiver's 
 | Receiver's line, lit / dark | | 0.08 / 3.44 V | 0.15 V lit, 2.91 V dark | 0.8 V, 2.74 V |
 | Receiver's rise to dark | | 53 ns | 90 ns | of an 8.7 µs bit |
 | Converter's input at 4.4 V | 3.51 V | | | 3.0 V |
-| Stop half's CP2105, supply at 4.4 V, and with one 30 Ω open | 3.99 V, 3.68 V | | | 3.0 V |
-| Status half's CP2105, the same | 3.79 V, 3.46 V | | | 3.0 V |
-| Plug-in: the 5 V behind the fuse / at the chip | | | 5.7 / 5.5 V (port 5.5 V) | 8.0 / 5.8 V |
+| Stop half's CP2105, supply at 4.4 V, and with one of R103 and R104 open | 3.82 V, **3.32 V** | | | 3.0 V |
+| Status half's CP2105, the same (R203, R204) | 3.79 V, 3.46 V | | | 3.0 V |
+| Plug-in: the 5 V behind the fuse / at the chip | | | 6.3 / 5.5 V (port 5.5 V) | 8.0 / 5.8 V |
 
 By hand, with the LED's least and greatest voltage at 60 mA held for every current, the light is 51 to 94 mA, a little wider than simulated; the light budget uses 51.
+
+**3.32 V in front of the stop half's chip, with one resistor open and everything else at its worst, is still enough,** as far as the sheets say. Its regulator is stated from 3.0 V in (CP2105 Rev. 1.2, Table 5). Its 3.45 V output then sags to 3.32 V less what the
+regulator drops at 21 mA; the sheet gives no figure for that drop (UNVERIFIED), and the chip's own 3.0 V least (Table 2) leaves 0.32 V for it. At 3.0 V everything on that side holds: TXD and the awake line give at least 2.8 V high and at most 0.4 V low (Table 3),
+U103 needs at most 1.87 V to rise (TI SCES416O), and the LED still gets its 51 mA (simulated with 3.0 V at U103). An open resistor is found by B14.
 
 ### The stop light coming on and going off
 
@@ -101,12 +108,13 @@ cable allowed;** we buy 1 m. C106 makes no difference to the light.
 
 | Port, cable | LED current from 1 µs on | 5 V, dark / least as it comes on | CP2105, dark / least | Least at the LED's anode | 5 V, most as it goes off |
 |---|---|---|---|---|---|
-| 4.4 V, short | 51.6 mA | 4.37 / 3.77 V | 4.09 / 4.01 V | 2.06 V | 4.99 V |
-| **4.4 V, 3 m** | **51.1 mA** | 4.37 / **3.70 V** | 4.08 / **3.99 V** | **2.05 V** | 5.10 V |
-| 5.25 V, short | 85.5 mA | 5.25 / 4.27 V | 4.96 / 4.95 V | 1.59 V | 6.37 V |
-| 5.25 V, 3 m | 84.2 to 84.8 mA | 5.24 / 4.17 V | 4.96 / 4.91 V | 1.58 V | 6.55 V |
+| 4.4 V, short | 51.6 mA | 4.37 / 3.56 V | 3.93 / 3.85 V | 2.06 V | 5.30 V |
+| **4.4 V, 3 m** | **51.1 mA** | 4.37 / **3.45 V** | 3.92 / **3.83 V** | **2.05 V** | 5.54 V |
+| 4.4 V, 3 m, one of R103 and R104 open | 51.1 mA | 4.37 / 3.26 V | 3.48 / **3.39 V** | 2.05 V | 5.93 V |
+| 5.25 V, short | 85.5 mA | 5.25 / 3.94 V | 4.80 / 4.79 V | 1.59 V | 6.91 V |
+| 5.25 V, 3 m | 84.6 to 84.8 mA | 5.24 / 3.79 V | 4.80 / 4.75 V | 1.58 V | 7.28 V |
 
-The lowest 5 V lasts well under 1 µs, until the cable's current follows. The chip's regulator takes 3.0 V: no reset. The anode's voltage is the LED's own, 2.09 V at most at 60 mA; what counts there is
+The highest 5 V as it goes off stays under the clamp's 8.0 V. The lowest 5 V lasts well under 1 µs, until the cable's current follows. The chip's regulator takes 3.0 V: no reset. The anode's voltage is the LED's own, 2.09 V at most at 60 mA; what counts there is
 the current. 51 mA is what the light budget starts from.
 
 ### The status half's fuse, MF-MSMF014
@@ -166,8 +174,8 @@ Simulated over 0.8 to 3 µH of cable, 0.3 to 1.1 µF left of each 1 µF and 1.8 
 | Part | Port 5.25 V | Port 5.5 V | Permitted |
 |---|---|---|---|
 | **TPS60241 input,** behind R206 (30 Ω) | 5.24 V | 5.49 V | 6.0 V absolute, 5.5 V recommended (TI SLVS372C, 6.1, 6.3). **Without R206 it would be 9.3 V** |
-| **CP2105,** behind 15 Ω, both halves | 5.25 V | 5.5 V | 5.8 V absolute; 5.25 V recommended, so A-to-C cables only. **Without R110 it could be 6.7 V** on the stop half, with a 3 µH cable and little left of C101 |
-| Raw 5 V, both halves (fuse, clamp, R103, R104, R109, R110, R203, R204, R206; Q101 through the dark LED) | 5.4 V | 5.7 V | the clamps stand off 8.0 V: they don't conduct. Fuses 24 and 60 V, Q101 30 V |
+| **CP2105,** behind 23.5 Ω (stop) or 15 Ω (status) | 5.25 V | 5.5 V | 5.8 V absolute; 5.25 V recommended, so A-to-C cables only. 5.8 V is the limit of its VBUS pin; **for REGIN, on the same net, the sheet gives none, only 3.0 to 5.25 V to run at,** so we borrow the 5.8 V for it. **Without R110 it could be 6.0 V** on the stop half, with a 3 µH cable and little left of C101 |
+| Raw 5 V, both halves (fuse, clamp, R103, R104, R109, R110, R203, R204, R206; Q101 through the dark LED) | 6.0 V (status half 5.4) | 6.3 V (5.7) | the clamps stand off 8.0 V: they don't conduct. Fuses 24 and 60 V, Q101 30 V |
 | C106, behind R110 | under 5.25 V | under 5.5 V | 25 V. It fills in about 1 ms, without ringing |
 
 **Seen a second time, independently:** wl-xarcade's own model of its board (passed on 2026-12-27), with C39 straight on the 5 V, gives up to 6.21 V at the chip with 3 µH and 0.15 Ω in the loop, 5.68 V with
@@ -184,25 +192,26 @@ Simulated over 0.8 to 3 µH of cable, 0.3 to 1.1 µF left of each 1 µF and 1.8 
 
 So the chips have two each. C205 stays single: open, it stays under the absolute limit, and the receiver is no part of the stop.
 
-Neither half rings, because no capacitor hangs on the raw 5 V: every one stands behind 15, 30 or 100 Ω. The data clamps U102 and U202 aren't on the 5 V. A test holds R110 and R206.
+Neither half rings far, because no capacitor hangs on the raw 5 V: every one stands behind 15 Ω or more. The data clamps U102 and U202 aren't on the 5 V. A test holds R110 and R206. With 47 Ω the stop half's raw 5 V rings
+0.6 V higher at plug-in than it did with 30, well under the 8.0 V where the clamp begins; the chip sees nothing of it.
 
 ### When a current stops at once
 
 3 µH of cable (3 m), the clamp at its **highest** voltage (13.4 V at 1 A; 18.5 V at 17 A, a typical value; Bourns), each 1 µF at the 0.54 µF it keeps at worst. Bourns' "C" means two-way: the clamp holds a swing below
-ground only at the same voltages. The CP2105 bears 5.8 V, the converter 6.0 V and −0.3 V, Q101 30 V.
+ground only at the same voltages. The CP2105 bears 5.8 V (its REGIN pin by that figure too, borrowed: see above), the converter 6.0 V and −0.3 V, Q101 30 V.
 
 | What happens | On our side |
 |---|---|
 | The computer's port or a hub cuts off a short, and the short stays | nothing: the 5 V is held at the short, within about ±0.3 V at 5 A; the cable's current dies away on the port's side |
-| A short behind 15 or 30 Ω | nothing: at most 0.35 A, which no port cuts off. If it lets go: 5.3 V at the chip and the converter |
+| A short behind the resistors | nothing: at most 0.35 A (0.24 A on the stop half), which no port cuts off. If it lets go: 5.3 V at the chip and the converter |
 | The cable pulled out with the stop light on, at 5.25 / 5.5 V | nothing: no voltage rises, none goes below ground; the light goes dark |
 | The fuse opening | nothing: it takes milliseconds or more, so 3 µH make millivolts |
-| **A dead short on the raw 5 V itself lets go while amperes still flow,** both chip capacitors whole | the raw 5 V jumps to 13 to 18 V. Chip: 5.5 V at 2 A, **6.0 V at 5 A, 7.3 V at 15 A**. Converter: 5.5, 5.95, **7.0 V**. Q101: 16 V at most |
-| The same, one of the chip's two open | chip: **5.85 V at 2 A, 6.7 V at 5 A, 8.8 V at 15 A** (status half 5.8, 6.6, 8.4) |
-| The same, at the moment the cable's current rings backward (−1.5 A) | the raw 5 V swings to −11 V for less than 1 µs; the chip to −0.2 V, −0.4 with one capacitor open |
-| The LED in these last three | reverse voltage up to 9 V, 11 V in the last; its limit is 1.8 V as we remember it (UNVERIFIED). R109 holds the current to 0.2 A, for less than 1 µs |
+| **A dead short on the raw 5 V itself lets go while amperes still flow,** both chip capacitors whole | the raw 5 V jumps to 13 to 18 V. Chip, stop half: 5.4 V at 2 A, 5.7 V at 5 A, **6.6 V at 15 A**; status half 5.5, **5.95 and 7.0 V**. Converter: 5.5, 5.95, **7.0 V**. Q101: 16 V at most |
+| The same, one of the chip's two open | chip, stop half: 5.6 V at 2 A, **6.2 V at 5 A, 7.7 V at 15 A**; status half 5.8, **6.6, 8.4 V** |
+| The same, at the moment the cable's current rings backward (−1.5 A) | the raw 5 V swings to −12 V for less than 1 µs; the chip to −0.2 V, −0.4 with one capacitor open (stop half −0.1, −0.3) |
+| The LED in these last three | reverse voltage up to 9 V, 12 V in the last; its limit is 1.8 V as we remember it (UNVERIFIED). R109 holds the current to 0.2 A, for less than 1 µs |
 
-**Seen a second time, independently:** wl-xarcade's own model gives 5.59, 6.04 and 7.29 V at 2, 5 and 15 A, and 5.90, 6.75 and 8.87 V with one capacitor open (its simulation, passed on by the coordinating session). It also shows that the table is
+**Seen a second time, independently, with 15 Ω in front of the chip** as on our status half (and on the stop half until 2026-12-28): wl-xarcade's own model gives 5.59, 6.04 and 7.29 V at 2, 5 and 15 A, and 5.90, 6.75 and 8.87 V with one capacitor open (its simulation, passed on by the coordinating session). It also shows that the table is
 the bound for a short that **chatters,** with the chip's capacitors still charged. One short that starts in normal running first drains them: then the chip sees at most 5.35 V with both (1.6 to 5 µH, 0.3 Ω or more in
 the loop); with one open 5.7 V at 3 µH, and 8.0 V at 5 µH, a cable longer than we allow. Its reviewer agrees with accepting the case.
 
@@ -224,12 +233,12 @@ assumptions.
 |---|---|---|---|
 | Plug-in, port 5.25 / 5.5 V: CP2105 | 5.25 / 5.5 V, 5 ns | the same, 2.5 ns | the same |
 | Converter | 5.24 / 5.49 V, 5 ns | the same, 2.5 ns | the same |
-| Raw 5 V, stop / status half, 5.5 V | 5.66 / 5.69 V, 5 ns | the same, 2.5 ns | the same |
+| Raw 5 V, stop / status half, 5.5 V | 6.26 / 5.69 V, 5 ns | the same, 2.5 ns | the same |
 | One of the chip's two open | 5.25 / 5.5 V, 2 ns | the same, 1 ns | the same, whichever is open |
 | C205 open: converter | 5.55 / 5.81 V, 2 ns | 5.54 / 5.81 V, 1 ns | 5.53 / 5.79 V |
 | Cable pulled with the light on | no rise, 5 ns | the same, 2.5 ns | the same |
-| A dead short on the raw 5 V lets go, 2 / 5 / 15 A: CP2105, both whole | 5.5 / 6.0 / 7.3 V, 2 ns | the same, 1 to 0.03 ns | **it depends on how fast the short opens: below** |
-| The same: raw 5 V, 5 A, stop half | 14.3 V, 2 ns | 14.4 V, 0.03 ns | below |
+| A dead short on the raw 5 V lets go, 2 / 5 / 15 A: CP2105, both whole: stop half<br>status half | 5.4 / 5.7 / 6.6 V, 2 ns<br>5.5 / 5.95 / 7.0 V | the same, 1 to 0.03 ns | **it depends on how fast the short opens: below** |
+| The same: raw 5 V, 5 A, stop half | 14.7 V, 2 ns | 14.5 V, 0.03 ns | below |
 
 The heat, the currents, the least voltages and the wet film are calculated or steady figures without a time step, and the light's own currents aren't peaks: none of them was touched. C106 fills slowly behind 100 Ω and has no peak. The two counter-examples (without
 R110 or R206; both capacitors open) weren't repeated: they only show why the parts are there.
@@ -241,20 +250,22 @@ table runs over it. The highest voltage, tracks in, all parts whole / one of the
 
 | Current | Opens within | CP2105, stop half (5.8 V) | CP2105, status half (5.8 V) | Converter (6.0 V) | Q101 (30 V) | Raw 5 V |
 |---|---|---|---|---|---|---|
-| 2 A | 500 ns | 5.5 / **5.83** V | 5.5 / 5.78 V | 5.5 V | 12 V | 14 V |
-| | 100 ns | 5.5 / **5.84** V | 5.5 / 5.8 V | 5.5 V | 12 V | 14 V |
-| | 20 ns | 5.6 / **6.0** V | 5.6 / **6.0** V | 5.7 V | 12 V | 14 V |
-| | 1 ns | **6.7 / 8.9** V | **6.8 / 9.0** V | **8.2** V | 12 V | 20 V |
-| 5 A | 500 ns | **6.0 / 6.7** V | **5.9 / 6.5** V | 5.9 V | 13 V | 14 V |
-| | 100 ns | **6.0 / 6.7** V | **5.9 / 6.6** V | 5.9 V | 13 V | 15 V |
-| | 20 ns | **6.0 / 6.7** V | **5.9 / 6.6** V | 5.9 V | 13 V | 20 V |
-| 15 A | 500 ns | **7.2 / 8.7** V | **7.0 / 8.3** V | **7.0** V | 16 V | 17 V |
-| | 100 ns | **7.2 / 8.8** V | **7.0 / 8.4** V | **7.0** V | 17 V | 19 V |
-| | 20 ns | **7.2 / 8.8** V | **7.0 / 8.4** V | **7.0** V | 18 V | 33 V |
-| 5 and 15 A | 1 ns | 8 to 29 V | 8 to 30 V | 12 to 22 V | 22 V | 34 to 82 V |
+| 2 A | 500 ns | 5.4 / 5.6 V | 5.5 / 5.78 V | 5.5 V | 12 V | 14 V |
+| | 100 ns | 5.4 / 5.6 V | 5.5 / 5.8 V | 5.5 V | 12 V | 14 V |
+| | 20 ns | 5.5 / **5.81** V | 5.6 / **6.0** V | 5.7 V | 12 V | 15 V |
+| | 1 ns | **6.4 / 8.1** V | **6.8 / 9.0** V | **8.2** V | 12 V | 20 V |
+| 5 A | 500 ns | 5.7 / **6.2** V | **5.9 / 6.5** V | 5.9 V | 13 V | 14 V |
+| | 100 ns | 5.7 / **6.2** V | **5.9 / 6.6** V | 5.9 V | 13 V | 15 V |
+| | 20 ns | 5.7 / **6.2** V | **5.9 / 6.6** V | 5.9 V | 13 V | 21 V |
+| 15 A | 500 ns | **6.6 / 7.7** V | **7.0 / 8.3** V | **7.0** V | 16 V | 17 V |
+| | 100 ns | **6.6 / 7.7** V | **7.0 / 8.4** V | **7.0** V | 17 V | 19 V |
+| | 20 ns | **6.6 / 7.7** V | **7.0 / 8.4** V | **7.0** V | 18 V | 34 V |
+| 5 and 15 A | 1 ns | 8 to 27 V | 8 to 30 V | 12 to 22 V | 22 V | 34 to 82 V |
 
-- **The last row is the model's own:** an ideal switch that stops 5 A or more within 1 ns drives the clamp's 3 nH to tens of volts. We don't take it as a figure.
-- **Q101 holds in every row.** The raw 5 V passes 30 V at 15 A, but at Q101 stands less, behind the LED and R109. With the light off the LED sees up to 4 to 7 V in reverse, with it on up to 9 to 11 V (table above); its limit is 1.8 V as we remember it (UNVERIFIED).
+- **Every row at 1 ns is the model's own, the 2 A one too:** an ideal switch that stops the current within 1 ns drives the tracks' and the clamp's few nH to many volts. We don't take them as figures.
+- **What 47 Ω bring the stop half** (with 30 Ω its chip saw 5.8 to 6.0 V at 2 A with one capacitor open, 6.0 / 6.7 V at 5 A, 7.2 / 8.8 V at 15 A): at 2 A it stays under the limit or at it (5.81 V), at 5 A it goes over only with one capacitor open. At 15 A it still goes over.
+- **5.8 V is borrowed for the CP2105's REGIN pin:** its sheet gives a limit only for VBUS; for REGIN it says 3.0 to 5.25 V to run at.
+- **Q101 holds in every row.** The raw 5 V passes 30 V at 15 A, but at Q101 stands less, behind the LED and R109. With the light off the LED sees up to 4 to 7 V in reverse, with it on up to 9 to 12 V (table above); its limit is 1.8 V as we remember it (UNVERIFIED).
 - From 20 ns on, the tracks add at most 0.2 V. Before 2026-12-27's second routing C205 stood 8 mm of track from the converter's pin, and the converter reached 7.3 V at 2 A and 20 ns.
 
 **What a person sees, and whether juice can still flow.** No case makes the pump give juice by itself. The question is whether a wild sender elsewhere, a second fault, could still be stopped (section 5).
@@ -283,16 +294,16 @@ The measure (provisional, 2026-12-27) asks that a peak stays 15 % under the abso
 | Part, absolute maximum, less 15 % | Case, port 5.25 / 5.5 V | Peak | At twice the current and inductance | |
 |---|---|---|---|---|
 | **CP2105,** 5.8 V, 4.93 V | plug-in, also with one capacitor open | 5.25 / 5.5 V | the same | short of 15 %, **nothing to cure:** it is the port's own voltage, which USB lets rise to 5.5 V; the switching adds nothing |
-| | a short behind 15 Ω lets go | 5.3 V | 5.4 V; 5.7 with one open | the same |
+| | a short behind the resistors lets go | 5.3 V | 5.4 V; 5.7 with one open | the same |
 | **Converter,** 6.0 V, 5.1 V | plug-in | 5.24 / 5.49 V | the same | short of 15 %, for the same reason |
 | | plug-in, its capacitor C205 open | 5.55 / 5.81 V | 5.4 / 5.7 V | short of 15 %; needs a crack first |
 | Q101, 30 V, 25.5 V | the worst short on the raw 5 V, 15 A | 16 V | 22 V at 30 A | holds |
 | C106 behind R110, 25 V, 21 V | any | under 6 V | under 6 V | holds |
 | CP2105 and converter below ground, −0.3 V both, −0.26 V | cable out, plug-in, a short behind the resistors | 0 V | 0 V | holds |
-| | **a dead short on the raw 5 V lets go** | above | CP2105 **6.4 V at 4 A, 7.9 V at 10 A;** with one open **7.4 and 9.6 V.** Ringing back at −3 A: −0.7 V, −1.3 with one open | over; accepted as above |
+| | **a dead short on the raw 5 V lets go** | above | CP2105, stop half: **6.0 V at 4 A, 7.0 V at 10 A;** with one open **6.7 and 8.4 V**, ringing back at −3 A −0.45 and −0.9 V. Status half: **6.4, 7.6;** with one open **7.3 and 9.3 V**, ringing back −0.6 and −1.2 V | over; accepted as above |
 
 The CP2105 bears −0.3 V too (its data sheet Rev. 1.2, Table 1, read 2026-12-27 from the copy wl-xarcade holds). While its own 3.45 V isn't up yet, the same table allows its 5 V pin only 3.6 V more than that supply. At plug-in our
-15 Ω and 2 µF make the 5 V rise more slowly than the maker's own drawing, which puts the pin straight on the port (Figure 8), so this is no worse than that; the time isn't simulated.
+15 or 23.5 Ω and 2 µF make the 5 V rise more slowly than the maker's own drawing, which puts the pin straight on the port (Figure 8), so this is no worse than that; the time isn't simulated.
 
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 lies along the nearest one. R110, which may get warm for good, is
 4 mm from C106 and more than 25 mm from the fiber parts. The board has no screws, and
@@ -361,7 +372,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | | one of the paired 5 V or ground pins open; shield open; CC pin open | no change with an A-to-C cable | nothing | yes | not, harmless |
 | D101 (D16, **elsewhere**) | shorted | dark | port gone; F101 trips | **no** | at once |
 | | open or missing | no change. **Then nothing takes a static shock:** C106 stands behind its resistor. By wl-xarcade's rough model a strike brings the chip to 7.0 V (5.5 with the clamp; limit 5.8) and may kill it | nothing; after a strike port gone | yes; after a strike **no** | not |
-| | soft short | no change | nothing | yes | not: heat, below |
+| | **soft short (a leak)** | no change at first; as the leak grows, the light gets weaker: below | nothing, then "can't stop" | **unsure** | **☆, but only once the pump no longer hears it;** the heat isn't noticed |
 | F101 (F3) | open or tripped | dark | port gone | **no** | at once |
 | | shorted | no change; a later short is limited by the computer's port alone | nothing | yes | not |
 | U102 (U20) | shorted | dark | port gone | **no** | at once |
@@ -371,7 +382,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | R103, R104 (R75, R77) | one open | no change | nothing | yes | first unit, yearly |
 | | both open | dark | port gone | **no** | at once |
 | | one shorted | no change; the next plug-in may ring the chip's supply to 9.3 V and kill it | nothing, then port gone | yes, then **no** | at that plug-in |
-| C101 (C36), C111 (not there) | shorted; R103, R104 then carry 0.93 W each and stay whole | dark | port gone | **no** | at once |
+| C101 (C36), C111 (not there) | shorted; R103, R104 then carry 0.59 W each and stay whole | dark | port gone | **no** | at once |
 | C102 to C105 (C37, C38, C34, C41) | shorted | dark | port gone | **no** | at once |
 | C101 or C111 | open: the likelier fault of a soft-ended type | no change, at the next plug-in neither | nothing | yes | not, harmless |
 | | both open | no change; **the next plug-in brings the chip to 8.9 V** and may kill it | nothing, then port gone | yes, then **no** | at that plug-in |
@@ -379,7 +390,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | C106 (C39, **elsewhere**) | shorted, soft or dead | no change | nothing | yes | not: R110 takes 0.3 W at most, and is made for 1 W |
 | | open or missing | no change (simulated) | nothing | yes | not, harmless |
 | R110 (not there) | open | as C106 missing | nothing | yes | not, harmless |
-| | shorted | no change; the next plug-in may ring the chip's supply to 6.7 V and kill it | nothing, then port gone | yes, then **no** | first unit, yearly |
+| | shorted | no change; the next plug-in may ring the chip's supply to 6.0 V and may kill it | nothing, then port gone | yes, then **no** | first unit, yearly |
 | R105 (R63) | open | no change; a disturbance may reset the chip | port comes and goes | yes | not |
 | | shorted | no change | nothing | yes | not |
 | U101 (U19) | dead; data, 5 V, 3.45 V or reset pin open or to ground | dark | port gone | **no** | at once |
@@ -455,19 +466,20 @@ but the socket stands before a fuse. The fuses hold 0.50 A (F101) and 0.14 A (F2
 | **D101,** the stop half's clamp | behind F101 | **2.6 W at the hold, under 5.3 W just below the trip** | F101 from 1.0 A, or the USB cable out |
 | D201, the status half's clamp | behind F201 | 0.7 W at the hold, under 1.8 W just below the trip | F201 from 0.34 A, or the cable out |
 | C106 | behind 100 Ω | 0.07 W in itself; 0.28 W in R110 when it is a dead short, 0.31 W at a port of 5.5 V | nothing needs to: R110 bears 1 W up to 70 °C and 0.8 W at 85 °C (YAGEO's sheet, as wl-xarcade read it) |
-| C101 to C105, C111, C201 to C204, C210, C211 | behind 15 Ω, and mostly behind the chip's regulator | 0.46 W in the capacitor; the resistors are below | nothing needs to; at the most heat the chip has half its supply and the port is gone |
+| C101 to C105, C111; C201 to C204, C210, C211 | behind 23.5 Ω; behind 15 Ω; mostly behind the chip's regulator as well | 0.30 W; 0.46 W in the capacitor; the resistors are below | nothing needs to; at the most heat the chip has half its supply and the port is gone |
 | C205 to C209 | behind 30 Ω, and mostly behind the converter | 0.23 W | nothing needs to |
 
-**The resistors, with a dead short behind them for good** (5.25 / 5.5 V at the port, the fuse's own resistance left out). The 15 Ω in front of each CP2105 are two parts of 30 Ω, 2 W each, so the heat is shared:
+**The resistors, with a dead short behind them for good** (5.25 / 5.5 V at the port, the fuse's own resistance left out). In front of each CP2105 stand two parts side by side, 2 W each, so the heat is shared:
 
 | Resistor | Heat in each, at most | It bears at 70 / 85 °C | Does the fuse end it? | Noticed |
 |---|---|---|---|---|
-| R103, R104; R203, R204 (30 Ω, 2 W) | 0.93 / 1.02 W | 2 / 1.65 W | stop half: no, 0.35 A is under its hold up to about 60 °C. Status half: perhaps, 0.25 to 0.35 A lies between its hold and trip | at once: the port is gone |
-| R206 (30 Ω, 2 W, the same part) | 0.93 / 1.02 W | 2 / 1.65 W | perhaps, 0.17 A | 5 s: "blind" |
+| R103, R104 (47 Ω, 2 W) | 0.59 / 0.65 W | 2 / 1.65 W | no: 0.24 A at most is under its hold, even at 85 °C | at once: the port is gone |
+| R203, R204 (30 Ω, 2 W) | 0.93 / 1.02 W | 2 / 1.65 W | perhaps: 0.25 to 0.35 A lies between its hold and trip | at once: the port is gone |
+| R206 (30 Ω, 2 W, the same part as R203) | 0.93 / 1.02 W | 2 / 1.65 W | perhaps, 0.17 A | 5 s: "blind" |
 | R109 (43 Ω, 1 W), the LED and Q101 both shorted | 0.65 / 0.71 W | 1 / 0.82 W | no | ☆: "can't stop" |
 | R110 (100 Ω, 1 W) | 0.28 / 0.31 W | 1 / 0.82 W | no | not |
 
-None is overloaded, none needs to open, and **no fuse has to end it.** If one of the two 30 Ω opens, the other's heat stays the same. YAGEO's sheet names no copper as a condition for its ratings (as wl-xarcade
+None is overloaded, none needs to open, and **no fuse has to end it.** If one of the two opens, the other's heat stays the same. YAGEO's sheet names no copper as a condition for its ratings (as wl-xarcade
 read it), but the heat has to go somewhere, so the routed board gives these resistors copper areas of their own, 35 µm thick, joined whole to the pads, with the ground on the back under them:
 
 | Resistors | Copper on the 5 V side | Copper on the far side | Nearest part (pad to pad) |
@@ -483,7 +495,7 @@ accepted, because the port is already gone then, or the pump's status, and those
 
 | Capacitor | Cracked open | Cracked short |
 |---|---|---|
-| C101 or C111; C201 or C211 | nothing: the other holds the plug-in at 5.5 V | the half is dead and its port gone, at once; 0.93 W in each of two resistors |
+| C101 or C111; C201 or C211 | nothing: the other holds the plug-in at 5.5 V | the half is dead and its port gone, at once; 0.59 W in each of two resistors (status half 0.93 W) |
 | C102 to C105; C202 to C204, C210 | nothing, or an unsteady chip | the same, through the chip's regulator |
 | C106 | nothing | nothing; 0.28 W in R110 |
 | C205 | 5.8 V at the converter at the next plug-in (6.0 allowed) | "blind" in 5 s; 0.93 W in R206 |
@@ -492,8 +504,26 @@ accepted, because the port is already gone then, or the pump's status, and those
 A second capacitor beside the first doubles the chance of a short. That is accepted: a short is noticed at once and heats nothing past its rating; an open one isn't noticed, and may kill the chip later.
 
 The measure is 2 W for good in one small part. **One part is over it: D101, in a clamp that has failed to a leak between 0.4 and 1.0 A.** A dead short trips the fuse, and in the sound state the clamp
-carries nothing. Nobody would notice the heat: the light goes on. The smaller fuse is no remedy here, because this half draws up to 115 mA and that fuse holds 0.12 A at 40 °C.
+carries nothing. Nobody would notice the heat. The smaller fuse is no remedy here, because this half draws up to 115 mA and that fuse holds 0.12 A at 40 °C.
 **Accepted for now; an open judgment for the independent reviewer** (section 11). The guide says which part to look at when the stop half gets warm.
+
+**What the leak does to the stop light.** It pulls the board's 5 V down, and the LED's current with it. **The stop may become too weak. `HELLO` shows that within 10 minutes once it's so weak that the pump no longer hears it, unless the watcher is
+blind; it doesn't show a reserve that's used up,** because it uses the same light. So the board's 5 V is measured with the stop lit, at bring-up and once a year (B17). Calculated, at the worst corner; the leak through D101 at which …
+
+| | Port 4.4 V | Port 5.0 V | LED | The board's 5 V |
+|---|---|---|---|---|
+| no leak | – | – | 51 / 63 mA | 4.27 / 4.85 V |
+| **the reserve is used up:** −22.5 dBm at the pump | **0.34 A** | **0.68 A** | 39 mA | 3.68 V |
+| the chip gets less than the 3.0 V its regulator is stated for; if it stops, the port is gone, at once | 0.45 A | 0.79 A | 35 mA | 3.49 V |
+| **the pump's receiver is no longer sure:** −24 dBm | **0.66 A** | **0.99 A** | 27 mA | 3.13 V |
+| Current in F101 at the two bold rows | 0.40, 0.71 A | 0.74, 1.04 A | | |
+
+**F101 at those currents** (Bourns, MF-MSMF050/24X): it holds 0.50 A at 23 °C, 0.44 at 40, 0.33 at 70, and must trip from 1.00 A at 23 °C. So at 0.40 A it holds, except in a box hotter than about 50 °C, where it may trip; at 0.71 and 0.74 A it may do either; at 1.04 A it trips,
+and the port is gone. Between its hold and trip it warms and its resistance grows, by how much the sheet doesn't say (UNVERIFIED): there the light may be weaker than in the table.
+
+Assumed: F101 at 1.3 Ω, the most it has one hour after a trip; 0.5 Ω of cable and contacts, there and back; the weakest LED, 2.09 V at 60 mA; R109 1 % high; the chip at 20.7 mA; light in step with the current. The reserve is
+the 1.2 dB of section 6 (20 m, one coupling at its worst), with 1.5 dB still kept for the LED's aging; the last row spends those too. wl-xarcade gets 0.42 and 0.75 A for the reserve, 0.65 and 0.98 A for the receiver
+(passed on 2026-12-28; the order of its four figures is read so by us). The receiver's figures agree; its reserve is larger, and we haven't seen what it counts between the board and the pump.
 
 Weighed and not taken: C106 as two in series at right angles (one crack would be harmless, but nobody would notice it, and the second would be as bad as before; wl-xreward's simulation spoke against it too, where a capacitor also takes up surges); C106 left out altogether, which
 the light would allow, but USB's minimum doesn't.
@@ -501,10 +531,10 @@ the light would allow, but USB's minimum doesn't.
 **Crossed fibers of two rigs** can't be seen by the board. The cure is in software: each rig has its pump's number entered, and the daily trial runs at one rig at a time (the backlog's XC-1044, the
 coordinating session's). On our side: **the rig's name stands on both ends of every fiber** (section 8).
 
-**The worst that is left of all this:** a stop lost for up to 10 minutes, or for as long as the watcher is blind (☆); a floating pin at U103 or a changed driver, up to a day (★); and a joint that fails only when warm.
-Each matters only if a sender runs wild in that time. The first two were accepted in the watcher's design; **the third is new, and a daily trial of 0.3 s doesn't show it.**
+**The worst that is left of all this:** a stop lost for up to 10 minutes, or for as long as the watcher is blind (☆); a floating pin at U103 or a changed driver, up to a day (★); a light that has lost its reserve to a leaking D101 (B17); a joint that fails only when warm;
+and a pump that no longer locks: **only the yearly light of 3 s proves that it really does.** `HELLO` and the daily 0.3 s show that it hears the light, not that it locks. Each matters only if a sender runs wild in that time. The first two were accepted in the watcher's design; **the others are new, and a daily trial of 0.3 s doesn't show them.**
 
-**The remedy for the third: a light of 3 s, at the first unit and once a year (B9).** Over 2 s of light **locks the pump.** So with the pump connected, a person must stand at it, look at it, and unlock it
+**The remedy for the last two: a light of 3 s, at the first unit and once a year (B9).** Over 2 s of light **locks the pump.** So with the pump connected, a person must stand at it, look at it, and unlock it
 afterwards. **It is never done during a session,** and never from a distance.
 
 ## 6. The light
@@ -586,7 +616,7 @@ kiosk's own rule matches without a serial number, so it must never be installed 
 
 - **Box:** Hammond 1455J801, an aluminum extrusion that takes a 75 mm wide board in its slots; the board is 75 × 79 mm. Copper stays 3 mm from the slotted edges. The ST ports' nuts hold the
   board at the front. The two cut-outs for the USB sockets leave metal at least 1 mm away from both shells, so that the panel never joins the grounds; a plastic panel is as good.
-- **USB:** two StarTech A-to-C cables (USB31AC1M, 1 m), at most 3 m long (section 4), never C-to-C: a C port may give 5.5 V, over the chip's 5.25 V. Both go into sockets of the computer itself, not one hub.
+- **USB:** two StarTech A-to-C cables (USB31AC1M, 1 m), at most 3 m long, because the peaks are calculated for 3 µH (section 4): wl-xarcade gets up to 10.3 V at 5 µH, about 5 m, with one capacitor open (passed on 2026-12-28; the chip bears 5.8). Never C-to-C: a C port may give 5.5 V, over the chip's 5.25 V. Both go into sockets of the computer itself, not one hub.
 - **Every fiber bears the rig's name at both ends,** beside the words STOP or STATUS: crossed between two rigs, they lock or count the wrong pump, and nothing on the board shows it.
 - **Fiber:** the stop cord wears a **magenta sleeve, `#C9187B`, with the word STOP,** at our end as at the pump's. The box says STOP with a magenta mark and STATUS, at the ST ports and at the USB sockets. An
   opaque cap covers the receiver's port when no cord is in. The same cap goes on the pump's stop port whenever its cord is out: the room's light can lock the pump.
@@ -607,22 +637,26 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B6 | Open and close the port 100 times, at 9600 and 115200 | no light |
 | B7 | Kill the program during a break | what happens is written down; dark after the next opening |
 | B8 | Read both serial numbers and interface numbers; swap the cables; restart | different; the names stay with the halves |
-| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one. **On every assembled board,** during one break of 3 s: TXD at R106 0.4 V or less, the awake line at R107 and the gate at R108 3.0 V or more |
-| B10 | LED current with the port at 4.4 V and at 5.25 V | 51 to 94 mA |
+| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one. **On every assembled board,** during one break of 3 s: at the pad printed TXD (R106) 0.4 V or less, at AWAKE (R107) and GATE (R108) 3.0 V or more. The light is sent by `bench/stop_light.py` ([guide](../../../hardware/pump-link/docs/guide.md#send-the-light)): **only interface 00 of the STOP chip can hold a break** |
+| B10 | LED current with the port at 4.4 V and at 5.25 V. **The tool for it:** a bench supply in place of the computer's 5 V, through a USB breakout that takes 5 V from outside and passes data and ground to the computer; set it with a meter at the breakout, the light on. **Again, with B11, after any foreign short on the raw 5 V** | 51 to 94 mA |
 | B11 | **Before the first animal:** light at the pump's end of the real cord, its coupling in, with 51 mA in the LED (the port at 4.4 V) | −22.5 to −10 dBm |
 | B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour, with lines of 500 bytes | 4.75 to 5.25 V; no check sum fails |
 | B13 | Unplug the status cable during a break, and the stop cable during status | the other half goes on |
-| B14 | Resistances without power: R106, R107, R108; R103 ‖ R104, R203 ‖ R204 = 15 Ω; R110 = 100 Ω, R206 = 30 Ω | within 2 % where no chip is in parallel; else as the first good board |
+| B14 | Resistances without power: R106, R107, R108; R103 ‖ R104 = 23.5 Ω, R203 ‖ R204 = 15 Ω; R110 = 100 Ω, R206 = 30 Ω | within 2 % where no chip is in parallel; else as the first good board |
 | B15 | Then with the pump: HELLO, 0.3 s of light, a lock, an unlock, with and without water | as the interface says |
 | B16 | On the spare board, no pump: unplugged, bridge C111 with a soldered wire, plug in for 15 minutes, and read the temperature of R103, C111 and C101; the same with C211, and with C205 for R206 | written down; no part or board turns brown. It settles what section 5 leaves open |
+| B17 | **The board's 5 V with the stop lit,** at TP102 against TP101, the pump unplugged from the fiber: a light of 10 s | **at least 4.2 V,** and at most 0.2 V under what was written down at first power-up in the same socket. Less: look at D101 and F101 |
 
-**Once a year,** and after any repair: B9, B11 and B14, by a person at the pump and outside any session.
+**Once a year,** and after any repair: B9, B11, B14 and B17, by a person at the pump and outside any session. For B17 the pump's fiber is out.
+
+**Why 4.2 V:** a sound board at the worst corner has 4.27 V (section 5), and 4.2 V still give 49 mA, 0.2 dB under the 51 the light budget starts from. At a better port the leak shows first as the 0.2 V against the value written down.
 
 ## 11. What a person must review
 
 1. The fault table (section 5), above all the silent "can't stop" and the light that doesn't go dark.
 2. That the status half can't send light, and that the halves share nothing.
-3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good (section 5). Accepted for now.
+3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good, and the stop may become too weak: from a leak of 0.34 A (port at 4.4 V) its reserve is used up,
+   and `HELLO` doesn't show that (section 5). Accepted for now; B17 looks for it once a year.
 4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count (section 4).
 5. The named differences from the kiosk's block (section 3).
 6. A foreign short on the raw 5 V that lets go at about 2 A or more (section 4, "The accepted case", with its table): accepted by the coordinating session on
@@ -635,9 +669,10 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 **What the owner should hear with the order:**
 
 - The clamp D101 on the stop half could make about 3 to 5 W and get very hot (well over 100 °C by its size; not measured) after one rare fault, when it fails to a leak instead of a dead short. The fuse F101 ends it
-  above 1 A; below that, only pulling the STOP half's USB cable does. The stop goes on working meanwhile, so nobody is told. The box is metal and closed.
+  above 1 A; below that, only pulling the STOP half's USB cable does. **The stop may become too weak. `HELLO` shows that within 10 minutes once it's so weak that the pump no longer hears it, unless the watcher is blind; it
+  doesn't show a reserve that's used up.** Nobody is told of the heat. The box is metal and closed.
 - A stop lost to a broken part is noticed within 10 minutes while status lines come, later while they don't; a few faults only by the daily trial (section 5).
 - One wild sender can give 1.7 to 2.7 L an hour (calculated) without the pump stepping in; then only the warning and this stop, or a person, end it.
-- Once a year a person tries a stop of 3 s at the pump and unlocks it, outside any session.
+- Once a year a person tries a stop of 3 s at the pump and unlocks it, outside any session: nothing else proves that the pump really locks.
 
 This board is not in the list of welfare-critical code in `docs/design/architecture.md`; whether hardware belongs there is the PI's to say.

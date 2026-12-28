@@ -12,8 +12,9 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 | STOP, light | ST port with the **magenta** mark | the pump's stop port, magenta sleeve with the word STOP at both ends |
 | STATUS, light | ST port | the pump's second status port |
 
-- Only 50/125 µm fiber (OM2 to OM4), **never 62.5/125**. Only A-to-C USB cables, at most 3 m, **never C-to-C**.
+- Only 50/125 µm fiber (OM2 to OM4), **never 62.5/125**. Only A-to-C USB cables, **never C-to-C, never longer than 3 m:** a longer one may kill the USB chip at a short or at plug-in (peaks are calculated for 3 m; wl-xarcade gets up to 10.3 V at about 5 m with one cracked capacitor, and the chip bears 5.8 V).
 - **Never touch the open board with a probe or a tool while it's plugged in; the lid stays on in use.** A short that slips off again can kill the USB chip.
+  After any such short, even if all seems well: bench steps B10 and B11 again before the next session.
 - **The rig's name stands on both ends of every fiber.** Crossed between two rigs, our stop locks the other rig's pump and ours goes on. After any change of fibers, try the stop at one rig at a time.
 - **When the stop fiber is out at the pump, put the cap on the pump's stop port.** The room's light can pause or lock the pump.
 - The two light plugs fit each other's ports, and the pump's reward port. Go by the magenta mark.
@@ -24,7 +25,7 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 | Blind (no status) | the STATUS half: its USB cable, then its fiber. The stop still works |
 | Can't stop | the STOP half: its USB cable, then the magenta fiber. If too much juice comes, switch the pump off at its box |
 | The pump locks though nothing stopped it, and won't unlock | this board's stop light may be stuck on. Unplug the STOP half's USB cable; if the pump then unlocks, change this board, not the pump |
-| Nothing, but the box is warm at the STOP end | pull the STOP half's USB cable: **the pump can't be stopped from the computer until it is back.** Let it cool, open the box and look at **D101,** the small black part beside the fuse F101. If it is brown, or hot again within a minute of plugging in, don't touch it, and change the board. Then look at R110, the third large resistor from the USB socket, marked 1000: warm means C106 is cracked. R109, R103 and R104 are warm in use: that is right |
+| Nothing, but the box is warm at the STOP end | pull the STOP half's USB cable: **the pump can't be stopped from the computer until it is back.** But with a leaking D101 **the stop may become too weak** anyway: `HELLO` shows that within 10 minutes once it's so weak that the pump no longer hears it, unless the watcher is blind; it doesn't show a reserve that's used up. Let it cool, open the box and look at **D101,** the small black part beside the fuse F101. If it is brown, or hot again within a minute of plugging in, don't touch it, and change the board. Then look at R110, the third large resistor from the USB socket, marked 1000: warm means C106 is cracked. R109, R103 and R104 are warm in use: that is right |
 
 ## Build
 
@@ -37,13 +38,44 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 ## First power-up, without a pump
 
 Have a meter, an oscilloscope and a way to see 820 nm light (a power meter set to 820 nm, or a phone camera that shows it). **Don't look into the port.**
-**For each measurement: unplug, clip the leads to the test pads, then plug in. Never move a lead while the board is plugged in.**
+**For each measurement: unplug, solder thin wires to the pads, clip the leads to the wires, then plug in. Never move a lead while the board is plugged in.** Clips don't hold on parts this small.
 
 1. Without power: 5 V to ground isn't shorted on either half (TP102 to TP101, TP202 to TP201), and the two grounds aren't connected (TP101 to TP201).
    A meter shows the capacitors filling first; wait a second.
-2. Plug in the STOP half alone. 3.45 V at TP103. The light is dark, and stays dark while you unplug and plug in ten times.
-3. Plug in the STATUS half alone. 3.45 V at TP204, 4.75 to 5.25 V at TP203.
-4. Read each chip's serial number and enter both in the port rule (design document, section 7).
-5. No pump connected yet: 3 s of light would lock it, and a person would have to unlock it there. Send a break of 3 s on the stop port: light, **and dark again after it**. The voltage across R109 divided by 43 Ω is 51 to 94 mA.
-   **On every assembled board, during the 3 s of light:** at most 0.4 V at R106's pad toward U101 (TXD), and at least 3.0 V at R107 (awake) and at R108 (gate), each at the pad that isn't ground. Anything else can be a solder bridge.
-6. Then the whole bench list, B1 to B16, in the design document, section 10. No pump and no animal before it is passed.
+2. Plug in the STOP half alone. 3.45 V (3.3 to 3.6) at TP103. The light is dark, and stays dark while you unplug and plug in ten times.
+3. Plug in the STATUS half alone. 3.45 V (3.3 to 3.6) at TP204, 4.75 to 5.25 V at TP203.
+4. With one half plugged in at a time, read its serial number (the first command below) and write it down as STOP or STATUS. Enter both in the port rule (design document, section 7).
+5. No pump connected yet: 3 s of light would lock it, and a person would have to unlock it there. Send 3 s of light (below): light, **and dark again after it**. The voltage across R109 divided by 43 Ω is 51 to 94 mA.
+   **On every assembled board, during the 3 s of light:** hold the board with the USB sockets at the top. The three pads have their names printed beside them.
+
+   | Print | Pad | Lit |
+   |---|---|---|
+   | **TXD** | R106, right pad | at most 0.4 V |
+   | **AWAKE** | R107, left pad | at least 3.0 V |
+   | **GATE** | R108, left pad | at least 3.0 V |
+
+   Each against GND (TP101). Anything else can be a solder bridge.
+6. **The board's 5 V with the stop lit,** at TP102 (printed 5V) against TP101, with 10 s of light and no pump on the fiber: **at least 4.2 V.** Write the value and the socket down. Once a year again, with the pump unplugged from the fiber:
+   under 4.2 V, or more than 0.2 V under the first value, look at D101 and F101. A clamp that leaks makes the stop weaker, and nothing else shows it early.
+7. **Both halves with one fiber, no pump:** one 50/125 cord from STOP to STATUS, both USB cables in, then the loop test below. Text must arrive at 9600 and at 115200, and again after a break.
+8. Then the whole bench list, B1 to B17, in the design document, section 10. No pump and no animal before it is passed.
+   For B10 the port must give 4.4 V: use a bench supply through a USB breakout that takes its 5 V from outside and passes data and ground on to the computer.
+
+## Send the light
+
+On the Linux computer, from the repository's folder. Stop the juice watcher first. [`bench/stop_light.py`](../bench/stop_light.py) finds the chip by its serial number, and ends the light in every way out, Ctrl-C included.
+
+> [!WARNING]
+> **2 s of light lock a connected pump,** and a person must unlock it there; 50 ms pause it. Never during a session.
+
+| To | Command |
+|---|---|
+| list the chips and their serial numbers | `python3 hardware/pump-link/bench/stop_light.py` |
+| light for 0.3 s | `python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> 0.3` |
+| light for 3 s | `python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> 3` |
+| end a light that was left on | `python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> --dark` |
+| loop test, no pump | `python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> --loop <STATUS half>` |
+
+- **Only interface 00 of the STOP half's chip can hold a break.** The script takes no other. Given the STATUS half's number, it lights nothing: that half has no light.
+- After `kill -9` or a crash of the computer the light may stay on: pull the STOP half's USB cable.
+- The script is tested against a stand-in, not yet with a real board.

@@ -354,6 +354,8 @@ def test_the_peaks_stand_still_and_hold_with_the_tracks_in():
         assert v["settled"].get("q101", [0, 0])[1] < 30, case
         if " 2 A" in case and " 1 ns" not in case and "both" in case:
             assert v["settled"]["chip"][1] < 5.8 and v["settled"].get("converter", [0, 0])[1] < 6.0, case
+        if case.startswith("stop") and " 1 ns" not in case and (" 2 A" in case or " 5 A" in case and "both" in case):
+            assert v["settled"]["chip"][1] < 5.85, case                    # what 47 ohm are for: at the limit or under it
 
 
 def test_the_board_is_the_one_the_tracks_were_read_from():

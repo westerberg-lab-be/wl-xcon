@@ -32,7 +32,7 @@
 <path d="M150 240 L261 240" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M270 240 l-11 -6 v12 z" fill="#0A6E6B"/>
 <text x="210.0" y="231" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">USB 5 V</text>
 <path d="M345 215 L345 179" stroke="#0A6E6B" stroke-width="2.5" fill="none" /><path d="M345 170 l-6 11 h12 z" fill="#0A6E6B"/>
-<text x="355" y="198" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">15 Ω</text>
+<text x="355" y="198" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">23.5 Ω</text>
 <path d="M420 240 H800 V181" stroke="#0A6E6B" stroke-width="2.5" fill="none"/><path d="M800 170 l-6 11 h12 z" fill="#0A6E6B"/>
 <text x="610" y="231" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#0A6E6B">43 Ω, 51 to 94 mA</text>
 <rect x="270" y="380" width="150" height="60" rx="6" fill="#FFFFFF" stroke="#16202E" stroke-width="2"/>
