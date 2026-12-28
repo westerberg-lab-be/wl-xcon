@@ -45,4 +45,5 @@ Have a meter, an oscilloscope and a way to see 820 nm light (a power meter set t
 3. Plug in the STATUS half alone. 3.45 V at TP204, 4.75 to 5.25 V at TP203.
 4. Read each chip's serial number and enter both in the port rule (design document, section 7).
 5. No pump connected yet: 3 s of light would lock it, and a person would have to unlock it there. Send a break of 3 s on the stop port: light, **and dark again after it**. The voltage across R109 divided by 43 Ω is 51 to 94 mA.
+   **On every assembled board, during the 3 s of light:** at most 0.4 V at R106's pad toward U101 (TXD), and at least 3.0 V at R107 (awake) and at R108 (gate), each at the pad that isn't ground. Anything else can be a solder bridge.
 6. Then the whole bench list, B1 to B16, in the design document, section 10. No pump and no animal before it is passed.

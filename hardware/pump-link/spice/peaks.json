@@ -1,0 +1,2409 @@
+{
+  "peaks_py_sha256": "e915eeedae6e9f153dc55f95850d82e7ec01d611c5be4307549730400aac0515",
+  "run_py_sha256": "8130a8bfbf570568e81da0a44bdc805b30d1c1445a7f8038e7f2d425861ae382",
+  "nh": {
+    "raw 5 V, clamp to R103": 7.7,
+    "R103 to C101": 4.9,
+    "C101 and C111, each to ground": 3.0,
+    "C101 to C111": 1.3,
+    "C111 to the chip's pin": 1.9,
+    "R110 to C106 and to ground": 7.9,
+    "R206 to C205": 4.5,
+    "C205 to ground": 3.0,
+    "C205 to the converter's pin": 1.4,
+    "fuse to clamp, and to ground": 3.0,
+    "raw 5 V to R109 and the LED": 16.6
+  },
+  "peaks": {
+    "plug-in, stop, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.4,
+          "v_chip": 5.25,
+          "v_c106": 1.49
+        },
+        "settled": {
+          "v_5v": 5.4,
+          "v_chip": 5.25,
+          "v_c106": 1.49
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.4,
+          "v_chip": 5.25,
+          "v_c106": 1.49
+        },
+        "settled": {
+          "v_5v": 5.4,
+          "v_chip": 5.25,
+          "v_c106": 1.49
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.24
+        },
+        "settled": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.24
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.24
+        },
+        "settled": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.24
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, stop, one open, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "settled": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "settled": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "settled": {
+          "v_5v": 5.4,
+          "v_chip": 5.25
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, one open, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "settled": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "settled": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "settled": {
+          "v_5v": 5.43,
+          "v_chip": 5.25,
+          "v_converter": 5.19
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, C205 open, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.55,
+          "v_chip": 5.19,
+          "v_converter": 5.55
+        },
+        "settled": {
+          "v_5v": 5.55,
+          "v_chip": 5.19,
+          "v_converter": 5.54
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.53,
+          "v_chip": 5.19,
+          "v_converter": 5.53
+        },
+        "settled": {
+          "v_5v": 5.53,
+          "v_chip": 5.19,
+          "v_converter": 5.53
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "cable out, 5.25 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.94,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "settled": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.94,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.95,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "settled": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.95,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.95,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "settled": {
+          "5v least": 2.42,
+          "5v most": 5.22,
+          "chip least": 2.46,
+          "chip most": 4.95,
+          "led_anode least": 1.52,
+          "led_anode most": 1.79
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, stop, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.66,
+          "v_chip": 5.5,
+          "v_c106": 1.56
+        },
+        "settled": {
+          "v_5v": 5.66,
+          "v_chip": 5.5,
+          "v_c106": 1.56
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.66,
+          "v_chip": 5.5,
+          "v_c106": 1.56
+        },
+        "settled": {
+          "v_5v": 5.66,
+          "v_chip": 5.5,
+          "v_c106": 1.56
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.49
+        },
+        "settled": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.49
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.49
+        },
+        "settled": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.49
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, stop, one open, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "settled": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "settled": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "settled": {
+          "v_5v": 5.66,
+          "v_chip": 5.5
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, one open, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "settled": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "settled": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "settled": {
+          "v_5v": 5.69,
+          "v_chip": 5.5,
+          "v_converter": 5.44
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "plug-in, status, C205 open, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "v_5v": 5.81,
+          "v_chip": 5.44,
+          "v_converter": 5.81
+        },
+        "settled": {
+          "v_5v": 5.81,
+          "v_chip": 5.44,
+          "v_converter": 5.81
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      },
+      "tracks in, both": {
+        "at_run_pys_step": {
+          "v_5v": 5.79,
+          "v_chip": 5.44,
+          "v_converter": 5.79
+        },
+        "settled": {
+          "v_5v": 5.79,
+          "v_chip": 5.44,
+          "v_converter": 5.79
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "cable out, 5.5 V": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.19,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "settled": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.19,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, near": {
+        "at_run_pys_step": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.2,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "settled": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.2,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      },
+      "tracks in, far": {
+        "at_run_pys_step": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.2,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "settled": {
+          "5v least": 2.49,
+          "5v most": 5.47,
+          "chip least": 2.53,
+          "chip most": 5.2,
+          "led_anode least": 1.52,
+          "led_anode most": 1.81
+        },
+        "step_ns": 2.5,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, stop, 0.35 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.38,
+          "5v most": 8.78,
+          "chip least": 0,
+          "chip most": 5.26,
+          "q101 least": -0.0,
+          "q101 most": 7.46,
+          "led_reverse least": -2.01,
+          "led_reverse most": 3.13
+        },
+        "settled": {
+          "5v least": -0.38,
+          "5v most": 8.78,
+          "chip least": 0,
+          "chip most": 5.26,
+          "q101 least": -0.0,
+          "q101 most": 7.46,
+          "led_reverse least": -2.01,
+          "led_reverse most": 3.13
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, stop, 0.35 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.37,
+          "5v most": 8.78,
+          "chip least": 0,
+          "chip most": 5.32,
+          "q101 least": -0.0,
+          "q101 most": 7.47,
+          "led_reverse least": -2.01,
+          "led_reverse most": 3.15
+        },
+        "settled": {
+          "5v least": -0.37,
+          "5v most": 8.78,
+          "chip least": 0,
+          "chip most": 5.32,
+          "q101 least": -0.0,
+          "q101 most": 7.46,
+          "led_reverse least": -2.01,
+          "led_reverse most": 3.15
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    },
+    "short lets go, stop, 2 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.33,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.54,
+          "q101 least": -0.0,
+          "q101 most": 12.27,
+          "led_reverse least": -2.45,
+          "led_reverse most": 6.39
+        },
+        "settled": {
+          "5v least": -0.33,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.54,
+          "q101 least": -0.0,
+          "q101 most": 12.27,
+          "led_reverse least": -2.45,
+          "led_reverse most": 6.39
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, stop, 2 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.29,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.85,
+          "q101 least": -0.0,
+          "q101 most": 12.27,
+          "led_reverse least": -2.45,
+          "led_reverse most": 6.37
+        },
+        "settled": {
+          "5v least": -0.29,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.85,
+          "q101 least": -0.0,
+          "q101 most": 12.27,
+          "led_reverse least": -2.45,
+          "led_reverse most": 6.36
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    },
+    "short lets go, stop, 5 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.24,
+          "5v most": 14.57,
+          "chip least": 0,
+          "chip most": 6.0,
+          "q101 least": -0.0,
+          "q101 most": 13.19,
+          "led_reverse least": -2.52,
+          "led_reverse most": 7.18
+        },
+        "settled": {
+          "5v least": -0.24,
+          "5v most": 14.43,
+          "chip least": 0,
+          "chip most": 6.0,
+          "q101 least": -0.0,
+          "q101 most": 13.19,
+          "led_reverse least": -2.52,
+          "led_reverse most": 7.18
+        },
+        "step_ns": 0.03125,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, stop, 5 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.13,
+          "5v most": 14.57,
+          "chip least": 0,
+          "chip most": 6.7,
+          "q101 least": -0.0,
+          "q101 most": 13.19,
+          "led_reverse least": -2.52,
+          "led_reverse most": 7.11
+        },
+        "settled": {
+          "5v least": -0.13,
+          "5v most": 14.43,
+          "chip least": 0,
+          "chip most": 6.7,
+          "q101 least": -0.0,
+          "q101 most": 13.19,
+          "led_reverse least": -2.52,
+          "led_reverse most": 7.11
+        },
+        "step_ns": 0.03125,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, stop, 15 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 0,
+          "5v most": 17.54,
+          "chip least": 0,
+          "chip most": 7.25,
+          "q101 least": -0.0,
+          "q101 most": 16.26,
+          "led_reverse least": -2.77,
+          "led_reverse most": 8.8
+        },
+        "settled": {
+          "5v least": 0,
+          "5v most": 17.54,
+          "chip least": 0,
+          "chip most": 7.25,
+          "q101 least": -0.0,
+          "q101 most": 16.26,
+          "led_reverse least": -2.76,
+          "led_reverse most": 8.8
+        },
+        "step_ns": 0.0625,
+        "last_move_v": 0
+      }
+    },
+    "short lets go, stop, 15 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 0,
+          "5v most": 17.54,
+          "chip least": 0,
+          "chip most": 8.8,
+          "q101 least": -0.0,
+          "q101 most": 16.26,
+          "led_reverse least": -2.77,
+          "led_reverse most": 8.62
+        },
+        "settled": {
+          "5v least": 0,
+          "5v most": 17.54,
+          "chip least": 0,
+          "chip most": 8.8,
+          "q101 least": -0.0,
+          "q101 most": 16.26,
+          "led_reverse least": -2.76,
+          "led_reverse most": 8.62
+        },
+        "step_ns": 0.0625,
+        "last_move_v": 0
+      }
+    },
+    "short lets go, stop, -1.5 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -11.38,
+          "5v most": 5.25,
+          "chip least": -0.2,
+          "chip most": 5.22,
+          "q101 least": -0.68,
+          "q101 most": 6.44,
+          "led_reverse least": -1.78,
+          "led_reverse most": 11.32
+        },
+        "settled": {
+          "5v least": -11.37,
+          "5v most": 5.25,
+          "chip least": -0.2,
+          "chip most": 5.22,
+          "q101 least": -0.68,
+          "q101 most": 6.44,
+          "led_reverse least": -1.78,
+          "led_reverse most": 11.32
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    },
+    "short lets go, stop, -1.5 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -11.38,
+          "5v most": 5.27,
+          "chip least": -0.39,
+          "chip most": 5.25,
+          "q101 least": -0.68,
+          "q101 most": 6.47,
+          "led_reverse least": -1.79,
+          "led_reverse most": 11.33
+        },
+        "settled": {
+          "5v least": -11.38,
+          "5v most": 5.27,
+          "chip least": -0.39,
+          "chip most": 5.25,
+          "q101 least": -0.68,
+          "q101 most": 6.47,
+          "led_reverse least": -1.79,
+          "led_reverse most": 11.32
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    },
+    "short lets go, status, 0.35 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.34,
+          "5v most": 8.58,
+          "chip least": 0,
+          "chip most": 5.26,
+          "converter least": 0,
+          "converter most": 5.26
+        },
+        "settled": {
+          "5v least": -0.34,
+          "5v most": 8.56,
+          "chip least": 0,
+          "chip most": 5.26,
+          "converter least": 0,
+          "converter most": 5.26
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.02
+      }
+    },
+    "short lets go, status, 0.35 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.33,
+          "5v most": 8.58,
+          "chip least": 0,
+          "chip most": 5.32,
+          "converter least": 0,
+          "converter most": 5.26
+        },
+        "settled": {
+          "5v least": -0.33,
+          "5v most": 8.56,
+          "chip least": 0,
+          "chip most": 5.32,
+          "converter least": 0,
+          "converter most": 5.26
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.02
+      }
+    },
+    "short lets go, status, 2 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.26,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.52,
+          "converter least": 0,
+          "converter most": 5.52
+        },
+        "settled": {
+          "5v least": -0.26,
+          "5v most": 13.46,
+          "chip least": 0,
+          "chip most": 5.52,
+          "converter least": 0,
+          "converter most": 5.52
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.04
+      }
+    },
+    "short lets go, status, 2 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.22,
+          "5v most": 13.5,
+          "chip least": 0,
+          "chip most": 5.82,
+          "converter least": 0,
+          "converter most": 5.53
+        },
+        "settled": {
+          "5v least": -0.22,
+          "5v most": 13.46,
+          "chip least": 0,
+          "chip most": 5.82,
+          "converter least": 0,
+          "converter most": 5.53
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.04
+      }
+    },
+    "short lets go, status, 5 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.14,
+          "5v most": 14.79,
+          "chip least": 0,
+          "chip most": 5.95,
+          "converter least": 0,
+          "converter most": 5.95
+        },
+        "settled": {
+          "5v least": -0.14,
+          "5v most": 14.79,
+          "chip least": 0,
+          "chip most": 5.95,
+          "converter least": 0,
+          "converter most": 5.95
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, status, 5 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -0.02,
+          "5v most": 14.79,
+          "chip least": 0,
+          "chip most": 6.6,
+          "converter least": 0,
+          "converter most": 5.95
+        },
+        "settled": {
+          "5v least": -0.02,
+          "5v most": 14.79,
+          "chip least": 0,
+          "chip most": 6.6,
+          "converter least": 0,
+          "converter most": 5.95
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.0
+      }
+    },
+    "short lets go, status, 15 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 0,
+          "5v most": 17.5,
+          "chip least": 0,
+          "chip most": 7.03,
+          "converter least": 0,
+          "converter most": 7.03
+        },
+        "settled": {
+          "5v least": 0,
+          "5v most": 17.47,
+          "chip least": 0,
+          "chip most": 7.03,
+          "converter least": 0,
+          "converter most": 7.03
+        },
+        "step_ns": 0.125,
+        "last_move_v": 0.02
+      }
+    },
+    "short lets go, status, 15 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": 0,
+          "5v most": 17.5,
+          "chip least": 0,
+          "chip most": 8.43,
+          "converter least": 0,
+          "converter most": 7.04
+        },
+        "settled": {
+          "5v least": 0,
+          "5v most": 17.47,
+          "chip least": 0,
+          "chip most": 8.43,
+          "converter least": 0,
+          "converter most": 7.04
+        },
+        "step_ns": 0.125,
+        "last_move_v": 0.02
+      }
+    },
+    "short lets go, status, -1.5 A, both whole": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -10.61,
+          "5v most": 5.25,
+          "chip least": -0.18,
+          "chip most": 5.22,
+          "converter least": -0.18,
+          "converter most": 5.22
+        },
+        "settled": {
+          "5v least": -10.62,
+          "5v most": 5.25,
+          "chip least": -0.18,
+          "chip most": 5.22,
+          "converter least": -0.18,
+          "converter most": 5.22
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    },
+    "short lets go, status, -1.5 A, one open": {
+      "without tracks": {
+        "at_run_pys_step": {
+          "5v least": -10.61,
+          "5v most": 5.25,
+          "chip least": -0.36,
+          "chip most": 5.24,
+          "converter least": -0.18,
+          "converter most": 5.22
+        },
+        "settled": {
+          "5v least": -10.62,
+          "5v most": 5.25,
+          "chip least": -0.36,
+          "chip most": 5.24,
+          "converter least": -0.18,
+          "converter most": 5.22
+        },
+        "step_ns": 1.0,
+        "last_move_v": 0.01
+      }
+    }
+  },
+  "short_opens": {
+    "stop, 2 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.42
+        ],
+        "chip": [
+          4.21,
+          6.73
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.6,
+          3.6
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.03
+    },
+    "stop, 2 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.71
+        ],
+        "chip": [
+          3.0,
+          8.63
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.62,
+          3.6
+        ]
+      },
+      "step_ns": 0.0625,
+      "last_move_v": 0.03
+    },
+    "stop, 2 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.56
+        ],
+        "chip": [
+          2.01,
+          8.89
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.61,
+          3.6
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.4
+        ],
+        "chip": [
+          5.04,
+          5.57
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.12,
+          3.6
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.48
+        ],
+        "chip": [
+          5.02,
+          6.0
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.12,
+          3.6
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.43
+        ],
+        "chip": [
+          4.97,
+          6.03
+        ],
+        "q101": [
+          0.01,
+          12.31
+        ],
+        "led_reverse": [
+          -2.12,
+          3.6
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.03
+    },
+    "stop, 2 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.73
+        ],
+        "chip": [
+          5.04,
+          5.53
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.71,
+          3.6
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.73
+        ],
+        "chip": [
+          5.12,
+          5.84
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.71,
+          3.61
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.73
+        ],
+        "chip": [
+          5.12,
+          5.84
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.71,
+          3.61
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.51
+        ],
+        "chip": [
+          5.04,
+          5.53
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.49,
+          3.6
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 2 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.51
+        ],
+        "chip": [
+          5.08,
+          5.83
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.49,
+          3.61
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 2 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.51
+        ],
+        "chip": [
+          5.08,
+          5.83
+        ],
+        "q101": [
+          0.01,
+          12.32
+        ],
+        "led_reverse": [
+          -1.49,
+          3.61
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 5 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          34.42
+        ],
+        "chip": [
+          2.33,
+          8.15
+        ],
+        "q101": [
+          0.02,
+          13.25
+        ],
+        "led_reverse": [
+          -3.47,
+          4.13
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.02
+    },
+    "stop, 5 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          34.71
+        ],
+        "chip": [
+          -1.97,
+          11.9
+        ],
+        "q101": [
+          0.02,
+          13.41
+        ],
+        "led_reverse": [
+          -3.49,
+          4.16
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.03
+    },
+    "stop, 5 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          34.51
+        ],
+        "chip": [
+          -3.94,
+          13.03
+        ],
+        "q101": [
+          0.02,
+          13.39
+        ],
+        "led_reverse": [
+          -3.47,
+          4.16
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.03
+    },
+    "stop, 5 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          20.09
+        ],
+        "chip": [
+          4.8,
+          5.99
+        ],
+        "q101": [
+          0.02,
+          13.22
+        ],
+        "led_reverse": [
+          -2.44,
+          4.13
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.03
+    },
+    "stop, 5 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          20.19
+        ],
+        "chip": [
+          4.5,
+          6.68
+        ],
+        "q101": [
+          0.02,
+          13.22
+        ],
+        "led_reverse": [
+          -2.45,
+          4.13
+        ]
+      },
+      "step_ns": 0.0625,
+      "last_move_v": 0.01
+    },
+    "stop, 5 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          20.14
+        ],
+        "chip": [
+          4.35,
+          6.68
+        ],
+        "q101": [
+          0.02,
+          13.22
+        ],
+        "led_reverse": [
+          -2.45,
+          4.13
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.04
+    },
+    "stop, 5 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          15.11
+        ],
+        "chip": [
+          5.04,
+          5.99
+        ],
+        "q101": [
+          0.02,
+          13.24
+        ],
+        "led_reverse": [
+          -1.8,
+          4.14
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 5 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          15.11
+        ],
+        "chip": [
+          5.12,
+          6.67
+        ],
+        "q101": [
+          0.02,
+          13.24
+        ],
+        "led_reverse": [
+          -1.8,
+          4.14
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 5 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          15.11
+        ],
+        "chip": [
+          5.11,
+          6.67
+        ],
+        "q101": [
+          0.02,
+          13.24
+        ],
+        "led_reverse": [
+          -1.8,
+          4.14
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.02
+    },
+    "stop, 5 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.37
+        ],
+        "chip": [
+          5.04,
+          5.98
+        ],
+        "q101": [
+          0.02,
+          13.18
+        ],
+        "led_reverse": [
+          -1.5,
+          4.1
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "stop, 5 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.37
+        ],
+        "chip": [
+          5.09,
+          6.66
+        ],
+        "q101": [
+          0.02,
+          13.18
+        ],
+        "led_reverse": [
+          -1.5,
+          4.11
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 5 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.37
+        ],
+        "chip": [
+          5.09,
+          6.66
+        ],
+        "q101": [
+          0.02,
+          13.18
+        ],
+        "led_reverse": [
+          -1.5,
+          4.11
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          -24.23,
+          81.53
+        ],
+        "chip": [
+          -4.25,
+          12.78
+        ],
+        "q101": [
+          0.07,
+          21.92
+        ],
+        "led_reverse": [
+          -6.12,
+          9.89
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.02
+    },
+    "stop, 15 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          -26.08,
+          82.09
+        ],
+        "chip": [
+          -17.37,
+          21.91
+        ],
+        "q101": [
+          0.07,
+          22.5
+        ],
+        "led_reverse": [
+          -6.15,
+          10.7
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.03
+    },
+    "stop, 15 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          -24.76,
+          81.69
+        ],
+        "chip": [
+          -22.18,
+          29.39
+        ],
+        "q101": [
+          0.07,
+          22.37
+        ],
+        "led_reverse": [
+          -6.13,
+          10.32
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.01
+    },
+    "stop, 15 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          33.15
+        ],
+        "chip": [
+          4.56,
+          7.23
+        ],
+        "q101": [
+          0.07,
+          18.02
+        ],
+        "led_reverse": [
+          -3.12,
+          6.71
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.02
+    },
+    "stop, 15 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          33.31
+        ],
+        "chip": [
+          3.67,
+          8.77
+        ],
+        "q101": [
+          0.07,
+          18.04
+        ],
+        "led_reverse": [
+          -3.13,
+          6.74
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.03
+    },
+    "stop, 15 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          33.24
+        ],
+        "chip": [
+          3.42,
+          8.77
+        ],
+        "q101": [
+          0.07,
+          18.03
+        ],
+        "led_reverse": [
+          -3.13,
+          6.74
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.05
+    },
+    "stop, 15 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.26
+        ],
+        "chip": [
+          5.05,
+          7.23
+        ],
+        "q101": [
+          0.07,
+          16.8
+        ],
+        "led_reverse": [
+          -1.94,
+          6.1
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.26
+        ],
+        "chip": [
+          5.1,
+          8.76
+        ],
+        "q101": [
+          0.07,
+          16.79
+        ],
+        "led_reverse": [
+          -1.94,
+          6.12
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.26
+        ],
+        "chip": [
+          5.1,
+          8.76
+        ],
+        "q101": [
+          0.07,
+          16.8
+        ],
+        "led_reverse": [
+          -1.94,
+          6.12
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.31
+        ],
+        "chip": [
+          5.05,
+          7.21
+        ],
+        "q101": [
+          0.07,
+          16.1
+        ],
+        "led_reverse": [
+          -1.55,
+          5.78
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.31
+        ],
+        "chip": [
+          5.11,
+          8.73
+        ],
+        "q101": [
+          0.07,
+          16.11
+        ],
+        "led_reverse": [
+          -1.55,
+          5.8
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "stop, 15 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.31
+        ],
+        "chip": [
+          5.11,
+          8.73
+        ],
+        "q101": [
+          0.07,
+          16.11
+        ],
+        "led_reverse": [
+          -1.55,
+          5.8
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 2 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.57
+        ],
+        "chip": [
+          4.2,
+          6.81
+        ],
+        "converter": [
+          2.18,
+          8.16
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.05
+    },
+    "status, 2 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.98
+        ],
+        "chip": [
+          2.77,
+          8.72
+        ],
+        "converter": [
+          2.25,
+          8.52
+        ]
+      },
+      "step_ns": 0.0625,
+      "last_move_v": 0.05
+    },
+    "status, 2 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          19.84
+        ],
+        "chip": [
+          1.74,
+          8.98
+        ],
+        "converter": [
+          2.27,
+          8.52
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.02
+    },
+    "status, 2 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.12
+        ],
+        "chip": [
+          5.05,
+          5.55
+        ],
+        "converter": [
+          5.06,
+          5.69
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 2 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.19
+        ],
+        "chip": [
+          5.04,
+          5.98
+        ],
+        "converter": [
+          5.05,
+          5.7
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.03
+    },
+    "status, 2 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          14.14
+        ],
+        "chip": [
+          4.99,
+          6.02
+        ],
+        "converter": [
+          5.06,
+          5.7
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.04
+    },
+    "status, 2 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.58
+        ],
+        "chip": [
+          5.05,
+          5.51
+        ],
+        "converter": [
+          5.15,
+          5.51
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 2 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.58
+        ],
+        "chip": [
+          5.12,
+          5.8
+        ],
+        "converter": [
+          5.15,
+          5.52
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 2 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.58
+        ],
+        "chip": [
+          5.12,
+          5.8
+        ],
+        "converter": [
+          5.15,
+          5.52
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 2 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.44
+        ],
+        "chip": [
+          5.05,
+          5.5
+        ],
+        "converter": [
+          5.14,
+          5.5
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 2 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.43
+        ],
+        "chip": [
+          5.08,
+          5.78
+        ],
+        "converter": [
+          5.14,
+          5.51
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 2 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.03,
+          13.43
+        ],
+        "chip": [
+          5.08,
+          5.78
+        ],
+        "converter": [
+          5.14,
+          5.51
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 5 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          34.44
+        ],
+        "chip": [
+          2.25,
+          8.16
+        ],
+        "converter": [
+          -2.94,
+          11.69
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.02
+    },
+    "status, 5 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          -0.55,
+          34.73
+        ],
+        "chip": [
+          -2.16,
+          11.93
+        ],
+        "converter": [
+          -2.91,
+          11.71
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.04
+    },
+    "status, 5 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          -0.05,
+          34.53
+        ],
+        "chip": [
+          -4.15,
+          13.48
+        ],
+        "converter": [
+          -2.88,
+          11.69
+        ]
+      },
+      "step_ns": 0.03125,
+      "last_move_v": 0.05
+    },
+    "status, 5 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          19.78
+        ],
+        "chip": [
+          4.8,
+          5.93
+        ],
+        "converter": [
+          4.47,
+          5.94
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          19.87
+        ],
+        "chip": [
+          4.51,
+          6.56
+        ],
+        "converter": [
+          4.46,
+          5.94
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.04
+    },
+    "status, 5 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          19.85
+        ],
+        "chip": [
+          4.37,
+          6.56
+        ],
+        "converter": [
+          4.45,
+          5.94
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.96
+        ],
+        "chip": [
+          5.04,
+          5.93
+        ],
+        "converter": [
+          5.14,
+          5.93
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.96
+        ],
+        "chip": [
+          5.12,
+          6.56
+        ],
+        "converter": [
+          5.14,
+          5.93
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.96
+        ],
+        "chip": [
+          5.11,
+          6.56
+        ],
+        "converter": [
+          5.15,
+          5.93
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.26
+        ],
+        "chip": [
+          5.04,
+          5.91
+        ],
+        "converter": [
+          5.15,
+          5.91
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 5 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.26
+        ],
+        "chip": [
+          5.09,
+          6.53
+        ],
+        "converter": [
+          5.15,
+          5.92
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 5 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.06,
+          14.26
+        ],
+        "chip": [
+          5.09,
+          6.53
+        ],
+        "converter": [
+          5.15,
+          5.92
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 15 A, 1 ns, both": {
+      "settled": {
+        "5v": [
+          -25.24,
+          80.78
+        ],
+        "chip": [
+          -4.28,
+          12.73
+        ],
+        "converter": [
+          -19.12,
+          21.54
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.03
+    },
+    "status, 15 A, 1 ns, near": {
+      "settled": {
+        "5v": [
+          -27.02,
+          81.33
+        ],
+        "chip": [
+          -17.47,
+          21.8
+        ],
+        "converter": [
+          -19.07,
+          21.61
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.03
+    },
+    "status, 15 A, 1 ns, far": {
+      "settled": {
+        "5v": [
+          -25.72,
+          80.95
+        ],
+        "chip": [
+          -22.27,
+          30.22
+        ],
+        "converter": [
+          -18.99,
+          21.56
+        ]
+      },
+      "step_ns": 0.015625,
+      "last_move_v": 0.02
+    },
+    "status, 15 A, 20 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          32.62
+        ],
+        "chip": [
+          4.57,
+          6.99
+        ],
+        "converter": [
+          3.82,
+          6.99
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.05
+    },
+    "status, 15 A, 20 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          32.78
+        ],
+        "chip": [
+          3.7,
+          8.37
+        ],
+        "converter": [
+          3.77,
+          7.0
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.03
+    },
+    "status, 15 A, 20 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          32.7
+        ],
+        "chip": [
+          3.45,
+          8.37
+        ],
+        "converter": [
+          3.79,
+          7.0
+        ]
+      },
+      "step_ns": 0.125,
+      "last_move_v": 0.04
+    },
+    "status, 15 A, 100 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.03
+        ],
+        "chip": [
+          5.05,
+          6.99
+        ],
+        "converter": [
+          5.15,
+          6.98
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 15 A, 100 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.03
+        ],
+        "chip": [
+          5.1,
+          8.37
+        ],
+        "converter": [
+          5.15,
+          7.0
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 15 A, 100 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          19.03
+        ],
+        "chip": [
+          5.11,
+          8.37
+        ],
+        "converter": [
+          5.15,
+          7.0
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.01
+    },
+    "status, 15 A, 500 ns, both": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.09
+        ],
+        "chip": [
+          5.05,
+          6.96
+        ],
+        "converter": [
+          5.16,
+          6.96
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 15 A, 500 ns, near": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.1
+        ],
+        "chip": [
+          5.11,
+          8.32
+        ],
+        "converter": [
+          5.16,
+          6.97
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    },
+    "status, 15 A, 500 ns, far": {
+      "settled": {
+        "5v": [
+          0.15,
+          17.1
+        ],
+        "chip": [
+          5.11,
+          8.32
+        ],
+        "converter": [
+          5.16,
+          6.97
+        ]
+      },
+      "step_ns": 0.25,
+      "last_move_v": 0.0
+    }
+  }
+}

@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -177,6 +178,48 @@ def test_the_two_halves_keep_their_distance():
     assert crossings([("STOP_5V", 30.0, 36.0)]) and crossings([("STAT_5V", 39.0, 45.0)])
 
 
+def near_the_led(board: str) -> list[tuple[str, str, float]]:
+    """Every track or pad of the stop half's 5 V within 2 mm of one of the LED's, edge to edge (a pad as a line along its middle, as wide as the pad)."""
+    things = []
+    for m in re.finditer(r"^\t\((segment|via)\b.*?^\t\)", board, re.M | re.S):
+        pts = [(float(x), float(y)) for x, y in re.findall(r"\((?:start|end|at) ([-\d.]+) ([-\d.]+)", m[0])]
+        things.append((re.search(r'\(net "([^"]+)"\)', m[0])[1], pts, float(re.search(r"\((?:width|size) ([\d.]+)\)", m[0])[1]) / 2))
+    for f in re.findall(r"^\t\(footprint .*?^\t\)", board, re.M | re.S):
+        x, y, r = (float(v or 0) for v in re.search(r"^\t\t\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)", f, re.M).groups())
+        c, s = math.cos(math.radians(r)), math.sin(math.radians(r))
+        for pad in re.findall(r"^\t\t\(pad .*?^\t\t\)", f, re.M | re.S):
+            net, at, size = re.search(r'\(net "([^"]+)"\)', pad), re.search(r"\(at ([-\d.]+) ([-\d.]+)", pad), re.search(r"\(size ([\d.]+) ([\d.]+)\)", pad)
+            if net:
+                px, py = float(at[1]), float(at[2])
+                w, h = float(size[1]), float(size[2])
+                dx, dy = max(0, w - h) / 2, max(0, h - w) / 2
+                ends = [(px - dx, py - dy), (px + dx, py + dy)]
+                things.append((net[1], [(x + u * c + v * s, y - u * s + v * c) for u, v in ends], min(w, h) / 2))
+
+    def points(pts):                                                      # a track as points 0.1 mm apart
+        if len(pts) == 1:
+            return pts
+        (x0, y0), (x1, y1) = pts[:2]
+        n = max(1, round(math.hypot(x1 - x0, y1 - y0) / 0.1))
+        return [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) for i in range(n + 1)]
+    led = [(n, points(p), w) for n, p, w in things if n in ("STOP_LED_A", "STOP_LED_K")]
+    five = [(n, points(p), w) for n, p, w in things if n in ("STOP_5V", "STOP_VBUS")]
+    assert led and five
+    return [(a, b, round(d, 2)) for a, pa, wa in five for b, pb, wb in led
+            if (d := min(math.dist(p, q) for p in pa for q in pb) - wa - wb) < 2]
+
+
+def test_no_solder_bridge_can_put_the_5_volts_on_the_led():
+    """5 V past R109 would let HELLO count while a real stop burns the LED."""
+    rules, board = (ROOT / "pump-link.kicad_dru").read_text(), (ROOT / "pump-link.kicad_pcb").read_text()
+    rule = re.search(r"^\(rule \"5 V away from the light's LED\".*?\n\n", rules, re.M | re.S)
+    assert rule and "(constraint clearance (min 2mm))" in rule[0]
+    assert all(net in rule[0] for net in ("STOP_5V", "STOP_VBUS", "STOP_LED_A", "STOP_LED_K"))
+    assert near_the_led(board) == []
+    wrong = '\t(segment\n\t\t(start 5.65 50)\n\t\t(end 11.2 50)\n\t\t(width 0.5)\n\t\t(layer "F.Cu")\n\t\t(net "STOP_5V")\n\t)\n'
+    assert near_the_led(board + wrong)
+
+
 def sim() -> dict:
     return json.loads((ROOT / "spice" / "results.json").read_text())
 
@@ -254,6 +297,30 @@ def test_the_peaks_at_twice_the_inductance_are_as_the_document_says():
         assert twice[f"short lets go, {h}, 1 whole, 0.7 A"]["chip"][1] < 5.8         # behind the resistors
         assert twice[f"short lets go, {h}, 2 whole, 4 A"]["chip"][1] > 5.8           # the accepted case
     assert twice["short lets go, stop, 2 whole, 30 A"]["q101"][1] < 0.85 * 30
+
+
+def test_the_peaks_stand_still_and_hold_with_the_tracks_in():
+    r = json.loads((ROOT / "spice" / "peaks.json").read_text())
+    for script in ("peaks", "run"):
+        assert r[f"{script}_py_sha256"] == hashlib.sha256((ROOT / "spice" / f"{script}.py").read_bytes()).hexdigest()
+    settled = [(case, v) for case, ways in r["peaks"].items() for v in ways.values()] + list(r["short_opens"].items())
+    assert len(settled) > 60 and all(v["last_move_v"] <= 0.05 for _, v in settled)
+    for case, v in settled:
+        if case.startswith(("plug-in", "cable out")):
+            s = v["settled"]
+            assert s.get("v_chip", s.get("chip most")) <= 5.5 and s.get("v_converter", 0) < 6.0, case
+    for case, v in r["short_opens"].items():
+        assert v["settled"].get("q101", [0, 0])[1] < 30, case
+        if " 2 A" in case and " 1 ns" not in case and "both" in case:
+            assert v["settled"]["chip"][1] < 5.8 and v["settled"].get("converter", [0, 0])[1] < 6.0, case
+
+
+def test_the_board_is_the_one_the_tracks_were_read_from():
+    """peaks.py's lengths belong to this placement: after moving a part, measure again."""
+    place = {p.ref: p.at for p in circuit.PARTS}
+    for h, dx in ((1, 0.0), (2, circuit.DX)):
+        assert place[f"C{h}01"] == (dx + 15.6, 22.75, 270) and place[f"C{h}11"] == (dx + 15.3, 20.4, 180)
+    assert place["C205"] == (circuit.DX + 14.0, 40.33, 270) and place["U203"] == (circuit.DX + 18.0, 40.0, 0)
 
 
 def test_one_open_capacitor_spares_the_chip():

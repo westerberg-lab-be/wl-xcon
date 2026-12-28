@@ -206,9 +206,75 @@ ground only at the same voltages. The CP2105 bears 5.8 V, the converter 6.0 V an
 the bound for a short that **chatters,** with the chip's capacitors still charged. One short that starts in normal running first drains them: then the chip sees at most 5.35 V with both (1.6 to 5 µH, 0.3 Ω or more in
 the loop); with one open 5.7 V at 3 µH, and 8.0 V at 5 µH, a cable longer than we allow. Its reviewer agrees with accepting the case.
 
-**So one case can kill a chip or the LED:** a metal sliver, a probe or a cracked part that shorts the raw 5 V and lets go again within microseconds, at more than about 4 A, or 2 A with a capacitor already open. No single part of ours does it by
-its usual fault: a clamp that fails short stays short. A dead chip means that its port is gone, at once; a dead LED on the stop half means "can't stop" within 10 minutes (☆). **Accepted, no part changes.** The one cheap gain would be
-the one-way clamp, CDSOD323-T08: it ends the swing below ground and most of the LED's reverse voltage, but not the jump upward, and soldered the wrong way round it is a short. For the reviewer.
+### With the board's own tracks, and finer steps
+
+`spice/peaks.py` repeats every peak above twice: with the largest time step halved until no figure moves by more than 0.05 V, and then with the routed board's tracks as inductances. A track over the ground on the back has
+0.2 nH/mm × ln(8h/w + w/4h) (h = 1.51 mm to the ground, w its width), a via 0.2 nH/mm × h × (ln(4h/d) + 1) = 1.3 nH. The ground on the front is left out, so these are too high. Each ceramic's own 1 nH and 5 mΩ and each chip pin's 20 pF are
+assumptions.
+
+| Way on the board | Length, layer | nH |
+|---|---|---|
+| Clamp to R103, R203 | 12 mm of 0.5, front | 7.7 |
+| R103 to C101, then to C111, then to the chip's pins | 6 + 1.6 + 2.3 mm of 0.2, front | 4.9 + 1.3 + 1.9 |
+| C101, C111, C205 to ground, each with its own via about 1 mm away | 1 mm, one via | 3.0 with its own 1 nH |
+| R206 to C205, then to the converter's pin 2 | 5.5 mm of 0.2 + 1.9 mm of 0.3, front | 4.5 + 1.4 |
+| Clamp to the fuse, and to ground | 2.1 mm of 1.0, one of two vias | 3.0 |
+
+| Peak | As first simulated, step | Settled, step | With the tracks |
+|---|---|---|---|
+| Plug-in, port 5.25 / 5.5 V: CP2105 | 5.25 / 5.5 V, 5 ns | the same, 2.5 ns | the same |
+| Converter | 5.24 / 5.49 V, 5 ns | the same, 2.5 ns | the same |
+| Raw 5 V, stop / status half, 5.5 V | 5.66 / 5.69 V, 5 ns | the same, 2.5 ns | the same |
+| One of the chip's two open | 5.25 / 5.5 V, 2 ns | the same, 1 ns | the same, whichever is open |
+| C205 open: converter | 5.55 / 5.81 V, 2 ns | 5.54 / 5.81 V, 1 ns | 5.53 / 5.79 V |
+| Cable pulled with the light on | no rise, 5 ns | the same, 2.5 ns | the same |
+| A dead short on the raw 5 V lets go, 2 / 5 / 15 A: CP2105, both whole | 5.5 / 6.0 / 7.3 V, 2 ns | the same, 1 to 0.03 ns | **it depends on how fast the short opens: below** |
+| The same: raw 5 V, 5 A, stop half | 14.3 V, 2 ns | 14.4 V, 0.03 ns | below |
+
+The heat, the currents, the least voltages and the wet film are calculated or steady figures without a time step, and the light's own currents aren't peaks: none of them was touched. C106 fills slowly behind 100 Ω and has no peak. The two counter-examples (without
+R110 or R206; both capacitors open) weren't repeated: they only show why the parts are there.
+
+### The accepted case: a foreign dead short on the raw 5 V that lets go
+
+A metal sliver, a probe or the like shorts the raw 5 V, and lets go while amperes still flow in 3 m of cable. No single part of ours does it by its usual fault: a clamp that fails short stays short. How fast a real short opens isn't known, so the
+table runs over it. The highest voltage, tracks in, all parts whole / one of the chip's two capacitors open; **bold passes the limit:**
+
+| Current | Opens within | CP2105, stop half (5.8 V) | CP2105, status half (5.8 V) | Converter (6.0 V) | Q101 (30 V) | Raw 5 V |
+|---|---|---|---|---|---|---|
+| 2 A | 500 ns | 5.5 / **5.83** V | 5.5 / 5.78 V | 5.5 V | 12 V | 14 V |
+| | 100 ns | 5.5 / **5.84** V | 5.5 / 5.8 V | 5.5 V | 12 V | 14 V |
+| | 20 ns | 5.6 / **6.0** V | 5.6 / **6.0** V | 5.7 V | 12 V | 14 V |
+| | 1 ns | **6.7 / 8.9** V | **6.8 / 9.0** V | **8.2** V | 12 V | 20 V |
+| 5 A | 500 ns | **6.0 / 6.7** V | **5.9 / 6.5** V | 5.9 V | 13 V | 14 V |
+| | 100 ns | **6.0 / 6.7** V | **5.9 / 6.6** V | 5.9 V | 13 V | 15 V |
+| | 20 ns | **6.0 / 6.7** V | **5.9 / 6.6** V | 5.9 V | 13 V | 20 V |
+| 15 A | 500 ns | **7.2 / 8.7** V | **7.0 / 8.3** V | **7.0** V | 16 V | 17 V |
+| | 100 ns | **7.2 / 8.8** V | **7.0 / 8.4** V | **7.0** V | 17 V | 19 V |
+| | 20 ns | **7.2 / 8.8** V | **7.0 / 8.4** V | **7.0** V | 18 V | 33 V |
+| 5 and 15 A | 1 ns | 8 to 29 V | 8 to 30 V | 12 to 22 V | 22 V | 34 to 82 V |
+
+- **The last row is the model's own:** an ideal switch that stops 5 A or more within 1 ns drives the clamp's 3 nH to tens of volts. We don't take it as a figure.
+- **Q101 holds in every row.** The raw 5 V passes 30 V at 15 A, but at Q101 stands less, behind the LED and R109. With the light off the LED sees up to 4 to 7 V in reverse, with it on up to 9 to 11 V (table above); its limit is 1.8 V as we remember it (UNVERIFIED).
+- From 20 ns on, the tracks add at most 0.2 V. Before 2026-12-27's second routing C205 stood 8 mm of track from the converter's pin, and the converter reached 7.3 V at 2 A and 20 ns.
+
+**What a person sees, and whether juice can still flow.** No case makes the pump give juice by itself. The question is whether a wild sender elsewhere, a second fault, could still be stopped (section 5).
+
+| Killed | A person sees | Juice |
+|---|---|---|
+| Stop half's CP2105 | the port is gone: "can't stop", at once | the usual rewards go on, by the owner's rule. A wild sender can't be stopped from here, only at the pump's box |
+| Stop half's LED, or the port alive but its output dead | "can't stop" at the next `HELLO`, 10 minutes at most | until then nobody knows, and a wild sender goes on; the pump itself steps in only at 50 mL a minute |
+| Q101 shorted | "stuck", at once; the pump locks | none until a person unlocks |
+| Status half's CP2105 or converter | "blind" within 5 s | rewards pause until lines are back or a named person goes on. The watcher's stop still works |
+| Both halves (a sliver across both, or the computer's hub with them) | "blind", and usually "can't stop", at once | rewards pause; if a named person goes on, there is no stop |
+
+**A dead stop can go unnoticed for longer than 10 minutes in two cases:**
+
+1. **The status half is dead as well, and the stop port still answers:** without lines no `HELLO` can be judged. "Blind" is shown within 5 s and rewards pause; whoever goes on by name goes on without a proven stop.
+2. **The gate U103 is half dead** (the overvoltage passed on through the chip's regulator), so that a short `HELLO` still passes and a long stop doesn't: until the next daily trial at least, perhaps until a real stop. We hold this for unlikely; nothing here shows how a
+   chip breaks.
+
+**Accepted by the coordinating session on 2026-12-27, no part changes;** the reviewer judges with this table. The one cheap gain would be the one-way clamp, CDSOD323-T08: it ends the swing below ground and most of the LED's reverse voltage, but not the jump
+upward, and soldered the wrong way round it is a short.
 
 ### Held against the lab's measure for voltage peaks
 
@@ -222,10 +288,11 @@ The measure (provisional, 2026-12-27) asks that a peak stays 15 % under the abso
 | | plug-in, its capacitor C205 open | 5.55 / 5.81 V | 5.4 / 5.7 V | short of 15 %; needs a crack first |
 | Q101, 30 V, 25.5 V | the worst short on the raw 5 V, 15 A | 16 V | 22 V at 30 A | holds |
 | C106 behind R110, 25 V, 21 V | any | under 6 V | under 6 V | holds |
-| CP2105 and converter below ground, −0.3 V assumed for both, −0.26 V | cable out, plug-in, a short behind the resistors | 0 V | 0 V | holds |
+| CP2105 and converter below ground, −0.3 V both, −0.26 V | cable out, plug-in, a short behind the resistors | 0 V | 0 V | holds |
 | | **a dead short on the raw 5 V lets go** | above | CP2105 **6.4 V at 4 A, 7.9 V at 10 A;** with one open **7.4 and 9.6 V.** Ringing back at −3 A: −0.7 V, −1.3 with one open | over; accepted as above |
 
-The CP2105's limit below ground isn't in the figures we have (Silicon Labs' site refused us), so the converter's is used for it.
+The CP2105 bears −0.3 V too (its data sheet Rev. 1.2, Table 1, read 2026-12-27 from the copy wl-xarcade holds). While its own 3.45 V isn't up yet, the same table allows its 5 V pin only 3.6 V more than that supply. At plug-in our
+15 Ω and 2 µF make the 5 V rise more slowly than the maker's own drawing, which puts the pin straight on the port (Figure 8), so this is no worse than that; the time isn't simulated.
 
 **Where the ceramics stand.** A bent board cracks them, so every one is at least 10 mm from the board's edges, and C106 lies along the nearest one. R110, which may get warm for good, is
 4 mm from C106 and more than 25 mm from the fiber parts. The board has no screws, and
@@ -340,6 +407,21 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | **R109, Q101, U104** | **a joint that opens only when warm** | the light comes, then fails | `HELLO` counts; **the daily 0.3 s may pass too** | **unsure:** a pause, perhaps no lock | the real stop: no `why=stop` with a lock number, the loudest alert. Before: only a 3 s light, first unit and yearly (B9) |
 | **The computer's driver** | an update that no longer holds a break | bytes arrive, a stop doesn't | `HELLO` counts | **no** | **★** |
 
+### Solder bridges on the stop's way
+
+From the independent reviewer, who measured every neighbor on `f4ff83fc` (2026-12-27); from the netlist, not tried. **No single bridge takes the stop away for good without anybody noticing.**
+
+| Bridge | The stop fiber | Noticed |
+|---|---|---|
+| U101 pins 12–13, or 17 to its center pad; U103 1–2, 5–6; Q101 1–2; across R106 or R107; U104 2–3 | dark, no stop | ☆ |
+| U101 13 to its center pad; U103 4–5; Q101 2–3 | light for good: the pump locks | at once |
+| Q101 1–3 | the same, or dark if the light is too dim | at once, or ☆ |
+| U101 13–14 | nothing, as delivered: pin 14 is GPIO.1, an input until somebody programs the chip, once for good (CP2105 Rev. 1.2, section 8). We never do | at bring-up, B9 |
+| U101 16–17, 17–18; U104 to its pins 1, 4, 5, 8 | nothing | not, harmless |
+
+**The one dangerous bridge would be 5 V past R109:** `HELLO` would count, and a real stop would burn the LED. The two stand 4.7 mm apart, and a rule in the board asks for 2 mm. Another rule keeps vias 0.28 mm or more from foreign
+pads (the USB sockets' own fine pads excepted, 0.21 mm).
+
 ### The status half's parts
 
 **None of these can light the stop, or reach the stop half:** the stop works in every row, except when both halves lose the computer.
@@ -390,9 +472,9 @@ read it), but the heat has to go somewhere, so the routed board gives these resi
 
 | Resistors | Copper on the 5 V side | Copper on the far side | Nearest part (pad to pad) |
 |---|---|---|---|
-| R103 with R104 | 52 mm² | 25 mm² | C111, 1.2 mm; C103, 2.2 mm; C101, 2.6 mm |
-| R203 with R204 | 52 mm² | 27 mm² | C211, 1.2 mm; C203, 2.2 mm; C201, 2.6 mm |
-| R206 | 36 mm² | 21 mm² | C208, 2.5 mm; U203, 3.3 mm |
+| R103 with R104 | 52 mm² | 37 mm² | C111, 2.1 mm; C103, 2.6 mm; C101, 3.1 mm |
+| R203 with R204 | 52 mm² | 37 mm² | C211, 2.1 mm; C203, 2.6 mm; C201, 3.1 mm |
+| R206 | 36 mm² | 20 mm² | C208, 0.7 mm; C205, 2.6 mm |
 
 R109 and R110 have only their tracks: at most 0.71 and 0.31 W of 1 W. **How hot it gets is not known** until bench step B16: no temperature is calculated or measured, and the capacitors beside the pads may pass their 125 °C while such a short lasts. That is
 accepted, because the port is already gone then, or the pump's status, and those capacitors all sit behind the same resistors, never on the raw 5 V. **For the reviewer to judge.**
@@ -525,7 +607,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B6 | Open and close the port 100 times, at 9600 and 115200 | no light |
 | B7 | Kill the program during a break | what happens is written down; dark after the next opening |
 | B8 | Read both serial numbers and interface numbers; swap the cables; restart | different; the names stay with the halves |
-| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one |
+| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one. **On every assembled board,** during one break of 3 s: TXD at R106 0.4 V or less, the awake line at R107 and the gate at R108 3.0 V or more |
 | B10 | LED current with the port at 4.4 V and at 5.25 V | 51 to 94 mA |
 | B11 | **Before the first animal:** light at the pump's end of the real cord, its coupling in, with 51 mA in the LED (the port at 4.4 V) | −22.5 to −10 dBm |
 | B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour, with lines of 500 bytes | 4.75 to 5.25 V; no check sum fails |
@@ -543,7 +625,7 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 3. **Open judgment: D101.** If the clamp fails to a leak between the fuse's hold and trip current, it makes 2.6 to 5.3 W for good (section 5). Accepted for now.
 4. USB's 1.0 µF: read it in usb.org's own document, and judge whether capacitors behind a resistor count (section 4).
 5. The named differences from the kiosk's block (section 3).
-6. A short on the raw 5 V that lets go at more than 4 A (section 4, "When a current stops at once"): accepted by the coordinating session on
+6. A foreign short on the raw 5 V that lets go at about 2 A or more (section 4, "The accepted case", with its table): accepted by the coordinating session on
    2026-12-27, because it takes something foreign on the board, what breaks shows at once or at the next `HELLO`, and no juice comes from it. The clamp stays two-way. The reviewer judges.
 7. wl-xarcade's last change and its soft-ended capacitors, when its commit is on `main`.
 8. The light's room of 1.2 dB with one coupling, once the real path is known.
