@@ -42,14 +42,14 @@ def kicad(*args: str) -> None:
     subprocess.run([KICAD_CLI, "pcb", *args], check=True, capture_output=True)
 
 
-# label, where it points on the board in mm (as seen from the top), side of the picture
+# label, where it points on the board in mm (as seen from the top), side of the picture, and the height of its text if not the same
 TOP = [("USB for the stop half", 18, 2.5, "L"), ("Fuse F101", 9.5, 9.4, "L"), ("Clamp D101", 9.5, 13.7, "L"), ("USB chip U101", 19.5, 22, "L"),
-       ("Gate: dark unless awake, U103", 19, 50, "L"), ("LED's resistor R109", 8.6, 53.4, "L"), ("Transistor Q101", 17.6, 58.6, "L"),
+       ("Gate: dark unless awake, U103", 19, 50, "L", 47.5), ("LED's resistor R109", 8.6, 53.4, "L"), ("Transistor Q101", 17.6, 58.6, "L"),
        ("STOP light, magenta plug", 18, 76, "L"),
        ("USB for the status half", 57, 2.5, "R"), ("USB chip U201", 58.5, 22, "R"), ("Receiver's own 5 V, U203", 57, 40, "R"),
-       ("Schmitt trigger U205", 51, 56, "R"), ("STATUS receiver", 57, 76, "R")]
+       ("Schmitt trigger U205", 51, 56, "R", 50.5), ("STATUS receiver", 57, 76, "R")]
 BOTTOM = [("STATUS half's ground", 57, 30, "L"), ("STATUS port's pins", 57, 68.8, "L"),
-          ("STOP half's ground", 18, 30, "R"), ("4 mm with no copper", 37.5, 45, "R"), ("STOP port's pins", 18, 68.8, "R")]
+          ("STOP half's ground", 11.5, 33, "R"), ("4 mm with no copper", 37.5, 40.5, "R"), ("STOP port's pins", 18, 68.8, "R")]
 
 
 def labeled(png: Path, labels: list, mirrored: bool, out: Path) -> None:
@@ -73,10 +73,11 @@ def labeled(png: Path, labels: list, mirrored: bool, out: Path) -> None:
            f'<rect width="{w}" height="{h}" fill="{PAPER}"/>',
            f'<image x="{side}" y="0" width="{im.width}" height="{im.height}" xlink:href="data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}"/>']
     for s in "LR":
-        todo = sorted(((t, x0 + (W - x if mirrored else x) * scale, y0 + y * scale) for t, x, y, d in labels if d == s), key=lambda v: v[2])
+        todo = sorted(((t, x0 + (W - x if mirrored else x) * scale, y0 + y * scale, y0 + (text_y[0] if text_y else y) * scale)
+                       for t, x, y, d, *text_y in labels if d == s), key=lambda v: v[3])
         last = -1e9
-        for text, px, py in todo:
-            ly = max(py, last + 54)
+        for text, px, py, want in todo:
+            ly = max(want, last + 54)
             last = ly
             lx, anchor = (side - 24, "end") if s == "L" else (w - side + 24, "start")
             edge = lx + (10 if s == "L" else -10)
@@ -170,7 +171,7 @@ def main() -> int:
         kicad("export", "glb", "-f", "--include-pads", "--include-silkscreen", "--include-soldermask", "-o", str(ROOT / "model" / "pump-link.glb"), str(b))
         kicad("export", "stl", "-f", "-o", str(ROOT / "model" / "pump-link.stl"), str(b))
         for side, labels in (("top", TOP), ("bottom", BOTTOM)):
-            kicad("render", "--side", side, "--quality", "high", "--background", "transparent", "-w", "1800", "-h", "2000", "-o", str(t / "r.png"), str(b))
+            kicad("render", "--side", side, "--quality", "basic", "--background", "transparent", "-w", "1800", "-h", "2000", "--zoom", "0.8", "-o", str(t / "r.png"), str(b))
             labeled(t / "r.png", labels, side == "bottom", ROOT / "docs" / f"board-{side}.webp")
     return 0
 
