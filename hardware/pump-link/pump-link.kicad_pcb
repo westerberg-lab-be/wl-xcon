@@ -6730,7 +6730,7 @@
 				)
 			)
 		)
-		(property "Value" "30 2W"
+		(property "Value" "47 2W"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -6766,7 +6766,7 @@
 				)
 			)
 		)
-		(property "MPN" "RC2512FK-7W30RL"
+		(property "MPN" "RC2512FK-7W47RL"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -10293,7 +10293,7 @@
 				)
 			)
 		)
-		(property "Value" "30 2W"
+		(property "Value" "47 2W"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -10329,7 +10329,7 @@
 				)
 			)
 		)
-		(property "MPN" "RC2512FK-7W30RL"
+		(property "MPN" "RC2512FK-7W47RL"
 			(at 0 0 0)
 			(layer "F.Fab")
 			(hide yes)
@@ -12708,7 +12708,7 @@
 	(gr_text "5V"
 		(at 7 43 0)
 		(layer "F.SilkS")
-		(uuid "f6d8de04-59c5-5695-943e-70715225918b")
+		(uuid "468571cf-efcf-5fb2-8972-4dfb84245efd")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12727,10 +12727,43 @@
 			)
 		)
 	)
+	(gr_text "TXD"
+		(at 18.5 46.4 0)
+		(layer "F.SilkS")
+		(uuid "f863285d-b906-529d-9ecf-8742ac5d897d")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.15)
+			)
+		)
+	)
+	(gr_text "GATE"
+		(at 21.4 59.1 0)
+		(layer "F.SilkS")
+		(uuid "de0f83b3-131f-593b-a0a7-2d2e2355877c")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.15)
+			)
+		)
+	)
+	(gr_text "AWAKE"
+		(at 21.6 45 0)
+		(layer "F.SilkS")
+		(uuid "f6d8de04-59c5-5695-943e-70715225918b")
+		(effects
+			(font
+				(size 0.8 0.8)
+				(thickness 0.15)
+			)
+		)
+	)
 	(gr_text "3.45V"
 		(at 30 36 0)
 		(layer "F.SilkS")
-		(uuid "de0f83b3-131f-593b-a0a7-2d2e2355877c")
+		(uuid "183dae1e-3083-581d-929f-42684137523f")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12741,7 +12774,7 @@
 	(gr_text "GND"
 		(at 30 43 0)
 		(layer "F.SilkS")
-		(uuid "f863285d-b906-529d-9ecf-8742ac5d897d")
+		(uuid "26ac8223-ea03-5465-8769-bd4f83f95eed")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12752,7 +12785,7 @@
 	(gr_text "5V"
 		(at 46 43 0)
 		(layer "F.SilkS")
-		(uuid "468571cf-efcf-5fb2-8972-4dfb84245efd")
+		(uuid "9fca83ba-566f-53f3-a23a-48f6b04eec94")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12763,7 +12796,7 @@
 	(gr_text "RX 5V"
 		(at 52 49 0)
 		(layer "F.SilkS")
-		(uuid "183dae1e-3083-581d-929f-42684137523f")
+		(uuid "01670d19-c20b-535f-8d84-4ac08c6e29c2")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12774,7 +12807,7 @@
 	(gr_text "3.45V"
 		(at 69 36 0)
 		(layer "F.SilkS")
-		(uuid "9f6917d0-9aa2-5879-b33a-a277424c7417")
+		(uuid "195da094-23b4-5d5c-84c3-808cb064a430")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12785,7 +12818,7 @@
 	(gr_text "GND"
 		(at 69 43 0)
 		(layer "F.SilkS")
-		(uuid "26ac8223-ea03-5465-8769-bd4f83f95eed")
+		(uuid "9f6917d0-9aa2-5879-b33a-a277424c7417")
 		(effects
 			(font
 				(size 0.8 0.8)
@@ -12794,7 +12827,7 @@
 		)
 	)
 	(gr_text "magenta plug"
-		(at 30 74 0)
+		(at 30 75.6 0)
 		(layer "F.SilkS")
 		(uuid "233d033c-01df-5fc4-9006-6c88b875b8d3")
 		(effects
@@ -12805,7 +12838,7 @@
 		)
 	)
 	(gr_text "no light from"
-		(at 67 56 0)
+		(at 67 57.6 0)
 		(layer "F.SilkS")
 		(uuid "2798b634-7fea-5707-bc30-38f26a8d3f41")
 		(effects
@@ -12816,7 +12849,7 @@
 		)
 	)
 	(gr_text "this half"
-		(at 67 57.8 0)
+		(at 67 59.4 0)
 		(layer "F.SilkS")
 		(uuid "9794a0ad-e688-50b9-8dd7-1fb4e73709bd")
 		(effects

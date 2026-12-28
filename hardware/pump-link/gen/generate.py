@@ -141,8 +141,10 @@ def zone(net: str, code: int, layer: str, box, name: str) -> str:
 
 # (text, x, y, size): read with the fiber ports toward the reader
 SILK = [("STOP: USB", 29.2, 4.0, 1.2), ("STATUS: USB", DX + 28.8, 4.0, 1.0), ("pump-link rev A", 27.3, 54.0, 1.0),
-        ("STOP", 29.6, 71.0, 2.0), ("magenta plug", 30.0, 74.0, 0.9), ("STATUS", DX + 29.0, 71.0, 1.4),
-        ("no light from", DX + 28.0, 56.0, 0.9), ("this half", DX + 28.0, 57.8, 0.9), ("R109 43 ohm", 8.6, 50.9, 0.8),
+        ("STOP", 29.6, 71.0, 2.0), ("magenta plug", 30.0, 75.6, 0.9), ("STATUS", DX + 29.0, 71.0, 1.4),
+        ("no light from", DX + 28.0, 57.6, 0.9), ("this half", DX + 28.0, 59.4, 0.9), ("R109 43 ohm", 8.6, 50.9, 0.8),
+        # the three pads measured on every board: right of R106, left of R107, left of R108
+        ("TXD", 18.5, 46.4, 0.8), ("AWAKE", 21.6, 45.0, 0.8), ("GATE", 21.4, 59.1, 0.8),
         *((text, x, y + 2.0, 0.8) for (_, _, x, y), text in zip(PADS, ("GND", "5V", "3.45V", "GND", "5V", "RX 5V", "3.45V"), strict=True))]
 
 

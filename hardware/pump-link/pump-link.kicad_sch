@@ -3782,7 +3782,7 @@
 			(at 298.45 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "30 2W"
+		(property "Value" "47 2W"
 			(at 298.45 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -3794,7 +3794,7 @@
 			(at 294.64 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "RC2512FK-7W30RL"
+		(property "MPN" "RC2512FK-7W47RL"
 			(at 294.64 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
@@ -3849,7 +3849,7 @@
 			(at 328.93 49.53 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
-		(property "Value" "30 2W"
+		(property "Value" "47 2W"
 			(at 328.93 51.816 0)
 			(effects (font (size 1.27 1.27)) (justify left))
 		)
@@ -3861,7 +3861,7 @@
 			(at 325.12 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)
-		(property "MPN" "RC2512FK-7W30RL"
+		(property "MPN" "RC2512FK-7W47RL"
 			(at 325.12 50.8 0)
 			(effects (font (size 1.27 1.27)) (hide yes))
 		)

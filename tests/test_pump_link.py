@@ -132,7 +132,7 @@ def test_the_heat_of_a_fault_is_as_the_document_says():
     assert w["D201 just under its trip"] < 2 and w["D101 just under its trip"] == 5.25        # the second is open, for the reviewer
     # every series resistor bears a dead short behind it for good: RC2512FK 1 W, -7W 2 W at 70 C, 0 at 155 C, so 82 % of it at 85 C
     dead = {name: watt for name, watt in w.items() if name.startswith("R")}
-    assert len(dead) == 8
+    assert len(dead) == 10
     for name, watt in dead.items():
         assert watt < 0.82 * float(circuit_value(name[:4]).split()[1][:-1]), name
 
@@ -239,7 +239,7 @@ def test_the_supplies_and_the_receiver_are_within_theirs():
     r = sim()
     for port, v in r["supplies"].items():
         assert v["v_stat_pump"] >= 3.0, port              # the converter's least for 25 mA
-        assert min(v["v_stop_chip"], v["v_stat_chip"]) >= (3.4 if "open" in port else 3.6), port      # the regulator takes 3.0
+        assert min(v["v_stop_chip"], v["v_stat_chip"]) >= (3.3 if "open" in port else 3.6), port      # the regulator takes 3.0
         assert v["ma_stat"] < 60, port                    # MF-MSMF014 holds 0.06 A at 85 C
     for name, v in r["receiver"].items():
         assert v["v_lit"] < 0.8, name
@@ -267,6 +267,46 @@ def test_the_light_is_full_at_once_with_or_without_c106():
     assert weak_light({"ma_final": 52, "ma_least_after_1us": 30, "ma_most": 101, "v_chip_least": 2.9}) == ["dim", "too bright", "dip"]
 
 
+def test_one_open_resistor_leaves_the_light_whole():
+    for case, r in sim()["light_on_one_open"].items():
+        assert r["ma_least_after_1us"] >= 51 and r["v_chip_least"] > 3.3, case
+
+
+def test_a_leaking_clamp_takes_the_light_as_the_document_says():
+    r = sim()["d101_leak_limits"]
+    doc = (ROOT.parents[1] / "docs" / "superpowers" / "specs" / "2026-12-27-pump-link-design.md").read_text()
+    for what, row in (("reserve used up", "**the reserve is used up:**"), ("chip under 3.0 V", "the chip gets less than"), ("receiver unsure", "**the pump's receiver is no longer sure:**")):
+        line = next(x for x in doc.splitlines() if x.startswith(f"| {row}"))
+        for port in ("4.4", "5.0"):
+            assert f"{r[f'{what}, port {port} V']['leak_a']:.2f} A" in line, (what, port)
+    assert min(v["a_in_f101"] for v in r.values()) < 0.5                    # below the fuse's hold: nothing ends it
+    # the service check's 4.2 V: a sound board at the worst corner has more, a used-up reserve far less
+    assert sim()["d101_leaks"]["0 A, port 4.4 V"]["v_5v"] > 4.2 > r["reserve used up, port 4.4 V"]["v_5v"] + 0.4
+
+
+def named_pads(board: str) -> dict[str, tuple[str, str]]:
+    """For each of the three printed names, the nearest pad of R106, R107 or R108: (part, net)."""
+    pads = []
+    for f in re.findall(r"^\t\(footprint .*?^\t\)", board, re.M | re.S):
+        ref = re.search(r'"Reference" "([^"]+)"', f)[1]
+        if ref in ("R106", "R107", "R108"):
+            x, y = map(float, re.search(r"^\t\t\(at ([-\d.]+) ([-\d.]+)\)", f, re.M).groups())
+            pads += [(x + float(px), y, ref, net) for px, net in re.findall(r'\(pad "\d".*?\(at ([-\d.]+) 0\).*?\(net "([^"]+)"\)', f, re.S)]
+    assert len(pads) == 6
+    out = {}
+    for name in ("TXD", "AWAKE", "GATE"):
+        x, y = map(float, re.search(rf'\(gr_text "{name}"\s+\(at ([-\d.]+) ([-\d.]+)', board).groups())
+        out[name] = min(pads, key=lambda p: math.dist(p[:2], (x, y)))[2:]
+    return out
+
+
+def test_the_pads_measured_on_every_board_are_named_on_it():
+    board = (ROOT / "pump-link.kicad_pcb").read_text()
+    right = {"TXD": ("R106", "STOP_TXD"), "AWAKE": ("R107", "STOP_AWAKE"), "GATE": ("R108", "STOP_GATE")}
+    assert named_pads(board) == right
+    assert named_pads(board.replace('(gr_text "GATE"\n\t\t(at 21.4 ', '(gr_text "GATE"\n\t\t(at 23.4 ')) != right
+
+
 def test_the_plug_in_spares_the_chip():
     """CP2105: 5.8 V absolute maximum. R110 is what keeps the cable from ringing with C106."""
     cases = sim()["plug_stop"]
@@ -279,7 +319,8 @@ def test_a_current_that_stops_at_once_is_as_the_document_says():
     short, out = sim()["short_lets_go"], sim()["cable_out"]
     for h in ("stop", "status"):
         assert short[f"{h}, 0.35 A, 1 whole"]["chip"][1] < 5.8              # a short behind the resistors
-        assert short[f"{h}, 2 A, 2 whole"]["chip"][1] < 5.8 < short[f"{h}, 5 A, 2 whole"]["chip"][1]      # the open case, for the reviewer
+        fine, over = {"stop": (5, 15), "status": (2, 5)}[h]                 # the accepted case; 47 ohm in place of 30 make the difference
+        assert short[f"{h}, {fine} A, 2 whole"]["chip"][1] < 5.8 < short[f"{h}, {over} A, 2 whole"]["chip"][1]
     assert max(v["q101"][1] for c, v in short.items() if c.startswith("stop")) < 30
     assert max(v["converter"][1] for c, v in short.items() if c.startswith("status") and "15 A" not in c) < 6.0
     for v in out.values():

@@ -1,17 +1,20 @@
 {
-  "run_py_sha256": "8130a8bfbf570568e81da0a44bdc805b30d1c1445a7f8038e7f2d425861ae382",
+  "run_py_sha256": "3cd51412dc0fedef330e6a3a3f9fa202dfe4bc869ebb7f82343fd60a161763c1",
   "heat_w": {
     "D101 at the fuse's hold": 2.62,
     "D101 just under its trip": 5.25,
     "D201 at the fuse's hold": 0.74,
     "D201 just under its trip": 1.79,
-    "C101 to C105, C111, C201 to C204, C210, C211": 0.46,
+    "C101 to C105, C111": 0.3,
+    "C201 to C204, C210, C211": 0.46,
     "C205 to C209": 0.23,
     "C106": 0.07,
-    "R103, R104, R203, R204 each, a dead short behind, port 5.25 V": 0.93,
+    "R103, R104 each, a dead short behind, port 5.25 V": 0.59,
+    "R203, R204 each, a dead short behind, port 5.25 V": 0.93,
     "R206, a dead short behind, port 5.25 V": 0.93,
     "R109, LED and transistor shorted, port 5.25 V": 0.65,
-    "R103, R104, R203, R204 each, a dead short behind, port 5.5 V": 1.02,
+    "R103, R104 each, a dead short behind, port 5.5 V": 0.65,
+    "R203, R204 each, a dead short behind, port 5.5 V": 1.02,
     "R206, a dead short behind, port 5.5 V": 1.02,
     "R109, LED and transistor shorted, port 5.5 V": 0.71,
     "R110, C106 a dead short": 0.28,
@@ -46,29 +49,29 @@
   "film_kohm": 37.8,
   "plug_stop": {
     "port 5.25 V": {
-      "v_5v": 5.4,
+      "v_5v": 5.98,
       "v_chip": 5.25,
       "v_c106": 1.49
     },
     "port 5.5 V": {
-      "v_5v": 5.66,
+      "v_5v": 6.26,
       "v_chip": 5.5,
       "v_c106": 1.56
     },
     "port 5.25 V, without R110": {
-      "v_5v": 9.53,
-      "v_chip": 6.71,
-      "v_c106": 9.53
+      "v_5v": 9.61,
+      "v_chip": 5.97,
+      "v_c106": 9.61
     }
   },
   "plug_one_open": {
     "stop, one gone, port 5.25 V": {
-      "v_5v": 5.4,
-      "v_chip": 5.25
+      "v_5v": 5.97,
+      "v_chip": 5.23
     },
     "stop, one gone, port 5.5 V": {
-      "v_5v": 5.66,
-      "v_chip": 5.5
+      "v_5v": 6.26,
+      "v_chip": 5.48
     },
     "stop, both gone, port 5.25 V": {
       "v_5v": 8.77,
@@ -112,218 +115,218 @@
   "short_lets_go": {
     "stop, 0.35 A, 2 whole": {
       "5v": [
-        -0.38,
-        8.78
+        -0.41,
+        9.11
       ],
       "chip": [
-        0,
-        5.26
+        -0.0,
+        5.25
       ],
       "q101": [
         -0.0,
-        7.46
+        7.78
       ],
       "led_reverse": [
-        -2.01,
-        3.13
+        -2.07,
+        3.54
       ]
     },
     "stop, 1.5 A, 2 whole": {
       "5v": [
-        -0.35,
-        12.8
+        -0.41,
+        13.41
       ],
       "chip": [
         0,
-        5.46
+        5.37
       ],
       "q101": [
         -0.0,
-        11.43
+        12.09
       ],
       "led_reverse": [
-        -2.35,
-        5.55
+        -2.39,
+        6.19
       ]
     },
     "stop, 2 A, 2 whole": {
       "5v": [
-        -0.33,
-        13.5
+        -0.4,
+        13.56
       ],
       "chip": [
         0,
-        5.54
+        5.42
       ],
       "q101": [
         -0.0,
-        12.27
+        12.33
       ],
       "led_reverse": [
-        -2.45,
-        6.39
+        -2.46,
+        6.77
       ]
     },
     "stop, 5 A, 2 whole": {
       "5v": [
-        -0.24,
-        14.57
+        -0.37,
+        14.66
       ],
       "chip": [
         0,
-        6.0
+        5.73
       ],
       "q101": [
         -0.0,
-        13.19
+        13.25
       ],
       "led_reverse": [
-        -2.52,
-        7.18
+        -2.53,
+        7.31
       ]
     },
     "stop, 15 A, 2 whole": {
       "5v": [
-        0,
-        17.54
+        -0.26,
+        17.63
       ],
       "chip": [
         0,
-        7.25
+        6.59
       ],
       "q101": [
         -0.0,
-        16.26
+        16.36
       ],
       "led_reverse": [
         -2.77,
-        8.8
+        9.03
       ]
     },
     "stop, -1.5 A, 2 whole": {
       "5v": [
-        -11.38,
+        -12.43,
         5.25
       ],
       "chip": [
-        -0.2,
-        5.22
+        -0.13,
+        5.2
       ],
       "q101": [
-        -0.68,
-        6.44
+        -0.69,
+        6.88
       ],
       "led_reverse": [
         -1.78,
-        11.32
+        12.37
       ]
     },
     "stop, 0.35 A, 1 whole": {
       "5v": [
-        -0.37,
-        8.78
+        -0.41,
+        9.11
       ],
       "chip": [
-        0,
-        5.32
+        -0.01,
+        5.28
       ],
       "q101": [
         -0.0,
-        7.47
+        7.78
       ],
       "led_reverse": [
-        -2.01,
-        3.15
+        -2.07,
+        3.55
       ]
     },
     "stop, 1.5 A, 1 whole": {
       "5v": [
-        -0.31,
-        12.8
+        -0.39,
+        13.41
       ],
       "chip": [
         0,
-        5.69
+        5.53
       ],
       "q101": [
         -0.0,
-        11.43
+        12.09
       ],
       "led_reverse": [
-        -2.35,
-        5.57
+        -2.39,
+        6.2
       ]
     },
     "stop, 2 A, 1 whole": {
       "5v": [
-        -0.29,
-        13.5
+        -0.38,
+        13.56
       ],
       "chip": [
         0,
-        5.85
+        5.63
       ],
       "q101": [
         -0.0,
-        12.27
+        12.33
       ],
       "led_reverse": [
-        -2.45,
-        6.37
+        -2.46,
+        6.76
       ]
     },
     "stop, 5 A, 1 whole": {
       "5v": [
-        -0.13,
-        14.57
+        -0.32,
+        14.66
       ],
       "chip": [
         0,
-        6.7
+        6.21
       ],
       "q101": [
         -0.0,
-        13.19
+        13.26
       ],
       "led_reverse": [
-        -2.52,
-        7.11
+        -2.53,
+        7.28
       ]
     },
     "stop, 15 A, 1 whole": {
       "5v": [
-        0,
-        17.54
+        -0.12,
+        17.63
       ],
       "chip": [
         0,
-        8.8
+        7.74
       ],
       "q101": [
         -0.0,
-        16.26
+        16.36
       ],
       "led_reverse": [
         -2.77,
-        8.62
+        8.96
       ]
     },
     "stop, -1.5 A, 1 whole": {
       "5v": [
-        -11.38,
-        5.27
-      ],
-      "chip": [
-        -0.39,
+        -12.43,
         5.25
       ],
+      "chip": [
+        -0.27,
+        5.23
+      ],
       "q101": [
-        -0.68,
-        6.47
+        -0.69,
+        6.89
       ],
       "led_reverse": [
-        -1.79,
-        11.33
+        -1.78,
+        12.37
       ]
     },
     "status, 0.35 A, 2 whole": {
@@ -497,7 +500,7 @@
   },
   "doubled": {
     "plug-in, stop, port 5.25 V": {
-      "v_5v": 5.54,
+      "v_5v": 5.41,
       "v_chip": 5.25,
       "v_c106": 1.49
     },
@@ -507,7 +510,7 @@
       "v_converter": 5.24
     },
     "plug-in, stop, port 5.5 V": {
-      "v_5v": 5.81,
+      "v_5v": 5.67,
       "v_chip": 5.5,
       "v_c106": 1.56
     },
@@ -517,8 +520,8 @@
       "v_converter": 5.49
     },
     "plug-in, stop, one open, port 5.25 V": {
-      "v_5v": 5.54,
-      "v_chip": 5.25
+      "v_5v": 5.41,
+      "v_chip": 5.23
     },
     "plug-in, status, one open, port 5.25 V": {
       "v_5v": 5.6,
@@ -531,8 +534,8 @@
       "v_converter": 5.41
     },
     "plug-in, stop, one open, port 5.5 V": {
-      "v_5v": 5.81,
-      "v_chip": 5.5
+      "v_5v": 5.67,
+      "v_chip": 5.48
     },
     "plug-in, status, one open, port 5.5 V": {
       "v_5v": 5.87,
@@ -546,12 +549,12 @@
     },
     "cable out, port 5.25 V": {
       "5v": [
-        2.42,
+        2.43,
         5.22
       ],
       "chip": [
-        2.46,
-        4.94
+        2.49,
+        4.78
       ],
       "led_anode": [
         1.52,
@@ -560,12 +563,12 @@
     },
     "cable out, port 5.5 V": {
       "5v": [
-        2.49,
+        2.5,
         5.47
       ],
       "chip": [
-        2.53,
-        5.19
+        2.57,
+        5.03
       ],
       "led_anode": [
         1.52,
@@ -574,182 +577,182 @@
     },
     "short lets go, stop, 2 whole, 0.7 A": {
       "5v": [
-        -0.29,
-        10.04
+        -0.36,
+        10.49
       ],
       "chip": [
         0,
-        5.44
+        5.36
       ],
       "q101": [
         -0.0,
-        8.75
+        9.19
       ],
       "led_reverse": [
-        -2.14,
-        3.84
+        -2.17,
+        4.35
       ]
     },
     "short lets go, stop, 2 whole, 4 A": {
       "5v": [
-        -0.03,
-        14.21
+        -0.25,
+        14.28
       ],
       "chip": [
         0,
-        6.43
+        6.03
       ],
       "q101": [
         -0.0,
-        12.92
+        12.99
       ],
       "led_reverse": [
-        -2.5,
-        6.92
+        -2.51,
+        7.11
       ]
     },
     "short lets go, stop, 2 whole, 10 A": {
       "5v": [
-        0,
-        16.27
+        -0.06,
+        16.19
       ],
       "chip": [
         0,
-        7.85
+        7.03
       ],
       "q101": [
         -0.0,
-        14.77
+        14.85
       ],
       "led_reverse": [
-        -2.64,
-        7.74
+        -2.65,
+        8.07
       ]
     },
     "short lets go, stop, 2 whole, 30 A": {
       "5v": [
         0,
-        23.23
+        23.4
       ],
       "chip": [
         0,
-        11.01
+        9.47
       ],
       "q101": [
-        0,
-        21.95
+        -0.0,
+        22.13
       ],
       "led_reverse": [
-        -3.2,
-        11.26
+        -3.21,
+        11.94
       ]
     },
     "short lets go, stop, 2 whole, -3.0 A": {
       "5v": [
-        -13.69,
-        9.74
+        -13.88,
+        9.88
       ],
       "chip": [
-        -0.66,
+        -0.45,
         5.2
       ],
       "q101": [
-        -0.7,
-        9.4
+        -0.71,
+        9.52
       ],
       "led_reverse": [
         -2.13,
-        13.69
+        13.79
       ]
     },
     "short lets go, stop, 1 whole, 0.7 A": {
       "5v": [
-        -0.26,
-        10.04
+        -0.34,
+        10.49
       ],
       "chip": [
         0,
-        5.65
+        5.5
       ],
       "q101": [
         -0.0,
-        8.75
+        9.19
       ],
       "led_reverse": [
-        -2.14,
-        3.82
+        -2.17,
+        4.34
       ]
     },
     "short lets go, stop, 1 whole, 4 A": {
       "5v": [
-        0,
-        14.21
+        -0.14,
+        14.28
       ],
       "chip": [
         0,
-        7.41
+        6.74
       ],
       "q101": [
         -0.0,
-        12.92
+        12.99
       ],
       "led_reverse": [
-        -2.5,
-        6.78
+        -2.51,
+        7.04
       ]
     },
     "short lets go, stop, 1 whole, 10 A": {
       "5v": [
         0,
-        16.27
+        16.19
       ],
       "chip": [
         0,
-        9.61
+        8.42
       ],
       "q101": [
         -0.0,
-        14.77
+        14.85
       ],
       "led_reverse": [
-        -2.64,
-        7.46
+        -2.65,
+        7.93
       ]
     },
     "short lets go, stop, 1 whole, 30 A": {
       "5v": [
         0,
-        23.23
+        23.4
       ],
       "chip": [
         0,
-        13.49
+        11.93
       ],
       "q101": [
-        0,
-        21.95
+        -0.0,
+        22.13
       ],
       "led_reverse": [
-        -3.2,
-        10.79
+        -3.21,
+        11.65
       ]
     },
     "short lets go, stop, 1 whole, -3.0 A": {
       "5v": [
-        -13.69,
-        9.67
+        -13.88,
+        9.85
       ],
       "chip": [
-        -1.29,
-        5.23
+        -0.87,
+        5.2
       ],
       "q101": [
-        -0.7,
-        9.37
+        -0.71,
+        9.51
       ],
       "led_reverse": [
-        -2.12,
-        13.69
+        -2.13,
+        13.79
       ]
     },
     "short lets go, status, 2 whole, 0.7 A": {
@@ -896,12 +899,12 @@
   "cable_out": {
     "port 5.25 V": {
       "5v": [
-        2.42,
+        2.43,
         5.22
       ],
       "chip": [
-        2.46,
-        4.94
+        2.49,
+        4.78
       ],
       "led_anode": [
         1.52,
@@ -910,12 +913,12 @@
     },
     "port 5.5 V": {
       "5v": [
-        2.49,
+        2.5,
         5.47
       ],
       "chip": [
-        2.53,
-        5.19
+        2.57,
+        5.03
       ],
       "led_anode": [
         1.52,
@@ -944,134 +947,240 @@
     "4.4 V, 0 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 51.64,
       "ma_least_after_1us": 51.64,
-      "ma_most": 51.76,
+      "ma_most": 51.72,
       "v_5v_dark": 4.373,
-      "v_5v_least": 3.766,
-      "v_chip_dark": 4.09,
-      "v_chip_least": 4.015,
+      "v_5v_least": 3.557,
+      "v_chip_dark": 3.929,
+      "v_chip_least": 3.854,
       "v_light_least": 2.055,
-      "v_5v_most_going_off": 4.988
+      "v_5v_most_going_off": 5.296
     },
     "4.4 V, 0 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 51.15,
       "ma_least_after_1us": 51.15,
-      "ma_most": 51.28,
+      "ma_most": 51.25,
       "v_5v_dark": 4.366,
-      "v_5v_least": 3.697,
-      "v_chip_dark": 4.083,
-      "v_chip_least": 3.991,
+      "v_5v_least": 3.451,
+      "v_chip_dark": 3.922,
+      "v_chip_least": 3.83,
       "v_light_least": 2.053,
-      "v_5v_most_going_off": 5.096
+      "v_5v_most_going_off": 5.537
     },
     "4.4 V, 2.1 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 51.64,
       "ma_least_after_1us": 51.64,
-      "ma_most": 51.77,
+      "ma_most": 51.74,
       "v_5v_dark": 4.373,
-      "v_5v_least": 3.826,
-      "v_chip_dark": 4.09,
-      "v_chip_least": 4.015,
+      "v_5v_least": 3.659,
+      "v_chip_dark": 3.929,
+      "v_chip_least": 3.854,
       "v_light_least": 2.055,
-      "v_5v_most_going_off": 4.906
+      "v_5v_most_going_off": 5.132
     },
     "4.4 V, 2.1 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 51.15,
-      "ma_least_after_1us": 51.13,
-      "ma_most": 51.3,
+      "ma_least_after_1us": 51.15,
+      "ma_most": 51.28,
       "v_5v_dark": 4.366,
-      "v_5v_least": 3.766,
-      "v_chip_dark": 4.083,
-      "v_chip_least": 3.991,
+      "v_5v_least": 3.572,
+      "v_chip_dark": 3.922,
+      "v_chip_least": 3.83,
       "v_light_least": 2.053,
-      "v_5v_most_going_off": 4.988
+      "v_5v_most_going_off": 5.308
     },
     "4.4 V, 5.2 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 51.64,
       "ma_least_after_1us": 51.64,
-      "ma_most": 51.77,
+      "ma_most": 51.74,
       "v_5v_dark": 4.373,
-      "v_5v_least": 3.826,
-      "v_chip_dark": 4.09,
-      "v_chip_least": 4.015,
+      "v_5v_least": 3.659,
+      "v_chip_dark": 3.929,
+      "v_chip_least": 3.854,
       "v_light_least": 2.055,
-      "v_5v_most_going_off": 4.906
+      "v_5v_most_going_off": 5.132
     },
     "4.4 V, 5.2 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 51.15,
-      "ma_least_after_1us": 51.13,
-      "ma_most": 51.3,
+      "ma_least_after_1us": 51.15,
+      "ma_most": 51.28,
       "v_5v_dark": 4.366,
-      "v_5v_least": 3.766,
-      "v_chip_dark": 4.083,
-      "v_chip_least": 3.991,
+      "v_5v_least": 3.572,
+      "v_chip_dark": 3.922,
+      "v_chip_least": 3.83,
       "v_light_least": 2.053,
-      "v_5v_most_going_off": 4.988
+      "v_5v_most_going_off": 5.308
     },
     "5.25 V, 0 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 85.53,
       "ma_least_after_1us": 85.53,
       "ma_most": 85.53,
       "v_5v_dark": 5.246,
-      "v_5v_least": 4.272,
-      "v_chip_dark": 4.963,
-      "v_chip_least": 4.946,
+      "v_5v_least": 3.939,
+      "v_chip_dark": 4.802,
+      "v_chip_least": 4.785,
       "v_light_least": 1.588,
-      "v_5v_most_going_off": 6.37
+      "v_5v_most_going_off": 6.907
     },
     "5.25 V, 0 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 84.76,
-      "ma_least_after_1us": 84.36,
-      "ma_most": 84.76,
+      "ma_least_after_1us": 84.64,
+      "ma_most": 84.77,
       "v_5v_dark": 5.24,
-      "v_5v_least": 4.17,
-      "v_chip_dark": 4.956,
-      "v_chip_least": 4.91,
-      "v_light_least": 1.583,
-      "v_5v_most_going_off": 6.554
+      "v_5v_least": 3.785,
+      "v_chip_dark": 4.796,
+      "v_chip_least": 4.749,
+      "v_light_least": 1.585,
+      "v_5v_most_going_off": 7.275
     },
     "5.25 V, 2.1 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 85.53,
       "ma_least_after_1us": 85.53,
       "ma_most": 85.53,
       "v_5v_dark": 5.246,
-      "v_5v_least": 4.368,
-      "v_chip_dark": 4.963,
-      "v_chip_least": 4.946,
+      "v_5v_least": 4.101,
+      "v_chip_dark": 4.802,
+      "v_chip_least": 4.785,
       "v_light_least": 1.588,
-      "v_5v_most_going_off": 6.233
+      "v_5v_most_going_off": 6.633
     },
     "5.25 V, 2.1 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 84.76,
-      "ma_least_after_1us": 84.24,
+      "ma_least_after_1us": 84.56,
       "ma_most": 84.77,
       "v_5v_dark": 5.24,
-      "v_5v_least": 4.279,
-      "v_chip_dark": 4.956,
-      "v_chip_least": 4.91,
-      "v_light_least": 1.583,
-      "v_5v_most_going_off": 6.376
+      "v_5v_least": 3.974,
+      "v_chip_dark": 4.796,
+      "v_chip_least": 4.749,
+      "v_light_least": 1.584,
+      "v_5v_most_going_off": 6.902
     },
     "5.25 V, 5.2 uF, 0.8 uH, 0.15 ohm": {
       "ma_final": 85.53,
       "ma_least_after_1us": 85.53,
       "ma_most": 85.53,
       "v_5v_dark": 5.246,
-      "v_5v_least": 4.368,
-      "v_chip_dark": 4.963,
-      "v_chip_least": 4.946,
+      "v_5v_least": 4.101,
+      "v_chip_dark": 4.802,
+      "v_chip_least": 4.785,
       "v_light_least": 1.588,
-      "v_5v_most_going_off": 6.233
+      "v_5v_most_going_off": 6.633
     },
     "5.25 V, 5.2 uF, 3.0 uH, 0.5 ohm": {
       "ma_final": 84.76,
-      "ma_least_after_1us": 84.24,
+      "ma_least_after_1us": 84.56,
       "ma_most": 84.77,
       "v_5v_dark": 5.24,
-      "v_5v_least": 4.279,
-      "v_chip_dark": 4.956,
-      "v_chip_least": 4.91,
-      "v_light_least": 1.583,
-      "v_5v_most_going_off": 6.376
+      "v_5v_least": 3.974,
+      "v_chip_dark": 4.796,
+      "v_chip_least": 4.749,
+      "v_light_least": 1.584,
+      "v_5v_most_going_off": 6.902
+    }
+  },
+  "light_on_one_open": {
+    "4.4 V, 2.1 uF, 0.8 uH, 0.15 ohm": {
+      "ma_final": 51.64,
+      "ma_least_after_1us": 51.64,
+      "ma_most": 51.71,
+      "v_5v_dark": 4.373,
+      "v_5v_least": 3.407,
+      "v_chip_dark": 3.485,
+      "v_chip_least": 3.41,
+      "v_light_least": 2.055,
+      "v_5v_most_going_off": 5.566
+    },
+    "4.4 V, 2.1 uF, 3.0 uH, 0.5 ohm": {
+      "ma_final": 51.15,
+      "ma_least_after_1us": 51.15,
+      "ma_most": 51.24,
+      "v_5v_dark": 4.366,
+      "v_5v_least": 3.262,
+      "v_chip_dark": 3.479,
+      "v_chip_least": 3.387,
+      "v_light_least": 2.053,
+      "v_5v_most_going_off": 5.925
+    }
+  },
+  "d101_leaks": {
+    "0 A, port 5.0 V": {
+      "ma_lit": 63.2,
+      "v_5v": 4.85,
+      "v_chip": 4.36,
+      "a_in_f101": 0.08
+    },
+    "0.5 A, port 5.0 V": {
+      "ma_lit": 45.0,
+      "v_5v": 3.98,
+      "v_chip": 3.49,
+      "a_in_f101": 0.57
+    },
+    "0.9 A, port 5.0 V": {
+      "ma_lit": 30.6,
+      "v_5v": 3.29,
+      "v_chip": 2.8,
+      "a_in_f101": 0.95
+    },
+    "0 A, port 4.4 V": {
+      "ma_lit": 51.1,
+      "v_5v": 4.27,
+      "v_chip": 3.78,
+      "a_in_f101": 0.07
+    },
+    "0.5 A, port 4.4 V": {
+      "ma_lit": 33.0,
+      "v_5v": 3.4,
+      "v_chip": 2.91,
+      "a_in_f101": 0.55
+    },
+    "0.9 A, port 4.4 V": {
+      "ma_lit": 18.8,
+      "v_5v": 2.71,
+      "v_chip": 2.22,
+      "a_in_f101": 0.94
+    }
+  },
+  "d101_leak_limits": {
+    "reserve used up, port 4.4 V": {
+      "leak_a": 0.34,
+      "ma_lit": 38.6,
+      "v_5v": 3.68,
+      "v_chip": 3.18,
+      "a_in_f101": 0.4
+    },
+    "reserve used up, port 5.0 V": {
+      "leak_a": 0.68,
+      "ma_lit": 38.6,
+      "v_5v": 3.68,
+      "v_chip": 3.18,
+      "a_in_f101": 0.74
+    },
+    "receiver unsure, port 4.4 V": {
+      "leak_a": 0.66,
+      "ma_lit": 27.4,
+      "v_5v": 3.13,
+      "v_chip": 2.64,
+      "a_in_f101": 0.71
+    },
+    "receiver unsure, port 5.0 V": {
+      "leak_a": 0.99,
+      "ma_lit": 27.3,
+      "v_5v": 3.13,
+      "v_chip": 2.64,
+      "a_in_f101": 1.04
+    },
+    "chip under 3.0 V, port 4.4 V": {
+      "leak_a": 0.45,
+      "ma_lit": 34.7,
+      "v_5v": 3.48,
+      "v_chip": 2.99,
+      "a_in_f101": 0.51
+    },
+    "chip under 3.0 V, port 5.0 V": {
+      "leak_a": 0.79,
+      "ma_lit": 34.7,
+      "v_5v": 3.49,
+      "v_chip": 2.99,
+      "a_in_f101": 0.84
     }
   },
   "receiver": {
@@ -1093,14 +1202,14 @@
   },
   "supplies": {
     "port 4.4 V": {
-      "v_stop_chip": 3.99,
+      "v_stop_chip": 3.82,
       "v_stat_5v": 4.13,
       "v_stat_chip": 3.79,
       "v_stat_pump": 3.51,
       "ma_stat": 42.3
     },
-    "port 4.4 V, one 30 ohm open": {
-      "v_stop_chip": 3.68,
+    "port 4.4 V, one open": {
+      "v_stop_chip": 3.32,
       "v_stat_5v": 4.13,
       "v_stat_chip": 3.46,
       "v_stat_pump": 3.51,

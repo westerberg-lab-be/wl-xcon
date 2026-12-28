@@ -134,7 +134,7 @@ def diagram() -> str:
     arrow(870, 140, 1050, 140, MAGENTA, "stop light")
     arrow(150, 240, 270, 240, TEAL, "USB 5 V")
     arrow(345, 215, 345, 170, TEAL)
-    s.append(f'<text x="355" y="198" {FONT} font-size="13" fill="{TEAL}">15 Ω</text>')
+    s.append(f'<text x="355" y="198" {FONT} font-size="13" fill="{TEAL}">23.5 Ω</text>')
     s.append(f'<path d="M420 240 H800 V181" stroke="{TEAL}" stroke-width="2.5" fill="none"/><path d="M800 170 l-6 11 h12 z" fill="{TEAL}"/>')
     s.append(f'<text x="610" y="231" text-anchor="middle" {FONT} font-size="13" fill="{TEAL}">43 Ω, 51 to 94 mA</text>')
     # status

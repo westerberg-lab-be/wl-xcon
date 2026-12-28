@@ -94,7 +94,7 @@ def ground_vias(text: str) -> str:
     return text[:end] + "".join(out) + text[end:]
 
 
-# Copper at the 30 ohm resistors' pads, which may carry 1 W each for good: (net, box on the front of the stop half's side of the board)
+# Copper at the 2 W resistors' pads, which may carry up to 1 W each for good: (net, box on the front of the stop half's side of the board)
 HEAT = [("5V", 0.0, (3.2, 17.0, 7.2, 30.0)), ("CHIP5", 0.0, (10.0, 18.8, 13.3, 30.0)), ("5V", DX, (3.2, 31.0, 7.4, 39.5)), ("PUMP5", DX, (10.3, 32.0, 12.9, 40.3))]
 
 # Vias the router set closer than 0.28 mm to a foreign pad, moved with their tracks. After another routing KiCad's check names the new ones.
@@ -151,11 +151,46 @@ def areas_only() -> int:
     return 0
 
 
+def same_copper(placed: str) -> str:
+    """The committed board's tracks, vias and areas under the parts, values and prints of `placed`, which KiCad has saved. Only if no pad moved or changed its net."""
+    old = (ROOT / f"{NAME}.kicad_pcb").read_text()
+    laid = re.compile(r"^\t\((?:segment|via|zone)\b.*?^\t\)\n", re.M | re.S)
+
+    def pads(text: str) -> list:
+        return sorted((re.search(r'"Reference" "([^"]+)"', f)[1], re.search(r"^\t\t\(at [^)]*\)", f, re.M)[0], *re.findall(r"^\t\t\(pad .*?^\t\t\)", f, re.M | re.S))
+                      for f in re.findall(r"^\t\(footprint .*?^\t\)", text, re.M | re.S))
+    assert len(pads(old)) > 50 and pads(old) == pads(placed), "a pad moved or changed its net: route again"
+    bare = laid.sub("", placed)
+    end = bare.rstrip().rindex(")")
+    return bare[:end].rstrip().removesuffix("(embedded_fonts no)").rstrip() + "\n" + "".join(laid.findall(old)) + ("\t(embedded_fonts no)\n" if "(embedded_fonts no)" in bare else "") + bare[end:]
+
+
+def prints_only() -> int:
+    """Carry new values and prints into the committed board; its copper stays as it is."""
+    files, board = build()
+    path = ROOT / f"{NAME}.kicad_pcb"
+    with tempfile.TemporaryDirectory() as tmp:
+        for p, t in files.items():
+            (Path(tmp) / p.name).write_text(t)
+        shutil.copytree(ROOT / "lib", Path(tmp) / "lib")
+        new = Path(tmp) / path.name
+        new.write_text(board)
+        drc(new, "--refill-zones", "--save-board")          # KiCad saves only with a refill
+        new.write_text(same_copper(new.read_text()))
+        path.write_text(new.read_text())
+    route = json.loads((ROOT / "route.json").read_text())
+    (ROOT / "route.json").write_text(json.dumps({**route, "placed_sha256": hashlib.sha256(board.encode()).hexdigest()}, indent=2) + "\n")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--krt", type=Path)
     ap.add_argument("--areas", action="store_true", help="only move the listed vias and lay the resistors' copper areas anew, on the committed board")
+    ap.add_argument("--prints", action="store_true", help="only carry new values and printed texts into the committed board")
     args = ap.parse_args()
+    if args.prints:
+        return prints_only()
     if args.areas:
         return areas_only()
     krt = args.krt.resolve()

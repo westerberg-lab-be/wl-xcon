@@ -131,7 +131,7 @@ def lets_go(half: str, amps: float, ns: float, cut: int, whole: str) -> dict:
     """A dead short on the raw 5 V that opens within `ns` while `amps` flow in 3 uH of cable, the tracks in, everything steady before. The short's
     resistance climbs from 10 mOhm to 1 MOhm evenly on a logarithmic scale; how a real one opens is not known. Greatest and least at each part."""
     caps, start = 2 if whole == "both" else 1, 100
-    cards = (f"LC PORT A 3u IC={amps}\nRL A P5 {0.25 if half == 'stop' else 0.5}\nCS P5 0 0.1n IC=0\nVP PORT 0 5.25\nRCH P5 CHIP 15\nCCH CHIP 0 {caps * 0.54}u IC=5.2\n{run.CLAMP}\n"
+    cards = (f"LC PORT A 3u IC={amps}\nRL A P5 {0.25 if half == 'stop' else 0.5}\nCS P5 0 0.1n IC=0\nVP PORT 0 5.25\nRCH P5 CHIP {run.PAIR[half]}\nCCH CHIP 0 {caps * 0.54}u IC=5.2\n{run.CLAMP}\n"
              f"BS P5 0 I=V(P5)*(time<{start}n ? 100 : (time<{start + ns}n ? 100*exp(-18.42*(time-{start}n)/{ns}n) : 1e-6))\n")
     cards += (f"RB P5 X 100\nCB X 0 2u IC=5.2\nR109 P5 AN 43\n{run.led('1', 'AN', 'K', 1.7)}\nCJ AN K 55p IC=0\nDB 0 K DB\n.model DB D(IS=1e-12 RS=0.05)\n"
               "CQ K 0 75p IC=0\nRQ K 0 1e8" if half == "stop" else "RB P5 X 30\nCB X 0 0.54u IC=5.2\nRK K 0 1\nRA AN 0 1")

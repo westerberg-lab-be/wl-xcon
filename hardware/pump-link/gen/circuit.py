@@ -2,8 +2,8 @@
 
 Two halves that share nothing, no net and no ground. STOP (references 1xx, nets STOP_*) sends the stop light. STAT
 (2xx, STAT_*) reads the pump's second status port. The stop half is wl-xarcade's circuit (branch board-rev-2, 2af4c84,
-gen_carrier_fibre.py; its rulings R124, R125, R132, R133, R148); `kiosk` names the part there. It differs on purpose in four
-places (the clamp behind the fuse; C106 behind R110; no C107; the status half's smaller fuse): the design document, section 3,
+gen_carrier_fibre.py; its rulings R124, R125, R132, R133, R148); `kiosk` names the part there. It differs on purpose in five
+places (the clamp behind the fuse; C106 behind R110; no C107; R103 and R104 of 47 ohm; the status half's smaller fuse): the design document, section 3,
 says why. Don't "correct" them back. What each part is for: docs/superpowers/specs/2026-12-27-pump-link-design.md.
 """
 from __future__ import annotations
@@ -32,6 +32,7 @@ class Part:
 PASSIVES = {
     "5.1k": ("RC0603FR-075K1L", "YAGEO"), "4.7k": ("RC0603FR-074K7L", "YAGEO"), "10k": ("RC0603FR-0710KL", "YAGEO"),
     "1.5k": ("RC0603FR-071K5L", "YAGEO"), "43 1W": ("RC2512FK-0743RL", "YAGEO"), "30 2W": ("RC2512FK-7W30RL", "YAGEO"),
+    "47 2W": ("RC2512FK-7W47RL", "YAGEO"),          # RC_L V.14: 2512, 2 W (7W), 1 %, E24, 1 ohm to 1 Mohm
     "100 1W": ("RC2512FK-07100RL", "YAGEO"),
     # Every capacitor is soft-ended (flexible termination), the lab's standard for new boards since 2026-12-27: a cracked
     # ordinary one can heat for good below the fuse's trip. X7R, 10 %, wl-xarcade's choice of 2026-12-27; its second review
@@ -46,9 +47,11 @@ def two(ref, value, a, b, at, kiosk="", fp=None):
     return Part(ref, sym, value, fp, {"1": a, "2": b}, at, *PASSIVES[value], kiosk)
 
 
-def usb(h: str, n: int, dx: float, k: dict[str, str], fuse: str) -> list[Part]:
+def usb(h: str, n: int, dx: float, k: dict[str, str], fuse: str, rs: str) -> list[Part]:
     """What both halves have alike: socket, fuse, clamps, the CP2105 and its supply. `h` = STOP or STAT.
-    Nothing but the socket stands before the fuse, and no capacitor straight on the 5 V behind it: a cracked one could heat for good."""
+    Nothing but the socket stands before the fuse, and no capacitor straight on the 5 V behind it: a cracked one could heat for good.
+    `rs`: the two alike in front of the chip. 47 ohm on the stop half: cooler in a dead short, and a softer blow when a foreign short lets go. The status
+    half keeps 30: its small fuse may have 6.5 ohm, and the chip needs what is left."""
     G, V, F, C5, V3 = (f"{h}_{s}" for s in ("GND", "VBUS", "5V", "CHIP5", "3V45"))
     DP, DM = f"{h}_DP", f"{h}_DM"
     x = lambda v: v + dx  # noqa: E731
@@ -66,8 +69,8 @@ def usb(h: str, n: int, dx: float, k: dict[str, str], fuse: str) -> list[Part]:
         Part(f"U{n}02", "Power_Protection:TPD2E2U06DRL", "TPD2E2U06DRLR", "Package_TO_SOT_SMD:SOT-553", {"1": None, "2": None, "3": DP, "4": G, "5": DM}, (x(18), 11.0, 270), "TPD2E2U06DRLR", "Texas Instruments", k["ESD"]),
         two(r(1), "5.1k", f"{h}_CC1", G, (x(21.4), 11.2, 270), k["RD1"]),
         two(r(2), "5.1k", f"{h}_CC2", G, (x(14.6), 11.2, 270), k["RD2"]),
-        two(r(3), "30 2W", F, C5, (x(8.4), 21.5, 0), k["RS1"], R2512),
-        two(r(4), "30 2W", F, C5, (x(8.4), 25.7, 0), k["RS2"], R2512),
+        two(r(3), rs, F, C5, (x(8.4), 21.5, 0), k["RS1"], R2512),
+        two(r(4), rs, F, C5, (x(8.4), 25.7, 0), k["RS2"], R2512),
         Part(f"U{n}01", "pump-link:CP2105", "CP2105-F01-GM", QFN, cp, (x(19.5), 22.0, 270), "CP2105-F01-GM", "Silicon Labs", k["U"]),
         # two, turned 90 degrees to each other: one crack doesn't open both, and with neither the cable rings the chip past its 5.8 V
         two(c(1), "1uF soft", C5, G, (x(15.6), 22.75, 270), k["C5"]),
@@ -83,7 +86,7 @@ KIOSK = {"J": "J14", "D": "D16", "F": "F3", "ESD": "U20", "RD1": "R66", "RD2": "
          "U": "U19", "C5": "C36", "C3a": "C37", "C3b": "C38", "C3c": "C34", "RST": "R63"}
 DX = 39.0                    # the status half stands this far right of the stop half
 
-STOP = usb("STOP", 1, 0.0, KIOSK, "MF-MSMF050/24X") + [
+STOP = usb("STOP", 1, 0.0, KIOSK, "MF-MSMF050/24X", "47 2W") + [
     Part("U103", "74xGxx:74LVC1G97", "SN74LVC1G97DBVR", "Package_TO_SOT_SMD:SOT-23-6",
          {"1": "STOP_AWAKE", "2": "STOP_GND", "3": "STOP_GND", "4": "STOP_GATE", "5": "STOP_3V45", "6": "STOP_TXD"},
          (19.0, 50.0, 270), "SN74LVC1G97DBVR", "Texas Instruments", "U21"),
@@ -102,7 +105,7 @@ STOP = usb("STOP", 1, 0.0, KIOSK, "MF-MSMF050/24X") + [
          (18.0, 70.11, 270), "HFBR-1414TZ", "Broadcom", "U22"),
 ]
 
-STAT = usb("STAT", 2, DX, KIOSK, "MF-MSMF014") + [
+STAT = usb("STAT", 2, DX, KIOSK, "MF-MSMF014", "30 2W") + [
     # its own clean 5 V: the receiver is characterized from 4.75 to 5.25 V only
     two("R206", "30 2W", "STAT_5V", "STAT_PUMP5", (DX + 9.0, 35.0, 0), "", R2512),
     Part("U203", "pump-link:TPS60241DGK", "TPS60241DGKT", "Package_SO:VSSOP-8_3x3mm_P0.65mm",
