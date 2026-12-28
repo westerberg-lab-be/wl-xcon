@@ -1,6 +1,7 @@
 """hardware/pump-link/bench/stop_light.py: the right port, and a light that ends in every way out. No board: the port is a stand-in."""
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
 import sys
@@ -85,6 +86,10 @@ def test_the_light_lasts_as_long_as_asked():
     assert line.asked == [sl.TIOCSBRK, sl.TIOCCBRK]
 
 
+def test_ctrl_z_and_ctrl_backslash_are_among_the_signals():
+    assert {signal.SIGINT, signal.SIGTSTP, signal.SIGQUIT, signal.SIGHUP, signal.SIGTERM} <= set(sl.SIGNALS)
+
+
 @pytest.mark.parametrize("sig", sl.SIGNALS)
 def test_a_signal_ends_the_light(sig):
     line, before = Line(), signal.getsignal(sig)
@@ -146,8 +151,52 @@ def test_the_loop_needs_every_text(arrives, code, two_halves, monkeypatch):
     monkeypatch.setattr(sl, "open_port", lambda *_: os.open(os.devnull, os.O_RDWR))
     monkeypatch.setattr(sl, "text_passes", lambda *a: ways.append(a) or arrives)
     monkeypatch.setattr(sl, "light", lambda _fd, s: (s, True))
-    assert sl.main(["--serial", "AAA", "--loop", "BBB"], two_halves) == code
+    assert sl.main(["--serial", "AAA", "--loop", "BBB", "--yes"], two_halves) == code
     assert [w[:2] for w in ways] == [("/dev/ttyUSB0", "/dev/ttyUSB3")] * 3
+
+
+def test_the_loop_warns_and_asks_first(two_halves, capsys, monkeypatch):
+    asked, looped = [], []
+
+    def leave(text):
+        asked.append(text)
+        raise KeyboardInterrupt
+    monkeypatch.setattr("builtins.input", leave)
+    monkeypatch.setattr(sl, "loop", lambda *a: looped.append(a) or 0)
+    with pytest.raises(KeyboardInterrupt):
+        sl.main(["--serial", "AAA", "--loop", "BBB"], two_halves)
+    assert not looped and "The fiber goes from STOP to STATUS, no pump?" in asked[0]
+    assert "LOCKS a connected pump" in capsys.readouterr().out
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert sl.main(["--serial", "AAA", "--loop", "BBB"], two_halves) == 0 and len(looped) == 1
+
+
+def test_a_port_that_another_program_holds_is_refused():
+    """The watcher's lock (juicewatch/src/port.rs): `flock` on the port itself. Another open of it stands for another program."""
+    import pty
+    a, b = pty.openpty()
+    name = os.ttyname(b)
+    before = sl.termios.tcgetattr(b)
+    watcher = os.open(name, os.O_RDWR | os.O_NOCTTY)
+    fcntl.flock(watcher, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with pytest.raises(SystemExit, match="held by another program"):
+        sl.open_port(name)
+    assert sl.termios.tcgetattr(b) == before                             # and nothing was set on it
+    os.close(watcher)
+    ours = sl.open_port(name)
+    again = os.open(name, os.O_RDWR | os.O_NOCTTY)
+    with pytest.raises(BlockingIOError):                                 # now the watcher finds it held
+        fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for fd in (ours, again, a, b):
+        os.close(fd)
+
+
+def test_a_port_this_user_may_not_open_names_the_group(monkeypatch):
+    def no(*_):
+        raise PermissionError
+    monkeypatch.setattr(sl.os, "open", no)
+    with pytest.raises(SystemExit, match="wlx-watch"):
+        sl.open_port("/dev/ttyUSB0")
 
 
 def test_text_really_passes_a_line(monkeypatch):

@@ -4,16 +4,18 @@
     python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> 0.3               # light for 0.3 s
     python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> 3                 # light for 3 s: LOCKS a connected pump
     python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> --dark            # end a light that was left on
-    python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> --loop <STATUS half>    # one fiber from STOP to STATUS, no pump
+    python3 hardware/pump-link/bench/stop_light.py --serial <STOP half> --loop <STATUS half>    # one fiber from STOP to STATUS, no pump: a break of 0.3 s too
 
 The light is a serial break on interface 00 of the STOP half's CP2105; interface 01 can't hold one (Linux driver cp210x). The break is ended in every way
-out that a program has: time up, an error, Ctrl-C, a closed terminal, `kill`. Only `kill -9`, a crash of the computer or a lost cable leave it to the board:
-then pull the STOP half's USB cable, and the light is dark. Stop the juice watcher first: two programs on one port disturb each other.
+out that a program has: time up, an error, Ctrl-C, Ctrl-Z, Ctrl-\\, a closed terminal, `kill`. What can't be caught: `kill -9`, `kill -STOP` and a crash of
+the program or the computer. The light may then stay on: pull the STOP half's USB cable, and it is dark. Stop the juice watcher first: this script takes the
+same lock on the port (`flock`) and refuses while another program holds it.
 Tested against a stand-in for the port (tests/test_pump_link_bench.py), not yet with a real board.
 """
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import os
 import signal
@@ -27,7 +29,9 @@ CHIP = ("10c4", "ea70")                                  # CP2105
 STOP, STATUS = "00", "01"                                # interface of each half
 TIOCSBRK, TIOCCBRK = 0x5427, 0x5428                      # Linux: break on, break off
 LOCKS_AT, MOST = 2.0, 60.0                               # the pump locks after 2 s of light
-SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+# all that would end or halt a program and can be caught: Ctrl-C, Ctrl-\, Ctrl-Z, a closed terminal, `kill`, and the rarer ones
+SIGNALS = (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGHUP, signal.SIGTERM, signal.SIGTTIN, signal.SIGTTOU, signal.SIGUSR1, signal.SIGUSR2,
+           signal.SIGALRM, signal.SIGVTALRM, signal.SIGPROF, signal.SIGXCPU)
 
 
 @dataclass(frozen=True)
@@ -60,9 +64,22 @@ def pick(found: list[Port], serial: str, interface: str) -> str:
 
 
 def open_port(device: str, baud: int = termios.B9600) -> int:
-    """8N1, raw, no flow control."""
-    fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    """8N1, raw, no flow control, and held for this program alone, with the juice watcher's own lock: an `flock` on the port, gone when the port is closed.
+    Nothing is set on the port before the lock is ours."""
+    held = f"{device} is held by another program, most likely the juice watcher. Stop it first. Nothing was sent."
     try:
+        fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except PermissionError as e:
+        raise SystemExit(f"This user may not open {device}. With the port rule installed, only the group wlx-watch may: see the guide, \"Send the light\".") from e
+    except OSError as e:
+        if e.errno == errno.EBUSY:
+            raise SystemExit(held) from e
+        raise
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise SystemExit(held) from e
         chars = termios.tcgetattr(fd)[6]
         chars[termios.VMIN], chars[termios.VTIME] = 0, 0
         termios.tcsetattr(fd, termios.TCSANOW, [0, 0, termios.CS8 | termios.CREAD | termios.CLOCAL, 0, baud, baud, chars])
@@ -160,7 +177,7 @@ def main(argv: list[str] | None = None, sys_dir: Path = Path("/sys")) -> int:
     ap.add_argument("--serial", help="serial number of the STOP half's chip")
     ap.add_argument("--dark", action="store_true", help="only end a light that was left on")
     ap.add_argument("--loop", metavar="STATUS_SERIAL", help="one fiber from STOP to STATUS: text at 9600 and 115200, then a break")
-    ap.add_argument("--yes", action="store_true", help="don't ask before a light that locks a pump")
+    ap.add_argument("--yes", action="store_true", help="don't ask before --loop or a light that locks a pump")
     args = ap.parse_args(argv)
     found = ports(sys_dir)
     for p in found:
@@ -173,10 +190,14 @@ def main(argv: list[str] | None = None, sys_dir: Path = Path("/sys")) -> int:
     if asked > 1 or not args.serial:
         ap.error("give --serial, and one of: a time, --dark, --loop")
     device = pick(found, args.serial, STOP)
-    if args.loop is not None:
-        return loop(device, pick(found, args.loop, STATUS))
-    if args.seconds:
+    status = pick(found, args.loop, STATUS) if args.loop is not None else ""
+    if not args.dark:
         print(f"WARNING: light of {LOCKS_AT:g} s LOCKS a connected pump, and a person must unlock it there; from 50 ms it pauses it. Never during a session.")
+    if status:
+        if not args.yes:
+            input("The fiber goes from STOP to STATUS, no pump? Enter to go on, Ctrl-C to leave: ")
+        return loop(device, status)
+    if args.seconds:
         if args.seconds > 1.5 and not args.yes:
             input("The pump's fiber is out, or a person stands at the pump? Enter to light, Ctrl-C to leave: ")
     fd = open_port(device)

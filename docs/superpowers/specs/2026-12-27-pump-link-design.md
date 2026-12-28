@@ -114,7 +114,7 @@ cable allowed;** we buy 1 m. C106 makes no difference to the light.
 | 5.25 V, short | 85.5 mA | 5.25 / 3.94 V | 4.80 / 4.79 V | 1.59 V | 6.91 V |
 | 5.25 V, 3 m | 84.6 to 84.8 mA | 5.24 / 3.79 V | 4.80 / 4.75 V | 1.58 V | 7.28 V |
 
-The highest 5 V as it goes off stays under the clamp's 8.0 V. The lowest 5 V lasts well under 1 µs, until the cable's current follows. The chip's regulator takes 3.0 V: no reset. The anode's voltage is the LED's own, 2.09 V at most at 60 mA; what counts there is
+With both resistors whole, the highest 5 V as it goes off stays under the clamp's 8.0 V. With one of them open and a 5.25 or 5.5 V port it's 7.9 or 8.3 V (3 m, C106 in, clamp left out of the sum; `light_on` in `spice/run.py`, run by hand on 2026-12-28), and the clamp conducts for a moment: harmless. The lowest 5 V lasts well under 1 µs, until the cable's current follows. The chip's regulator takes 3.0 V: no reset. The anode's voltage is the LED's own, 2.09 V at most at 60 mA; what counts there is
 the current. 51 mA is what the light budget starts from.
 
 ### The status half's fuse, MF-MSMF014
@@ -518,6 +518,9 @@ blind; it doesn't show a reserve that's used up,** because it uses the same ligh
 | **the pump's receiver is no longer sure:** −24 dBm | **0.66 A** | **0.99 A** | 27 mA | 3.13 V |
 | Current in F101 at the two bold rows | 0.40, 0.71 A | 0.74, 1.04 A | | |
 
+**The warning may come first, but don't rely on it:** at a 4.4 V port the chip may drop out from 0.45 A, "can't stop" at once, before the receiver becomes unsure at 0.66 A. Whether it does depends on the chip: the sheet only stops promising there.
+**And a narrow band, about 0.45 to 0.48 A** (0.79 to 0.82 A at 5.0 V): in the dark the chip still has its 3.0 V, but lighting the LED itself pulls it under. There the stop could be only a flash: the chip resets, the light goes out, and the port comes and goes.
+
 **F101 at those currents** (Bourns, MF-MSMF050/24X): it holds 0.50 A at 23 °C, 0.44 at 40, 0.33 at 70, and must trip from 1.00 A at 23 °C. So at 0.40 A it holds, except in a box hotter than about 50 °C, where it may trip; at 0.71 and 0.74 A it may do either; at 1.04 A it trips,
 and the port is gone. Between its hold and trip it warms and its resistance grows, by how much the sheet doesn't say (UNVERIFIED): there the light may be weaker than in the table.
 
@@ -650,6 +653,8 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 **Once a year,** and after any repair: B9, B11, B14 and B17, by a person at the pump and outside any session. For B17 the pump's fiber is out.
 
 **Why 4.2 V:** a sound board at the worst corner has 4.27 V (section 5), and 4.2 V still give 49 mA, 0.2 dB under the 51 the light budget starts from. At a better port the leak shows first as the 0.2 V against the value written down.
+
+**B17 guards the light, not the heat.** With only 0.3 Ω of fuse and cable, 0.2 V less already means about 0.67 A through D101, some 3 W. A warm box at the STOP end is a sign of its own (guide).
 
 ## 11. What a person must review
 

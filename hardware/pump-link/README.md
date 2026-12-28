@@ -48,7 +48,7 @@ As of board commit `0d8637ab`, 2026-12-28:
 | Printed texts | **clear of vias and pads;** TXD, AWAKE and GATE stand at the pads measured on every board |
 | Simulations | **done,** with settled time steps and the board's own tracks; not yet held against a real board |
 | Order files | **not made:** they come after the review, from one commit |
-| Independent review | **board commit `94c47172`: no fault in circuit or copper;** its list is worked in here, on the same copper. Still to judge: [what a person must review](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#11-what-a-person-must-review) |
+| Independent review | **done, 2026-12-28: no fault left on the board** (read at `c13ec38b`, board as here). It is read again only if copper or a part changes. Still to judge: [what a person must review](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#11-what-a-person-must-review) |
 | Frozen | **no:** it waits for the kiosk board's version of the shared circuit to reach wl-xarcade's `main` |
 | Built and measured | **no** |
 
