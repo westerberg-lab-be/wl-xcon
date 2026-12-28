@@ -16,7 +16,7 @@ It sits at the task computer on USB, one per chair rig. It sends the stop/unlock
 | Part | HFBR-1414TZ, sender | HFBR-2412TZ, receiver |
 | Serial | 9600 baud; a break = steady light = stop | 115200 8N1 |
 | Dark | when idle | when idle |
-| Pump's rule | 50 ms of light pauses, 2 s locks | a line at least every 1.0 s |
+| Pump's rule | 50 ms of steady light pauses, 2 s locks | a line at least every 1.0 s |
 
 ## 2. Why a board, and why two halves
 
@@ -273,7 +273,7 @@ table runs over it. The highest voltage, tracks in, all parts whole / one of the
 | Killed | A person sees | Juice |
 |---|---|---|
 | Stop half's CP2105 | the port is gone: "can't stop", at once | the usual rewards go on, by the owner's rule. A wild sender can't be stopped from here, only at the pump's box |
-| Stop half's LED, or the port alive but its output dead | "can't stop" at the next `HELLO`, 10 minutes at most | until then nobody knows, and a wild sender goes on; the pump itself steps in only at 50 mL a minute |
+| Stop half's LED, or the port alive but its output dead | "can't stop" at the next `HELLO`, 10 minutes at most | until then nobody knows. **If a sender runs wild, nothing automatic ends it:** the pump has no limit over time, and the watcher, which stops at 50 mL in a minute, does it through this very light. At full rate its loudest alert comes after about a minute; the juice goes on until a person switches the pump off at its box (section 5) |
 | Q101 shorted | "stuck", at once; the pump locks | none until a person unlocks |
 | Status half's CP2105 or converter | "blind" within 5 s | rewards pause until lines are back or a named person goes on. The watcher's stop still works |
 | Both halves (a sliver across both, or the computer's hub with them) | "blind", and usually "can't stop", at once | rewards pause; if a named person goes on, there is no stop |
@@ -313,8 +313,14 @@ the nearest nut is on a fiber port, more than 10 mm from C209. The rules of thum
 
 Held against wl-xreward's interface at `55e3295` ("IF" below) and the watcher's design of 2026-12-27.
 
-**No fault of this board asks for juice. But one wild sender is enough for too much of it:** requests with short pauses give 1.7 to 2.7 L an hour (calculated by wl-xreward), as long as they stay below 50 mL in a
-minute, where the pump itself steps in. Below that we only warn, by the owner's rule, and a person or the watcher has to stop it. So this board's stop matters after **one** fault elsewhere. The column "Stop"
+**No fault of this board asks for juice. But one wild sender is enough for too much of it: the pump has no limit over time** (the owner dropped it on 2026-12-27; IF 3).
+
+- **Requests without a pause give up to about 60 mL a minute, or about 66 if a dose turns out as large as 0.0725 mL; the weighed dose decides** (calculated, agreed with wl-xreward). A solder bridge in the sync box could ask for up to 943 doses a minute by wl-sync's simulation, about 61
+  or 68 mL (not published yet; passed on to us on 2026-12-28). Only the watcher ends such a flood by itself, at 50 mL in any minute, and it does it through this board's light.
+- **Requests with short pauses give 1.7 to 2.7 L an hour** (calculated by wl-xreward) and stay below the watcher's 50 mL in a minute. There we only warn, light or no light, by the owner's rule, and a person has to stop it.
+
+So this board's stop matters after **one** fault elsewhere. **With a dead stop light nothing automatic ends a wild sender:** the watcher also tells the sender to stop, but a wild one may not obey.
+**The watcher isn't in use yet, and its alerts reach nobody outside the room until the alert through wl.works (XC-744) is built.** The column "Stop"
 says whether a wild sender would still be stopped. If not, juice goes on until a person switches the pump off at its box.
 
 **What the console says.** "Can't stop": "The pump can't be stopped from here. If too much juice comes, switch it off at the box"; rewards go on (the owner's rule). "Blind": rewards pause until lines
@@ -324,6 +330,12 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 
 - **☆ = the stop is gone and nobody knows until the next `HELLO`, 10 minutes at most, or as long as the watcher is "blind":** without status lines no `HELLO` can be judged.
 - **★ = `HELLO` may still count while a stop fails: nobody knows until the next daily trial.**
+
+Both are times without a flood. In a flood at full rate the watcher tries the light after about 50 s and sees that it fails (below, "The worst that is left of all this").
+
+**A flickering light is no stop.** Under 50 ms of steady light the pump doesn't stop at all, and short spells don't add up: a dark of about 60 to 70 µs or more starts the 50 ms again, and the 2 s too (wl-xreward's
+unpublished specification, passed on to us on 2026-12-28; `55e3295` publishes the 50 ms, the 2 s, and that two short stops don't add up). So a light that flickers may never pause the pump, and may never lock it. **The rule that covers every such row:** if no line shows
+`why=stop`, the watcher sends `HELLO`, and staff switch the pump off at the box.
 
 ### The computer's states
 
@@ -337,7 +349,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | A program opens or closes the port, sets another speed | dark, unless it sends; at 9600 baud one byte is at most 0.94 ms of light, no stop (50 ms) and no request (2.9 ms). At a lower speed it is longer: 7.5 ms at 1200, 30 ms at 300 | – | yes | B6 |
 | The program dies while the light is on | light, perhaps until the port is opened again: locks after 2 s, the safe side | "dead"; the watcher ends a break when it opens the port | yes | B7 |
 | The program hangs with the light off | dark; the board can't tell | "dead", if the console still runs; nothing if the whole computer hangs | no, until it is started again | – |
-| Falls asleep during a stop | light ends: after 2 s the lock stands; before, only a pause of about 5 s | after waking the line says which | – | B3 |
+| Falls asleep during a stop | light ends: after 2 s the lock stands; before, only a pause of about 5 s, and under 50 ms no stop at all | after waking the line says which | – | B3 |
 
 ### Cables, fibers and the wrong port
 
@@ -360,7 +372,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | Status fiber in the pump's first status port | the same line | nothing; wl-sync's box has none | yes | at wl-sync's box |
 | Another sender's fiber in the pump's stop port, stuck on | locks after 2 s, `why=stop` | "stopped, but not from here" | **no** | at once |
 | Fiber of 62.5/125 µm | up to 3 dB too much light by the maker's sheet (read by wl-xreward); may miss a `HELLO` or a stop | "can't stop", or nothing | **unsure** | ☆ or ★ |
-| A light near the pump's limit (dirt, a bent cord, an old LED) | some light is read, some not | `HELLO` may count now and fail later | **unsure** | ☆ or ★ |
+| A light near the pump's limit (dirt, a bent cord, an old LED) | some light is read, some not: to the pump a flicker, which may never pause or lock it | `HELLO` may count now and fail later | **unsure** | ☆ or ★ |
 
 ### The stop half's parts (the kiosk's reference)
 
@@ -386,12 +398,12 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | C102 to C105 (C37, C38, C34, C41) | shorted | dark | port gone | **no** | at once |
 | C101 or C111 | open: the likelier fault of a soft-ended type | no change, at the next plug-in neither | nothing | yes | not, harmless |
 | | both open | no change; **the next plug-in brings the chip to 8.9 V** and may kill it | nothing, then port gone | yes, then **no** | at that plug-in |
-| C102 to C105 | open or missing | no change, or the chip is unsteady | nothing, or the port comes and goes | yes, or not steadily | not, or at once |
+| C102 to C105 | open or missing | no change, or the chip is unsteady | nothing, or the port comes and goes | yes; **no,** once the port comes and goes: the light flickers | not, or at once |
 | C106 (C39, **elsewhere**) | shorted, soft or dead | no change | nothing | yes | not: R110 takes 0.3 W at most, and is made for 1 W |
 | | open or missing | no change (simulated) | nothing | yes | not, harmless |
 | R110 (not there) | open | as C106 missing | nothing | yes | not, harmless |
 | | shorted | no change; the next plug-in may ring the chip's supply to 6.0 V and may kill it | nothing, then port gone | yes, then **no** | first unit, yearly |
-| R105 (R63) | open | no change; a disturbance may reset the chip | port comes and goes | yes | not |
+| R105 (R63) | open | no change; a disturbance may reset the chip, and a reset ends the light | port comes and goes | yes, unless it resets during the stop | not |
 | | shorted | no change | nothing | yes | not |
 | U101 (U19) | dead; data, 5 V, 3.45 V or reset pin open or to ground | dark | port gone | **no** | at once |
 | | VIO, TXD or sleep pin open; sleep pin to ground; TXD stuck high | dark | "can't stop" | **no** | ☆ |
@@ -401,8 +413,8 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | R107 (R76) | open | no change; a flash possible while the chip starts | nothing | yes | first unit, yearly |
 | | shorted (sleep output to ground) | dark | "can't stop" | **no** | ☆ |
 | U103 (U21) | dead; pin 4 or 5 open; bridge 1–2 or 5–6 | dark | "can't stop" | **no** | ☆ |
-| | **pin 1 or 2 open:** the gate's sleep input or its ground floats | works or not, and may change | `HELLO` may count | **unsure** | **★** |
-| | pin 3 open | a stop works; may light or flicker at rest | "stuck" if it lights | yes | daily, or at once if it lights |
+| | **pin 1 or 2 open:** the gate's sleep input or its ground floats | works or not, and may change; a flicker is no stop | `HELLO` may count | **unsure** | **★** |
+| | pin 3 open | a stop works; at rest it may light, and lock, or flicker, and then perhaps neither pause nor lock | "stuck" if it lights steadily | yes | daily, or at once if it lights |
 | | pin 6 open: TXD doesn't arrive | dark, or light at rest | "can't stop", or "stuck" | **no** | ☆ |
 | | output stuck high, bridge 4–5 | **light for good:** locks | "stuck" | locked | at once |
 | R108 (R73) | open | no change; a flash possible while the chip starts | nothing | yes | first unit, yearly |
@@ -415,7 +427,7 @@ are back or a named person goes on; the watcher counts on by the sender's own to
 | | shorted | right at rest; the first `HELLO` or stop drives the LED far past 100 mA until it or F101 opens | "can't stop", or port gone | **no,** from then on | ☆ |
 | U104 (U22) | LED open, shorted, or dim; pin 3 open; bridge 2–3 | dark or too dim | "can't stop" | **no** | ☆ |
 | | one anode pin open | no change: two others carry it | nothing | yes | not, harmless |
-| **R109, Q101, U104** | **a joint that opens only when warm** | the light comes, then fails | `HELLO` counts; **the daily 0.3 s may pass too** | **unsure:** a pause, perhaps no lock | the real stop: no `why=stop` with a lock number, the loudest alert. Before: only a 3 s light, first unit and yearly (B9) |
+| **R109, Q101, U104** | **a joint that opens only when warm** | the light comes, then fails | `HELLO` counts; **the daily 0.3 s may pass too** | **unsure:** if it opens within 50 ms or flickers, no stop at all; if later, only a pause | the real stop: no `why=stop` with a lock number, the loudest alert. Then `HELLO`, and staff switch the pump off at the box. Before: only a 3 s light, first unit and yearly (B9) |
 | **The computer's driver** | an update that no longer holds a break | bytes arrive, a stop doesn't | `HELLO` counts | **no** | **★** |
 
 ### Solder bridges on the stop's way
@@ -519,7 +531,8 @@ blind; it doesn't show a reserve that's used up,** because it uses the same ligh
 | Current in F101 at the two bold rows | 0.40, 0.71 A | 0.74, 1.04 A | | |
 
 **The warning may come first, but don't rely on it:** at a 4.4 V port the chip may drop out from 0.45 A, "can't stop" at once, before the receiver becomes unsure at 0.66 A. Whether it does depends on the chip: the sheet only stops promising there.
-**And a narrow band, about 0.45 to 0.48 A** (0.79 to 0.82 A at 5.0 V): in the dark the chip still has its 3.0 V, but lighting the LED itself pulls it under. There the stop could be only a flash: the chip resets, the light goes out, and the port comes and goes.
+**And a narrow band, about 0.45 to 0.48 A** (0.79 to 0.82 A at 5.0 V): in the dark the chip still has its 3.0 V, but lighting the LED itself pulls it under. **Count on no stop there,** at either port: the chip resets, the light goes out, and the port comes and goes.
+A light that flickers so may never reach 50 ms of steady light, so the pump may neither pause nor lock. Whether a short `HELLO` still counts there isn't known.
 
 **F101 at those currents** (Bourns, MF-MSMF050/24X): it holds 0.50 A at 23 °C, 0.44 at 40, 0.33 at 70, and must trip from 1.00 A at 23 °C. So at 0.40 A it holds, except in a box hotter than about 50 °C, where it may trip; at 0.71 and 0.74 A it may do either; at 1.04 A it trips,
 and the port is gone. Between its hold and trip it warms and its resistance grows, by how much the sheet doesn't say (UNVERIFIED): there the light may be weaker than in the table.
@@ -535,9 +548,17 @@ the light would allow, but USB's minimum doesn't.
 coordinating session's). On our side: **the rig's name stands on both ends of every fiber** (section 8).
 
 **The worst that is left of all this:** a stop lost for up to 10 minutes, or for as long as the watcher is blind (☆); a floating pin at U103 or a changed driver, up to a day (★); a light that has lost its reserve to a leaking D101 (B17); a joint that fails only when warm;
-and a pump that no longer locks: **only the yearly light of 3 s proves that it really does.** `HELLO` and the daily 0.3 s show that it hears the light, not that it locks. Each matters only if a sender runs wild in that time. The first two were accepted in the watcher's design; **the others are new, and a daily trial of 0.3 s doesn't show them.**
+and a pump that no longer locks: **only the light of 3 s, once a year and at every new pump, proves that it really does.** `HELLO` and the daily 0.3 s show that it hears the light, not that it locks. The first two were accepted in the watcher's design; **the others are new, and a daily trial of 0.3 s doesn't show them.**
 
-**The remedy for the last two: a light of 3 s, at the first unit and once a year (B9).** Over 2 s of light **locks the pump.** So with the pump connected, a person must stand at it, look at it, and unlock it
+**Each takes two faults at once: a dead stop light and a wild sender. Then nothing automatic ends the juice, only a person who switches the pump off at its box.** The pump has no limit over time, and the watcher's stop goes through the same dead light.
+
+- **A flood at full rate,** up to about 60 mL a minute, or about 66 if a dose turns out as large as 0.0725 mL (calculated; the weighed dose decides): the watcher reaches 50 mL after about 50 s, tries the light, and gives its loudest alert if the pump hasn't confirmed after 5 s
+  (its design, section 3). **So somebody is called after about a minute** (calculated), **and the juice goes on until that person is at the box.**
+- **Below 50 mL a minute,** 1.7 to 2.7 L an hour (calculated): only a warning, light or no light. This takes one fault alone, the wild sender.
+- **Without a flood** a dead light may go unnoticed for up to 10 minutes, until the next `HELLO`, and longer while the watcher is blind.
+- **The watcher isn't in use yet, and its alerts reach nobody outside the room until XC-744 is built.**
+
+**The remedy for the joint and the lock: a light of 3 s, at the first unit, once a year, and at every new or spare pump (B9; the order is in section 10).** Over 2 s of light **locks the pump.** So with the pump connected, a person must stand at it, look at it, and unlock it
 afterwards. **It is never done during a session,** and never from a distance.
 
 ## 6. The light
@@ -583,8 +604,8 @@ wl-xreward's `fast-interface.md`, commit `55e3295`, sections 4, 8.4 and 8.6. "Fi
 | The LED's current, 51 to 94 mA | the same circuit | fits; **the text names it for the kiosk only** |
 | Wavelength | HFBR-1414TZ, 820 nm, 792 to 865 (the maker's sheet, read by wl-xreward), the same family on both ends. The interface states none | fits |
 | Sleep or no USB: dark, no stop possible | the same, by the same gate | fits |
-| Light 50 ms to 2 s: a pause, `why=stop lock=0` | 0.3 s as a break in the daily trial. The break is switched by USB commands; how exact it is hasn't been measured | fits; B9 |
-| Light of 2 s: locked. Each stop at least 3 s, 1 to 3 s of dark between | a break lasts until it is ended; no limit in the board | fits |
+| Steady light of 50 ms to 2 s: a pause, `why=stop lock=0` | 0.3 s as a break in the daily trial. The break is switched by USB commands; how exact it is hasn't been measured | fits; B9 |
+| Steady light of 2 s: locked. Each stop at least 3 s, 1 to 3 s of dark between | a break lasts until it is ended; no limit in the board | fits |
 | Messages `HELLO`, `UNLOCK`: at least 20 ms of dark before, all within 500 ms | 9600 baud: about 1 ms a byte, so an `UNLOCK` of 60 bytes takes 63 ms | fits |
 | One byte's light at most 0.94 ms, too short for a request (2.9 ms) if the plugs are swapped | at 9600 baud only: 9 bits at 9600 = 0.94 ms; the gate and transistor add under 1 µs (simulated) | fits |
 | Magenta sleeve with the word STOP at both ends | section 8; **the word, too, not only the color** | to do at the cord |
@@ -596,7 +617,7 @@ wl-xreward's `fast-interface.md`, commit `55e3295`, sections 4, 8.4 and 8.6. "Fi
 | Silence over 2.5 s is a fault | the board can't tell silence from its own fault, except when its port is gone | the watcher's: it calls itself blind after 5 s, its own setting |
 | Dark spells of about 5 s (`wait`; every 10 minutes with `sensor` or `phase`) | that is the pump's **ready light, which this board doesn't see.** On the status fiber the line goes on, with `armed=0 why=wait` | nothing to do here |
 | "Ready but dark": the ready light dark for 3 s while lines say `armed=1` | **the board can't show it:** it has no input for the ready light | wl-sync's box supplies it at the chair rig, as the interface says |
-| No supply at the pump's fiber ports: the line goes on, `warn=ports` | passes through as text | the watcher's |
+| No supply at the pump's fiber ports: the line goes on, `warn=ports`, `armed=1`, and the ready light is dark | passes through as text. **"Can't stop", not "blind":** the lines still come, but the pump's receivers have no supply. It can't hear a stop then, and gets no requests over fiber either | the watcher's |
 
 **Where they differ, or the interface could say more.** Nothing the interface asks of the stop or the status is beyond the board. For wl-xreward's text: (1) section 8.6 describes a sender for the kiosk
 only; the chair rig has the same one now, on this board, with its own USB cable. (2) The cord is reckoned at 3 m; here it is about 20 m, which costs 0.07 dB. (3) No wavelength is stated. (4) The
@@ -640,17 +661,25 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
 | B6 | Open and close the port 100 times, at 9600 and 115200 | no light |
 | B7 | Kill the program during a break | what happens is written down; dark after the next opening |
 | B8 | Read both serial numbers and interface numbers; swap the cables; restart | different; the names stay with the halves |
-| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** Break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one. **On every assembled board,** during one break of 3 s: at the pad printed TXD (R106) 0.4 V or less, at AWAKE (R107) and GATE (R108) 3.0 V or more. The light is sent by `bench/stop_light.py` ([guide](../../../hardware/pump-link/docs/guide.md#send-the-light)): **only interface 00 of the STOP chip can hold a break** |
+| B9 | **Never during a session: with the pump connected this locks it, and a person must look at it and unlock it.** **With a pump only in the order below this table, `HELLO` first.** Without one: a break of 3 s, ten times one after another so that the parts are warm, then end it; and breaks of 0.3 s, measured | lit to the end each time, **and dark again**; 0.05 to 2 s for the short one. **On every assembled board,** during one break of 3 s: at the pad printed TXD (R106) 0.4 V or less, at AWAKE (R107) and GATE (R108) 3.0 V or more. The light is sent by `bench/stop_light.py` ([guide](../../../hardware/pump-link/docs/guide.md#send-the-light)): **only interface 00 of the STOP chip can hold a break** |
 | B10 | LED current with the port at 4.4 V and at 5.25 V. **The tool for it:** a bench supply in place of the computer's 5 V, through a USB breakout that takes 5 V from outside and passes data and ground to the computer; set it with a meter at the breakout, the light on. **Again, with B11, after any foreign short on the raw 5 V** | 51 to 94 mA |
 | B11 | **Before the first animal:** light at the pump's end of the real cord, its coupling in, with 51 mA in the LED (the port at 4.4 V) | −22.5 to −10 dBm |
 | B12 | The receiver's 5 V with the port at 4.4 V; 115200 for an hour, with lines of 500 bytes | 4.75 to 5.25 V; no check sum fails |
 | B13 | Unplug the status cable during a break, and the stop cable during status | the other half goes on |
 | B14 | Resistances without power: R106, R107, R108; R103 ‖ R104 = 23.5 Ω, R203 ‖ R204 = 15 Ω; R110 = 100 Ω, R206 = 30 Ω | within 2 % where no chip is in parallel; else as the first good board |
-| B15 | Then with the pump: HELLO, 0.3 s of light, a lock, an unlock, with and without water | as the interface says |
+| B15 | Then with the pump: a counted `HELLO`, 0.3 s of light, then the order below this table, with and without water | after 0.3 s `why=stop lock=0`, then `armed=1` again; the rest as below |
 | B16 | On the spare board, no pump: unplugged, bridge C111 with a soldered wire, plug in for 15 minutes, and read the temperature of R103, C111 and C101; the same with C211, and with C205 for R206 | written down; no part or board turns brown. It settles what section 5 leaves open |
-| B17 | **The board's 5 V with the stop lit,** at TP102 against TP101, the pump unplugged from the fiber: a light of 10 s | **at least 4.2 V,** and at most 0.2 V under what was written down at first power-up in the same socket. Less: look at D101 and F101 |
+| B17 | **The board's 5 V with the stop lit,** at TP102 against TP101, the pump unplugged from the fiber **and the cap on the pump's open stop port** (the room's light can pause or lock it): a light of 10 s | **at least 4.2 V,** and at most 0.2 V under what was written down at first power-up in the same socket. Less: look at D101 and F101 |
 
-**Once a year,** and after any repair: B9, B11, B14 and B17, by a person at the pump and outside any session. For B17 the pump's fiber is out.
+**Once a year,** and after any repair: B9, B11, B14 and B17, by a person at the pump and outside any session. For B17 the pump's fiber is out and the cap is on the pump's stop port.
+
+**The stop tried on the pump, in this order.** Once a year, after any repair, **for every new or spare pump, and after new pump software:**
+
+1. **A `HELLO` that is counted:** the first number of `rx` is another than just before and isn't 0, `boot` is the same, and a second line says the same (IF 8.6). Not counted: stop here, and look at the fiber.
+   Without this step swapped fibers would turn the light into doses: up to 3, about 0.2 mL, before the pump locks with `stuck` (IF 8.6, simulated there).
+2. **3 s of light,** once, with no fiber pulled or put back since step 1.
+3. **Passed only if a new line shows `why=stop` and a `lock` number that isn't 0.** `lock=0` was only a pause; no `why=stop` was no stop. Then send `HELLO`; until the cause is found, this pump can't be stopped from here.
+4. **The unlock,** by the person at the pump, after looking at it: `lock=0`, then `armed=1` after about 5 s.
 
 **Why 4.2 V:** a sound board at the worst corner has 4.27 V (section 5), and 4.2 V still give 49 mA, 0.2 dB under the 51 the light budget starts from. At a better port the leak shows first as the 0.2 V against the value written down.
 
@@ -677,7 +706,10 @@ order at PCBWay is five boards with one assembled; here **four must be assembled
   above 1 A; below that, only pulling the STOP half's USB cable does. **The stop may become too weak. `HELLO` shows that within 10 minutes once it's so weak that the pump no longer hears it, unless the watcher is blind; it
   doesn't show a reserve that's used up.** Nobody is told of the heat. The box is metal and closed.
 - A stop lost to a broken part is noticed within 10 minutes while status lines come, later while they don't; a few faults only by the daily trial (section 5).
-- One wild sender can give 1.7 to 2.7 L an hour (calculated) without the pump stepping in; then only the warning and this stop, or a person, end it.
-- Once a year a person tries a stop of 3 s at the pump and unlocks it, outside any session: nothing else proves that the pump really locks.
+- **The pump has no limit over time, so with a dead stop light nothing automatic ends a wild sender.** The watcher's stop at 50 mL in a minute goes through this very light. That takes two faults at once, a dead light and a wild sender. Then up to about 60 mL a minute can come, or
+  about 66 if a dose turns out as large as 0.0725 mL (calculated; the weighed dose decides). The watcher's loudest alert comes after about a minute, and the juice goes on until a person switches the pump off at its box.
+- One wild sender alone, with short pauses, can give 1.7 to 2.7 L an hour (calculated) and stay below the watcher's 50 mL in a minute. Then only a warning comes, light or no light, and a person has to stop it.
+- The watcher isn't in use yet, and its alerts reach nobody outside the room until the alert through wl.works (XC-744) is built.
+- Once a year, and for every new or spare pump and after new pump software, a person tries a stop of 3 s at the pump and unlocks it, outside any session: nothing else proves that the pump really locks.
 
 This board is not in the list of welfare-critical code in `docs/design/architecture.md`; whether hardware belongs there is the PI's to say.

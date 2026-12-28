@@ -133,7 +133,8 @@ def test_three_seconds_ask_first_and_warn(two_halves, capsys, monkeypatch):
     monkeypatch.setattr(sl, "open_port", lambda device, *_: opened.append(device) or os.dup(fd))
     monkeypatch.setattr(sl, "light", lambda _fd, s: (lit.append(s) or s, True))
 
-    def leave(_):
+    def leave(text):
+        assert "HELLO was just counted" in text              # else swapped fibers turn the light into doses
         raise KeyboardInterrupt
     monkeypatch.setattr("builtins.input", leave)
     with pytest.raises(KeyboardInterrupt):

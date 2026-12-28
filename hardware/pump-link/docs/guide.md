@@ -23,7 +23,9 @@ Designed, not built: nothing here has been tried on a real board. Why it is made
 | The computer says | Look at |
 |---|---|
 | Blind (no status) | the STATUS half: its USB cable, then its fiber. The stop still works |
-| Can't stop | the STOP half: its USB cable, then the magenta fiber. **If the box is warm at the STOP end, or the port comes and goes: D101,** as in the row on the warm box below. If too much juice comes, switch the pump off at its box |
+| Can't stop | the STOP half: its USB cable, then the magenta fiber. **If the box is warm at the STOP end, or the port comes and goes: D101,** as in the row on the warm box below. If too much juice comes, **switch the pump off at its box: nothing automatic ends it then,** because the pump has no limit over time and the watcher stops it through this light |
+| Can't stop, and the pump's line says `warn=ports` | the pump, not this board: its fiber ports have no supply, so it hears neither a stop nor a request over fiber. If no juice comes, swap the pump |
+| A stop was sent, but no `why=stop` shows | the watcher sends `HELLO`; **switch the pump off at its box.** A light that flickers may neither pause nor lock it |
 | The pump locks though nothing stopped it, and won't unlock | this board's stop light may be stuck on. Unplug the STOP half's USB cable; if the pump then unlocks, change this board, not the pump |
 | Nothing, but the box is warm at the STOP end | pull the STOP half's USB cable: **the pump can't be stopped from the computer until it is back.** But with a leaking D101 **the stop may become too weak** anyway: `HELLO` shows that within 10 minutes once it's so weak that the pump no longer hears it, unless the watcher is blind; it doesn't show a reserve that's used up. Let it cool, open the box and look at **D101,** the small black part beside the fuse F101. If it is brown, or hot again within a minute of plugging in, don't touch it, and change the board. Then look at R110, the third large resistor from the USB socket, marked 1000: warm means C106 is cracked. R109, R103 and R104 are warm in use: that is right |
 
@@ -55,7 +57,7 @@ Have a meter, an oscilloscope and a way to see 820 nm light (a power meter set t
    | **GATE** | R108, left pad | at least 3.0 V |
 
    Each against GND (TP101). Anything else can be a solder bridge.
-6. **The board's 5 V with the stop lit,** at TP102 (printed 5V) against TP101, with 10 s of light and no pump on the fiber: **at least 4.2 V.** Write the value and the socket down. Once a year again, with the pump unplugged from the fiber:
+6. **The board's 5 V with the stop lit,** at TP102 (printed 5V) against TP101, with 10 s of light and no pump on the fiber: **at least 4.2 V.** Write the value and the socket down. Once a year again, with the pump unplugged from the fiber **and the cap on the pump's open stop port:**
    under 4.2 V, or more than 0.2 V under the first value, look at D101 and F101. A clamp that leaks makes the stop weaker, and nothing else shows it reliably before the stop fails.
    This check guards the light, not against heat: 0.2 V less can already mean some 3 W in D101. A warm box counts on its own.
 7. **Both halves with one fiber, no pump:** one 50/125 cord from STOP to STATUS, both USB cables in, then the loop test below. Text must arrive at 9600 and at 115200, and again after a break.
@@ -70,6 +72,13 @@ On the Linux computer, from the repository's folder. Stop the juice watcher firs
 
 > [!WARNING]
 > **2 s of light lock a connected pump,** and a person must unlock it there; 50 ms pause it. Never during a session.
+
+**With a pump on the fiber, always in this order.** Once a year, after any repair, for every new or spare pump, and after new pump software:
+
+1. **`HELLO` must be counted first.** The script can't send it; the watcher does when it opens the port. If the console says "can't stop", go no further. With swapped fibers the light could give up to 3 doses instead of a stop.
+2. Stop the watcher, touch no fiber, and send **3 s of light,** once.
+3. Start the watcher again and read the pump's line. **Passed only if it shows `why=stop` and a `lock` number that isn't 0.** Otherwise the pump can't be stopped from here: look for the cause before any session.
+4. Look at the pump, then unlock it.
 
 | To | Command |
 |---|---|

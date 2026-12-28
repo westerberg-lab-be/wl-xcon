@@ -10,6 +10,8 @@ The light is a serial break on interface 00 of the STOP half's CP2105; interface
 out that a program has: time up, an error, Ctrl-C, Ctrl-Z, Ctrl-\\, a closed terminal, `kill`. What can't be caught: `kill -9`, `kill -STOP` and a crash of
 the program or the computer. The light may then stay on: pull the STOP half's USB cable, and it is dark. Stop the juice watcher first: this script takes the
 same lock on the port (`flock`) and refuses while another program holds it.
+With a pump on the fiber: first a HELLO that the pump counted (the watcher sends it, this script can't), then 3 s, passed only if the pump's line shows
+why=stop and a lock number that isn't 0, then the unlock. With swapped fibers the light can give doses instead of a stop. The steps: docs/guide.md, "Send the light".
 Tested against a stand-in for the port (tests/test_pump_link_bench.py), not yet with a real board.
 """
 from __future__ import annotations
@@ -199,7 +201,7 @@ def main(argv: list[str] | None = None, sys_dir: Path = Path("/sys")) -> int:
         return loop(device, status)
     if args.seconds:
         if args.seconds > 1.5 and not args.yes:
-            input("The pump's fiber is out, or a person stands at the pump? Enter to light, Ctrl-C to leave: ")
+            input("The pump's fiber is out? Or HELLO was just counted, and a person stands at the pump? Enter to light, Ctrl-C to leave: ")
     fd = open_port(device)
     try:
         if args.dark:

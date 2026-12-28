@@ -13,7 +13,7 @@
 
 | | Stop half | Status half |
 |---|---|---|
-| **Does** | light = stop: 50 ms pauses the pump, 2 s locks it | receives the pump's line, at least once a second |
+| **Does** | steady light = stop: 50 ms pauses the pump, 2 s locks it; a flicker may do neither | receives the pump's line, at least once a second |
 | **Light** | sends, 820 nm, ST plug, 50/125 µm fiber | receives, the same. It has no light of its own |
 | **Serial** | 9600 baud, a break is the steady light | 115200 baud |
 | **At rest** | dark, also while the computer sleeps, restarts or is off | – |
@@ -51,6 +51,8 @@ As of board commit `0d8637ab`, 2026-12-28:
 | Independent review | **done, 2026-12-28: no fault left on the board** (read at `c13ec38b`, board as here). It is read again only if copper or a part changes. Still to judge: [what a person must review](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#11-what-a-person-must-review) |
 | Frozen | **no:** it waits for the kiosk board's version of the shared circuit to reach wl-xarcade's `main` |
 | Built and measured | **no** |
+
+**The pump has no limit over time, and the watcher, a program not in use yet, stops it through this board's light.** If the light is dead, nothing automatic ends a wild sender: a person must switch the pump off at its box ([design, section 5](../../docs/superpowers/specs/2026-12-27-pump-link-design.md#5-one-fault-at-a-time)).
 
 Still open, and accepted for now: the clamp D101 can get very hot after one rare fault, and may then make the stop too weak; a foreign short on the raw 5 V that slips off again can kill a chip; the temperature beside the resistors in a lasting short isn't known (bench step B16).
 

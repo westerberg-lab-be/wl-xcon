@@ -284,6 +284,38 @@ def test_a_leaking_clamp_takes_the_light_as_the_document_says():
     assert sim()["d101_leaks"]["0 A, port 4.4 V"]["v_5v"] > 4.2 > r["reserve used up, port 4.4 V"]["v_5v"] + 0.4
 
 
+def wrong_about_the_pump(text: str) -> list[str]:
+    """Sentences that lean on a limit in the pump, which has none, or call a flicker a stop."""
+    text = " ".join(text.split())
+    return re.findall(r"pump (?:itself )?(?:steps|stepping) in|pump(?:'s own| itself has a) limit|only a flash|a pause, perhaps no lock|or not steadily", text)
+
+
+def out_of_order(text: str) -> bool:
+    """The stop tried on a pump: a counted HELLO, 3 s of light, `why=stop` with a lock number, the unlock."""
+    text = " ".join(text.split())
+    at = [text.find(w, max(text.find("new pump software:**"), text.find("new pump software:"))) for w in ("`HELLO`", "3 s of light", "Passed only if", "`lock` number", "unlock")]
+    return -1 in at or at != sorted(at)
+
+
+def test_the_texts_lean_on_no_limit_in_the_pump():
+    docs = ROOT.parents[1] / "docs" / "superpowers" / "specs" / "2026-12-27-pump-link-design.md", ROOT / "README.md", ROOT / "docs" / "guide.md"
+    for f in docs:
+        assert not wrong_about_the_pump(f.read_text()), f.name
+        assert "no limit over time" in f.read_text() and "nothing automatic ends" in f.read_text(), f.name
+    # the sentences as they stood at 6d874275
+    for old in ("the pump itself steps in only at 50 mL a minute", "where the\npump itself steps in", "without the pump stepping in", "the stop could be only a flash"):
+        assert wrong_about_the_pump(old), old
+
+
+def test_a_stop_is_tried_on_a_pump_only_after_a_counted_hello():
+    design = (ROOT.parents[1] / "docs" / "superpowers" / "specs" / "2026-12-27-pump-link-design.md").read_text()
+    guide = (ROOT / "docs" / "guide.md").read_text()
+    for text in (design, guide):
+        assert not out_of_order(text)
+        assert out_of_order(text.replace("3 s of light", "a light").replace("new pump software:", "new pump software: 3 s of light,"))
+        assert out_of_order(text.replace("a `lock` number that isn't 0", "nothing more"))
+
+
 def named_pads(board: str) -> dict[str, tuple[str, str]]:
     """For each of the three printed names, the nearest pad of R106, R107 or R108: (part, net)."""
     pads = []
