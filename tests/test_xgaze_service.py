@@ -631,6 +631,10 @@ def test_the_record_says_that_a_release_came_during_a_trial_and_not_before_it(
         try:
             before = service.wall_now()
             tell(act("released"))
+            # Its row is written beside the release, never waited for: the disk may be later than the answer.
+            late = time.monotonic() + 5
+            while (sim.eye_lamp or rows(service)[-1]["what"] != "eye_lamp") and time.monotonic() < late:
+                time.sleep(0.002)
             return before, service.wall_now(), rows(service)
         finally:
             time.sleep(0.05)

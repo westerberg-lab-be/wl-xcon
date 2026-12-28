@@ -2731,16 +2731,18 @@ def test_a_state_from_before_the_release_confirms_nothing(rig):
 def test_what_goes_on_telling_it_never_runs_out_of_numbers_nor_of_a_thread(rig, monkeypatch):
     rig.open(FIXED)
     killed(rig.tracker)
-    for name, value in (("NO_START_S", 0.1), ("REPEAT_S", 0.01), ("DARK_AGAIN_S", 0.1), ("SPARE", 60)):
+    # As few as show that new ones are stored, and as many as last while a loaded machine stores them late:
+    # used up, the last is given again, as it is meant to be.
+    for name, value in (("NO_START_S", 0.1), ("REPEAT_S", 0.01), ("DARK_AGAIN_S", 0.1), ("SPARE", 150)):
         monkeypatch.setattr(eyelamp, name, value)
     rig.sim.deaf |= {"head", "close", "state"}
     before = len(rig.sim.orders)
     tracker = rig.tracker = Tracker(rig.sim, wall=time.time, orders=rig.root / "order", locks=rig.root)
     assert tracker.no_start() is False
-    until = time.monotonic() + 20
-    assert tracker.goes_on(lambda: len(rig.sim.orders) > before + 200 or time.monotonic() > until) is False
+    until = time.monotonic() + 60
+    assert tracker.goes_on(lambda: len(rig.sim.orders) > before + 500 or time.monotonic() > until) is False
     sent = rig.sim.orders[before:]
-    assert len(sent) > 200 and sent == sorted(set(sent)), "a new one each time"
+    assert len(sent) > 500 and sent == sorted(set(sent)), "a new one each time"
     assert max(sent) <= int((rig.root / "order").read_text()), "each on the disk before it"
     thread = tracker.keeper._thread
     monkeypatch.setattr(tracker.keeper, "due", lambda: 1 / 0)  # Its thread ends.
