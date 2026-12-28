@@ -237,6 +237,16 @@ RULES = """(version 1)
   (condition "A.NetName == 'STOP_*' && B.NetName == 'STAT_*'")
   (constraint clearance (min 3mm)))
 
+# The one dangerous bridge: 5 V past R109 would let HELLO count while a real stop burns the LED.
+(rule "5 V away from the light's LED"
+  (condition "(A.NetName == 'STOP_5V' || A.NetName == 'STOP_VBUS') && (B.NetName == 'STOP_LED_A' || B.NetName == 'STOP_LED_K')")
+  (constraint clearance (min 2mm)))
+
+# Room against a solder bridge from a pad to a via. The USB sockets' own pads stand closer than this to each other.
+(rule "vias away from pads"
+  (condition "A.Type == 'Via' && B.Type == 'Pad' && A.NetName != B.NetName && B.Reference != 'J101' && B.Reference != 'J201'")
+  (constraint clearance (min 0.28mm)))
+
 # The USB socket's pads stand 0.19 mm from its own locating holes (GCT's land pattern).
 (rule "the USB sockets' own holes"
   (condition "(A.Reference == 'J101' && B.Reference == 'J101') || (A.Reference == 'J201' && B.Reference == 'J201')")

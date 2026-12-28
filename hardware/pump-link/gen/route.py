@@ -97,6 +97,27 @@ def ground_vias(text: str) -> str:
 # Copper at the 30 ohm resistors' pads, which may carry 1 W each for good: (net, box on the front of the stop half's side of the board)
 HEAT = [("5V", 0.0, (3.2, 17.0, 7.2, 30.0)), ("CHIP5", 0.0, (10.0, 18.8, 13.3, 30.0)), ("5V", DX, (3.2, 31.0, 7.4, 39.5)), ("PUMP5", DX, (10.3, 32.0, 12.9, 40.3))]
 
+# Vias the router set closer than 0.28 mm to a foreign pad, moved with their tracks. After another routing KiCad's check names the new ones.
+MOVES = {("STOP_3V45", 17.7, 20.15): (17.7, 20.0), ("STOP_3V45", 17.65, 23.8): (17.5, 23.85), ("STOP_3V45", 18.55, 50.05): (18.95, 50.14),
+         ("STOP_3V45", 22.35, 23.45): (22.5, 23.5), ("STOP_RST", 16.65, 22.15): (16.66, 21.75), ("STOP_DM", 19.2, 19.2): (19.2, 19.1),
+         ("STAT_3V45", 56.7, 20.15): (56.7, 20.0), ("STAT_RST", 55.65, 22.15): (55.66, 21.75), ("STAT_DM", 58.2, 19.2): (58.2, 19.1),
+         ("STAT_PUMP5", 57.85, 40.05): (57.65, 40.1), ("STAT_PUMP5", 52.7, 38.65): (52.7, 38.8),
+         # ends of tracks that only touched these vias
+         ("STOP_3V45", 18.45, 50.15): (18.95, 50.14), ("STOP_3V45", 17.7, 20.35): (17.7, 20.0), ("STAT_3V45", 56.7, 20.35): (56.7, 20.0)}
+
+
+def move_vias(text: str) -> str:
+    def item(m: re.Match) -> str:
+        net = re.search(r'\(net "([^"]+)"\)', m[0])[1]
+
+        def point(p: re.Match) -> str:
+            for (n, x, y), (nx, ny) in MOVES.items():
+                if n == net and math.hypot(float(p[2]) - x, float(p[3]) - y) < 0.02:
+                    return f"({p[1]} {nx:g} {ny:g})"
+            return p[0]
+        return re.sub(r"\((at|start|end) ([-\d.]+) ([-\d.]+)\)", point, m[0])
+    return re.sub(r"^\t\((?:segment|via)\b.*?^\t\)\n", item, text, flags=re.M | re.S)
+
 
 def heat_areas(text: str) -> str:
     """Lay copper areas around the resistors' pads, over the ground area and filled around everything else; joined whole to the pads."""
@@ -122,7 +143,7 @@ def areas_only() -> int:
     board = ROOT / f"{NAME}.kicad_pcb"
     text = re.sub(r'^\t\(zone\n(?:(?!^\t\)).*\n)*?\t\t\(name "[^"]*_HEAT_[^"]*"\)\n(?:(?!^\t\)).*\n)*^\t\)\n', "", board.read_text(), flags=re.M)
     assert "_HEAT_" not in text
-    board.write_text(heat_areas(text))
+    board.write_text(heat_areas(move_vias(text)))
     found = drc(board, "--refill-zones", "--save-board", "--schematic-parity")
     board.with_suffix(".json").unlink()
     for v in found["violations"] + found["unconnected_items"] + found.get("schematic_parity", []):
@@ -133,7 +154,7 @@ def areas_only() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--krt", type=Path)
-    ap.add_argument("--areas", action="store_true", help="only lay the resistors' copper areas anew on the committed board")
+    ap.add_argument("--areas", action="store_true", help="only move the listed vias and lay the resistors' copper areas anew, on the committed board")
     args = ap.parse_args()
     if args.areas:
         return areas_only()
@@ -147,12 +168,13 @@ def main() -> int:
                 (d / p.name).write_text(t)
             shutil.copytree(ROOT / "lib", d / "lib")
         (src / f"{NAME}.kicad_pcb").write_text(board)
-        # Without the 3 mm between the halves: the router takes it as the clearance of every net to every other, and boxes all pads in
-        # (seen 2026-12-27). The strip without copper keeps the halves apart here, and KiCad judges the result with the rule in.
+        # Without the rules on distance: the router takes the 3 mm between the halves as the clearance of every net to every other, and boxes
+        # all pads in (seen 2026-12-27). The strip without copper keeps the halves apart here, and KiCad judges the result with all rules in.
         rules = src / f"{NAME}.kicad_dru"
-        full = rules.read_text()
-        cut = re.sub(r'^\(rule "between the halves".*?\n\n', "", full, flags=re.M | re.S)
-        assert 'between the halves' in full and 'between the halves' not in cut
+        cut = rules.read_text()
+        for name in ("between the halves", "5 V away from the light's LED", "vias away from pads"):
+            cut, did = re.subn(rf'^\(rule "{name}".*?\n\n', "", cut, flags=re.M | re.S)
+            assert did == 1, name
         rules.write_text(cut)
         done = out / f"{NAME}.kicad_pcb"
         env = {**os.environ, "OMP_NUM_THREADS": "1", "RAYON_NUM_THREADS": "1", "PYTHONHASHSEED": "0"}
@@ -167,7 +189,7 @@ def main() -> int:
         for p, t in files.items():      # the router may rewrite the project files
             (out / p.name).write_text(t)
         drc(done, "--refill-zones", "--save-board")          # KiCad writes the file anew: ground_vias reads its format only
-        done.write_text(heat_areas(ground_vias(done.read_text())))
+        done.write_text(heat_areas(ground_vias(move_vias(done.read_text()))))
         print(f"took out {prune(done)} loose ends")
         found = drc(done, "--refill-zones", "--save-board", "--schematic-parity")
         for v in found["violations"] + found["unconnected_items"] + found.get("schematic_parity", []):
